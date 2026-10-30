@@ -44,6 +44,7 @@ export function ChatPromptEditor({
   workspaceIdentity,
   taskId,
   skillCatalogSessionId,
+  projectScopeSessionId,
   initialValue,
   syncInitialValueOnMount = true,
   placeholder,
@@ -98,6 +99,8 @@ export function ChatPromptEditor({
   taskId: string | null;
   /** 仅供 Composer Skill catalog；可为草稿的 prewarm Session。 */
   skillCatalogSessionId?: string | null;
+  /** `@` 文件候选的项目归属 taskId；缺省沿用 taskId。 */
+  projectScopeSessionId?: string | null;
   initialValue?: string;
   syncInitialValueOnMount?: boolean;
   placeholder?: string;
@@ -363,6 +366,7 @@ export function ChatPromptEditor({
         workspaceIdentity={workspaceIdentity}
         taskId={taskId}
         skillCatalogSessionId={skillCatalogSessionId}
+        projectScopeSessionId={projectScopeSessionId}
         inputTestId={inputTestId}
         editorApiRef={resolvedInputApiRef}
         promptHistory={promptHistory}

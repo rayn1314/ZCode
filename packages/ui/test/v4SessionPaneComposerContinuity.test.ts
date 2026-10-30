@@ -50,6 +50,8 @@ const composerLifecycle = vi.hoisted(() => ({
 
 const scrollFocus = vi.hoisted(() => ({
   composerProps: null as null | {
+    /** 子会话面板把项目归属解析下发给 `@` 文件候选，避免用 child id 去问远端项目。 */
+    projectScopeSessionId?: string | null;
     onOpenRunningBackgroundWorks?: () => void;
     onSendText: (
       text: string,
@@ -594,26 +596,25 @@ afterEach(() => {
 
 describe("SessionPane composer continuity", () => {
   it.each([
-    ["selection_side_chat", true, "parent"],
-    ["interactive", false, "session-1"],
-    ["fork", false, "session-1"],
-  ] as const)("%s 发送按自身语义解析 Recent 归属", async (_kind, selectionSideChat, ownerId) => {
+    ["selection_side_chat", "selectionSideChat", "parent"],
+    ["subagent_child", "subagentChild", "parent"],
+    ["interactive", "interactive", "session-1"],
+    ["fork", "interactive", "session-1"],
+  ] as const)("%s 发送按自身语义解析 Recent 归属", async (_kind, shape, ownerId) => {
     const root = createRoot(installMinimalDom());
     mountedRoots.push(root);
     projectionState.current = {
       ...projectionState.current,
       snapshot: { ...makeDraftSnapshot(), sessionId: "session-1" },
     };
+    // 远端单根不变式：子会话不是项目任务，拿 child id 去问归属会抛 remote-project-required。
     servicesMock.projectService.resolveSessionDirectories.mockImplementationOnce(async (task) => {
-      if (selectionSideChat && task.taskId === "session-1")
+      if (ownerId === "parent" && task.taskId === "session-1")
         throw new Error("project.remote-project-required");
       return { ...task, projectId: null, additionalDirectories: [] };
     });
-    // 框选副屏是能力形态（sessionPaneCapabilities），不再是独立布尔 prop。
-    renderPane(root, "session-1", {
-      shape: selectionSideChat ? "selectionSideChat" : "interactive",
-      rootSessionId: "parent",
-    });
+    // 框选副屏与子代理子会话都是能力形态（sessionPaneCapabilities），不再是独立布尔 prop。
+    renderPane(root, "session-1", { shape, rootSessionId: "parent" });
     await act(async () => {
       await scrollFocus.composerProps?.onSendText("follow up");
     });
@@ -621,6 +622,7 @@ describe("SessionPane composer continuity", () => {
       expect.objectContaining({ taskId: ownerId }),
       expect.any(String),
     );
+    expect(scrollFocus.composerProps?.projectScopeSessionId).toBe(ownerId);
     expect(conversationMock.sendCommand).toHaveBeenCalledWith(
       expect.objectContaining({ type: "sendText", sessionId: "session-1" }),
     );

@@ -62,6 +62,11 @@ interface MentionPluginProps {
   workspaceIdentity?: string;
   /** 已有 Session 的 id；null/undefined = 新建草稿。决定 Plugins 分组的 catalog authority。 */
   sessionId?: string | null;
+  /**
+   * `@` 文件候选的项目归属 taskId。子会话面板（辅助对话 / 子代理子会话）不是项目任务，
+   * 由宿主下发所属主会话 id；缺省沿用 sessionId。
+   */
+  projectScopeSessionId?: string | null;
   disabled?: boolean;
   onWhiteboardMentionSelected?: (boardId: string) => void | Promise<void>;
 }
@@ -139,6 +144,7 @@ export function MentionPlugin({
   workspacePath,
   workspaceIdentity,
   sessionId,
+  projectScopeSessionId,
   provider,
   container,
   disabled = false,
@@ -197,7 +203,7 @@ export function MentionPlugin({
     intl.formatMessage({ id: "chat.mention.files.empty" }),
     intl.formatMessage({ id: "chat.mention.files.title" }),
     fileDefaultPreviewLimit,
-    { sessionId, projectId: draftProjectId },
+    { sessionId: projectScopeSessionId ?? sessionId, projectId: draftProjectId },
   );
   const whiteboardResult = useWhiteboardMentionProvider(
     workspacePath,

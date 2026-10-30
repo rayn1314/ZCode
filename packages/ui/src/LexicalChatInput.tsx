@@ -1339,6 +1339,8 @@ interface LexicalChatInputProps {
   taskId: string | null;
   /** 仅影响 Skill 引用目录；草稿可使用 prewarm Session runtime。 */
   skillCatalogSessionId?: string | null;
+  /** `@` 文件候选的项目归属 taskId；缺省沿用 taskId。 */
+  projectScopeSessionId?: string | null;
   inputTestId?: string;
   editorApiRef?: React.MutableRefObject<LexicalChatInputHandle | null>;
   promptHistory?: readonly string[];
@@ -1372,6 +1374,7 @@ export function LexicalChatInput({
   workspaceIdentity,
   taskId,
   skillCatalogSessionId,
+  projectScopeSessionId,
   inputTestId,
   editorApiRef,
   promptHistory = [],
@@ -1537,6 +1540,7 @@ export function LexicalChatInput({
             workspacePath={workspacePath}
             workspaceIdentity={workspaceIdentity}
             sessionId={skillCatalogSessionId ?? taskId}
+            projectScopeSessionId={projectScopeSessionId}
             provider={activeTaskProvider}
             container={triggerPanelContainer}
             disabled={disabled}

@@ -411,6 +411,11 @@ export interface ConversationComposerProps {
   sessionId?: string | null;
   /** Skill catalog authority；草稿预热完成后为 prewarmSessionId，不改变 task/draft 身份。 */
   skillCatalogSessionId?: string | null;
+  /**
+   * `@` 文件候选的项目归属 taskId。子会话面板（辅助对话 / 子代理子会话）不是项目任务，
+   * 由宿主下发所属主会话 id；缺省沿用 sessionId。
+   */
+  projectScopeSessionId?: string | null;
   /** draft 态无 snapshot，但仍可 createSession 首发。 */
   draftMode?: boolean;
   /** renderer 当前草稿配置意图；只在 draftMode 下覆盖迟到的 prewarm projection。 */
@@ -565,6 +570,7 @@ function ConversationComposerImpl({
   snapshot,
   sessionId = null,
   skillCatalogSessionId = sessionId,
+  projectScopeSessionId = sessionId,
   draftMode = false,
   draftConfig,
   composerDraft,
@@ -2800,6 +2806,7 @@ function ConversationComposerImpl({
           workspaceIdentity={workspaceIdentity}
           taskId={sessionId}
           skillCatalogSessionId={skillCatalogSessionId}
+          projectScopeSessionId={projectScopeSessionId}
           placeholder={
             remoteAvailable
               ? normalPlaceholder

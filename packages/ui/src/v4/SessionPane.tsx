@@ -755,6 +755,13 @@ export function SessionPane({
   const capabilities = resolveSessionPaneCapabilities(shape);
   const { readOnly } = capabilities;
   const selectionSideChat = capabilities.shape === "selectionSideChat";
+  // 辅助对话与子代理子会话都不是项目任务（不进主任务索引），项目归属与根目录一律问所属主会话；
+  // 输入仍发给 child。普通会话和 fork 即使带 rootSessionId 也必须保留自身项目归属。
+  // 根会话缺失时取 null（跳过归属查询），不拿 child id 去问——远端会判成「任务缺项目」而拒绝发送。
+  const projectScopeSessionId =
+    selectionSideChat || capabilities.shape === "subagentChild"
+      ? (rootSessionId ?? null)
+      : sessionId;
   const runtimeReady =
     sessionId === null ||
     (snapshot?.sessionId === sessionId &&
@@ -2107,19 +2114,17 @@ export function SessionPane({
       const recentReceipt = recentSubmission
         ? prepareComposerRecentReceipt(recentScope, recentSubmission)
         : undefined;
-      if (recentSubmission && sessionId && targetSessionId) {
+      // 归属查询只对「项目任务」有意义：子会话面板问所属主会话，输入仍发给 child。
+      const recentOwnerTaskId =
+        targetSessionId === sessionId ? projectScopeSessionId : targetSessionId;
+      if (recentSubmission && sessionId && targetSessionId && recentOwnerTaskId) {
         const projectService = baseWorkspaceServices.projectService;
         if (!projectService) throw new Error("project.service-unavailable");
         const directories = await projectService.resolveSessionDirectories(
           {
             workspacePath,
             workspaceIdentity,
-            // 辅助 child 不进主任务索引；Recent 查所属主会话，输入仍发给 child。
-            // 普通会话和 fork 即使带 rootSessionId 也必须保留自身项目归属。
-            taskId:
-              selectionSideChat && targetSessionId === sessionId && rootSessionId
-                ? rootSessionId
-                : targetSessionId,
+            taskId: recentOwnerTaskId,
           },
           recentScope.hostId,
         );
@@ -2365,8 +2370,7 @@ export function SessionPane({
       provider,
       sendCommand,
       remoteAvailable,
-      rootSessionId,
-      selectionSideChat,
+      projectScopeSessionId,
       sessionId,
       workspaceIdentity,
       workspacePath,
@@ -5538,6 +5542,9 @@ export function SessionPane({
       // 草稿 taskId 仍为 null，但 prewarm 已经拥有独立 AgentRuntime。
       // 只给 Skill catalog 下发 effective id，避免 UI 扫到 prewarm runtime 尚未加载的新 Skill。
       skillCatalogSessionId={effectiveSessionId}
+      // `@` 文件根目录同样按项目任务解析：子会话面板问所属主会话，否则远端会把 child 判成
+      // 「任务缺项目」而让文件搜索整块失败。
+      projectScopeSessionId={projectScopeSessionId}
       draftMode={isDraft}
       draftConfig={draftConfig}
       composerDraft={composerDraft}
