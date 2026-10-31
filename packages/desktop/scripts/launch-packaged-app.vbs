@@ -37,6 +37,11 @@ End If
 ' Remote (WSL/SSH) deployment source: locally built assets from this repo.
 shell.Environment("PROCESS")("ZCODE_REMOTE_ASSET_LOCAL_DIR") = _
   fso.BuildPath(repoRoot, "packages\desktop\mock-cdn")
+
+' Computer Use bridge (route B): forward the official CUA tool surface to the
+' locally installed open-computer-use engine. The packaged node_repl already
+' carries the bridge branch; without this flag the runtime stays fail-closed.
+shell.Environment("PROCESS")("ZCODE_CUA_BRIDGE_ENABLE") = "1"
 shell.CurrentDirectory = fso.GetParentFolderName(exePath)
 shell.Run """" & exePath & """", 1, False
 
