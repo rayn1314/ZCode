@@ -24,7 +24,8 @@ LedgerPanel (ui/settings/usage-stats/ledger/)
 ```
 
 - 唯一状态所有者：host 侧 `LedgerReader`。UI 无本地聚合状态，只有筛选偏好（localStorage）。
-- 服务注册仅桌面本地 host（node.ts）；远端 workspace 不注册，`accessor.usageLedgerService` 为可选字段，`remoteServiceAccess` 上的 ProxyChannel 调用会 reject——UI 捕获后展示「当前环境不支持」空态（降级语义，不是错误）。
+- 服务注册仅桌面本地 host（node.ts）；远端 workspace 不注册，`accessor.usageLedgerService` 为可选字段——UI 据 `undefined` 展示「当前环境不支持」空态（降级语义，不是错误）。
+  - **降级必须由合并层保证（2026-11-01 修复）**：`remoteServiceAccess` 对所有合同服务无条件构造 `ProxyChannel` 代理，该代理是惰性的——远端未注册 channel 时代理仍"看似存在"，仅靠合同可选性判断降级会失效。server remote workspace 的 accessor 合并层（`buildServerRemoteWorkspaceSessionServices`）必须显式剥掉 `usageLedgerService` 键（用 `Object.hasOwn` 断言，不是值断言），否则调用落到远端变成 "Unknown channel" 超时，再被 `usageErrorCopy` 归一成误导性的「检查网络和供应商配置」报错（2026-11-01 用户在 WSL 项目实测复现）。legacy mixed attachment（SSH/Docker）本来就透传本机 base services，账本服务仍在，不受影响。
 
 ## 数据根与来源 key
 

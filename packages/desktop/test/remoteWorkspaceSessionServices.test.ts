@@ -100,6 +100,27 @@ describe("buildRemoteWorkspaceSessionServices", () => {
     expect(merged.broadcastService).toBe(remoteServices.broadcastService);
   });
 
+  // Bug 回归（2026-11-01 用户反馈 WSL 项目打开用量账本报「无法读取用量统计」）：
+  // RemoteServiceAccess 的 ProxyChannel 是惰性的，远端 server 未注册 usage-ledger channel
+  // 时代理仍"看似存在"，直接透传会让 useLedgerStats 的 undefined 降级失效，调用落远端
+  // 变成 Unknown channel 超时。合并层必须剥掉该键，UI 才能走「无账本服务」降级说明。
+  // 用 Object.hasOwn 断言键不存在（值断言挡不住 `x: undefined`），与 useLedgerStats 的
+  // `if (!usageLedgerService)` 判据逐字对齐。
+  it("strips usageLedgerService so server remote workspaces degrade to the ledger unavailable state", () => {
+    const baseServices = makeServices("base");
+    const remoteServices = makeServices("remote") as IServiceAccessor & {
+      usageLedgerService?: unknown;
+    };
+    remoteServices.usageLedgerService = { service: "lazy-proxy-should-never-reach-ui" };
+
+    const merged = buildServerRemoteWorkspaceSessionServices(
+      baseServices,
+      remoteServices as IServiceAccessor,
+    );
+
+    expect(Object.hasOwn(merged, "usageLedgerService")).toBe(false);
+  });
+
   it("uses server authority for an identified Source connected through SSH", () => {
     const baseServices = makeServices("base");
     const remoteServices = makeServices("remote");
