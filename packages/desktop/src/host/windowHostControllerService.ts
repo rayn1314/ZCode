@@ -868,16 +868,34 @@ export function createWindowHostControllerRuntime(options: {
           mutation as WindowHostControllerMutation,
         );
         // 未读 CAS 必须使用本次写入分配的 marker；重查投影可能已包含后一次完成，不能替换回包。
-        if (mutationResult && typeof mutationResult !== "boolean" && "taskId" in mutationResult) {
-          assertCurrentUnreadSource();
-          // 写入已提交；读取失败只影响投影刷新，不把成功的写操作伪装成可重试失败。
-          await refreshSource(resolved, true).catch((error) =>
+        const carriesTaskMeta =
+          mutationResult != null &&
+          typeof mutationResult !== "boolean" &&
+          "taskId" in mutationResult;
+        if (carriesTaskMeta) assertCurrentUnreadSource();
+        // Bug 根因：这里曾无条件强制重读整份远端 task-index（3 份列表 + 全量投影重建），
+        // 一次「点开会话/标已读」在远程工作区实测阻塞 1.6~7.2 秒。写入回包已经描述了本次
+        // 变更，投影可以直接增量表达；权威刷新降为后台对账，只负责收拢远端并发写。
+        const appliedIncrementally = projection.applyTaskMutation({
+          scope: resolved.scope,
+          address,
+          mutation,
+          result: mutationResult,
+        });
+        if (appliedIncrementally) {
+          void refreshSource(resolved, true).catch((error) =>
             options.onSourceError?.(resolved.scope, "refresh", error),
           );
-          assertCurrentUnreadSource();
+        } else {
+          // 回包不足以推导行状态（例如批量删除未返回具体 id）时仍走权威刷新。
+          await refreshSource(resolved, true);
+        }
+        if (carriesTaskMeta) {
+          // 增量路径已经拿到权威回包，不再依赖刷新后的投影；非增量路径保持原有的
+          // 「刷新期间 source 被替换则拒绝回包」检查。
+          if (!appliedIncrementally) assertCurrentUnreadSource();
           return mutationResult;
         }
-        await refreshSource(resolved, true);
         return (
           projection
             .getTasks()

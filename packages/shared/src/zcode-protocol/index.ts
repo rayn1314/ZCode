@@ -682,6 +682,15 @@ export const zcodeProcessResourceSampleSchema = z
       .string()
       .regex(/^[A-Za-z0-9_-]{8,64}$/)
       .optional(),
+    /**
+     * 协议侧驻留事实：当前常驻会话数与会话订阅者数。
+     *
+     * 宿主只在两者都为 0 时才允许空闲回收 chat agent——「没有在飞请求」不等于「没人在用」，
+     * 常驻会话本身不产生 RPC，但回收后用户回来要走冷恢复。旧 CLI 不发送这两个字段时
+     * 宿主视为「未知」，一律不回收。
+     */
+    residentSessions: z.number().int().nonnegative().max(4_096).optional(),
+    residentSubscribers: z.number().int().nonnegative().max(4_096).optional(),
   })
   .strict();
 export type ZCodeProcessResourceSample = z.infer<typeof zcodeProcessResourceSampleSchema>;

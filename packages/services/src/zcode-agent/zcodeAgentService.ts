@@ -408,6 +408,15 @@ const cuaOperationLogger = createServiceLogger("cua-operation-turn");
 const PLUGIN_MANAGEMENT_WORKSPACE_DIR_NAME = "plugin-workspace";
 // 状态探测完成后释放闲置的 MCP 子进程；只作用于控制面，不回收会话进程。
 const MCP_STATUS_LANE_IDLE_TIMEOUT_MS = 5 * 60_000;
+/**
+ * chat agent 进程的空闲回收窗口。
+ *
+ * 与 MCP 状态泳道不同，chat agent 承载用户会话，不能只按「没有在飞 RPC」回收——常驻会话
+ * 本身不产生 RPC，按请求判空会把用户正在看的会话一起回收。实际回收条件由
+ * `ZCodeAgentProcessManager.noteResidentState` 收紧为「常驻会话 0 且订阅者 0」。
+ * `ZCODE_AGENT_IDLE_TIMEOUT_MS=0` 可关闭。
+ */
+const AGENT_IDLE_TIMEOUT_MS = 30 * 60_000;
 // 官方 Claude marketplace 首次接入需要 clone/copy GitHub 仓库，30s 默认协议超时会杀掉健康 agent。
 // 插件市场管理属于低频网络 I/O 操作，单独放宽超时，不影响普通会话消息的实时失败边界。
 const PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS = 5 * 60_000;
@@ -1007,6 +1016,13 @@ interface CreateZCodeAgentServiceOptions extends Omit<
 > {
   /** 仅供 MCP 状态探测进程使用，不能把空闲回收传给 chat。 */
   mcpStatusIdleTimeoutMs?: number;
+  /**
+   * chat agent 进程的空闲回收窗口；省略时读 `ZCODE_AGENT_IDLE_TIMEOUT_MS`，再回落到 30 分钟。
+   *
+   * 与 `mcpStatusIdleTimeoutMs` 的区别：chat agent 的回收还要求协议侧确认「无驻留会话、
+   * 无订阅者」，只按在飞请求判空不会回收。
+   */
+  agentIdleTimeoutMs?: number;
   accountProviderConfigSource?: ProviderSource<AccountProviderConfigSnapshot>;
   accountRequestAuthService?: IAccountRequestAuthService;
   /** Desktop Host 请求 Main 登记 Agent 已授权的精确本地视频路径。 */
@@ -1229,10 +1245,23 @@ export function resolveOffPeakToolSelection(
     ? selection
     : { ...selection, options: { reasoningLevel: thoughtLevel } };
 }
+function resolveAgentIdleTimeoutMs(override?: number): number {
+  if (override !== undefined) return override;
+  const raw = process.env.ZCODE_AGENT_IDLE_TIMEOUT_MS?.trim();
+  if (!raw) return AGENT_IDLE_TIMEOUT_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : AGENT_IDLE_TIMEOUT_MS;
+}
+
 export function createZCodeAgentService(
   options?: CreateZCodeAgentServiceOptions,
 ): IZCodeAgentService & { disposeAllAndWait(): Promise<void> } {
-  const processManager = new ZCodeAgentProcessManager(options);
+  const processManager = new ZCodeAgentProcessManager({
+    ...options,
+    idleTimeoutMs: resolveAgentIdleTimeoutMs(options?.agentIdleTimeoutMs),
+    // chat agent 多一道闸：只有协议侧确认「无驻留会话、无订阅者」才回收。
+    idleReclaimRequiresResidentIdle: true,
+  });
   // Windows indicator 与 macOS producer lifecycle client 共用已校验、去重的 sideband facts。
   const cuaOperationTurnTracker =
     options?.cuaOperationStateReporter || options?.onCuaPipSessionLifecycle
@@ -2210,6 +2239,15 @@ export function createZCodeAgentService(
           const parsed = zcodeProcessResourceSampleSchema.safeParse(message.params);
           if (parsed.success) {
             processResourceSampleEmitter.fire({ ...parsed.data, lane });
+            // 驻留事实只用于收紧 chat agent 的空闲回收；旧 CLI 不发这两个字段时保持未知。
+            processManager.noteResidentState(resolveWorkspaceKey(workspace), {
+              ...(typeof parsed.data.residentSessions === "number"
+                ? { residentSessions: parsed.data.residentSessions }
+                : {}),
+              ...(typeof parsed.data.residentSubscribers === "number"
+                ? { residentSubscribers: parsed.data.residentSubscribers }
+                : {}),
+            });
           } else {
             logger.debug(undefined, "丢弃无效 ZCode CLI 资源样本", {
               issues: parsed.error.issues.map((issue) => ({

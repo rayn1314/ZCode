@@ -79,6 +79,13 @@ export interface ZCodeAgentProcessManagerOptions {
    */
   idleTimeoutMs?: number;
   /**
+   * 把空闲回收再收紧一层：除「无在飞请求」外，还要求协议侧确认「无驻留会话、无订阅者」。
+   *
+   * chat agent 必须打开：常驻会话本身不产生 RPC，只按在飞请求判空会把用户正在看的会话
+   * 一起回收。控制面 lane 保持关闭，仍按纯空闲回收。
+   */
+  idleReclaimRequiresResidentIdle?: boolean;
+  /**
    * 仅当默认进程 cwd 等于目标 workspace 且该目录不可用时使用。
    * 业务 workspacePath/workspaceKey 不随 cwd 兜底改变。
    */
@@ -115,6 +122,13 @@ interface ManagedZCodeAgentProcess {
   exited: boolean;
   firstCleanupReason?: AgentProcessCleanupReason;
   idleTimer?: ReturnType<typeof setTimeout>;
+  /**
+   * 协议侧最近一次上报的「无驻留会话且无订阅者」事实。
+   *
+   * `undefined` 表示还没收到样本（旧 CLI 不发送驻留计数），此时禁止空闲回收：
+   * 「没有在飞请求」不等于「没人在用」，常驻会话本身不产生 RPC。
+   */
+  residentIdle?: boolean;
   readyAt?: number;
   readyReported: boolean;
   runtimeIdentity: ZCodeAgentRuntimeIdentity;
@@ -579,6 +593,7 @@ export class ZCodeAgentProcessManager {
   private readonly spawnFallbackCwd: string | undefined;
   private readonly lane: string | undefined;
   private readonly idleTimeoutMs: number | undefined;
+  private readonly idleReclaimRequiresResidentIdle: boolean;
   private readonly runtimeRestartedEmitter = new Emitter<ZCodeAgentRuntimeRestartedEvent>();
   private readonly runtimeLifecycleEmitter = new Emitter<ZCodeAgentRuntimeLifecycleEvent>();
   private disposeAllInFlight: Promise<void> | undefined;
@@ -600,6 +615,7 @@ export class ZCodeAgentProcessManager {
     this.lane = options?.lane?.trim() || undefined;
     this.idleTimeoutMs =
       options?.idleTimeoutMs && options.idleTimeoutMs > 0 ? options.idleTimeoutMs : undefined;
+    this.idleReclaimRequiresResidentIdle = options?.idleReclaimRequiresResidentIdle === true;
   }
 
   private reportProcessLifecycle(
@@ -650,6 +666,12 @@ export class ZCodeAgentProcessManager {
       ) {
         return;
       }
+      // chat agent 只在协议侧确认「无驻留会话且无订阅者」后才允许回收。
+      // 常驻会话本身不产生 RPC，只按在飞请求判断会把用户正在看的会话一起回收掉。
+      // 控制面泳道（MCP 状态探测）不受这条约束，仍按纯空闲回收。
+      if (this.idleReclaimRequiresResidentIdle && managed.residentIdle !== true) {
+        return;
+      }
       log("ZCode agent process idle timeout; reclaiming", {
         workspaceKey,
         pid: managed.child.pid,
@@ -668,6 +690,38 @@ export class ZCodeAgentProcessManager {
     // 空闲计时器不能把 host 进程钉在事件循环里。
     timer.unref?.();
     managed.idleTimer = timer;
+  }
+
+  /**
+   * 协议侧资源样本携带的驻留事实（每 60s 一次）。
+   *
+   * 只有「常驻会话 0 / 订阅者 0」才武装空闲回收；一旦出现驻留会话或订阅者立即撤销计时器。
+   * 未上报这两个字段的旧 CLI 保持 `residentIdle === undefined`，即永不按空闲回收。
+   */
+  noteResidentState(
+    workspaceKey: string,
+    state: { residentSessions?: number; residentSubscribers?: number },
+  ): void {
+    if (!this.idleTimeoutMs || this.disposed) {
+      return;
+    }
+    const managed = this.processesByWorkspaceKey.get(workspaceKey);
+    if (!managed || managed.exited) {
+      return;
+    }
+    if (
+      typeof state.residentSessions !== "number" ||
+      typeof state.residentSubscribers !== "number"
+    ) {
+      return;
+    }
+    const idle = state.residentSessions === 0 && state.residentSubscribers === 0;
+    managed.residentIdle = idle;
+    if (idle) {
+      this.scheduleIdleReclaim(workspaceKey, managed);
+    } else {
+      this.clearIdleTimer(managed);
+    }
   }
 
   private recordTerminationIntent(

@@ -23,9 +23,23 @@ export function startProtocolResourceSampler(
     const memoryDiagnosticsGate = createMemorySampleWriteGate();
     const sampler = createZCodeProcessResourceSampler({
       onSample: (sample, memoryUsage) => {
+        // 驻留事实随样本上报：宿主据此判断「现在回收 chat agent 会不会让用户回来时冷恢复」。
+        // 计数读取是纯 Map.size；失败时省略字段，宿主按「未知」处理并保持不回收。
+        let counters: Record<string, number> = {};
+        try {
+          counters = server.collectMemoryDiagnostics();
+        } catch {
+          counters = {};
+        }
+        const residentSessions = counters.sessions;
+        const residentSubscribers = counters["v4.publishers"];
         send({
           method: zcodeProtocolNotifications.processResourceSample,
-          params: sample,
+          params: {
+            ...sample,
+            ...(typeof residentSessions === "number" ? { residentSessions } : {}),
+            ...(typeof residentSubscribers === "number" ? { residentSubscribers } : {}),
+          },
         });
         // resident session TTL / 水位收敛借用资源采样节拍（60s）作兜底，不新增定时器；
         // sampler 对 onSample 已有异常兜底，单次 rebalance 失败不影响遥测上报。
@@ -41,7 +55,7 @@ export function startProtocolResourceSampler(
           const memorySample: MemorySample = {
             role: "agent_node",
             ...memoryUsageToSampleFields(memoryUsage),
-            counters: server.collectMemoryDiagnostics(),
+            counters,
           };
           const reason = memoryDiagnosticsGate.evaluate(memorySample, Date.now());
           if (reason) {

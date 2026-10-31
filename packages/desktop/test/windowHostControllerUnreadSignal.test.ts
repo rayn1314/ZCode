@@ -248,7 +248,9 @@ it("keeps a known live completion writable when an earlier refresh fails", async
   }
 });
 
-it("rejects the exact write marker if its source changes while the post-write refresh is pending", async () => {
+it("returns the committed marker instead of waiting for the authoritative refresh after a write", async () => {
+  // 契约变化：写入回包不再阻塞在权威刷新上（远程 source 一次刷新可达数秒）。
+  // 已提交的 marker 直接返回；source 在后台对账期间变化不影响这次回包。
   const f = await fixture();
   const pending = Promise.withResolvers<ZCodeTaskMeta[]>();
   f.taskService.listTasks = vi.fn(() => pending.promise);
@@ -260,7 +262,7 @@ it("rejects the exact write marker if its source changes while the post-write re
     await vi.waitFor(() => expect(f.taskService.listTasks).toHaveBeenCalled());
     f.source.taskService = { ...f.taskService };
     pending.resolve([f.meta]);
-    await expect(write).rejects.toThrow("未读写入期间 source 已失效");
+    await expect(write).resolves.toMatchObject({ taskId: "task", unreadAt: 10 });
   } finally {
     pending.resolve([]);
     f.runtime.dispose();

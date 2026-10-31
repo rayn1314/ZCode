@@ -14,6 +14,7 @@ import {
   ZCODE_AGENT_RUNTIME,
   ZCODE_RUNTIME_ENV_KEY,
   hostResponseMessageSchema,
+  resolveWorkspaceKey,
 } from "@zcode/shared";
 import {
   ZCODE_PROCESS_DIAGNOSTIC_PREFIX,
@@ -1562,4 +1563,46 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
       ]);
     },
   );
+
+  it("只有协议上报「无驻留会话且无订阅者」时才回收 chat agent", async () => {
+    const workspacePath = mkdtempSync(join(tmpdir(), "zcode-agent-resident-idle-"));
+    createdDirs.push(workspacePath);
+    const manager = new ZCodeAgentProcessManager({
+      idleTimeoutMs: 150,
+      idleReclaimRequiresResidentIdle: true,
+      commandResolver: () => ({
+        command: process.execPath,
+        cwd: workspacePath,
+        args: [
+          "-e",
+          `
+        require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+          const request = JSON.parse(line);
+          process.stdout.write(JSON.stringify({ id: request.id, result: {} }) + "\\n");
+        });
+      `,
+        ],
+      }),
+    });
+    try {
+      const client = await manager.getClient({ workspacePath });
+      await client.request("workspace/readState", {});
+      const key = resolveWorkspaceKey({ workspacePath });
+
+      // 旧 CLI 不上报驻留计数：驻留事实未知时一律不按空闲回收。
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(client.isDisposed).toBe(false);
+
+      // 仍有常驻会话：撤销计时器，用户切回来不需要冷恢复。
+      manager.noteResidentState(key, { residentSessions: 1, residentSubscribers: 0 });
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(client.isDisposed).toBe(false);
+
+      // 无驻留会话、无订阅者：允许回收，下次 getClient 重新拉起。
+      manager.noteResidentState(key, { residentSessions: 0, residentSubscribers: 0 });
+      await vi.waitFor(() => expect(client.isDisposed).toBe(true), { timeout: 3_000 });
+    } finally {
+      await manager.disposeAllAndWait();
+    }
+  });
 });

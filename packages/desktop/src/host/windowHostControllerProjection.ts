@@ -553,6 +553,140 @@ export function createWindowHostControllerProjection(options: { createId: () => 
       return source.mutate(address, mutation);
     },
 
+    /**
+     * 把一次已提交的 mutation 结果增量落到投影，不重读 source。
+     *
+     * 远端 source 的整份 task-index 读取要走 WSL/relay 往返，一次点击就全量重读会让
+     * 交互等待秒级；而 mutation 的返回值已经描述了本次写入的结果，本地投影可以直接
+     * 表达它。返回 true 表示投影已完整反映该 mutation，调用方无需再强制刷新；
+     * 返回 false 表示该 mutation 的结果不足以推导行状态（例如批量删除没有返回
+     * 具体 id），调用方仍需走权威刷新。
+     */
+    applyTaskMutation(params: {
+      scope: WindowHostControllerSourceScope;
+      address: WindowHostTaskAddress;
+      mutation: WindowHostControllerMutation;
+      result: WindowHostControllerMutationResult;
+    }): boolean {
+      const source = sources.get(sourceKey(params.scope));
+      if (!source || source.sourceAvailability !== "online") {
+        return false;
+      }
+      const key = taskKey(params.address);
+      const current = source.memberships.get(key);
+      let nextMemberships = source.memberships;
+      const replaceMembership = (
+        targetKey: string,
+        next: WindowHostControllerTaskMembership | null,
+      ): void => {
+        if (nextMemberships === source.memberships) {
+          nextMemberships = new Map(source.memberships);
+        }
+        if (next) nextMemberships.set(targetKey, next);
+        else nextMemberships.delete(targetKey);
+      };
+      switch (params.mutation.kind) {
+        case "mark-read":
+        case "mark-unread": {
+          // setTaskUnread 回包是写入后的权威 meta；缺行时说明投影与 source 已分叉。
+          if (!current || !isTaskMeta(params.result)) return false;
+          const nextMeta: ZCodeTaskMeta = { ...current.meta, ...params.result };
+          // 回包里没有 unreadAt 就代表已读；展开不会删掉旧键，必须显式清。
+          if (params.mutation.kind === "mark-read") delete nextMeta.unreadAt;
+          replaceMembership(key, { ...current, meta: nextMeta });
+          break;
+        }
+        case "rename": {
+          if (!current) return false;
+          replaceMembership(key, {
+            ...current,
+            meta: { ...current.meta, title: params.mutation.title, titleOverridden: true },
+          });
+          break;
+        }
+        case "pin": {
+          if (!current) return false;
+          replaceMembership(key, {
+            ...current,
+            membership: { ...current.membership, pinned: params.mutation.pinned },
+          });
+          break;
+        }
+        case "archive": {
+          if (!current) return false;
+          replaceMembership(key, {
+            ...current,
+            membership: {
+              ...current.membership,
+              archived: params.mutation.archived,
+              active: !params.mutation.archived,
+            },
+          });
+          break;
+        }
+        case "delete": {
+          if (!current) return false;
+          replaceMembership(key, null);
+          break;
+        }
+        case "delete-archived":
+        case "delete-archived-batch": {
+          // 只摘除真正删除成功的行；skipped/failed 仍留在投影里，等权威刷新兜底。
+          const deleted = readTaskIdList(params.result, "deletedTaskIds");
+          if (!deleted) return false;
+          for (const taskId of deleted) {
+            replaceMembership(taskKey(addressFor(params.scope, taskId)), null);
+          }
+          break;
+        }
+        case "mark-workspace-read": {
+          const cleared = readTaskIdList(params.result, "clearedTaskIds");
+          if (!cleared) return false;
+          for (const taskId of cleared) {
+            const taskKeyValue = taskKey(addressFor(params.scope, taskId));
+            const membership = nextMemberships.get(taskKeyValue);
+            if (!membership || membership.meta.unreadAt == null) continue;
+            const { unreadAt: _clearedAt, ...rest } = membership.meta;
+            replaceMembership(taskKeyValue, { ...membership, meta: rest });
+          }
+          break;
+        }
+        case "open":
+        case "resume":
+          // 只验证 source；不改变任何行状态。
+          return true;
+        default: {
+          const exhaustive: never = params.mutation;
+          throw new Error(`未知 Controller mutation: ${String(exhaustive)}`);
+        }
+      }
+      if (nextMemberships === source.memberships) {
+        return true;
+      }
+      const previousWorkspaceFact = workspaceFact(source);
+      const previousRows = source.rows;
+      source.memberships = nextMemberships;
+      source.rows = buildSourceRows(source);
+      const deltas: WindowHostControllerTaskDelta[] = [];
+      for (const [rowKey, previous] of previousRows) {
+        if (!source.rows.has(rowKey)) {
+          deltas.push({ op: "task.removed", address: previous.address });
+        }
+      }
+      for (const task of source.rows.values()) {
+        const previous = previousRows.get(taskKey(task.address));
+        if (!previous || !isDeepStrictEqual(previous, task)) {
+          deltas.push({ op: "task.upserted", task });
+        }
+      }
+      publishTaskDeltas(deltas);
+      const nextWorkspaceFact = workspaceFact(source);
+      if (!isDeepStrictEqual(previousWorkspaceFact, nextWorkspaceFact)) {
+        publishWorkspaceDeltas([{ op: "workspace.upserted", workspace: nextWorkspaceFact }]);
+      }
+      return true;
+    },
+
     subscribe(params: {
       topic: WindowHostControllerTopic;
       onFrame: ControllerSubscriber["onFrame"];
@@ -600,4 +734,25 @@ function paramsOnFrameSafe(
   frame: WindowHostControllerTaskFrame | WindowHostControllerWorkspaceFrame,
 ): void {
   subscriber.onFrame(frame);
+}
+
+/** mutation 回包里带 taskId 的只可能是写入后的任务 meta。 */
+function isTaskMeta(value: WindowHostControllerMutationResult): value is ZCodeTaskMeta {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "taskId" in value &&
+    typeof (value as { taskId?: unknown }).taskId === "string"
+  );
+}
+
+/** 批量 mutation 回包里的 taskId 列表；字段缺失说明回包不描述逐行结果。 */
+function readTaskIdList(
+  value: WindowHostControllerMutationResult,
+  field: "deletedTaskIds" | "clearedTaskIds",
+): string[] | null {
+  if (typeof value !== "object" || value === null) return null;
+  const candidate = (value as unknown as Record<string, unknown>)[field];
+  if (!Array.isArray(candidate)) return null;
+  return candidate.filter((item): item is string => typeof item === "string");
 }

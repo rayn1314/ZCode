@@ -435,4 +435,152 @@ describe("WindowHostControllerProjection", () => {
     expect(taskFrames).toHaveLength(2);
     expect(workspaceFrames).toHaveLength(2);
   });
+
+  describe("applyTaskMutation", () => {
+    function seed(params?: { unreadAt?: number }) {
+      const projection = createWindowHostControllerProjection({ createId: () => "id-1" });
+      const frames: Array<{ payload: { kind: string; deltas?: Array<{ op: string }> } }> = [];
+      projection.registerSource({ scope: remoteScope, mutate: vi.fn() });
+      projection.replaceSourceSnapshot({
+        scope: remoteScope,
+        taskIndex: [
+          {
+            meta: {
+              ...taskMeta({ taskId: "task-a", workspaceIdentity: remoteScope.workspaceIdentity }),
+              ...(params?.unreadAt ? { unreadAt: params.unreadAt } : {}),
+            },
+            membership: { pinned: false, archived: false, active: true },
+          },
+        ],
+        sessionsIndex: [],
+      });
+      projection.subscribe({
+        topic: CONTROLLER_TASKS_INDEX_TOPIC,
+        onFrame: (frame) => frames.push(frame as (typeof frames)[number]),
+      });
+      frames.length = 0;
+      return { projection, frames };
+    }
+
+    const address = {
+      taskId: "task-a",
+      workspacePath: remoteScope.workspacePath,
+      workspaceIdentity: remoteScope.workspaceIdentity,
+      remoteSessionId: remoteScope.remoteSessionId,
+    };
+
+    it("mark-read 用回包 meta 增量落地，不重建整份 source", () => {
+      const { projection, frames } = seed({ unreadAt: 10 });
+      const applied = projection.applyTaskMutation({
+        scope: remoteScope,
+        address,
+        mutation: { kind: "mark-read", expectedUnreadAt: 10 },
+        result: {
+          ...taskMeta({ taskId: "task-a", workspaceIdentity: remoteScope.workspaceIdentity }),
+          updatedAt: 20,
+        },
+      });
+
+      expect(applied).toBe(true);
+      expect(projection.getTasks()[0]?.meta.updatedAt).toBe(20);
+      expect(projection.getTasks()[0]?.meta.unreadAt).toBeUndefined();
+      expect(frames).toHaveLength(1);
+      expect(frames[0]?.payload.deltas?.map((delta) => delta.op)).toEqual(["task.upserted"]);
+    });
+
+    it("rename / pin / archive / delete 都在本地表达，不需要全量重读", () => {
+      const { projection } = seed();
+
+      expect(
+        projection.applyTaskMutation({
+          scope: remoteScope,
+          address,
+          mutation: { kind: "rename", title: "新标题" },
+          result: undefined,
+        }),
+      ).toBe(true);
+      expect(projection.getTasks()[0]?.meta.title).toBe("新标题");
+
+      expect(
+        projection.applyTaskMutation({
+          scope: remoteScope,
+          address,
+          mutation: { kind: "pin", pinned: true },
+          result: undefined,
+        }),
+      ).toBe(true);
+      expect(projection.getTasks()[0]?.membership.pinned).toBe(true);
+
+      expect(
+        projection.applyTaskMutation({
+          scope: remoteScope,
+          address,
+          mutation: { kind: "archive", archived: true },
+          result: undefined,
+        }),
+      ).toBe(true);
+      expect(projection.getTasks()[0]?.membership.archived).toBe(true);
+
+      expect(
+        projection.applyTaskMutation({
+          scope: remoteScope,
+          address,
+          mutation: { kind: "delete" },
+          result: undefined,
+        }),
+      ).toBe(true);
+      expect(projection.getTasks()).toHaveLength(0);
+    });
+
+    it("批量删除只摘除回包里的 id，未返回 id 时回落到权威刷新", () => {
+      const { projection } = seed();
+
+      expect(
+        projection.applyTaskMutation({
+          scope: remoteScope,
+          address,
+          mutation: { kind: "delete-archived-batch", taskIds: ["task-a"] },
+          result: undefined,
+        }),
+      ).toBe(false);
+      expect(projection.getTasks()).toHaveLength(1);
+
+      expect(
+        projection.applyTaskMutation({
+          scope: remoteScope,
+          address,
+          mutation: { kind: "delete-archived-batch", taskIds: ["task-a"] },
+          result: { deletedTaskIds: ["task-a"], skippedTaskIds: [], failedTaskIds: [] },
+        }),
+      ).toBe(true);
+      expect(projection.getTasks()).toHaveLength(0);
+    });
+
+    it("项目级全部已读按 clearedTaskIds 清 unreadAt", () => {
+      const { projection } = seed({ unreadAt: 10 });
+
+      expect(
+        projection.applyTaskMutation({
+          scope: remoteScope,
+          address,
+          mutation: { kind: "mark-workspace-read" },
+          result: { clearedTaskIds: ["task-a"] },
+        }),
+      ).toBe(true);
+      expect(projection.getTasks()[0]?.meta.unreadAt).toBeUndefined();
+    });
+
+    it("投影缺该行时返回 false，让调用方走权威刷新", () => {
+      const { projection } = seed();
+
+      expect(
+        projection.applyTaskMutation({
+          scope: remoteScope,
+          address: { ...address, taskId: "missing" },
+          mutation: { kind: "mark-read", expectedUnreadAt: 10 },
+          result: taskMeta({ taskId: "missing" }),
+        }),
+      ).toBe(false);
+    });
+  });
 });
