@@ -223,3 +223,67 @@
 4. 上游删除 `SettingsMachine` 等设置态机，说明其设置页结构可能重构；我方保留旧文件后，
    需确认与上游新增的设置结构不产生双写。
 5. 本次预演未评估**运行时行为差异**（只做静态冲突试算），打包后仍需远程会话冒烟。
+
+## 八、执行结果（2026-11-01 落地）
+
+### 提交
+
+| 提交       | 内容                                        |
+| ---------- | ------------------------------------------- |
+| `57e92cf7` | 上游 v3.17.1 快照合并本体（599 处冲突落定） |
+| `99e3f0d4` | 合并后拼接缺陷修复与门禁转绿                |
+
+### 决策落地差异（相对第五节）
+
+- **D4 数据同步改为「整体采用上游 data-sync」**：上游 v3.17.1 自带同一能力（设备同步状态 +
+  用户配置同步 + 入口 UI + E2E），fork 的 `Remote*SyncDialog` 栈属并行实现。为守住「同一能力
+  只有一条写入路径」，删除 7 个源文件、2 个单测、1 个 E2E，接线统一到 `data-sync`。
+- **D1 测试策略按实际执行**：本轮只恢复被上游改名/移动的 E2E（73 个 rename 目标）与门禁
+  必需的测试文件；其余裁剪测试进入 T2 轨道，与本次合并并行跟进。
+- **T2 新增前提**：上游 v3.17.1 起根 `vitest.config.ts` 只跑 `scripts/engineering-test-files.json`
+  清单（157 个），**不再发现 `packages/\*/test/**` 的 App 业务单测\*\*。恢复 App 单测执行
+  需要在根配置补一个 project，属于 T2 的前置步骤。
+
+### 合并期发现的结构性缺陷（已在 `99e3f0d4` 修复）
+
+1. `core/runtime/methods/subagent.ts`：上游 resume/persist 块被整段重复插入（64 行），
+   会重复落库并二次 `notifySessionReady`；同时 `ownedRuntimes` 只被 delete 未声明。
+2. `bootstrap/app/session-facade.ts`：`close` 主体错位——`closeSessionResources` 落进
+   dwf 分支，`closableSessionStore` 声明丢失。
+3. `bootstrap/app/workflow-concurrency-governor.ts`：两套 `tryAdmit`/`admit` 并存。
+4. `core/agent/read-file-state-hydrator.ts`：上游主循环 + fork 旧函数并存。
+5. `ui/v4/useConversationTimelineFind.ts`：上游分区签名 + fork 数组实现并存。
+6. `desktop/host/sourceServerConnectionManager.ts`、`ui/project-sidebar/remote-navigation.ts`：
+   类型收窄跨 await 失效。
+
+### 保留 fork 语义（明确不跟随上游）
+
+| 主题               | 上游做法                      | fork 做法与理由                                                        |
+| ------------------ | ----------------------------- | ---------------------------------------------------------------------- |
+| 空 completion 判据 | 额外要求 `isZeroUsage(usage)` | 不要求：usage 记的是计费，截断流照样带 token，加上会漏判「截断但计费」 |
+| 记忆根寻址         | `workspaceIdentity` 优先      | 只认工作目录：identity 含 installationId，重装 server 会换空库         |
+| 工作区 hook 变体   | 只有 command / process        | 保留 http / mcp_tool；data-sync 身份键补 url 与 server+tool，避免折叠  |
+| Onboarding 欢迎页  | 已删除                        | 保留 fork 入口页；首步按钮沿用上游 `onCancelFirstStep`（关闭）         |
+
+### 门禁结果（隔离 worktree `E:\ZCode-sync-3171`）
+
+| 门禁                                            | 结果                                          |
+| ----------------------------------------------- | --------------------------------------------- |
+| `pnpm typecheck`                                | 通过（0 error）                               |
+| `pnpm typecheck:critical`                       | 通过（基线收敛到 2 条）                       |
+| `pnpm typecheck:cli`（turbo `--concurrency=2`） | 通过（34/34）                                 |
+| `pnpm lint`                                     | 通过（0 error，107 warning）                  |
+| CLI `pnpm lint`                                 | 通过（0 error，90 warning，5 项上游存量准入） |
+| `npx oxfmt --check --threads=2`                 | 通过（9085 文件）                             |
+| `pnpm architecture:check`                       | 通过（0 violation）                           |
+
+### 遗留（分类）
+
+**必须做，归本轮收尾**：合回 main；`pnpm deploy:wsl-server` 后做远程会话冒烟；
+桌面端 dev 启动一次确认 onboarding / 设置页数据同步分区可用。
+
+**已排期，T2 轨道**：恢复 App 业务单测执行（根 vitest 补 project）；按模块恢复被上游裁剪的
+测试文件；清理随 `Remote*SyncDialog` 一起失效的 i18n 键。
+
+**等上游**：`packages/*/test/**` 不再纳入根单测是上游的取舍，恢复方式由我们补 project 实现，
+不需要上游改动。
