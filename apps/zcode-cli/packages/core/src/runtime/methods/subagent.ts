@@ -30,6 +30,7 @@ import type {
   SubagentPort,
 } from "../deps.js";
 import type { AgentRuntimeInternal } from "../internal.js";
+import type { AgentRuntime } from "../agent-runtime.js";
 import { cloneModelSelection } from "../model-selection.js";
 import { resolveSubagentSelection } from "../helpers/subagent-selection.js";
 import type { AgentRuntimeDeps } from "../types.js";
@@ -78,7 +79,22 @@ export function createDefaultSubagentPort(
     return undefined;
   }
 
+  // 已完成的 child 仍可能拥有后台 Bash、title/MCP 等工作；父 session 关闭时仍需找到它。
+  const ownedRuntimes = new Set<AgentRuntime>();
   const options: ExploreSubagentPortOptions = {
+    closeOwnedRuntimes: async () => {
+      const results = await Promise.allSettled(
+        [...ownedRuntimes].map(async (runtime) => {
+          await runtime.close();
+          ownedRuntimes.delete(runtime);
+        }),
+      );
+      const errors = results.flatMap((result) =>
+        result.status === "rejected" ? [result.reason] : [],
+      );
+      if (errors.length) throw new AggregateError(errors, "Subagent runtimes cleanup failed");
+      ownedRuntimes.clear();
+    },
     logger: this.logger,
     hookRunner: this.hookRunner,
     // P3：子代理生命周期 hook 的 additionalContext 由父 runtime 注入消息历史。
@@ -466,6 +482,8 @@ export function createDefaultSubagentPort(
           },
         });
 
+        // 已完成的 child 仍可能拥有后台 Bash、title/MCP 等工作；父 session 关闭时仍需找到它。
+        ownedRuntimes.add(childRuntime);
         const resumesExistingChild = request.resumeFromStore === true;
         if (childBinding)
           markTemporaryRuntimeSelection(
@@ -558,70 +576,6 @@ export function createDefaultSubagentPort(
         }
         request.registerMessageSink?.(createSubagentMessageSink(childRuntime, request));
         try {
-          const resumesExistingChild = request.resumeFromStore === true;
-          if (childBinding)
-            markTemporaryRuntimeSelection(
-              childRuntime as unknown as AgentRuntimeInternal,
-              offPeak?.ordinarySelection,
-            );
-          let previousSelection: ModelSelection | undefined;
-          if (resumesExistingChild) {
-            const persistedMessages = await this.sessionStore?.messages({
-              sessionID: request.sessionId,
-            });
-            // terminal resume 只恢复已有历史；模型初始化前失败不能变成一次空 session 创建。
-            if (!persistedMessages?.length) {
-              throw createCoreError(
-                CoreErrorType.SessionNotFound,
-                `No transcript found for agent ${request.agentId}`,
-                { recoverable: true },
-              );
-            }
-            const entries = await this.sessionStore?.sessionEntries?.({
-              sessionID: request.sessionId,
-              type: SESSION_ENTRY_MODEL_SELECTION,
-            });
-            previousSelection = parseModelSelectionValue(entries?.at(-1)?.data);
-            await childRuntime.resumeFromStore({
-              persistedMessages,
-              traceContext: request.traceContext,
-            });
-            // 恢复只导入历史；本轮 profile 选出的模型仍是执行权威，并更新冷恢复所用的选择记录。
-            await persistRuntimeModelSelection(
-              childRuntime as unknown as AgentRuntimeInternal,
-              childSelection,
-            );
-          } else {
-            // 父会话过去先发布 SubagentSpawned，child 的首轮 executeTurn 才落库。
-            // 并发派生时目录查询会在两者之间读到少一个 child。这里把持久化提升为发布前闸门。
-            await childRuntime.ensureSessionPersistedForExternalActivity(request.prompt, {
-              traceContext: request.traceContext,
-            });
-          }
-          await notifySessionReady();
-          if (
-            !resumesExistingChild ||
-            (previousSelection && !sameModelSelection(previousSelection, childSelection))
-          ) {
-            // 同模型恢复不重复插入分隔线；配置变化复用现有事件和 transcript 记录。
-            childRuntime.recordPendingModelChange({
-              ...(previousSelection
-                ? {
-                    fromModel: previousSelection,
-                    fromModelLabel: `${previousSelection.providerId}/${previousSelection.modelId}`,
-                  }
-                : {}),
-              toModel: childSelection,
-              toModelLabel: `${childSelection.providerId}/${childSelection.modelId}`,
-            });
-            await childRuntime.emitModelSelected({
-              modelSelection: childSelection,
-              effectiveReasoningLevel: childModel.options.reasoningLevel,
-              previousModelSelection: previousSelection ?? null,
-              traceContext: request.traceContext,
-            });
-          }
-          request.registerMessageSink?.(createSubagentMessageSink(childRuntime, request));
           return await childRuntime.executeTurn(request.prompt, undefined, {
             ...(childBinding
               ? {

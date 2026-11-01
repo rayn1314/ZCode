@@ -121,6 +121,8 @@ interface CanonicalWorkspaceHookEntryLike {
   /** P3：digest（packages/shared/workspace-hook-digest.ts）尚未透传 once/failClosed，宽接口保留读取路径。 */
   once?: boolean;
   failClosed?: boolean;
+  /** hook 自身出错时的放行/拦截策略；与 digest 的 onError 同源。 */
+  onError?: CanonicalWorkspaceHookEntry["onError"];
   url?: string;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   headers?: Record<string, string>;

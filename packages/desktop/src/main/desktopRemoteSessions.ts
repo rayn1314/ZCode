@@ -1668,6 +1668,7 @@ export function createRemoteWorkspaceSessionManager(options: {
     workspaceIdentity: string;
     workspaceKey: string;
     clientMode: "web-remote-replayable";
+    terminalOwnerId?: string;
   }): Promise<{
     process: ElectronUtilityProcess;
     port: MessagePortMain;

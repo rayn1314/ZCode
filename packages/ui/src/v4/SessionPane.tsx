@@ -771,6 +771,16 @@ export function SessionPane({
     selectionSideChat || capabilities.shape === "subagentChild"
       ? (rootSessionId ?? null)
       : sessionId;
+  // 「冻结历史 + 尾轮」分区（spec：docs/ui/chat-virtual-scroll.md「每帧派生成本」）：
+  // 下面随 snapshot 每帧执行的行扫描都按 history 引用缓存历史段，只扫尾轮。
+  const rowsPartition = snapshot ? getConversationRowsPartition(snapshot.rows.window) : null;
+  const confirmLifecycleRecovery = useConfirmDialog();
+  const taskRestart = useSessionRuntimeRestart(
+    workspacePath,
+    sessionId,
+    remoteSessionId,
+    workspaceIdentity,
+  );
   const runtimeReady =
     sessionId === null ||
     (state.status === "live" &&

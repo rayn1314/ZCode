@@ -13,12 +13,14 @@ import {
   OnboardingWizardSidebar,
   OnboardingWizardFooter,
   OnboardingWizardHeader,
+  type OnboardingView,
   type OnboardingWizardStep,
 } from "@/onboarding/OnboardingDialogParts.js";
 import {
   OnboardingExternalAgentImportStep,
   OnboardingMigrationStep,
   OnboardingSessionsStep,
+  OnboardingWelcomeView,
   OnboardingFinishStep,
   type OnboardingWorkspaceCandidate,
 } from "@/onboarding/OnboardingFlowParts.js";
@@ -502,7 +504,7 @@ export function OnboardingDialog(props: {
                 settingsTaskCount={settingsTaskCount}
                 finishRunning={finishExecution.running}
                 finishReady={finishExecution.finished}
-                onBackToWelcome={() => setView("welcome")}
+                onCancelFirstStep={settingsSync.actions.close}
                 onBackStep={goToPreviousWizardStep}
                 onNextStep={goToNextWizardStep}
                 onBeginMigration={() => void handleBeginMigration()}
@@ -517,7 +519,7 @@ export function OnboardingDialog(props: {
               */}
             </div>
           </div>
-        </div>
+        )}
       </DialogContent>
     </Dialog>
   );

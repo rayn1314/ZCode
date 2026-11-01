@@ -252,3 +252,21 @@ export const genUiModelContextSchema = z
     }
   });
 export type GenUiModelContext = z.infer<typeof genUiModelContextSchema>;
+
+/**
+ * 从可见输入里剥掉注入的 Gen UI 页面状态块，供 UI 侧解析用户真实输入时使用。
+ * 只剥离结构合法的尾部块：用户手写的同名标记原样保留，解析失败一律不剥。
+ * 标记格式与 CLI 侧 message-history 的解析保持同源。
+ */
+export function stripGenUiModelContext(content: string): string {
+  const pattern = /\n\n<untrusted_gen_ui_state>\n([^]*?)\n<\/untrusted_gen_ui_state>\s*$/u;
+  const match = content.match(pattern);
+  if (!match) return content;
+  let value: unknown;
+  try {
+    value = JSON.parse(match[1]!);
+  } catch {
+    return content;
+  }
+  return genUiModelContextSchema.safeParse(value).success ? content.slice(0, match.index) : content;
+}

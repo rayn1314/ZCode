@@ -2,7 +2,7 @@
 // 从 command.ts 拆出：command.ts 已顶到 oxlint max-lines 上限（400 有效行）。
 // 仍从 zcode-protocol-v4 桶文件导出，消费方 import 路径不变。
 import { z } from "zod";
-import { localTtftClockSchema } from "../localTtft.js";
+import { localTtftClockSchema } from "../local-ttft/contract.js";
 import { commandAckSchema } from "./command.js";
 
 export const commandKeySchema = z

@@ -56,8 +56,14 @@
         "**/apps/zcode-cli/packages/core/src/tool/executor/background-tasks.ts",
         // 会话分叉 1390 → 1444：按当前上下文分叉与压缩摘要展开。
         "**/apps/zcode-cli/packages/core/src/runtime/methods/session-fork.ts",
+        // 工具调用执行 763 → 811：上游 v3.17.1 的 hook 上下文格式化出口与凭据过滤叠加 fork 增量。
+        "**/apps/zcode-cli/packages/core/src/tool/executor/call-runner.ts",
+        // 主动压缩 751 → 802：上游 v3.17.1 的压缩重试与摘要截断兜底叠加 fork 增量。
+        "**/apps/zcode-cli/packages/core/src/runtime/methods/compact-active.ts",
         // core 包内以 --no-ignore 运行时，oxlint 按 cwd 相对路径匹配同一组存量文件。
         "src/runtime/methods/session-fork.ts",
+        "src/tool/executor/call-runner.ts",
+        "src/runtime/methods/compact-active.ts",
         "src/runtime/methods/steering.ts",
         "src/runtime/methods/turn.ts",
         "src/runtime/methods/turn-model-step.ts",

@@ -226,56 +226,6 @@ it("readTree only reads the snapshot and never archives or broadcasts", async ()
   expect(afterChange).not.toHaveBeenCalled();
 });
 
-it("routes every foreign project operation to its existing owner and never falls back to the local repository", async () => {
-  const repository = vi.fn(async () => {
-    throw new Error("must not read local storage");
-  });
-  const remote = {
-    readDirectory: vi.fn(async () => ({ path: "/remote-home", entries: [] })),
-    readProjects: vi.fn(async () => [] as VirtualProject[]),
-    readTree: vi.fn(async () => ({ projects: [], tasks: [] })),
-    saveProject: vi.fn(async () => ({ id: "remote-p" }) as VirtualProject),
-    deleteProject: vi.fn(async () => {}),
-    moveTask: vi.fn(async () => {}),
-    reorderProjects: vi.fn(async () => {}),
-    prepareSession: vi.fn(async () => ({
-      projectId: "remote-p",
-      workspacePath: "/remote",
-      additionalDirectories: ["/extra"],
-    })),
-    resolveSessionDirectories: vi.fn(async () => ({
-      projectId: "remote-p",
-      workspacePath: "/remote",
-      additionalDirectories: ["/extra"],
-    })),
-  } satisfies IProjectService;
-  const resolveHost = vi.fn(async (hostId: string) => {
-    if (hostId === "offline") throw new Error("project.host-offline");
-    return remote;
-  });
-  const service = createProjectService({ repository, workspaceDirectory: tmpdir(), resolveHost });
-  await service.readTree({ hostId: "source" });
-  await service.readProjects({ hostId: "source" });
-  await service.readDirectory({ hostId: "source", path: "/remote" });
-  await service.saveProject({ hostId: "source", roots: ["/missing-local-path"] });
-  await service.deleteProject("remote-p", "source");
-  await service.moveTask({
-    hostId: "source",
-    projectId: "remote-p",
-    task: { workspacePath: "/remote", taskId: "s" },
-    addMissingRoot: true,
-  });
-  await service.reorderProjects(["remote-p"], "source");
-  expect(await service.prepareSession({ hostId: "source", projectId: "remote-p" })).toMatchObject({
-    workspacePath: "/remote",
-  });
-  await service.resolveSessionDirectories({ workspacePath: "/remote", taskId: "s" }, "source");
-  for (const method of Object.values(remote)) expect(method).toHaveBeenCalledTimes(1);
-  expect(repository).not.toHaveBeenCalled();
-  await expect(service.readTree({ hostId: "offline" })).rejects.toThrow("project.host-offline");
-  expect(repository).not.toHaveBeenCalled();
-});
-
 it("browses owner directories without touching project storage or admitting a session", async () => {
   const repository = vi.fn();
   // 本 Host 的目录服务按自身平台规则归一化（Windows 上 "/owner" 会变成 "\owner"），

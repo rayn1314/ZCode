@@ -621,7 +621,7 @@
           "E2E_UNREGISTERED_TOOL_COLD_SNAPSHOT",
           "toolu_e2e_unregistered_grep_01",
           "toolu_e2e_unregistered_grep_61",
-          "No such tool available: Grep"
+          "Tool not found: Grep"
         ],
         "bodyExcludes": ["Generate a concise title"]
       },

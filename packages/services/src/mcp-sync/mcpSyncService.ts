@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, join, posix, win32 } from "node:path";
 import type {
   LoadCliMcpFromUserDirectoryRequest,
@@ -12,8 +13,10 @@ import type {
   SettingsDirectorySource,
 } from "@zcode/shared";
 import type { IMcpSyncService } from "./mcpSync.js";
-import { ZCODE_USER_DIR_NAME, resolveUserHomeDir } from "../paths.js";
-import { checkRemoteSyncDirectoryWriteAccess } from "../remote-sync/remoteSyncWriteAccess.js";
+import { createMcpDataSyncMethods } from "../data-sync/node.js";
+import { createServiceLogger } from "../logger/serviceLogger.js";
+
+const logger = createServiceLogger("mcp-sync");
 
 type McpConfigKeyName = "mcp.servers" | "mcpServers";
 
@@ -37,8 +40,7 @@ export interface UserMcpRecord {
 const ZCODE_MCP_DESCRIPTOR: DirectoryMcpDescriptor = {
   source: "zcode",
   directorySource: "zcode",
-  // 用户级 MCP 配置按产品身份隔离；项目级仍固定 `{workspace}/.zcode`。
-  userConfigDirSegments: [ZCODE_USER_DIR_NAME, "cli"],
+  userConfigDirSegments: [".zcode", "cli"],
   workspaceConfigDirSegments: [".zcode"],
   fileName: "config.json",
   configKeyName: "mcp.servers",
@@ -95,55 +97,11 @@ export function createMcpSyncService(
     async saveMcpToUserDirectory(payload) {
       await saveMcpToUserDirectory(payload);
     },
-    async listLocalUserMcpCandidates() {
-      const localHomeDir = resolveUserHomeDir();
-      return {
-        candidates: (await collectEffectiveUserMcpRecords()).map(recordToCandidate),
-        localHomeDir,
-      };
-    },
-    async listRemoteUserMcpStatuses(params) {
-      const remoteHomeDir = resolveUserHomeDir();
-      const existingByName = await collectEffectiveUserMcpRecordByName();
-      return {
-        remoteHomeDir,
-        statuses: params.names.map((name): McpSyncRemoteStatus => {
-          const existing = existingByName.get(normalizeMcpNameKey(name));
-          return existing ? { name, exists: true, path: existing.path } : { name, exists: false };
-        }),
-      };
-    },
-    async exportMcpServers(params) {
-      const candidates = (await collectEffectiveUserMcpRecords()).map(recordToCandidate);
-      const candidateById = new Map(candidates.map((candidate) => [candidate.id, candidate]));
-      return {
-        localHomeDir: resolveUserHomeDir(),
-        servers: params.serverIds.map((id): McpSyncExportedServer => {
-          const candidate = candidateById.get(id);
-          if (!candidate) {
-            throw new Error(`mcp sync candidate not found: ${id}`);
-          }
-          return {
-            id: candidate.id,
-            name: candidate.name,
-            config: cloneMcpConfig(candidate.config),
-            enabled: candidate.enabled,
-            source: candidate.source,
-            path: candidate.path,
-          };
-        }),
-      };
-    },
-    async checkRemoteUserMcpWriteAccess() {
-      return checkRemoteSyncDirectoryWriteAccess(dirname(getUserZcodeMcpConfigPath()));
-    },
-    async importMcpServers(params) {
-      if (params.overwrite) {
-        throw new Error("mcp sync overwrite is not supported");
-      }
-      return await importMcpServers(params);
-    },
   };
+}
+
+export function resolveUserHomeDir(): string {
+  return process.env.HOME?.trim() || process.env.USERPROFILE?.trim() || homedir();
 }
 
 function buildDirectoryConfigPath(
@@ -200,17 +158,6 @@ export async function collectEffectiveUserMcpRecords(): Promise<UserMcpRecord[]>
     return sortMcpRecords(zcodeRecords);
   }
   return sortMcpRecords(await readUserMcpRecordsFromFile(AGENTS_MCP_DESCRIPTOR));
-}
-
-async function collectEffectiveUserMcpRecordByName(): Promise<Map<string, UserMcpRecord>> {
-  const result = new Map<string, UserMcpRecord>();
-  for (const record of await collectEffectiveUserMcpRecords()) {
-    const nameKey = normalizeMcpNameKey(record.name);
-    if (!result.has(nameKey)) {
-      result.set(nameKey, record);
-    }
-  }
-  return result;
 }
 
 async function loadMcpFromUserDirectory(
@@ -439,7 +386,7 @@ export function readServerEnabled(config: Record<string, unknown>): boolean {
   return config[ENABLED_KEY] !== false;
 }
 
-function setServerEnabled(config: McpServerConfig, enabled: boolean): McpServerConfig {
+export function setServerEnabled(config: McpServerConfig, enabled: boolean): McpServerConfig {
   // 启用是默认态，不落盘冗余字段；同时清掉可能残留的 legacy enable，
   // 避免再产出 enable:false + enabled:true 这类自相矛盾的配置。
   const { [LEGACY_ENABLE_KEY]: _legacyEnable, [ENABLED_KEY]: _enabled, ...rest } = config;
@@ -492,7 +439,10 @@ async function readServerMapWithLegacyMigration(
     const next = writeServerMapToJson(parsed, configKeyName, migration.servers);
     await writeTextAtomic(filePath, `${JSON.stringify(next, null, 2)}\n`);
   } catch (error) {
-    console.warn("[mcp-sync] legacy enable migration failed:", filePath, formatErrorMessage(error));
+    logger.warn(undefined, "历史 enable 迁移写回失败，继续使用内存结果", {
+      filePath,
+      error: formatErrorMessage(error),
+    });
   }
   return migration.servers;
 }
@@ -536,76 +486,12 @@ function writeServerMapToJson(
   };
 }
 
-async function importMcpServers(params: {
-  servers: McpSyncExportedServer[];
-  localHomeDir: string;
-  localWorkspacePath?: string;
-  remoteWorkspacePath?: string;
-}): Promise<McpSyncImportResult> {
-  const targetPath = getUserZcodeMcpConfigPath();
-  const current = (await readJsonObject(targetPath)) ?? {};
-  const targetServers = readServerMapFromJson(current, ZCODE_MCP_DESCRIPTOR.configKeyName);
-  const existingByName = await collectEffectiveUserMcpRecordByName();
-  const results: McpSyncImportResult["results"] = [];
-  let changed = false;
-
-  for (const server of params.servers) {
-    const nameKey = normalizeMcpNameKey(server.name);
-    const existingTarget = targetServers[server.name];
-    if (existingTarget) {
-      results.push({ name: server.name, status: "skipped", path: targetPath });
-      continue;
-    }
-
-    const existing = existingByName.get(nameKey);
-    if (existing) {
-      results.push({
-        name: server.name,
-        status: "skipped",
-        path: existing.path,
-      });
-      continue;
-    }
-
-    try {
-      const rewrittenConfig = rewriteFilesystemMcpConfig(
-        server.name,
-        setServerEnabled(cloneMcpConfig(server.config), server.enabled),
-        {
-          localHomeDir: params.localHomeDir,
-          localWorkspacePath: params.localWorkspacePath,
-          remoteHomeDir: resolveUserHomeDir(),
-          remoteWorkspacePath: params.remoteWorkspacePath,
-        },
-      );
-      targetServers[server.name] = rewrittenConfig as Record<string, unknown>;
-      existingByName.set(nameKey, {
-        name: server.name,
-        config: rewrittenConfig,
-        enabled: server.enabled,
-        source: "zcode",
-        path: targetPath,
-      });
-      results.push({ name: server.name, status: "synced", path: targetPath });
-      changed = true;
-    } catch (error) {
-      results.push({
-        name: server.name,
-        status: "failed",
-        path: targetPath,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
-  if (changed) {
-    await writeTextAtomic(
-      targetPath,
-      `${JSON.stringify(writeServerMapToJson(current, ZCODE_MCP_DESCRIPTOR.configKeyName, targetServers), null, 2)}\n`,
-    );
-  }
-
-  return { results };
+/** 读取 `config.json` 的 `mcp.servers`（已折叠历史 enable 字段），供数据同步在写前重读后使用。 */
+export function readZcodeServerMap(
+  config: Record<string, unknown>,
+): Record<string, Record<string, unknown>> {
+  return migrateLegacyEnableFlag(readServerMapFromJson(config, ZCODE_MCP_DESCRIPTOR.configKeyName))
+    .servers;
 }
 
 export function writeZcodeServerMap(
@@ -667,18 +553,10 @@ function isFilesystemMcpServer(name: string, config: McpServerConfig): boolean {
   );
 }
 
-function rewritePathArgForRemote(
-  arg: string,
-  paths: {
-    localHomeDir: string;
-    localWorkspacePath?: string;
-    remoteHomeDir: string;
-    remoteWorkspacePath?: string;
-  },
-): string {
-  const workspaceRelative = getRelativePathIfWithin(paths.localWorkspacePath, arg);
-  if (workspaceRelative !== null && paths.remoteWorkspacePath?.trim()) {
-    return joinRemotePath(paths.remoteWorkspacePath, workspaceRelative);
+function rewritePathArgForRemote(arg: string, paths: McpPathRewrite): string {
+  const workspaceRelative = getRelativePathIfWithin(paths.sourceWorkspacePath, arg);
+  if (workspaceRelative !== null && paths.targetWorkspacePath?.trim()) {
+    return joinRemotePath(paths.targetWorkspacePath, workspaceRelative);
   }
 
   const homeRelative = getRelativePathIfWithin(paths.sourceHomeDir, arg);

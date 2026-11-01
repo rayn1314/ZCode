@@ -897,19 +897,14 @@ function ConversationTimelineImpl({
     scrollMargin: headerSlotHeight,
   });
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => {
+    // 前插批次由 prepend 锚点统一补偿，这里保持本 fork 的 itemStart 判据；
+    // 上游改成 itemEnd 的那版配套的是它自己的 firstRowId 锚点，与本文件的锚点结构不同源。
     return shouldAdjustVirtualizerForItemSizeChange({
-      // 前插批次由下方 prepend 锚点统一补偿；逐行测高再补一次会把阅读位置推到底部。
-      suppressAdjustment:
-        suppressVirtualizerAdjustmentDuringRestoreRef.current ||
-        (contentMeasurementPendingRef.current &&
-          prependAnchorRef.current.firstRowId !== null &&
-          (rowsRef.current[0]?.rowId ?? Infinity) < prependAnchorRef.current.firstRowId),
+      suppressAdjustment: suppressVirtualizerAdjustmentDuringRestoreRef.current,
       following: followingRef.current,
       contentWidthChanging: isContentWidthChanging(),
-      itemEnd: item.end,
-      // 同批 RO 的 item 坐标尚未重算，原生 scrollTop 已含前一行补偿；混用会把目标之后
-      // 的行也判为视口上方。比较 virtualizer 同一测量批次的偏移，再由原生 scroll 入账。
-      scrollTop: virtualizer.scrollOffset ?? scrollRef.current?.scrollTop ?? 0,
+      itemStart: item.start,
+      scrollTop: scrollRef.current?.scrollTop ?? 0,
     });
   };
   const virtualRows = virtualizer.getVirtualItems();

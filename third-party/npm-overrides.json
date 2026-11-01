@@ -503,9 +503,7 @@
   {
     "package": "@electron-internal/extract-zip@1.0.5",
     "repo": "electron/extract-zip",
-    "refs": [
-      "b83e459fd04c53b0a1c8438a6792df8f64be47fc"
-    ],
+    "refs": ["b83e459fd04c53b0a1c8438a6792df8f64be47fc"],
     "file": "third-party/upstream/d8a3a14c4ea44385e299f072db9e8a73994e2ff2b344ea5ae5a39c09f11cc984.txt",
     "sha256": "d8a3a14c4ea44385e299f072db9e8a73994e2ff2b344ea5ae5a39c09f11cc984",
     "source": "https://registry.npmjs.org/@electron-internal%2fextract-zip/1.0.5",

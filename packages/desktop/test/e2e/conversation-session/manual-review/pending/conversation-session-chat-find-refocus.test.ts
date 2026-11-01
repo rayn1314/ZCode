@@ -1,13 +1,11 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { execFileSync } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { TID_V4_TIMELINE, TID_GIT_PANE } from "@zcode/shared/test-ids";
+import { TID_CHAT_MESSAGES, TID_GIT_PANE } from "@zcode/shared/test-ids";
 import { Key } from "webdriverio";
 import { DEFAULT_WORKSPACE, clearAppData } from "../../../helpers/desktop-app.js";
 import { prepareConversationE2E } from "../../../helpers/conversation-session.js";
 
-const runGit = promisify(execFile);
 const FIND_MARKER = "E2E_CHAT_FIND_REFOCUS_NEEDLE";
 const FILE_CHANGE_FIND_MARKER = "E2E_FILE_CHANGE_FIND_REFOCUS_NEEDLE";
 const FILE_CHANGE_FIXTURE_NAME = "chat-find-refocus.txt";
@@ -33,8 +31,8 @@ describe("会话区单命中重复查找重新聚焦 E2E", () => {
     this.timeout(120000);
 
     await prepareFileChangeFindFixture();
-    await prepareV4ConversationE2E();
-    await prepareLongCompletedConversation();
+    await prepareConversationE2E({ skipProvider: true });
+    await injectLongCompletedConversation();
     await openConversationFind();
     await setFindQuery(CONVERSATION_FIND_PLACEHOLDERS, FIND_MARKER);
     await waitForFindCentered("首次搜索没有把唯一命中居中");
@@ -61,39 +59,43 @@ async function prepareFileChangeFindFixture() {
   await mkdir(DEFAULT_WORKSPACE, { recursive: true });
   let repositoryRoot = "";
   try {
-    repositoryRoot = (
-      await runGit(GIT_BINARY, ["rev-parse", "--show-toplevel"], {
-        cwd: DEFAULT_WORKSPACE,
-        encoding: "utf8",
-      })
-    ).stdout.trim();
+    repositoryRoot = execFileSync(GIT_BINARY, ["rev-parse", "--show-toplevel"], {
+      cwd: DEFAULT_WORKSPACE,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
   } catch {
     repositoryRoot = "";
   }
 
   if (resolve(repositoryRoot) !== resolve(DEFAULT_WORKSPACE)) {
-    await runGit(GIT_BINARY, ["init"], {
+    execFileSync(GIT_BINARY, ["init"], {
       cwd: DEFAULT_WORKSPACE,
+      stdio: "ignore",
     });
     createdFixtureRepository = true;
   }
 
-  await runGit(GIT_BINARY, ["config", "user.name", "ZCode E2E"], {
+  execFileSync(GIT_BINARY, ["config", "user.name", "ZCode E2E"], {
     cwd: DEFAULT_WORKSPACE,
+    stdio: "ignore",
   });
-  await runGit(GIT_BINARY, ["config", "user.email", "zcode-e2e@example.com"], {
+  execFileSync(GIT_BINARY, ["config", "user.email", "zcode-e2e@example.com"], {
     cwd: DEFAULT_WORKSPACE,
+    stdio: "ignore",
   });
 
   await writeFile(FILE_CHANGE_FIXTURE_PATH, "", "utf8");
-  await runGit(GIT_BINARY, ["add", "--", FILE_CHANGE_FIXTURE_NAME], {
+  execFileSync(GIT_BINARY, ["add", "--", FILE_CHANGE_FIXTURE_NAME], {
     cwd: DEFAULT_WORKSPACE,
+    stdio: "ignore",
   });
-  await runGit(
+  execFileSync(
     GIT_BINARY,
     ["-c", "commit.gpgsign=false", "commit", "-m", "test: seed chat find fixture"],
     {
       cwd: DEFAULT_WORKSPACE,
+      stdio: "ignore",
     },
   );
 
@@ -373,7 +375,7 @@ async function scrollFindMatchAway() {
     viewport.scrollTop = 0;
     viewport.dispatchEvent(new Event("scroll", { bubbles: true }));
     return true;
-  }, TID_V4_TIMELINE);
+  }, TID_CHAT_MESSAGES);
   expect(scrolled).toBe(true);
 
   await browser.waitUntil(
@@ -621,7 +623,7 @@ function getFindSnapshot(): Promise<FindSnapshot> {
         viewportHeight: viewport.clientHeight,
       };
     },
-    TID_V4_TIMELINE,
+    TID_CHAT_MESSAGES,
     FIND_PLACEHOLDERS,
     FIND_MARKER,
   );

@@ -6,6 +6,7 @@ import { ZCODE_AGENT_LIFECYCLE_LOG_MARKER } from "@zcode/shared/process-diagnost
 import {
   ZCODE_ARMS_RUM_ENDPOINT,
   ZCODE_ARMS_RUM_ENABLED,
+  ZCODE_TELEMETRY_REPORT_ENDPOINT,
   ZCODE_VERSION,
   mapZCodeEnvToArmsRumEnv,
 } from "@zcode/shared";

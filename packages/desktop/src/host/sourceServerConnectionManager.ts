@@ -235,6 +235,17 @@ interface OnlineConnection extends ManagedSourceServerConnection {
   projectSubscription?: { dispose(): void };
 }
 
+/** 同一次生命周期操作的在途请求（update / stop / restart），用于互斥与取消。 */
+interface LifecycleOperationFlight {
+  kind: LifecycleOperationKind;
+  profileId: string;
+  sourceServerId?: string;
+  controller: AbortController;
+}
+
+/** 设备级操作（停止、重启、读取运行中任务）执行远端命令所用的连接与凭据。 */
+type SourceOperationRoute = Pick<ReconnectInput, "profile" | "target">;
+
 interface ReconnectInput {
   profile: ConnectionProfile;
   target: Exclude<RemoteTarget, { kind: "server" }>;
@@ -396,7 +407,9 @@ export class SourceServerConnectionManager {
   private readonly retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly offlineProbeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly startupRetryTimers = new Map<string, StartupRetryRecord>();
+  private readonly lifecycleOperationFlights = new Set<LifecycleOperationFlight>();
   private readonly updateFlights = new Set<{
+    kind: LifecycleOperationKind;
     profileId: string;
     sourceServerId?: string;
     controller: AbortController;
@@ -787,15 +800,11 @@ export class SourceServerConnectionManager {
     const sourceServerId = options.profile.sourceServerId;
     const previousState = this.getStateByProfile(options.profile.profileId);
     const previousCompatibility = preserveCompatibilityState(previousState);
-    const controller = new AbortController();
-    const flight = { profileId: options.profile.profileId, sourceServerId, controller };
-    const context: TransportContext = {
-      // 更新会重启 daemon，同样需要运行环境与网络策略（见 connectOnce 的同类合并）。
-      ...(await this.options.resolveTransportEnvironment?.(options.target)),
-      ...options.context,
-      signal: options.context?.signal
-        ? AbortSignal.any([options.context.signal, controller.signal])
-        : controller.signal,
+    const flight = {
+      kind: "update" as const,
+      profileId: options.profile.profileId,
+      sourceServerId,
+      controller,
     };
     // Bug 原因：更新不在 connectFlights 中，断开后安装的迟到结果仍能重新发布连接。
     // 按操作身份登记，尚未握手的 Profile 也可取消；取消时先摘 owner，旧更新不再压住新连接的恢复。
@@ -1121,6 +1130,8 @@ export class SourceServerConnectionManager {
     this.operationLogs.removeProfile(profileId);
     // Profile 已删除，挂起的启动补试不能再为它重建连接意图与状态行。
     this.cancelStartupRetry(profileId);
+    // 只收「预期断线」类操作（update / restart）：stop 在远端命令前已删恢复意图，不参与重试收口。
+    const canceledExpectedDisconnects = new Map<string, ExpectedDisconnectOperationKind>();
     const canceledUpdateSources = new Set<string>();
     for (const flight of this.updateFlights) {
       if (flight.profileId !== profileId) continue;

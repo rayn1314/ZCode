@@ -51,6 +51,7 @@ import { settingsResourceRowInteraction } from "@/settings/settingsResourceRowIn
 import { useConfirmDialog } from "@/hooks/useConfirmDialog.js";
 import { useModelSelectionServiceView } from "@/hooks/useModelSelectionView.js";
 import { useConfigWorkspaceServicesResolution as useWorkspaceServicesResolution } from "@/workspace-config-catalog/index.js";
+import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import {
   buildRegistryModelSelectGroups,
@@ -1351,6 +1352,7 @@ export function SubagentsSection({
   // 子智能体及插件投影必须统一使用 target-scoped services，连接恢复前暂停 RPC。
   const { pluginManagementService, subagentsService } = targetServiceResolution.services;
   // 本机热重载只作用于本机运行中的会话，固定取 base（本机）权威的 zcodeAgentService。
+  const baseServices = useBaseWorkspaceServices();
   const { zcodeAgentService } = baseServices;
   const activeScope = selectedWorkspace ? "workspace" : "user";
   // Provider/Model 事实属于目标 Environment：内置模型覆盖必须读 Scope target 自己的
@@ -1537,8 +1539,7 @@ export function SubagentsSection({
             workspaceIdentity: targetWorkspaceIdentity,
           });
         }
-        setShowForm(false);
-        setEditingAgent(null);
+        closeForm();
         await reloadLocalRunningSessions();
         await Promise.all([refresh(), refreshMentionStore()]);
       } catch (saveError) {
@@ -1583,8 +1584,7 @@ export function SubagentsSection({
           agentId: agent.id,
           filePath: agent.path,
         });
-        setEditingAgent(null);
-        setShowForm(false);
+        closeForm();
         await reloadLocalRunningSessions();
         await Promise.all([refresh(), refreshMentionStore()]);
       } catch (deleteError) {

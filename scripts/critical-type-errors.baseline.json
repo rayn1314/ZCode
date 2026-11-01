@@ -2,7 +2,6 @@
   "description": "pnpm typecheck:critical 的既存致命类型错误基线；修好问题后用 --update 收敛，新增项会挡住门禁。",
   "entries": [
     "desktop preload|packages/desktop/src/preload/index.ts|TS2305|Module '\"@zcode/shared\"' has no exported member 'DesktopZoomState'.",
-    "desktop preload|packages/desktop/src/preload/index.ts|TS2305|Module '\"@zcode/shared\"' has no exported member 'WindowControlsOverlayMetrics'.",
-    "desktop renderer|packages/desktop/src/renderer/src/plugin-sandbox/genUiTweakRuntime.test.ts|TS2304|Cannot find name 'setImmediate'."
+    "desktop preload|packages/desktop/src/preload/index.ts|TS2305|Module '\"@zcode/shared\"' has no exported member 'WindowControlsOverlayMetrics'."
   ]
 }

@@ -41,12 +41,12 @@ import {
   IHighspeedCardService,
   ISkillsService,
   ISkillSyncService,
-  IUserConfigSyncService,
   IMcpSyncService,
   IPluginUiAppToolsService,
   IPluginUiSamplingService,
   IPluginUiBridgeService,
   IPluginSyncService,
+  IUserConfigSyncService,
   IPluginsService,
   IPluginManagementService,
   ISubagentsService,
@@ -255,12 +255,12 @@ export class RemoteServiceAccess implements IServiceAccessor {
           channelClient.getChannel(ISourceServerManagementService.channelName),
         )
       : undefined;
+    // 与设备同步状态同属数据同步页的本机 Host 服务：同一开关（只在桌面 base 连接打开）。
     this.deviceSyncStateService = options.deviceSyncStateService
       ? ProxyChannel.toService<IDeviceSyncStateService>(
           channelClient.getChannel(IDeviceSyncStateService.channelName),
         )
       : undefined;
-    // 与设备同步状态同属数据同步页的本机 Host 服务：同一开关（只在桌面 base 连接打开）。
     this.providerProvisioningStatusService = options.deviceSyncStateService
       ? ProxyChannel.toService<IProviderProvisioningStatusService>(
           channelClient.getChannel(IProviderProvisioningStatusService.channelName),

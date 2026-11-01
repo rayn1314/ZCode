@@ -1,5 +1,5 @@
-import { DataSyncSection } from "@/data-sync/index.js";
 import { getWorkspaceSourceServerId } from "@/conversation-workspace-target/sourceIdentity.js";
+import { DataSyncSection } from "@/data-sync/index.js";
 /* oxlint-disable eslint(max-lines) */
 import { ArrowLeft, type LucideIcon } from "lucide-react";
 import { useStore } from "zustand";
@@ -2262,11 +2262,6 @@ export function SettingsPage({
                                 isDesktop={isDesktop}
                               />
                             </div>
-                            <MigrationSection
-                              workspacePath={activeWorkspacePath}
-                              workspaceIdentity={activeWorkspaceIdentity}
-                              isDesktop={isDesktop}
-                            />
                           ) : activeSection === "projects" ? (
                             <ProjectManagement />
                           ) : activeSection === "archives" ? (

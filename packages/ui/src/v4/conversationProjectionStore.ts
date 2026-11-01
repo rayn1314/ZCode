@@ -562,7 +562,8 @@ export class ConversationProjectionStore {
     this.setState({ lifecycle: snapshot });
     if (snapshot.state === "stopping" || snapshot.state === "faulted") {
       this.generation += 1;
-      this.clearRuntimeRecycleRetry();
+      // 上游同名能力在本 fork 统一由 transientConnectRetry 承担（含远程连接换代）。
+      this.clearTransientConnectRetry();
       this.discardRecovery();
       this.awaitingInitial = null;
       this.subscriptionHasAppliedBase = false;

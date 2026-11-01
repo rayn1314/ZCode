@@ -291,18 +291,35 @@ export function createSessionFacade(deps: CreateSessionFacadeDeps): SessionFacad
 
   return {
     close: async () => {
-      closePromise ??= (async () => {
-        // 关闭入口先阻止新调度并取消在飞 Memory Extraction，再等待取消链路收口。
-        deps.runtime.beginShutdown();
-        await deps.runtime.drainMemoryExtractions(60_000);
-        // 正常结束会话：在 session store 关闭前发射 SessionEnded 并运行 SessionEnd hook。
-        await deps.runtime.endSession("session_closed");
-        // 引擎归本 App 所有，所以关闭要主动停下它。
-        // 位置是两个约束夹出来的：在 beginShutdown **之后**，结算带出的终态通知才会被丢掉
-        // （background-notifications.ts 在 shuttingDown 时不入队），不会把正在关闭的会话的模型
-        // 叫醒；在 closeSessionResources **之前**，子代理还有 execution / MCP / session store
-        // 可以干净地中止，引擎也还有 journal 可以写自己那一笔 stopped(interrupted)。
-        if (deps.closeDynamicWorkflowRuns !== undefined) {
+      closePromise ??= closeSessionResourceWithinDeadline(
+        "session_shutdown",
+        async () => {
+          const errors: unknown[] = [];
+          // 关闭入口先阻止新调度并取消在飞 Memory Extraction，再等待取消链路收口。
+          deps.runtime.beginShutdown();
+          await deps.runtime.drainMemoryExtractions(60_000);
+          // 正常结束会话：在 session store 关闭前发射 SessionEnded 并运行 SessionEnd hook。
+          await deps.runtime.endSession("session_closed");
+          // 引擎归本 App 所有，所以关闭要主动停下它。
+          // 位置是两个约束夹出来的：在 beginShutdown **之后**，结算带出的终态通知才会被丢掉
+          // （background-notifications.ts 在 shuttingDown 时不入队），不会把正在关闭的会话的模型
+          // 叫醒；在 closeSessionResources **之前**，子代理还有 execution / MCP / session store
+          // 可以干净地中止，引擎也还有 journal 可以写自己那一笔 stopped(interrupted)。
+          const owners: Array<[string, (() => Promise<void>) | undefined]> = [
+            ["runtime_work", () => deps.runtime.closeOwnedWork()],
+            ["dynamic_workflow", deps.closeDynamicWorkflowRuns],
+            ["script_workflow", deps.closeScriptWorkflowRuns],
+          ];
+          // deadline 只限制外部等待；真实 drain 未完成前，依赖资源必须继续由此链持有。
+          // dwf / script workflow 关闭失败只记错误，不能吃掉后面的资源关闭。
+          const closed = await Promise.allSettled(
+            owners.flatMap(([, close]) => (close ? [Promise.resolve().then(close)] : [])),
+          );
+          for (const result of closed) if (result.status === "rejected") errors.push(result.reason);
+          const closableSessionStore =
+            deps.ownsSessionStore && isClosableSessionStore(deps.sessionStore)
+              ? deps.sessionStore
+              : undefined;
           try {
             await closeSessionResources({
               beginShutdown: () => deps.runtime.beginShutdown(),

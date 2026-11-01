@@ -17,6 +17,7 @@ import type {
 import { DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS } from "@zcode/shared";
 import type { ISkillsService } from "./skills.js";
 import { SKILL_FILE_NAME, walkSkillMarkdownPaths } from "./skillDiscoveryWalk.js";
+import { updateJsonObjectFile } from "#src/fs/atomicFileUtils.js";
 import { readInstalledPluginRoots } from "#src/plugins/installedPluginRoots.js";
 import { getBootstrapSettingsDir, getZCodeDataRootDir, resolveUserHomeDir } from "../paths.js";
 
@@ -571,7 +572,7 @@ async function readSkillEnabledMap(): Promise<Record<string, boolean>> {
  * 修法：改用 updateJsonObjectFile——文件损坏时报错不写，写前重读，只改 skills 字段，原子替换。
  */
 async function writeSkillEnabledMap(next: Record<string, boolean>): Promise<void> {
-  await updateJsonObjectFile(SKILL_CLI_CONFIG_FILE, (current) => {
+  await updateJsonObjectFile(getSkillCliConfigFile(), (current) => {
     const config = { ...current };
     const skillsConfig = isObjectRecord(config.skills) ? { ...config.skills } : {};
     for (const [path, enable] of Object.entries(next).sort(([left], [right]) =>
@@ -587,14 +588,13 @@ async function writeSkillEnabledMap(next: Record<string, boolean>): Promise<void
         skillsConfig[normalizedPath] = { enable };
       }
     }
-  }
-  if (Object.keys(skillsConfig).length > 0) {
-    config.skills = skillsConfig;
-  } else {
-    delete config.skills;
-  }
-  await mkdir(getSkillCliSettingsDir(), { recursive: true });
-  await writeFile(getSkillCliConfigFile(), `${JSON.stringify(config, null, 2)}\n`, "utf-8");
+    if (Object.keys(skillsConfig).length > 0) {
+      config.skills = skillsConfig;
+    } else {
+      delete config.skills;
+    }
+    return config;
+  });
 }
 
 interface SkillRootDescriptor {

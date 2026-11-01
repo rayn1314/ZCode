@@ -348,8 +348,9 @@ export async function runZCodeProtocolAgent(
       sessionDataFiles: createNodeSessionDataFiles({
         cliStorageRoot: protocolCliStorageRoot,
         // 与会话运行时的记忆解析同一函数，删除的正是 CLI 读写的那个目录。
-        memoryRoot: ({ workspacePath, workspaceIdentity }) =>
-          getProjectMemoryRoot(protocolCliStorageRoot, workspacePath, workspaceIdentity),
+        // 记忆键只认工作目录（见 core/memory/project-root.ts），不参与 workspaceIdentity。
+        memoryRoot: ({ workspacePath }) =>
+          getProjectMemoryRoot(protocolCliStorageRoot, workspacePath),
       }),
       syncAccountProviderConfig: activeProviderRegistryRuntime.syncAccountProviderConfig,
       refreshProviderRegistry: async (reason) => {

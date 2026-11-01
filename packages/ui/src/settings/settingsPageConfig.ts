@@ -188,17 +188,19 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     titleId: "settings.workspaceFileSearch.title",
     groupId: "basics",
   },
-  // 「数据迁移」紧邻「使用统计」：同属数据与统计组，用户在这里处理"数据搬进来 / 用了多少"两件事。
-  {
-    id: "migration",
-    icon: ArrowRightLeft,
-    titleId: "settings.migration.title",
   // 数据同步是「数据与统计」的第一项（docs/remote/data-sync.md），仅桌面端显示。
   {
     id: "dataSync",
     icon: RefreshCw,
     titleId: "remoteSync.title",
     contentTitleId: "remoteSync.title",
+    groupId: "dataAndStats",
+  },
+  // 「数据迁移」紧邻「使用统计」：同属数据与统计组，用户在这里处理"数据搬进来 / 用了多少"两件事。
+  {
+    id: "migration",
+    icon: ArrowRightLeft,
+    titleId: "settings.migration.title",
     groupId: "dataAndStats",
   },
   {

@@ -663,7 +663,6 @@ async function runModelBackedTurnStepImpl(
       result.finishReason,
       responseLength,
       toolCalls.length + providerExecutedToolCallCount,
-      usage,
     )
   ) {
     this.logger?.warn("Model returned an empty non-stop result", {

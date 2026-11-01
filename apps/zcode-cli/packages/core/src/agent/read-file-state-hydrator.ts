@@ -78,78 +78,62 @@ export async function hydrateReadFileStateFromSession(input: {
   return result;
 }
 
-function restoreReadToolState(
-  input: {
-    readFileState: ReadFileStateMap;
-  },
-  part: CompletedToolPart,
-  result: ReadFileStateHydrationResult,
-): boolean {
-  const toolInput = asRecord(part.state.input);
-  if (!toolInput) return false;
-  if (!isHistoricalFullReadWindow(toolInput as HistoricalReadWindow)) {
-    return restoreRangeReadState(input.readFileState, part, result);
-  }
-
-  const metadata = parseReadFileStateMetadata(part.state.metadata);
-  if (!metadata) return false;
-  if (metadata.tool !== "Read") return false;
-  if (!isHistoricalFullReadWindow(metadata)) {
-    return false;
-  }
-  setReadFileStateEntry(input.readFileState, metadata);
-  return true;
-}
-
-function restoreRangeReadState(
-  readFileState: ReadFileStateMap,
-  part: CompletedToolPart,
-  result: ReadFileStateHydrationResult,
-): boolean {
-  const metadata = parseReadFileStateMetadata(part.state.metadata);
-  if (!metadata || metadata.tool !== "Read" || isHistoricalFullReadWindow(metadata)) {
-    // 无 freshness metadata 或窗口不一致的 range Read 无法支撑 stale 校验，跨 resume 不恢复。
-    result.skippedRangeReadCount++;
-    return false;
-  }
-  // 带 freshness metadata 的 range Read 恢复为 range 条目：stale 校验基于完整文件的
-  // mtime/size（与窗口无关），恢复后 Edit 仍受 stale guard 保护，不再误报"没读过"。
-  setReadFileStateEntry(readFileState, metadata);
-  return true;
-}
-
-function restoreMetadataToolState(
+// range Read 与 same-runtime 一样恢复：按 live 的更新顺序覆盖，每个文件留最近一次视图。
+// 修复原因：只恢复完整 Read 时，"完整 → 范围 → 重启 → 完整"会命中旧的完整视图返回
+// Wasted call，而 live 返回正文；同一段历史在重启前后结果不同。
+// Write / Edit 与内联草稿（模型亲手写的字节）只恢复成功时持久化的完整快照：resume 时不能读取
+// 当前磁盘来"补全"状态，外部手动保存会被误认证为 agent 已读。
+function restoreSnapshot(
   readFileState: ReadFileStateMap,
   { requestedPath, snapshot }: RestorableSnapshot,
   markRestoredFromSession: boolean | undefined,
 ): boolean {
-  const metadata = parseReadFileStateMetadata(part.state.metadata);
-  if (!metadata || metadata.tool !== expectedTool) return false;
-  if (!isHistoricalFullReadWindow(metadata)) return false;
-
-  // Write/Edit 的历史 tool part 不能在 resume 时读取当前磁盘来“补全”状态；
-  // 外部手动保存会被误认证为 agent 已读。这里只恢复成功时持久化的完整快照。
-  setReadFileStateEntry(readFileState, metadata);
+  const fullWindow = isHistoricalFullReadWindow(snapshot);
+  if (snapshot.tool !== "Read" && !fullWindow) return false;
+  setReadState(readFileState, snapshot.path, snapshot.content, {
+    isPartialView: snapshot.isPartialView,
+    ...requestedPathField(requestedPath, snapshot.path),
+    ...(fullWindow ? {} : { offset: snapshot.offset, limit: snapshot.limit }),
+    mtimeMs: normalizeReadFileStateMtimeMs(snapshot.mtimeMs),
+    readAt: new Date(snapshot.readAtMs),
+    ...(markRestoredFromSession ? { restoredFromSession: true as const } : {}),
+    revisionId: snapshot.revisionId,
+    sizeBytes: snapshot.sizeBytes,
+    sourceTool: snapshot.tool,
+  });
   return true;
 }
 
-// full Read 与 range Read 共用同一条恢复路径：key 由 metadata 的 offset/limit 决定，
-// full（均 undefined）自然落回 (1, undefined)，与 runtime 内 Read 的记账 key 一致。
-function setReadFileStateEntry(
+function setReadState(
   readFileState: ReadFileStateMap,
-  metadata: PersistedReadFileStateMetadata,
+  filePath: string,
+  content: string,
+  metadata: {
+    isPartialView?: boolean;
+    limit?: number;
+    mtimeMs?: number;
+    offset?: number;
+    readAt: Date;
+    requestedPath?: string;
+    restoredFromSession?: true;
+    revisionId?: string;
+    sizeBytes?: number;
+    sourceTool?: PersistedReadFileStateTool;
+  },
 ): void {
-  readFileState.set(createReadFileStateKey(metadata.path, metadata.offset ?? 1, metadata.limit), {
-    path: metadata.path,
-    content: metadata.content,
+  setReadFileStateEntry(readFileState, {
+    path: filePath,
+    ...(metadata.requestedPath === undefined ? {} : { requestedPath: metadata.requestedPath }),
+    content,
     offset: metadata.offset,
     limit: metadata.limit,
-    isPartialView: metadata.isPartialView,
-    readAt: new Date(metadata.readAtMs),
-    sourceTool: metadata.tool,
+    isPartialView: metadata.isPartialView ?? false,
+    readAt: metadata.readAt,
+    sourceTool: metadata.sourceTool,
     revisionId: metadata.revisionId,
-    mtimeMs: normalizeReadFileStateMtimeMs(metadata.mtimeMs),
-    sizeBytes: metadata.sizeBytes,
+    mtimeMs: metadata.mtimeMs,
+    sizeBytes: metadata.sizeBytes ?? Buffer.byteLength(content, "utf8"),
+    ...(metadata.restoredFromSession ? { restoredFromSession: true } : {}),
   });
 }
 

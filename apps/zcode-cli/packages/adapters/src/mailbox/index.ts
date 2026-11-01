@@ -15,7 +15,6 @@ import {
   isValidSessionMessageChain,
   sessionMailboxMessageIdSuffix,
 } from "@zcode/shared";
-import type { SessionId, SessionMailboxEnvelope, SessionMailboxPort } from "@zcode/contracts";
 
 export interface NodeSessionMailboxOptions {
   rootDir: string;

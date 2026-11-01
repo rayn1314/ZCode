@@ -81,7 +81,7 @@ describe("SendMessage resume Stop", () => {
     await sendV4Prompt(
       [
         `${resumeRunMarker}: read the agentId from the completed Agent result and call SendMessage exactly once for that same agent.`,
-        "Omit the optional summary.",
+        'Use summary "resume stopped agent for stop check".',
         `Use this exact message verbatim: You MUST invoke the Bash tool with command "sleep 120". Do not send any text before the Bash tool finishes. After it finishes, reply with exactly ${CHILD_DONE}_${runId}.`,
         "After SendMessage returns, call no more tools and finish this turn without waiting for the resumed agent.",
       ].join(" "),
@@ -120,11 +120,9 @@ describe("SendMessage resume Stop", () => {
           PARENT_MARKER,
           "<task-notification>",
           "<tool-use-id>toolu_e2e_send_message_resume_stop_send_message</tool-use-id>",
-          // 停止状态词是 killed，summary 写明是用户停止的。
-          "<status>killed</status>",
-          "was stopped by user</summary>",
+          "<status>stopped</status>",
         ],
-        lastUserMessageIncludes: ["<task-notification>", "<status>killed</status>"],
+        lastUserMessageIncludes: ["<task-notification>", "<status>stopped</status>"],
       },
       "Stop 后 resumed subagent completion notification 没有进入父模型请求",
       60000,

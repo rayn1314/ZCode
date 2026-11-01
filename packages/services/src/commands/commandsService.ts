@@ -2,6 +2,7 @@
 import { access, lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { updateJsonObjectFile } from "#src/fs/atomicFileUtils.js";
 import {
   ZCODE_COMMAND_AGENT_SOURCE,
   ZCODE_COMMAND_AGENT_SOURCES,

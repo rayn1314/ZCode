@@ -312,11 +312,11 @@ The contract differs from `git.*` on purpose:
 - **Output is declared at the call site with `opts.output`.** One mode applies to both
   streams:
 
-  | `output` | `stdout` / `stderr` | Limit on what the process prints |
-  |---|---|---|
-  | `"full"` (default) | the whole stream | 16 MiB per stream; over it the call rejects |
-  | `"discard"` | always `""` | none; the process runs to exit |
-  | `{ tail: n }` | the last `n` bytes of each stream | none; `n` is an integer, 1 ≤ n ≤ 16 MiB |
+  | `output`           | `stdout` / `stderr`               | Limit on what the process prints            |
+  | ------------------ | --------------------------------- | ------------------------------------------- |
+  | `"full"` (default) | the whole stream                  | 16 MiB per stream; over it the call rejects |
+  | `"discard"`        | always `""`                       | none; the process runs to exit              |
+  | `{ tail: n }`      | the last `n` bytes of each stream | none; `n` is an integer, 1 ≤ n ≤ 16 MiB     |
 
   In `"full"` mode a stream over 16 MiB rejects the call with `WorldReadCapExceeded` and a
   message naming the next move (`output: { tail: n }` or `"discard"`, quiet the output, or

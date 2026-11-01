@@ -8,12 +8,6 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
-interface LockOwnerRecord {
-  ownerToken?: string;
-  pid?: number;
-  processIdentity?: string;
-}
-
 // 本进程当前持有的锁与恢复门 token。PID 等于自己时只有它能证明锁是本进程写的。
 const heldOwnerTokens = new Set<string>();
 let ownProcessIdentity: Promise<string | null | undefined> | undefined;
@@ -40,6 +34,8 @@ interface LockOwnerRecord {
   bootId?: string;
   /** Linux /proc/<pid>/stat 字段 22（starttime）：区分同一 pid 的不同进程代次。 */
   pidStartTime?: string;
+  /** 上游引入的进程身份串，保留读写以免旧锁文件字段丢失。 */
+  processIdentity?: string;
 }
 
 // 「锁的获取时间早于本次开机」是跨平台可用的充分陈旧判据，但 uptime 只有毫秒级精度
@@ -94,9 +90,12 @@ async function readLinuxPidStartTime(pid: number): Promise<string | undefined> {
 async function createOwnerRecord(ownerToken: string): Promise<string> {
   const bootId = await currentBootId();
   const pidStartTime = await readLinuxPidStartTime(process.pid);
+  ownProcessIdentity ??= readProcessIdentity(process.pid);
+  const processIdentity = await ownProcessIdentity;
   const record: LockOwnerRecord = { pid: process.pid, acquiredAt: Date.now(), ownerToken };
   if (bootId !== undefined) record.bootId = bootId;
   if (pidStartTime !== undefined) record.pidStartTime = pidStartTime;
+  if (processIdentity) record.processIdentity = processIdentity;
   return `${JSON.stringify(record)}\n`;
 }
 
@@ -111,6 +110,8 @@ function parseOwnerRecord(parsed: unknown): LockOwnerRecord {
   if (typeof source.bootId === "string" && source.bootId.length > 0) record.bootId = source.bootId;
   if (typeof source.pidStartTime === "string" && source.pidStartTime.length > 0)
     record.pidStartTime = source.pidStartTime;
+  if (typeof source.processIdentity === "string" && source.processIdentity.length > 0)
+    record.processIdentity = source.processIdentity;
   return record;
 }
 
@@ -189,7 +190,7 @@ export class DataRootLock {
         : null;
     }
     try {
-      return toOwnerRecord(JSON.parse(raw)).ownerToken === ownerToken ? null : "taken";
+      return parseOwnerRecord(JSON.parse(raw)).ownerToken === ownerToken ? null : "taken";
     } catch {
       // 新 owner 以 wx 建锁后、写完内容前读到的是不完整内容，同样说明路径已属于别人。
       return "taken";
@@ -362,31 +363,6 @@ export class DataRootLock {
     await rename(quarantine, path).catch(() => undefined);
   }
 }
-
-function toOwnerRecord(parsed: unknown): LockOwnerRecord {
-  if (typeof parsed !== "object" || parsed === null) return {};
-  const value = parsed as { ownerToken?: unknown; pid?: unknown; processIdentity?: unknown };
-  return {
-    ownerToken: typeof value.ownerToken === "string" ? value.ownerToken : undefined,
-    pid:
-      typeof value.pid === "number" && Number.isInteger(value.pid) && value.pid > 0
-        ? value.pid
-        : undefined,
-    processIdentity: typeof value.processIdentity === "string" ? value.processIdentity : undefined,
-  };
-}
-
-async function createOwnerRecord(ownerToken: string): Promise<Record<string, unknown>> {
-  ownProcessIdentity ??= readProcessIdentity(process.pid);
-  const processIdentity = await ownProcessIdentity;
-  return {
-    pid: process.pid,
-    acquiredAt: Date.now(),
-    ownerToken,
-    ...(processIdentity ? { processIdentity } : {}),
-  };
-}
-
 
 /**
  * 读取进程身份。PID 会被复用，进程启动时刻不会。

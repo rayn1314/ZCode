@@ -11,6 +11,7 @@ export const WORKSPACE_HOOK_SCHEMA_FIELDS = {
   events: [...HOOK_EVENT_NAMES] as const,
   // P3 行为字段 once/failClosed 与 @zcode/shared 的 workspace-hook-config 一致，
   // 必须进入 exhaustive lock，否则真实 schema 与 canonical lock 会漂移。
+  // onError 同样进声明摘要（shared/workspace-hook-digest.ts），改了要重新信任。
   process: [
     "type",
     "command",
@@ -20,9 +21,8 @@ export const WORKSPACE_HOOK_SCHEMA_FIELDS = {
     "statusMessage",
     "once",
     "failClosed",
+    "onError",
   ],
-  // onError 进声明摘要（shared/workspace-hook-digest.ts），改了要重新信任。
-  process: ["type", "command", "enabled", "args", "timeoutMs", "statusMessage", "onError"],
   command: [
     "type",
     "command",

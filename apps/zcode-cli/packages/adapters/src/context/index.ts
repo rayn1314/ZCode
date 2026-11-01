@@ -26,7 +26,6 @@ import {
   WORKSPACE_INSTRUCTION_FILE_CANDIDATES,
   userInstructionFilePath,
 } from "@zcode/shared";
-import { resolveGitSnapshot } from "./git-snapshot.js";
 import { findGitRoot, resolveGitSnapshot, resolveIsGitRepository } from "./git-snapshot.js";
 
 /**

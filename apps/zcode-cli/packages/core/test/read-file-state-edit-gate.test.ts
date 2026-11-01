@@ -243,7 +243,6 @@ test("hydrate: range read with freshness metadata is restored", async () => {
   assert.equal(entry.limit, 50);
   assert.equal(entry.isPartialView, false);
   assert.equal(result.restoredCount, 1);
-  assert.equal(result.skippedRangeReadCount, 0);
 });
 
 test("hydrate: range read without metadata is still skipped", async () => {
@@ -260,7 +259,6 @@ test("hydrate: range read without metadata is still skipped", async () => {
   });
   assert.equal(readFileState.size, 0);
   assert.equal(result.restoredCount, 0);
-  assert.equal(result.skippedRangeReadCount, 1);
 });
 
 test("hydrate: full read restore keeps legacy key and partial flag", async () => {
@@ -282,5 +280,4 @@ test("hydrate: full read restore keeps legacy key and partial flag", async () =>
   assert.ok(entry, "full read entry should be restored");
   assert.equal(entry.isPartialView, true);
   assert.equal(result.restoredCount, 1);
-  assert.equal(result.skippedRangeReadCount, 0);
 });

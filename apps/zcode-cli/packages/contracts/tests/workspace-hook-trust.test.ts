@@ -65,6 +65,7 @@ describe("workspace hook trust contracts", () => {
         "PreModelSwitch",
         "PostModelSwitch",
       ],
+      // onError 进声明摘要（shared/workspace-hook-digest.ts），改了要重新信任。
       process: [
         "type",
         "command",
@@ -74,9 +75,8 @@ describe("workspace hook trust contracts", () => {
         "statusMessage",
         "once",
         "failClosed",
+        "onError",
       ],
-      // onError 进声明摘要（shared/workspace-hook-digest.ts），改了要重新信任。
-      process: ["type", "command", "enabled", "args", "timeoutMs", "statusMessage", "onError"],
       command: [
         "type",
         "command",

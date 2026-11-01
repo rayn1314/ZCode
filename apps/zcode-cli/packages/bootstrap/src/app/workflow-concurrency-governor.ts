@@ -582,25 +582,30 @@ export function createWorkflowConcurrencyGovernor(
     }
   };
 
-  const tryAdmit: WorkflowConcurrencyPort["tryAdmit"] = (runId, model) => {
-    const bucket = bucketFor(model);
-    noteRunUsed(bucket, runId);
+  /** 快路径的本体；`trackRun` 为 false 时（subagent 池）不把 run 记进桶的 `runs`。 */
+  const tryAdmitIn = (
+    bucket: Bucket,
+    runId: string,
+    trackRun: boolean,
+  ): ModelRequestAdmissionTicket | undefined => {
+    if (trackRun) noteRunUsed(bucket, runId);
     refreshProviderGate(bucket);
     fanOut(bucket, bucket.controller.observe(now()));
-    if (
-      waiterCount(bucket) > 0 ||
-      !providerOpen(bucket) ||
-      !bucket.controller.canAdmit(now())
-    ) {
+    if (waiterCount(bucket) > 0 || !providerOpen(bucket) || !bucket.controller.canAdmit(now())) {
       return undefined;
     }
     return grant(bucket, runId);
   };
 
-  const admit: WorkflowConcurrencyPort["admit"] = async (runId, model, signal) => {
-    const bucket = bucketFor(model);
+  /** 排队的本体；`trackRun` 同上。 */
+  const admitIn = async (
+    bucket: Bucket,
+    runId: string,
+    signal: AbortSignal,
+    trackRun: boolean,
+  ): Promise<ModelRequestAdmissionTicket> => {
     if (signal.aborted) throw abortedError(signal);
-    noteRunUsed(bucket, runId);
+    if (trackRun) noteRunUsed(bucket, runId);
     refreshProviderGate(bucket);
     // 挡住我们的可能是**另一端**的在飞（本地视图偏旧、偏悲观）：先重读一次再排队，
     // 别为一次已经腾出来的名额排一个假队。
@@ -629,11 +634,11 @@ export function createWorkflowConcurrencyGovernor(
     });
   };
 
-  const tryAdmit: WorkflowConcurrencyPort["tryAdmit"] = (runId, key) =>
-    tryAdmitIn(bucketFor(key), runId, true);
+  const tryAdmit: WorkflowConcurrencyPort["tryAdmit"] = (runId, model) =>
+    tryAdmitIn(bucketFor(model), runId, true);
 
-  const admit: WorkflowConcurrencyPort["admit"] = (runId, key, signal) =>
-    admitIn(bucketFor(key), runId, signal, true);
+  const admit: WorkflowConcurrencyPort["admit"] = (runId, model, signal) =>
+    admitIn(bucketFor(model), runId, signal, true);
 
   const subscribe: WorkflowConcurrencyPort["subscribe"] = (runId, listener) => {
     const set = listeners.get(runId) ?? new Set();
@@ -714,9 +719,9 @@ export function createWorkflowConcurrencyGovernor(
   const sessionSubagents = (parentSessionId: string): ModelRequestAdmission => {
     const runId = `${SESSION_SUBAGENTS_RUN_PREFIX}${parentSessionId}`;
     return {
-      tryAcquire: ({ model }) => tryAdmitIn(bucketFor(workflowConcurrencyKey(model)), runId, false),
+      tryAcquire: ({ model }) => tryAdmitIn(bucketFor(model), runId, false),
       acquire: ({ model, signal }) =>
-        admitIn(bucketFor(workflowConcurrencyKey(model)), runId, signal ?? NEVER_ABORTED, false),
+        admitIn(bucketFor(model), runId, signal ?? NEVER_ABORTED, false),
     };
   };
 

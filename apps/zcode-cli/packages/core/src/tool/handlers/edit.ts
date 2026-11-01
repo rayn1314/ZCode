@@ -427,7 +427,7 @@ function getEditableReadStateFailure(
 ): ToolHandlerFailure | undefined {
   if (!readFileState) return undefined;
 
-  const lastRead = findEditableReadFileState(readFileState, filePath);
+  const lastRead = findLatestReadFileState(readFileState, filePath);
   if (!lastRead) {
     return editFailure(EditErrorCode.FILE_NOT_READ, EDIT_NOT_READ_MESSAGE);
   }

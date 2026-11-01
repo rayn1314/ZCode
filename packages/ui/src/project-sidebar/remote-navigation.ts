@@ -105,7 +105,7 @@ export async function attachRemoteProjectWorkspace(input: {
     return true;
   };
   const existing = input.findSession(input.workspaceIdentity);
-  const sessionId = existing?.sessionId ?? (await input.connect(host.target));
+  const sessionId = existing?.sessionId ?? (await input.connect(target));
   const bindWorkspace = async (targetSessionId: string) => {
     if (input.expectedMembershipId || input.projectService) {
       // Host 在连接等待中被移除再添加时，原请求不能借新成员的身份提交导航。

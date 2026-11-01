@@ -565,6 +565,7 @@ export interface HookHttpConfig {
   headers?: Record<string, string>;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   once?: boolean;
+  onError?: HookOnError;
   plugin?: HookPluginContext;
   source?: HookConfigSource;
   statusMessage?: string;
@@ -580,6 +581,7 @@ export interface HookMcpToolConfig {
   failClosed?: boolean;
   input?: Record<string, unknown>;
   once?: boolean;
+  onError?: HookOnError;
   plugin?: HookPluginContext;
   server: string;
   source?: HookConfigSource;

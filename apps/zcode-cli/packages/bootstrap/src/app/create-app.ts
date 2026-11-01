@@ -1153,7 +1153,10 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
             subscribeRunSettled: (listener) => dynamicWorkflowRunPort.subscribeRunSettled(listener),
           });
     const sessionFacade = createSessionFacade({
-      closeScriptWorkflowRuns: () => scriptWorkflowFacade.closeScriptWorkflowRuns(),
+      // 子会话不构造 scriptWorkflowFacade（差异清单 6），关闭时也就没有脚本工作流要停。
+      ...(scriptWorkflowFacade === undefined
+        ? {}
+        : { closeScriptWorkflowRuns: () => scriptWorkflowFacade.closeScriptWorkflowRuns() }),
       cliDefaultSelection,
       // App 关闭时停下本会话拥有的 dwf run：
       // 引擎活在本 App 的闭包里，关掉 App 而不停它，journal 行会停在 running 等下一次孤儿收敛。

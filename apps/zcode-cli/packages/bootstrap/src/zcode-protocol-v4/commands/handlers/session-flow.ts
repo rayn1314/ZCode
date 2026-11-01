@@ -212,7 +212,7 @@ async function sendText(
       );
       // 与 sendQueuedNow 同一语义（spec send-queued-now-preempt-semantics.md D1/D2）：
       // requestedDelivery=startNow 是插队提问而非停止指令，goal 保持运行。
-      preempted = await preemptActiveTurnAndWait(host, record, {
+      await preemptActiveTurnAndWait(host, record, {
         abortMessage: "v4 sendText startNow preempts active turn",
         pauseGoal: false,
         preserveQueueAutoDrainOnCancel: true,

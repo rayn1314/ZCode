@@ -22,6 +22,8 @@ function createDeps(input: { homeDir: string; dataRootDir: string }): MigrationS
       get: unused("get"),
       update: unused("update"),
       updateDataBaseDir: unused("updateDataBaseDir"),
+      getUserInstructions: unused("getUserInstructions"),
+      saveUserInstructions: unused("saveUserInstructions"),
     },
     credentialService: {
       load: async () => null,

@@ -63,6 +63,8 @@ export const workspaceHookHttpConfigSchema = z
     statusMessage: z.string().min(1).optional(),
     once: z.boolean().optional(),
     failClosed: z.boolean().optional(),
+    // hook 自身出错时放行还是拦截；与 command/process 同语义（只对 PreToolUse 生效）。
+    onError: z.enum(["allow", "deny"]).optional(),
   })
   .passthrough();
 
@@ -77,6 +79,8 @@ export const workspaceHookMcpToolConfigSchema = z
     statusMessage: z.string().min(1).optional(),
     once: z.boolean().optional(),
     failClosed: z.boolean().optional(),
+    // hook 自身出错时放行还是拦截；与 command/process 同语义（只对 PreToolUse 生效）。
+    onError: z.enum(["allow", "deny"]).optional(),
   })
   .passthrough();
 

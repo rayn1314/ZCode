@@ -18,6 +18,7 @@ import type { ISettingService, WorkspaceSettingsProjection } from "./setting.js"
 import { normalizeSettingsPatch } from "#src/setting/normalizeSettingsPatch.js";
 import {
   copyDataDirectory,
+  getAgentUserInstructionsFilePath,
   getBootstrapSettingsCandidateFiles,
   getDataBaseDir,
   resolveUserHomeDir,
@@ -255,6 +256,18 @@ export function createSettingServiceWithMigrations(): {
   const settingsCandidates = getBootstrapSettingsCandidateFiles();
   const settingsFile = settingsCandidates[0]!;
   const getSettingsFile = () => settingsFile;
+  // 个性化指令文件与 settingsFile 同理：实例创建时取值，读取与写入始终同源。
+  const userInstructionsFile = getAgentUserInstructionsFilePath();
+  // 修复原因（评审 CR-01）：atomicWriteText 只保证单次替换完整，不保证多次保存的提交顺序；
+  // 慢 IO 下旧写的 rename 可能晚于新写落地，用旧内容覆盖已保存的新内容。个性化指令的
+  // 写入必须进程内 FIFO 排队（组件按草稿新旧顺序入队，队尾即最新内容），跨实例写入由
+  // 文件锁再兜一层；读取先排空队列，避免保存后立即重开读到旧内容。
+  let userInstructionsWriteQueue: Promise<unknown> = Promise.resolve();
+  const enqueueUserInstructionsWrite = <T>(write: () => Promise<T>): Promise<T> => {
+    const queued = userInstructionsWriteQueue.then(write, write);
+    userInstructionsWriteQueue = queued.catch(() => {});
+    return queued;
+  };
   const getSettingsDir = () => dirname(settingsFile);
   const readSettingsWithMeta = () => readSettingsWithMetaImpl(settingsCandidates);
   const readSettings = async () => (await readSettingsWithMeta()).settings;

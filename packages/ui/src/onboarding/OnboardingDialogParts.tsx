@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
+export type OnboardingView = "welcome" | "wizard";
 export type OnboardingWizardStep =
   | "session"
   | "skills-import"

@@ -44,6 +44,21 @@ function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
+/**
+ * 各类型的「命令身份」：本 fork 在 command/process 之外还支持 http 与 mcp_tool，
+ * 上游只按 definition.command 取身份，会把不同 url / 不同 tool 的 hook 折叠成同一项。
+ */
+function hookCommandIdentity(definition: WorkspaceHookDefinition): string {
+  switch (definition.type) {
+    case "http":
+      return definition.url;
+    case "mcp_tool":
+      return `${definition.server}/${definition.tool}`;
+    default:
+      return definition.command;
+  }
+}
+
 /** 对齐 key：事件 + matcher + 类型 + 命令，process 再加 args，command 再加 shell。改了命令即为新的一项。 */
 function toHookKey(
   event: WorkspaceHookEventName,
@@ -52,7 +67,13 @@ function toHookKey(
 ): string {
   const variant = definition.type === "process" ? definition.args : definition.shell;
   return sha256(
-    JSON.stringify([event, matcher ?? null, definition.type, definition.command, variant ?? null]),
+    JSON.stringify([
+      event,
+      matcher ?? null,
+      definition.type,
+      hookCommandIdentity(definition),
+      variant ?? null,
+    ]),
   );
 }
 
@@ -67,11 +88,12 @@ function hashHookDefinition(definition: WorkspaceHookDefinition): string {
 
 /** 行内说明显示完整命令：process 类型把 args 拼上，含空白或引号的参数加引号。 */
 function describeCommand(definition: WorkspaceHookDefinition): string {
-  if (definition.type !== "process" || !definition.args?.length) return definition.command;
+  const command = hookCommandIdentity(definition);
+  if (definition.type !== "process" || !definition.args?.length) return command;
   const args = definition.args.map((arg) =>
     arg === "" || /[\s"']/u.test(arg) ? JSON.stringify(arg) : arg,
   );
-  return [definition.command, ...args].join(" ");
+  return [command, ...args].join(" ");
 }
 
 /** 严格解析 hooks：缺失视为空；结构不合法时抛错，读取与写入都不能把它当成空配置。 */

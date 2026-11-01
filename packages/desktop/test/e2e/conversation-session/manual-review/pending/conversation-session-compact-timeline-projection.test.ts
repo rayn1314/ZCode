@@ -1,26 +1,28 @@
-import { DatabaseSync } from "node:sqlite";
-import { join } from "node:path";
-import { homedir } from "node:os";
-import { clearAppData, DEFAULT_WORKSPACE } from "../../../helpers/desktop-app.js";
-import { restartIntoWorkspacePreservingProfile } from "../../../helpers/model-provider-restart-runtime.js";
-import { releaseControlledReplay } from "../../../helpers/controlled-replay.js";
-import { expandAssistantHistoriesWithContent } from "#e2e/helpers/conversation-session-tool";
-import { waitForCompactMarkerStatus } from "#e2e/helpers/conversation-session-compact";
 import {
+  TID_CHAT_ASSISTANT_HISTORY_CONTENT,
+  TID_CHAT_ASSISTANT_HISTORY_TRIGGER,
+  TID_CHAT_ASSISTANT_MESSAGE,
+  TID_CHAT_COMPACT_MARKER,
+  TID_CHAT_MESSAGES,
+  TID_CHAT_USER_MESSAGE,
+  TID_CHAT_VIEW,
+} from "@zcode/shared/test-ids";
+import { clearAppData } from "../../../helpers/desktop-app.js";
+import {
+  assertVisibleUserMessagesNotContaining,
   countUpstreamRequestsContainingAll,
+  expandAssistantHistoriesWithContent,
+  expectNoUpstreamRequestForTextWithin,
+  getChatRootSnapshot,
+  prepareConversationE2E,
+  sendPrompt,
+  waitForAssistantMessageContaining,
+  waitForChatState,
+  waitForComposerText,
+  waitForUpstreamRequest,
   waitForUpstreamRequestContaining,
-} from "#e2e/helpers/conversation-session-network";
-import {
-  assertVisibleV4UserMessagesNotContaining,
-  clickV4Stop,
-  getV4PaneSnapshot,
-  prepareV4ConversationE2E,
-  selectV4TaskById,
-  sendV4Prompt,
-  waitForV4AssistantMessageContaining,
-  waitForV4ConversationState,
-  waitForLatestV4CommandAck,
-} from "#e2e/helpers/v4-conversation";
+  waitForUserMessageContaining,
+} from "../../../helpers/conversation-session.js";
 
 const PROJECTION_MARKER = "E2E_COMPACT_TIMELINE_PROJECTION";
 const COMPACT_REQUEST_SENTINEL = "CRITICAL: Respond with TEXT ONLY";
@@ -29,9 +31,6 @@ const PENDING_REPLY_TOKEN = "upstream-e2e-pending-ok";
 const AUTO_COMPACT_OBSERVABLE_STATUSES = ["started", "retrying", "completed", "skipped"] as const;
 
 describe("会话区 Compact Timeline Projection E2E", () => {
-  afterEach(async () => {
-    if ((await getV4PaneSnapshot()).canStop) await clickV4Stop();
-  });
   after(async () => {
     await browser.electron.restoreAllMocks();
     await clearAppData();
@@ -213,12 +212,27 @@ describe("会话区 Compact Timeline Projection E2E", () => {
     );
 
     await expandAssistantHistoriesWithContent();
-    const turns = (await readTurns()).filter((turn) => turn.text.includes(prompt));
-    expect(turns).toHaveLength(1);
-    expect(turns[0]!.histories).toBe(1);
-    expect(turns[0]!.text.split(tail)).toHaveLength(2);
-    expect(turns[0]!.markers).toEqual([{ status: "failed", origin: "manual", inHistory: true }]);
-    expect(turns[0]!.rowIds.length).toBe(new Set(turns[0]!.rowIds).size);
+    await browser.waitUntil(
+      async () =>
+        (await readTimelineProjection()).compactMarkers.some(
+          (marker) =>
+            marker.operationId === "op-manual-split-failed" &&
+            marker.status === "failed" &&
+            marker.trigger === "manual" &&
+            marker.inAssistantHistory,
+        ),
+      {
+        timeout: 15000,
+        timeoutMsg: "manual compact failed marker 没有进入 assistant history",
+      },
+    );
+
+    const projection = await readTimelineProjection();
+    assertManualCompactFailedSplitProjection(projection, tailToken);
+
+    await browser.pause(1500);
+    await expandAssistantHistoriesWithContent();
+    assertManualCompactFailedSplitProjection(await readTimelineProjection(), tailToken);
   });
 });
 
@@ -392,17 +406,8 @@ async function waitForOptionalAutoCompactMarker(
         return latestMarkers.length > 0;
       },
       {
-        type: "tool",
-        callID: "manual-split-read",
-        tool: "Read",
-        state: {
-          status: "completed",
-          input: { file_path: "README.md" },
-          output: "MANUAL_COMPACT_READ_RESULT",
-          title: "Read README.md",
-          metadata: {},
-          time: { start: at + 2, end: at + 3 },
-        },
+        timeout: timeoutMs,
+        timeoutMsg: "没有观察到 auto compact marker",
       },
     )
     .catch(() => undefined);
@@ -526,11 +531,134 @@ async function injectManualCompactFailedSplitFixture(prompt: string, tailToken: 
           workspace.activeTaskId === taskIdArg ||
           Boolean(workspace.taskMessagesByTaskId?.[taskIdArg]),
       );
-    db.prepare(
-      "UPDATE message SET data=json_set(data,'$.content',?,'$.time.completed',?),time_updated=? WHERE id=?",
-    ).run(tail, at + 10, at + 10, message.id);
-    db.exec("COMMIT");
-  } finally {
-    db.close();
+      if (!state || !workspaceEntry) {
+        return {
+          ok: false,
+          reason: "task-workspace-not-found",
+        };
+      }
+
+      const [workspacePath] = workspaceEntry;
+      const now = Date.now();
+      const messages: RendererStoreRawMessage[] = [
+        {
+          content: promptArg,
+          id: "manual-split-user",
+          role: "user",
+          timestamp: now,
+          turnIndex: 0,
+        },
+        {
+          content: "",
+          durationMs: 15000,
+          id: "manual-split-assistant-before",
+          parts: [
+            { content: "思考过程 持续了几秒", type: "thought" },
+            { toolId: "tool-manual-split-glob", type: "tool-call" },
+          ],
+          role: "assistant",
+          thought: "思考过程 持续了几秒",
+          timestamp: now + 1,
+          toolCalls: [
+            {
+              input: { pattern: "**/package.json" },
+              kind: "Glob",
+              output: "package.json",
+              status: "completed",
+              title: "Glob",
+              toolId: "tool-manual-split-glob",
+              toolName: "Glob",
+            },
+          ],
+          turnIndex: 0,
+        },
+        {
+          content: "",
+          id: "manual-split-compact-failed",
+          role: "assistant",
+          syntheticTimeline: {
+            display: "separator",
+            inputId: "input-manual-split-failed",
+            kind: "synthetic",
+            operationId: "op-manual-split-failed",
+            phase: "mid_turn",
+            reason: "E2E fixture manual compact failed",
+            status: "failed",
+            trigger: "manual",
+            type: "context_compaction",
+            version: 1,
+          },
+          timestamp: now + 2,
+          turnIndex: 0,
+        },
+        {
+          content: tailTokenArg,
+          durationMs: 11000,
+          id: "manual-split-assistant-tail",
+          parts: [
+            { content: "压缩失败后继续思考", type: "thought" },
+            { content: tailTokenArg, type: "content" },
+          ],
+          role: "assistant",
+          thought: "压缩失败后继续思考",
+          timestamp: now + 3,
+          turnIndex: 0,
+        },
+      ];
+
+      state.setTaskMessages?.(workspacePath, taskIdArg, messages);
+      state.setTaskRuntimeState?.(workspacePath, taskIdArg, "completed");
+      return {
+        ok: true,
+        taskId: taskIdArg,
+        workspacePath,
+      };
+    },
+    rootSnapshot.taskId,
+    prompt,
+    tailToken,
+  )) as ManualCompactFailedSplitFixtureResult;
+
+  if (!result.ok) {
+    throw new Error(`manual compact failed split fixture 注入失败: ${result.reason}`);
   }
 }
+
+interface RendererStoreRawMessage {
+  content?: string;
+  durationMs?: number;
+  id?: string;
+  parts?: Array<{
+    content?: string;
+    toolId?: string;
+    type?: string;
+  }>;
+  role?: string;
+  syntheticTimeline?: {
+    display?: string;
+    inputId?: string;
+    kind?: string;
+    operationId?: string;
+    phase?: string;
+    reason?: string;
+    status?: string;
+    trigger?: string;
+    type?: string;
+    version?: number;
+  };
+  timestamp?: number;
+  thought?: string;
+  toolCalls?: unknown[];
+  turnIndex?: number;
+}
+
+type ManualCompactFailedSplitFixtureResult =
+  | {
+      ok: true;
+      taskId: string;
+      workspacePath: string;
+    }
+  | {
+      ok: false;
+      reason: string;
+    };
