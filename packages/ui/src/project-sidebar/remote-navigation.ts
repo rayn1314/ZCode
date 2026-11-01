@@ -5,6 +5,48 @@ import type {
   ProjectSidebarProps,
 } from "@/project-sidebar/contract.js";
 
+/**
+ * 同一设备在途的未指定目录连接。Host 把这类 connect 按设备复用为同一 logical session，
+ * Renderer 也必须按 hostId 合并，才能让所有等待者共享同一个结果与释放责任。
+ */
+interface HostConnectionFlight {
+  readonly sessionId: Promise<string>;
+  waiters: number;
+  claimed: boolean;
+}
+
+const hostConnectionFlights = new Map<string, HostConnectionFlight>();
+
+function joinHostConnectionFlight(
+  hostId: string,
+  connect: () => Promise<string>,
+): HostConnectionFlight {
+  const current = hostConnectionFlights.get(hostId);
+  if (current) {
+    current.waiters += 1;
+    return current;
+  }
+  const flight: HostConnectionFlight = { sessionId: connect(), waiters: 1, claimed: false };
+  hostConnectionFlights.set(hostId, flight);
+  return flight;
+}
+
+/** 不接管就退出；返回 true 表示自己是最后一个等待者且无人接管，需要释放这次连接。 */
+function leaveHostConnectionFlight(hostId: string, flight: HostConnectionFlight): boolean {
+  flight.waiters -= 1;
+  if (flight.waiters > 0 || flight.claimed) return false;
+  if (hostConnectionFlights.get(hostId) === flight) hostConnectionFlights.delete(hostId);
+  return true;
+}
+
+/** 开始绑定目录即接管连接；之后恢复的等待者不能把同一 session 改绑到其他目录。 */
+function claimHostConnectionFlight(hostId: string, flight: HostConnectionFlight): void {
+  if (flight.claimed) throw new Error("project.navigation-cancelled");
+  flight.claimed = true;
+  flight.waiters -= 1;
+  if (hostConnectionFlights.get(hostId) === flight) hostConnectionFlights.delete(hostId);
+}
+
 /** 连接实例归 Host；这里只申请/绑定 logical attachment，不按 path 复用另一台设备的 scope。 */
 export async function attachRemoteProjectWorkspace(input: {
   hostId: string;
@@ -31,7 +73,8 @@ export async function attachRemoteProjectWorkspace(input: {
   assertCurrent();
   const host = await input.remoteService.connectHost(input.hostId);
   assertCurrent();
-  if (host.id !== input.hostId || !host.target) throw new Error("project.host-identity-changed");
+  const target = host.target;
+  if (host.id !== input.hostId || !target) throw new Error("project.host-identity-changed");
   if (input.expectedMembershipId && host.membershipId !== input.expectedMembershipId)
     throw new Error("remote-project.host-removed");
   const validateMembership = async () => {

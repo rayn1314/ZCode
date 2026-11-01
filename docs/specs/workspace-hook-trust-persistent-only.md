@@ -37,7 +37,7 @@ Workspace Hook 只保留一种用户授权：对当前工作区中某一条精�
 ### 2.3 必须检查的关系
 
 - `must-inspect`：共享协议 decision schema、review controller、Trust coordinator、Hooks Settings 行组件、i18n 与相关测试。
-- `should-inspect`：pending banner、continuous/replayable projection、Trust store、policy、revoke 与 digest 变化。
+- `should-inspect`：Hook 图标浮层、continuous/replayable projection、Trust store、policy、revoke 与 digest 变化。
 - `invariant-only`：普通工具权限 `Allow once`、provider execution boundary、desktop queue 与 mobile replayable queue。
 - `evidence-only`：旧审核面板、once-grant/session-family 测试和 UAT 文案；它们用于证明清理完整性，不再定义产品行为。
 
@@ -79,7 +79,7 @@ Settings、显示锁定开关或发起 Trust 都不得为了界面效果静默�
 ```text
 会话发现 enabled + untrusted Hook，或 Settings 静态发现任意 untrusted Hook
   -> Runtime 自然事件仍跳过 Hook，turn 继续
-  -> 用户通过 pending banner 或自行进入 Hooks 设置
+  -> 用户通过 Hook 图标浮层 或自行进入 Hooks 设置
   -> 静态 Trust 状态立即显示“信任”与锁定关闭的有效运行开关
   -> 点击后优先复用当前 session review flow
   -> 当前没有 task/session 时，经 workspace 级只读 Agent RPC 重新发现 canonical snapshot
@@ -102,7 +102,7 @@ workspace 级 Agent Trust authority，不能自行写 Trust Store。该入口不
 - 信任只作用于未来自然发生的 Hook event，不追溯执行已经跳过的事件。
 - 被跳过的 `SessionStart` 不在当前 task 的第二、第三个 prompt 补跑；它最早在下一次真实 SessionStart（新 task/session）运行。
 - review deadline 只使 immutable request 过期并关闭当前操作快照，不写负向决定、不清除 pending admission。
-- 页面关闭、离开 Settings、attachment 断连、banner dismiss 均不改变 Trust。
+- 页面关闭、离开 Settings、attachment 断连、图标忽略均不改变 Trust。
 - partial trust 后，已成功项按钮消失；若仍有 pending 项，Runtime 发布新的 generation，其他按钮继续可用。
 
 时序：
@@ -208,7 +208,7 @@ Renderer              V4/Bootstrap                 Core / Trust Store
 2. Runtime 与 Settings 必须共享 `discoverWorkspaceHookConfigPaths` 的候选编号和 canonical-path
    去重结果。explicit path 不得绕过该函数另行追加；加载失败的候选仍占 discovery order，避免
    后续声明 digest 整体错位。
-3. Pending banner 的 dismiss 是 renderer 本地、非持久状态，但点击必须立即触发组件重渲染；
+3. Hook 图标的忽略是 renderer 本地、非持久状态，但点击必须立即触发组件重渲染；
    key 仍为 `sessionId + bundleDigest`，因此 bundle 变化后提示自然恢复。
 4. Controller 的唯一生产入口是 `requestReview`。同一 pending flow 的重复请求必须复用 flow 和
    supervisor；并发 mutation 由 controller 队列串行。Trust store 已提交后，即使 deadline 使旧

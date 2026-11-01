@@ -5,10 +5,11 @@ import {
   applySearchResultHighlight,
   clearConversationFindHighlights,
   clearSearchResultHighlight,
+  getMountedConversationFindRow,
   scrollConversationFindRangeIntoView,
 } from "@/v4/conversationFindHighlightDom.js";
 import {
-  buildConversationFindIndex,
+  createConversationFindIndexBuilder,
   findConversationMatchIndexByKey,
   getConversationFindMatchKey,
   resolveConversationFindActiveIndex,
@@ -16,7 +17,10 @@ import {
   type ConversationFindMatch,
   type ConversationFindMatchKey,
 } from "@/v4/conversationFindIndex.js";
-import type { ConversationTurnRenderUnit } from "@/v4/conversationTurnRenderUnits.js";
+import type {
+  ConversationTurnRenderUnit,
+  ConversationTurnRenderUnitsPartition,
+} from "@/v4/conversationTurnRenderUnits.js";
 import type {
   ChatSearchResultHighlightRequest,
   ConversationFindMatchState,
@@ -28,7 +32,8 @@ const SEARCH_RESULT_HIGHLIGHT_DURATION_MS = 3000;
 
 export interface UseConversationTimelineFindOptions {
   rootRef: React.RefObject<HTMLElement | null>;
-  renderUnits: readonly ConversationTurnRenderUnit[];
+  /** 按「历史 + 尾轮」分区的 render unit；历史段引用在流式帧之间不变。 */
+  renderUnits: ConversationTurnRenderUnitsPartition;
   rows: readonly ConversationRow[];
   mountedRowsKey: string;
   canLoadOlder: boolean;
@@ -42,6 +47,7 @@ export interface UseConversationTimelineFindOptions {
   searchResultHighlightRequest?: ChatSearchResultHighlightRequest | null;
   onSearchResultHighlightDone?: (requestId: number) => void;
   scrollToUnit: (unitIndex: number) => void;
+  isMountedLayoutMeasured: () => boolean;
 }
 
 function normalizeSearchResultSnippet(text: string): string {
@@ -76,7 +82,11 @@ export function useConversationTimelineFind({
   searchResultHighlightRequest,
   onSearchResultHighlightDone,
   scrollToUnit,
+  isMountedLayoutMeasured,
 }: UseConversationTimelineFindOptions) {
+  const buildFindIndex = useMemo(() => createConversationFindIndexBuilder(), []);
+  // 未查找时的固定空索引：依赖它的 effect 不会随每个流式帧重跑。
+  const emptyFindIndex = useMemo(() => buildFindIndex([], ""), [buildFindIndex]);
   const codeCommentCardsEnabled = useAssistantCodeCommentFeatureEnabled();
   const findStable = sessionPhase !== "running" && sessionPhase !== "prewarming";
   const unitFindCacheRef = useRef(
@@ -118,11 +128,20 @@ export function useConversationTimelineFind({
   const searchResultFindIndex = useMemo(
     () =>
       findStable && searchResultHighlightRequest
-        ? buildConversationFindIndex(renderUnits, searchResultHighlightRequest.query, {
-            projectAssistantCodeComments: codeCommentCardsEnabled,
-          })
-        : buildConversationFindIndex([], ""),
-    [codeCommentCardsEnabled, findStable, renderUnits, searchResultHighlightRequest],
+        ? buildFindIndex(
+            [...renderUnits.history, ...renderUnits.tail],
+            searchResultHighlightRequest.query,
+            { projectAssistantCodeComments: codeCommentCardsEnabled },
+          )
+        : emptyFindIndex,
+    [
+      buildFindIndex,
+      codeCommentCardsEnabled,
+      emptyFindIndex,
+      findStable,
+      renderUnits,
+      searchResultHighlightRequest,
+    ],
   );
   const [resolvedFindActiveIndex, setResolvedFindActiveIndex] = useState(-1);
   const findActiveKeyRef = useRef<ConversationFindMatchKey | null>(null);
@@ -204,13 +223,20 @@ export function useConversationTimelineFind({
     if (!conversationFindIndex.query || !activeFindMatch) {
       return;
     }
-    const scrollKey = `${conversationFindIndex.query}:${activeFindMatch.rowId}:${activeFindMatch.rowMatchIndex}:${activeFindMatch.unitIndex}`;
+    // Bug 根因：单命中回环只更新 DOM 高亮请求，离开虚拟窗口后已没有 Range 可滚动。
+    // 显式导航同样驱动虚拟窗口定位；被动命中回报仍按相同请求去重。
+    const scrollKey = `${conversationFindNavigationRequestId}:${conversationFindIndex.query}:${activeFindMatch.rowId}:${activeFindMatch.rowMatchIndex}:${activeFindMatch.unitIndex}`;
     if (lastFindScrollKeyRef.current === scrollKey) {
       return;
     }
     lastFindScrollKeyRef.current = scrollKey;
     scrollToUnit(activeFindMatch.unitIndex);
-  }, [activeFindMatch, conversationFindIndex.query, scrollToUnit]);
+  }, [
+    activeFindMatch,
+    conversationFindIndex.query,
+    conversationFindNavigationRequestId,
+    scrollToUnit,
+  ]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -227,9 +253,26 @@ export function useConversationTimelineFind({
         activeMatch: activeFindMatch,
       });
       const highlightScrollKey = `${conversationFindNavigationRequestId}:${conversationFindIndex.query}:${activeFindMatch?.rowId ?? "none"}:${activeFindMatch?.rowMatchIndex ?? -1}:${activeFindMatch?.unitIndex ?? -1}`;
-      if (activeRange && lastFindHighlightScrollKeyRef.current !== highlightScrollKey) {
+      // 挂载不等于布局已入账；尺寸仍是估计值时居中会使用即将失效的坐标。
+      // 用本批实际布局确认交接，尺寸提交由 mountedRowsKey 唤醒，不依赖固定延时。
+      if (
+        lastFindHighlightScrollKeyRef.current !== highlightScrollKey &&
+        isMountedLayoutMeasured()
+      ) {
+        // 宽度改变时暂停测高补偿，目标可能被前方行增高挤出虚拟窗口。
+        // 仅未完成的请求随测量提交重新定位；到位后用户滚走不能再次拉回。
+        // 源 Markdown 标记、链接地址可能没有 DOM Range；已挂载的目标必须结束请求，
+        // 否则用户滚走触发窗口更新后会被反复拉回。只有目标行未挂载才继续粗定位。
+        if (
+          !activeRange &&
+          activeFindMatch &&
+          !getMountedConversationFindRow(root, activeFindMatch.rowId)
+        ) {
+          scrollToUnit(activeFindMatch.unitIndex);
+          return;
+        }
         lastFindHighlightScrollKeyRef.current = highlightScrollKey;
-        scrollConversationFindRangeIntoView(activeRange);
+        if (activeRange) scrollConversationFindRangeIntoView(activeRange);
       }
     });
 
@@ -240,6 +283,8 @@ export function useConversationTimelineFind({
     conversationFindQuery,
     conversationFindNavigationRequestId,
     mountedRowsKey,
+    isMountedLayoutMeasured,
+    scrollToUnit,
     rootRef,
   ]);
 
@@ -328,14 +373,25 @@ export function useConversationTimelineFind({
         query: request.query,
         match,
       });
-      if (!range) {
+      if (!isMountedLayoutMeasured()) {
+        return;
+      }
+      // 历史搜索结果同样区分未挂载和不可高亮，避免无 Range 请求永久抢占滚动。
+      if (!range && !getMountedConversationFindRow(root, match.rowId)) {
+        scrollToUnit(match.unitIndex);
         return;
       }
       searchResultAppliedRequestRef.current = request.requestId;
-      scrollConversationFindRangeIntoView(range);
       if (searchResultCleanupTimerRef.current !== undefined) {
         window.clearTimeout(searchResultCleanupTimerRef.current);
+        searchResultCleanupTimerRef.current = undefined;
       }
+      if (!range) {
+        clearSearchResultHighlight();
+        onSearchResultHighlightDone?.(request.requestId);
+        return;
+      }
+      scrollConversationFindRangeIntoView(range);
       searchResultCleanupTimerRef.current = window.setTimeout(() => {
         clearSearchResultHighlight();
         onSearchResultHighlightDone?.(request.requestId);
@@ -349,6 +405,7 @@ export function useConversationTimelineFind({
     findStable,
     loadingOlder,
     mountedRowsKey,
+    isMountedLayoutMeasured,
     onSearchResultHighlightDone,
     rootRef,
     rows,

@@ -60,6 +60,8 @@ import { EXPLORE_AGENT_ALLOWED_TOOLS } from "./explore-tools.js";
 import {
   formatLocalAgentTaskNotification,
   formatLocalAgentTaskRevivedNotification,
+  localAgentSubagentResult,
+  type LocalAgentTaskNotificationInput,
 } from "./completion-notification.js";
 import { classifySubagentFailure, formatSubagentFailureGuidance } from "./failure-recovery.js";
 import { createSubagentMessageSink } from "./message-steering.js";
@@ -133,6 +135,8 @@ export type EnqueueParentTaskNotification = (
 ) => undefined;
 
 export interface ExploreSubagentPortOptions {
+  /** runtime 工厂保留的子实例（含 turn 已结束但仍有辅助工作）由同一 owner 释放。 */
+  closeOwnedRuntimes?: () => Promise<void>;
   runExploreAgent: (
     request: ExploreSubagentRuntimeRequest,
     options?: SubagentRunOptions,
@@ -207,6 +211,35 @@ function withBackgroundDeniedNotice(output: AgentOutput): AgentOutput {
 }
 
 export function createExploreSubagentPort(options: ExploreSubagentPortOptions): SubagentPort {
+  const pending = new Set<Promise<unknown>>();
+  const cleanupErrors: unknown[] = [];
+  const shutdown = new AbortController();
+  let closed = false;
+  let closePromise: Promise<void> | undefined;
+  const track = <T>(work: Promise<T>, critical = false): Promise<T> => {
+    pending.add(work);
+    void work.then(
+      () => pending.delete(work),
+      (error: unknown) => {
+        pending.delete(work);
+        if (critical) cleanupErrors.push(error);
+      },
+    );
+    return work;
+  };
+  const runExploreAgent = options.runExploreAgent;
+  options = {
+    ...options,
+    runExploreAgent: (request, runOptions) =>
+      track(
+        runExploreAgent(request, {
+          ...runOptions,
+          signal: runOptions?.signal
+            ? AbortSignal.any([runOptions.signal, shutdown.signal])
+            : shutdown.signal,
+        }),
+      ),
+  };
   const registry = options.runtimeTaskRegistry ?? new InMemoryRuntimeTaskRegistry();
   const abortControllers = new Map<string, AbortController>();
   const borrowedForegroundAgentIds = new Set<string>();
@@ -754,7 +787,7 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
           stopInitiator: stopOptions.initiator,
         }));
       }
-      const stopped = createBackgroundStoppedTask(registry, task);
+      const stopped = createBackgroundStoppedTask(registry, task, stopOptions?.initiator);
       if (!stopped) return undefined;
       return finalizeBackgroundStopped(options, registry, stopped, () => {
         abortControllers
@@ -778,11 +811,54 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
         abortControllers,
         request,
         sendOptions,
+        track,
       );
     },
   };
 
-  return port;
+  // 后台只脱离父 turn；owner 始终持有真实执行和收尾链，不能把 abort guard 返回当作关闭完成。
+  const admit =
+    <A extends unknown[], R>(operation: (...args: A) => Promise<R>) =>
+    (...args: A): Promise<R> => {
+      if (closed) return Promise.reject(new Error("Subagent owner is closed"));
+      return track(operation(...args));
+    };
+  return {
+    ...port,
+    launch: admit(port.launch),
+    run: admit(port.run),
+    start: admit(port.start),
+    sendMessage: admit(port.sendMessage!),
+    close: () => {
+      closed = true;
+      closePromise ??= (async () => {
+        // 沿单任务停止链先提交终态再取消，避免 abort guard 与停止入口竞争发布终态。
+        // 全部 stop 并行发起；某个终态写入失败也必须继续广播 owner 取消。
+        const stopped = await Promise.allSettled(
+          Object.values(registry.all())
+            .filter((task) => task.type === "local_agent" && !isTerminalRuntimeTask(task))
+            .map((task) => port.stopTask!(task.taskId)),
+        );
+        shutdown.abort(new Error("Session runtime closed"));
+        for (const controller of abortControllers.values())
+          controller.abort(shutdown.signal.reason);
+        while (pending.size > 0) await Promise.allSettled(pending);
+        // 释放失败属于本次尝试；不能把它写入永久事件错误账，否则重试成功也无法关闭。
+        const errors = [...cleanupErrors];
+        try {
+          await options.closeOwnedRuntimes?.();
+        } catch (error) {
+          errors.push(error);
+        }
+        for (const result of stopped) if (result.status === "rejected") errors.push(result.reason);
+        if (errors.length > 0) throw new AggregateError(errors, "Subagent cleanup failed");
+      })().catch((error) => {
+        closePromise = undefined;
+        throw error;
+      });
+      return closePromise;
+    },
+  };
 }
 
 interface SubagentLifecycle {
@@ -1026,6 +1102,7 @@ function createSubagentLifecycle(
   });
   const childTraceContext = createChildTraceContext(runTraceContext, {
     sessionId: childSessionId,
+    rootSessionId: runTraceContext.rootSessionId ?? request.sessionId,
     turnId: request.turnId,
     attributes: {
       agentId,
@@ -1076,6 +1153,7 @@ function createSubagentLifecycleFromTask(
   });
   const childTraceContext = createChildTraceContext(runTraceContext, {
     sessionId: childSessionId,
+    rootSessionId: runTraceContext.rootSessionId ?? request.sessionId,
     turnId: request.turnId,
     attributes: {
       agentId,
@@ -1105,7 +1183,8 @@ async function sendMessageToLocalAgent(
   registry: RuntimeTaskRegistry,
   abortControllers: Map<string, AbortController>,
   request: SubagentSendMessageRequest,
-  sendOptions?: SubagentSendMessageOptions,
+  sendOptions: SubagentSendMessageOptions | undefined,
+  track: <T>(work: Promise<T>, critical?: boolean) => Promise<T>,
 ): Promise<SubagentSendMessageResult> {
   if (sendOptions?.signal?.aborted) {
     return createSendMessageFailure(request, `SendMessage was aborted for ${request.to}.`);
@@ -1145,6 +1224,7 @@ async function sendMessageToLocalAgent(
     request,
     message,
     sendOptions,
+    track,
   );
 }
 
@@ -1201,7 +1281,8 @@ async function resumeTerminalAgentInBackground(
   task: RuntimeTaskSnapshot,
   request: SubagentSendMessageRequest,
   message: RuntimeTaskPendingMessage,
-  sendOptions?: SubagentSendMessageOptions,
+  sendOptions: SubagentSendMessageOptions | undefined,
+  track: <T>(work: Promise<T>, critical?: boolean) => Promise<T>,
 ): Promise<SubagentSendMessageResult> {
   const profile = profiles.find((candidate) => candidate.name === task.agentType);
   if (!profile) {
@@ -1216,7 +1297,9 @@ async function resumeTerminalAgentInBackground(
     turnId: request.turnId,
     parentToolCallId: request.parentToolCallId,
     agentType: task.agentType,
-    description: request.summary || task.description,
+    // summary 只用于预览，不改任务描述。
+    // 修复原因：恢复时用 summary 作描述，完成通知和卡片标题都会变成这次消息的摘要。
+    description: task.description,
     prompt: request.message,
     workingDirectory: request.workingDirectory,
     workspaceRoot: request.workspaceRoot,
@@ -1650,6 +1733,7 @@ async function runBackgroundAgent(
   let activityWatchdog: ReturnType<typeof createTaskActivityWatchdog> | undefined;
   try {
     if (isTerminalRuntimeTask(registry.get(lifecycle.agentId) ?? { status: "lost" })) {
+      executionOptions.onSessionStartFailed?.(new Error("Subagent stopped during startup"));
       return;
     }
     // 进程级座位闸门（复活即占座）：等座在看门狗武装**之前**——等座是合法等待，不该吃
@@ -1855,7 +1939,7 @@ async function finalizeBackgroundCompletion(
   if (current && isTerminalRuntimeTask(current)) return;
 
   await writeCompletedAgentArtifacts(lifecycle, request, completed.output);
-  const notification = formatLocalAgentTaskNotification({
+  const notification: LocalAgentTaskNotificationInput = {
     agentId: completed.output.agentId,
     agentType: completed.output.agentType,
     description: completed.output.description,
@@ -1867,7 +1951,7 @@ async function finalizeBackgroundCompletion(
     totalTokens: completed.output.totalTokens,
     totalToolUseCount: completed.output.totalToolUseCount,
     usage: completed.output.usage,
-  });
+  };
   const completedAt = new Date();
   const task = registry.update(lifecycle.agentId, (current) => ({
     ...withoutRuntimeMessageState(current),
@@ -1947,7 +2031,7 @@ async function finalizeBackgroundFailure(
   const completedAt = new Date();
   const totalDurationMs = Date.now() - lifecycle.startedAt;
   await writeFailedAgentArtifacts(lifecycle, request, errorMessage);
-  const notification = formatLocalAgentTaskNotification({
+  const notification: LocalAgentTaskNotificationInput = {
     agentId: lifecycle.agentId,
     agentType: request.agentType,
     description: request.description,
@@ -1958,7 +2042,7 @@ async function finalizeBackgroundFailure(
     parentToolCallId: String(request.parentToolCallId),
     status: "failed",
     totalDurationMs,
-  });
+  };
   const task = registry.update(lifecycle.agentId, (current) => ({
     ...withoutRuntimeMessageState(current),
     status: "failed",
@@ -2015,6 +2099,7 @@ async function finalizeBackgroundFailure(
 }
 
 interface StoppedBackgroundAgentTask {
+  initiator: SubagentStopOptions["initiator"];
   previousTask: RuntimeTaskSnapshot;
   task: RuntimeTaskSnapshot;
   totalDurationMs: number;
@@ -2032,6 +2117,7 @@ const BACKGROUND_AGENT_STOPPED_STATE = {
 function createBackgroundStoppedTask(
   registry: RuntimeTaskRegistry,
   task: RuntimeTaskSnapshot,
+  initiator: SubagentStopOptions["initiator"],
 ): StoppedBackgroundAgentTask | undefined {
   const current = registry.get(task.taskId);
   if (!current || isTerminalRuntimeTask(current)) return undefined;
@@ -2049,7 +2135,7 @@ function createBackgroundStoppedTask(
   };
 
   const traceContext = traceContextFromRuntimeTask(stopped);
-  return { previousTask: current, task: stopped, totalDurationMs, traceContext };
+  return { initiator, previousTask: current, task: stopped, totalDurationMs, traceContext };
 }
 
 async function finalizeBackgroundStopped(
@@ -2058,16 +2144,16 @@ async function finalizeBackgroundStopped(
   stopped: StoppedBackgroundAgentTask,
   onCommitted?: () => void,
 ): Promise<RuntimeTaskSnapshot | undefined> {
-  const notification = formatLocalAgentTaskNotification({
+  const notification: LocalAgentTaskNotificationInput = {
     agentId: stopped.task.agentId,
     agentType: stopped.task.agentType,
     description: stopped.task.description,
     outputFile: stopped.task.outputFile ?? "",
     parentToolCallId: String(stopped.task.parentToolCallId ?? stopped.task.taskId),
     status: BACKGROUND_AGENT_STOPPED_STATE.notificationStatus,
-    stopInitiator: stopped.task.stopInitiator,
+    stopInitiator: stopped.initiator,
     totalDurationMs: stopped.totalDurationMs,
-  });
+  };
   await writeStoppedAgentArtifacts(stopped.task);
   registry.update(stopped.task.taskId, (current) => ({
     ...stopped.task,
@@ -2610,7 +2696,7 @@ function enqueueBackgroundNotification(
   options: ExploreSubagentPortOptions,
   registry: RuntimeTaskRegistry,
   taskId: string,
-  message: string,
+  notification: LocalAgentTaskNotificationInput,
   traceContext: TraceContext,
 ): boolean {
   if (!options.enqueueParentTaskNotification) {
@@ -2641,12 +2727,14 @@ function enqueueBackgroundNotification(
         backgroundSource: "subagent",
         title: task.description.trim() || taskId,
         workId: taskId,
+        // 通知文本与结构化终态出自同一份输入，App 不解析文本。
+        subagentResult: localAgentSubagentResult(notification),
       },
       taskId,
       // 三个 finalize 调用方都已先把 registry 更新为终态，此处读到的即宣告状态；
       // 任务缺席时留空——投递时没有宣告状态就不消解，保守投递。
       ...(task && isTerminalRuntimeTask(task) ? { announcedTaskStatus: task.status } : {}),
-      text: message,
+      text: formatLocalAgentTaskNotification(notification),
       traceContext,
     });
   } catch (error) {

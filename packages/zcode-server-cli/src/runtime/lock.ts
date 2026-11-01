@@ -1,8 +1,25 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { uptime } from "node:os";
 import { dirname } from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
+interface LockOwnerRecord {
+  ownerToken?: string;
+  pid?: number;
+  processIdentity?: string;
+}
+
+// 本进程当前持有的锁与恢复门 token。PID 等于自己时只有它能证明锁是本进程写的。
+const heldOwnerTokens = new Set<string>();
+let ownProcessIdentity: Promise<string | null | undefined> | undefined;
+
+/** 本实例持有的锁已不在路径上：missing 为锁文件不存在，taken 为路径上的锁属于其他 owner。 */
+export type DataRootLockLoss = "missing" | "taken";
 
 export type DataRootLockInspection =
   | { state: "missing" }
@@ -149,10 +166,34 @@ export class DataRootLock {
         if (await this.tryAcquireOnce()) return;
       } finally {
         await this.releaseOwnedPath(recoveryPath, recoveryToken);
+        heldOwnerTokens.delete(recoveryToken);
       }
       await new Promise<void>((resolve) => setTimeout(resolve, 5));
     }
     throw new Error("Another ZCode Server instance is already running");
+  }
+
+  /**
+   * 路径上的锁已不是本实例写下的那一份时返回原因：missing 为文件不存在，taken 为换成了其他 owner；仍持有返回 null。
+   * 只认这两种确定证据；读取出错（权限、I/O）无法判断，按仍持有处理，不因瞬时错误让 daemon 退出。
+   */
+  public async readLoss(): Promise<DataRootLockLoss | null> {
+    const ownerToken = this.ownerToken;
+    if (!ownerToken) return null;
+    let raw: string;
+    try {
+      raw = await readFile(this.path, "utf8");
+    } catch (error: unknown) {
+      return error instanceof Error && "code" in error && error.code === "ENOENT"
+        ? "missing"
+        : null;
+    }
+    try {
+      return toOwnerRecord(JSON.parse(raw)).ownerToken === ownerToken ? null : "taken";
+    } catch {
+      // 新 owner 以 wx 建锁后、写完内容前读到的是不完整内容，同样说明路径已属于别人。
+      return "taken";
+    }
   }
 
   public async release(): Promise<void> {
@@ -160,13 +201,17 @@ export class DataRootLock {
     this.handle = undefined;
     const token = this.ownerToken;
     this.ownerToken = undefined;
-    if (token) await this.releaseOwnedPath(this.path, token);
+    if (token) {
+      await this.releaseOwnedPath(this.path, token);
+      heldOwnerTokens.delete(token);
+    }
   }
 
   private async tryAcquireOnce(): Promise<boolean> {
     const ownerToken = randomUUID();
     let handle: FileHandle | undefined;
     try {
+      const record = await createOwnerRecord(ownerToken);
       handle = await open(this.path, "wx", 0o600);
       await handle.writeFile(await createOwnerRecord(ownerToken));
       this.handle = handle;
@@ -179,6 +224,7 @@ export class DataRootLock {
       if (observed?.record.ownerToken === ownerToken) {
         await this.releaseOwnedPath(this.path, ownerToken);
       }
+      heldOwnerTokens.delete(ownerToken);
       throw error;
     }
   }
@@ -256,6 +302,7 @@ export class DataRootLock {
     const ownerToken = randomUUID();
     let handle: FileHandle | undefined;
     try {
+      const record = await createOwnerRecord(ownerToken);
       handle = await open(path, "wx", 0o600);
       await handle.writeFile(await createOwnerRecord(ownerToken));
       await handle.close();
@@ -267,6 +314,7 @@ export class DataRootLock {
         if (observed?.record.ownerToken === ownerToken) {
           await this.releaseOwnedPath(path, ownerToken);
         }
+        heldOwnerTokens.delete(ownerToken);
         throw error;
       }
     } finally {
@@ -313,4 +361,71 @@ export class DataRootLock {
     }
     await rename(quarantine, path).catch(() => undefined);
   }
+}
+
+function toOwnerRecord(parsed: unknown): LockOwnerRecord {
+  if (typeof parsed !== "object" || parsed === null) return {};
+  const value = parsed as { ownerToken?: unknown; pid?: unknown; processIdentity?: unknown };
+  return {
+    ownerToken: typeof value.ownerToken === "string" ? value.ownerToken : undefined,
+    pid:
+      typeof value.pid === "number" && Number.isInteger(value.pid) && value.pid > 0
+        ? value.pid
+        : undefined,
+    processIdentity: typeof value.processIdentity === "string" ? value.processIdentity : undefined,
+  };
+}
+
+async function createOwnerRecord(ownerToken: string): Promise<Record<string, unknown>> {
+  ownProcessIdentity ??= readProcessIdentity(process.pid);
+  const processIdentity = await ownProcessIdentity;
+  return {
+    pid: process.pid,
+    acquiredAt: Date.now(),
+    ownerToken,
+    ...(processIdentity ? { processIdentity } : {}),
+  };
+}
+
+
+/**
+ * 读取进程身份。PID 会被复用，进程启动时刻不会。
+ * - Linux：boot_id + /proc/<pid>/stat 的 starttime。容器重启不换内核，boot_id 不变但 starttime 会变；
+ *   整机重启后 boot_id 变化，排除 starttime 恰好相同的情况。
+ * - macOS：ps 输出的启动时刻，固定 UTC 格式化。
+ * 返回 null 表示进程不存在，undefined 表示读不到身份。
+ */
+async function readProcessIdentity(pid: number): Promise<string | null | undefined> {
+  if (process.platform === "linux") {
+    let stat: string;
+    try {
+      stat = await readFile(`/proc/${pid}/stat`, "utf8");
+    } catch (error: unknown) {
+      return error instanceof Error && "code" in error && error.code === "ENOENT"
+        ? null
+        : undefined;
+    }
+    // comm 字段可能含空格和括号；从最后一个 ")" 之后数，state 是第 3 个字段，starttime 是第 22 个。
+    const startTime = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    if (!startTime) return undefined;
+    const bootId = await readFile("/proc/sys/kernel/random/boot_id", "utf8").catch(() => "");
+    return `${bootId.trim()}:${startTime}`;
+  }
+  if (process.platform === "darwin") {
+    try {
+      // Bug 原因：ps 按调用进程的时区格式化 lstart。写锁与检查锁的进程 TZ 不同（shell 设置了 TZ
+      // 的 SSH 进程与 launchd 拉起的 Supervisor，或系统时区变化前后）时，同一进程身份不同，
+      // 活着的持锁者被判为 stale 并被接管。固定 UTC，身份只取决于进程的启动时刻。
+      const { stdout } = await execFileAsync("ps", ["-o", "lstart=", "-p", String(pid)], {
+        env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+      });
+      return stdout.trim() || null;
+    } catch (error: unknown) {
+      // ps 找不到该 PID 时以退出码 1 结束；ps 本身不可用时 code 是字符串。
+      return error instanceof Error && "code" in error && typeof error.code === "number"
+        ? null
+        : undefined;
+    }
+  }
+  return undefined;
 }

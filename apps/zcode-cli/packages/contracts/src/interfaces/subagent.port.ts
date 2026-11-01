@@ -108,7 +108,8 @@ export interface SubagentSendMessageRequest {
   turnId?: TurnId;
   parentToolCallId: ToolCallId | string;
   to: string;
-  summary: string;
+  /** 可选：只用于 UI 预览，缺省时用 message 的第一行；交付给 child 的只有 message。 */
+  summary?: string;
   message: string;
   workingDirectory: string;
   workspaceRoot: string;
@@ -160,6 +161,8 @@ export interface SubagentTaskSnapshot {
 }
 
 export interface SubagentPort {
+  /** 关闭准入，取消所属执行并等待真实执行和资源清理；不删除历史。 */
+  close?(): Promise<void>;
   launch(request: SubagentLaunchRequest, options?: SubagentLaunchOptions): Promise<AgentOutput>;
   run(request: SubagentRunRequest, options?: SubagentRunOptions): Promise<AgentOutput>;
   start?(

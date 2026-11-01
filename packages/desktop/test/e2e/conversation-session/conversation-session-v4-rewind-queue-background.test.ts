@@ -7,6 +7,7 @@ import {
 import {
   clickV4Stop,
   clickV4QueueItemSendNow,
+  describeV4BackgroundFailureState,
   editFirstV4UserQuery,
   getV4BackgroundWorks,
   getV4PaneSnapshot,

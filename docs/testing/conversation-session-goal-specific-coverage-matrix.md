@@ -1,5 +1,9 @@
 # Conversation Session Goal Specific Coverage Matrix
 
+> `retired:` 逐处标记已退役 App 单测，仅供追溯；原通过记录不代表现行覆盖。独立断言缺口需由后续验收补齐。
+
+> 2026-10-26：App 业务单测已按[测试规格](unit-test-quality.md)退役。本文中的相关单测路径和历史通过记录不再代表现行覆盖；CLI/CUA、工程测试、E2E 与浏览器验收证据仍按各自状态解释。未补验收的场景不得自动视为已覆盖。
+
 本文只统计 goal 专项组合，避免把普通 running/queue/compact 的通用覆盖误算成 goal 覆盖。
 
 注意：goal 相关 spec 当前随 conversation 主路径一起迁入 `packages/desktop/test/e2e/conversation-session/manual-review/pending/`。本文件里的 `covered` 表示已有历史专项 setup/action/assert；在人工 review 并升格回默认路径前，它们不代表默认 conversation 质量门禁已经收口。

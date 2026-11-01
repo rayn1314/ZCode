@@ -1,23 +1,25 @@
+import { releaseControlledReplay } from "#e2e/helpers/controlled-replay";
 import { clearAppData } from "../../../helpers/desktop-app.js";
 import {
   E2E_REPLY_TOKEN,
-  assertVisibleUserMessagesNotContaining,
-  clickChatSend,
+  waitForV4CompactMarker,
+  waitForV4AssistantMessageContaining,
+  assertVisibleV4UserMessagesNotContaining,
+  clickV4Send,
+  prepareV4ConversationE2E,
+  sendV4Prompt,
+  setV4ComposerText,
+  waitForV4ConversationState,
+  waitForV4ComposerText,
+  waitForV4UserMessageContaining,
+} from "#e2e/helpers/v4-conversation";
+import {
   countUpstreamRequestsContainingAll,
   expectNoUpstreamRequestForTextWithin,
-  getQueueItems,
-  prepareConversationE2E,
-  sendPrompt,
-  typeChatPrompt,
-  waitForChatState,
-  waitForCompactMarkerStatuses,
-  waitForCompactMarkerStatus,
   waitForUpstreamRequest,
-  waitForComposerText,
   waitForUpstreamRequestContaining,
-  waitForUserMessageContaining,
-  type QueueItemSnapshot,
-} from "../../../helpers/conversation-session.js";
+} from "#e2e/helpers/conversation-session-network";
+import { getQueueItems, type QueueItemSnapshot } from "#e2e/helpers/conversation-session-queue";
 
 const ACTION_MARKER = "E2E_AUTO_ACTIONS";
 const COMPACT_REQUEST_SENTINEL = "CRITICAL: Respond with TEXT ONLY";
@@ -31,7 +33,7 @@ describe("会话区 Auto Compact Actions E2E", () => {
   it("auto compacting 中普通文本和 /goal 入队，重复 /compact 被拒绝；compact 完成后继续消费 queue", async function () {
     this.timeout(240000);
 
-    await prepareConversationE2E();
+    await prepareV4ConversationE2E();
 
     const runId = Date.now();
     const seedPrompt = `${ACTION_MARKER}_CONTEXT_SEED_${runId}: Reply with exactly "${E2E_REPLY_TOKEN}" and no other text.`;
@@ -86,14 +88,14 @@ describe("会话区 Auto Compact Actions E2E", () => {
       },
     );
 
-    await typeChatPrompt("/compact");
-    await clickChatSend();
-    await waitForComposerText("", "auto compacting 中重复 /compact 后输入框没有清空");
+    await setV4ComposerText("/compact");
+    await clickV4Send();
+    await waitForV4ComposerText("", "auto compacting 中重复 /compact 后输入框没有清空");
     await expectNoUpstreamRequestForTextWithin(COMPACT_REQUEST_SENTINEL, 800);
     expect(
       await countUpstreamRequestsContainingAll([COMPACT_REQUEST_SENTINEL, ACTION_MARKER]),
     ).toBe(compactRequestsBefore + 1);
-    await assertVisibleUserMessagesNotContaining("/compact");
+    await assertVisibleV4UserMessagesNotContaining("/compact");
 
     const queuedTextPrompt = `${ACTION_MARKER}_QUEUED_TEXT_${runId}: Reply with exactly "${E2E_REPLY_TOKEN}" and no other text.`;
     await sendPrompt(queuedTextPrompt);
@@ -113,20 +115,14 @@ describe("会话区 Auto Compact Actions E2E", () => {
 
     // auto compact 成功后应先继续原 pendingAction，再继续消费 compacting 期间追加的 future queue；
     // 录制轨迹不能停在 queue 仍挂起的中间态，否则人工 review 看不到正常收尾。
-    const completedMarker = await waitForCompactMarkerStatus(
-      "completed",
-      "auto",
-      startedMarker.inputId,
-    );
-    expect(completedMarker.operationId).toBeTruthy();
+    await releaseControlledReplay("upstream-auto-actions-compact-slow");
+    await waitForV4CompactMarker({ origin: "auto", status: "success" });
     await waitForMainModelRequest(`${ACTION_MARKER}_PENDING_TEXT_${runId}`);
     await waitForMainModelRequest(`${ACTION_MARKER}_QUEUED_TEXT_${runId}`);
-    await waitForUserMessageContaining(queuedTextPrompt);
-    await waitForChatState(
+    await waitForV4UserMessageContaining(queuedTextPrompt);
+    await waitForV4ConversationState(
       (snapshot) =>
         snapshot.state === "idle" &&
-        snapshot.runtimeStatus === "completed" &&
-        snapshot.activeInputId === null &&
         snapshot.queueCount === 0 &&
         (snapshot.targetObjective ?? "").includes(queuedGoalMarker),
       "auto compact 完成后没有继续消费 pendingAction 和 compacting 期间追加的 text/goal queue",

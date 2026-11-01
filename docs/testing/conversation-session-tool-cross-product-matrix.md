@@ -75,7 +75,7 @@ tool calls emitted: T1, T2, ... Tn
   -> ...
   -> commit result(Tn), success or failure
   -> batch terminal
-  -> drain at most one guide
+  -> drain waiting guides (turn-steering.md「Drain 边界」)
   -> next provider request in the same product turn
 ```
 

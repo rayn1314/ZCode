@@ -1,5 +1,3 @@
-/* eslint-disable max-lines -- MCP 同步服务集中维护用户目录读写、远端导入和 filesystem 路径改写，拆分会增加远端配置同步回归面。 */
-import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, posix, win32 } from "node:path";
 import type {
@@ -7,10 +5,6 @@ import type {
   LoadCliMcpFromUserDirectoryResult,
   McpScope,
   McpServerConfig,
-  McpSyncCandidate,
-  McpSyncExportedServer,
-  McpSyncImportResult,
-  McpSyncRemoteStatus,
   McpSyncSource,
   NativeMcpServerRecord,
   SaveCliMcpToUserDirectoryRequest,
@@ -32,7 +26,7 @@ interface DirectoryMcpDescriptor {
   configKeyName: McpConfigKeyName;
 }
 
-interface UserMcpRecord {
+export interface UserMcpRecord {
   name: string;
   config: McpServerConfig;
   enabled: boolean;
@@ -71,6 +65,7 @@ const DIRECTORY_MCP_DESCRIPTORS: readonly DirectoryMcpDescriptor[] = [
 ];
 
 export interface McpSyncServiceDependencies {
+  setWorkspaceMcpTrust?: IMcpSyncService["setWorkspaceMcpTrust"];
   /**
    * MCP server 运行态状态检查的执行面。真实 connect/listTools 必须发生在
    * agent 进程（workspace 的 PATH/cwd 环境），host 侧没有可替代实现；无该依赖的
@@ -83,6 +78,7 @@ export function createMcpSyncService(
   dependencies: McpSyncServiceDependencies = {},
 ): IMcpSyncService {
   return {
+    ...createMcpDataSyncMethods(),
     async loadMcpFromUserDirectory(request) {
       return loadMcpFromUserDirectory(request);
     },
@@ -91,6 +87,10 @@ export function createMcpSyncService(
         throw new Error("MCP server status listing is unavailable in this runtime");
       }
       return dependencies.listMcpServerStatuses(params);
+    },
+    async setWorkspaceMcpTrust(params) {
+      if (!dependencies.setWorkspaceMcpTrust) throw new Error("workspace_mcp_trust_unavailable");
+      return dependencies.setWorkspaceMcpTrust(params);
     },
     async saveMcpToUserDirectory(payload) {
       await saveMcpToUserDirectory(payload);
@@ -166,7 +166,7 @@ function buildUserConfigPath(descriptor: DirectoryMcpDescriptor): string {
   return buildDirectoryConfigPath(descriptor, "user");
 }
 
-function getUserZcodeMcpConfigPath(): string {
+export function getUserZcodeMcpConfigPath(): string {
   return buildUserConfigPath(ZCODE_MCP_DESCRIPTOR);
 }
 
@@ -194,7 +194,7 @@ function findDescriptorByLocation(location: SettingsDirectoryLocation): Director
   return descriptor;
 }
 
-async function collectEffectiveUserMcpRecords(): Promise<UserMcpRecord[]> {
+export async function collectEffectiveUserMcpRecords(): Promise<UserMcpRecord[]> {
   const zcodeRecords = await readUserMcpRecordsFromFile(ZCODE_MCP_DESCRIPTOR);
   if (zcodeRecords.length > 0) {
     return sortMcpRecords(zcodeRecords);
@@ -431,28 +431,11 @@ async function readUserMcpRecordsFromFile(
   }));
 }
 
-function recordToCandidate(record: UserMcpRecord): McpSyncCandidate {
-  return {
-    id: createCandidateId(record),
-    name: record.name,
-    config: cloneMcpConfig(record.config),
-    enabled: record.enabled,
-    source: record.source,
-    path: record.path,
-  };
-}
-
-function createCandidateId(record: UserMcpRecord): string {
-  return createHash("sha256")
-    .update(`${record.source}:${record.path}:${record.name}`)
-    .digest("hex");
-}
-
-function normalizeMcpNameKey(name: string): string {
+export function normalizeMcpNameKey(name: string): string {
   return name.trim().toLowerCase();
 }
 
-function readServerEnabled(config: Record<string, unknown>): boolean {
+export function readServerEnabled(config: Record<string, unknown>): boolean {
   return config[ENABLED_KEY] !== false;
 }
 
@@ -625,15 +608,25 @@ async function importMcpServers(params: {
   return { results };
 }
 
-function rewriteFilesystemMcpConfig(
+export function writeZcodeServerMap(
+  config: Record<string, unknown>,
+  servers: Record<string, Record<string, unknown>>,
+): Record<string, unknown> {
+  return writeServerMapToJson(config, ZCODE_MCP_DESCRIPTOR.configKeyName, servers);
+}
+
+export interface McpPathRewrite {
+  sourceHomeDir: string;
+  sourceWorkspacePath?: string;
+  targetHomeDir: string;
+  targetWorkspacePath?: string;
+}
+
+/** 只改写 filesystem 类 stdio MCP 的 `args`；其他 MCP 的 args、env、cwd 原样保留。 */
+export function rewriteFilesystemMcpConfig(
   name: string,
   config: McpServerConfig,
-  paths: {
-    localHomeDir: string;
-    localWorkspacePath?: string;
-    remoteHomeDir: string;
-    remoteWorkspacePath?: string;
-  },
+  paths: McpPathRewrite,
 ): McpServerConfig {
   if (!isStdioMcpConfig(config) || !isFilesystemMcpServer(name, config)) {
     return config;
@@ -688,9 +681,9 @@ function rewritePathArgForRemote(
     return joinRemotePath(paths.remoteWorkspacePath, workspaceRelative);
   }
 
-  const homeRelative = getRelativePathIfWithin(paths.localHomeDir, arg);
+  const homeRelative = getRelativePathIfWithin(paths.sourceHomeDir, arg);
   if (homeRelative !== null) {
-    return joinRemotePath(paths.remoteHomeDir, homeRelative);
+    return joinRemotePath(paths.targetHomeDir, homeRelative);
   }
 
   return arg;
@@ -761,7 +754,7 @@ function joinRemotePath(remoteBasePath: string, relativePath: string): string {
   return posix.join(normalizedBasePath.replaceAll("\\", "/"), ...segments);
 }
 
-function cloneMcpConfig(config: McpServerConfig): McpServerConfig {
+export function cloneMcpConfig(config: McpServerConfig): McpServerConfig {
   return JSON.parse(JSON.stringify(config)) as McpServerConfig;
 }
 

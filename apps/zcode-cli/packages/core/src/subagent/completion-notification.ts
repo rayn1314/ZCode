@@ -1,9 +1,18 @@
-import type { ModelUsage, SubagentStopInitiator } from "@zcode/contracts";
+import {
+  dropTrailingHighSurrogate,
+  type ModelUsage,
+  type SubagentResultMeta,
+  type SubagentStopInitiator,
+} from "@zcode/contracts";
 import { formatTaskNotification } from "../runtime-task/notification.js";
 import type { SubagentFailureRecovery } from "./failure-recovery.js";
 import { formatSubagentFailureGuidance } from "./failure-recovery.js";
 
 export type LocalAgentTaskNotificationStatus = "completed" | "failed" | "stopped";
+
+const UNKNOWN_ERROR = "Unknown error";
+/** 结构化 error 的上限，与 workflow 行的 error 相同。 */
+const SUBAGENT_RESULT_ERROR_MAX_CHARS = 2_000;
 
 export interface LocalAgentTaskNotificationInput {
   agentId: string;
@@ -44,12 +53,16 @@ export function formatLocalAgentTaskNotification(input: LocalAgentTaskNotificati
     taskId: input.agentId,
     taskType: "local_agent",
     toolUseId: input.parentToolCallId,
-    usage: {
-      durationMs: input.totalDurationMs,
-      modelUsage: input.usage,
-      toolUseCount: input.totalToolUseCount,
-      totalTokens: input.totalTokens,
-    },
+    // 只有 completed 通知带 <usage>；failed / killed 不带。
+    usage:
+      input.status === "completed"
+        ? {
+            durationMs: input.totalDurationMs,
+            modelUsage: input.usage,
+            toolUseCount: input.totalToolUseCount,
+            totalTokens: input.totalTokens,
+          }
+        : undefined,
   });
   const nextSteps = formatLocalAgentNextSteps(input); // next-steps 必须落在 `</task-notification>` **之前**：父侧按 XML 节读内容，闭合标签之外的
   // 散文会失联。usage 之后是 local_agent 分支内唯一的追加位（未越界到外部）。
@@ -66,6 +79,33 @@ function insertBeforeTaskNotificationClose(notification: string, nextSteps: stri
   // 甚至把实体当 id 抄进 to 字段。
   const escaped = nextSteps.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
   return `${notification.slice(0, close)}<next-steps>\n${escaped}\n</next-steps>\n${notification.slice(close)}`;
+}
+
+/**
+ * 与通知文本同一份输入生成的结构化终态，随 originMeta 下发。
+ * App 的“执行失败”hover 读这里的 error，不解析 summary 文本。
+ */
+export function localAgentSubagentResult(
+  input: Pick<LocalAgentTaskNotificationInput, "error" | "status">,
+): SubagentResultMeta {
+  if (input.status === "failed") {
+    return { status: "failed", error: boundStructuredError(failureReason(input.error)) };
+  }
+  // 协议侧终态词表仍是 killed；本仓通知内部用 stopped 表达「被停止」。
+  return { status: input.status === "stopped" ? "killed" : input.status };
+}
+
+// 修复原因：结构化 error 随 originMeta 进入轮头和每一帧快照，原样复制超长的 provider 原文
+// 会让快照和持久化 metadata 膨胀。只截这里；模型看到的 summary 仍是全文。
+function boundStructuredError(error: string): string {
+  if (error.length <= SUBAGENT_RESULT_ERROR_MAX_CHARS) return error;
+  return `${dropTrailingHighSurrogate(error.slice(0, SUBAGENT_RESULT_ERROR_MAX_CHARS - 1))}…`;
+}
+
+// 修复原因：用 `||` 兜底时，只有空白的 error 不会变成 Unknown error，
+// summary 会以 "failed: " 加空白结尾，hover 也是空白。
+function failureReason(error: string | undefined): string {
+  return error?.trim() ? error : UNKNOWN_ERROR;
 }
 
 function formatLocalAgentNotificationSummary(

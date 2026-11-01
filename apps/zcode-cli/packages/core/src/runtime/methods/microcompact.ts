@@ -1,6 +1,7 @@
 import { CompactPhase, SessionEventType, traceContextToLogContext } from "../deps.js";
 import type { Model, SessionEvent, TraceContext } from "../deps.js";
 import { maybeLocalMicrocompactRuntimeEntries, throwIfTurnAborted } from "../helpers/index.js";
+import { shouldUseMidConversationSystem } from "../helpers/runtime-provider-request-messages.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import {
   resolveLocalMicrocompactConfig,
@@ -29,9 +30,7 @@ export async function microcompactIfNeeded(
 
   const autoConfig = resolveRuntimeCompactPolicyConfig(this.config, context.model);
   const microcompactConfig = resolveLocalMicrocompactConfig(autoConfig);
-  const useMidConversationSystem =
-    this.config.midConversationSystem?.mode === "force" ||
-    context.model.properties.supportsMidConversationSystem;
+  const useMidConversationSystem = shouldUseMidConversationSystem(this.config, context.model);
   const result = maybeLocalMicrocompactRuntimeEntries({
     config: microcompactConfig,
     entries: context.turnRequestState.entries,

@@ -136,7 +136,7 @@ desktop continuous 规则替代为手机 `web-remote-replayable` 的 snapshot/ga
 `delivery=startNow|queue|guide`。Renderer 的提交恢复账本只覆盖“上行是否被权威层接收”的短窗口，
 不是跨 runtime 的第二份 queue：一旦 snapshot 出现同 `sourceCommandId` 的 queue/guided item，立即清除
 对应 localStorage 记录；若 App/CLI 恰在 ACK 与 projection 之间重启，query 返回 `queue|guide` 时同样
-静默清账；权威层返回 `unknown` 时也删除 renderer 恢复线索且不呈现 UI 错误。只有 `startNow` 在重启后
+静默清账；权威层返回 `unknown` 时保留 renderer 恢复线索且不呈现 UI 错误，等待明确结果、权威投影或既有 TTL。只有 `startNow` 在重启后
 仍未进入 transcript，才保留显式重发入口，禁止自动重放。
 
 ```text
@@ -144,7 +144,7 @@ renderer pre-uplink journal
   |-- queue/guided projection -------------> settle + remove localStorage
   |-- restart query: delivery=queue|guide --> settle silently
   |-- transcript sourceCommandId ----------> settle + remove localStorage
-  |-- restart query: unknown -------------> settle silently
+  |-- restart query: unknown -------------> keep pending, no recovery banner
   `-- restart query: delivery=startNow ---> show explicit resend decision
 ```
 
@@ -355,7 +355,7 @@ completion-blocking active work，分别表达为 `activeWork.kind=compact` 和 
 | 前置                                                                                                         | 用户动作                                 | 产品结果                                                                                                                                              |
 | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `running, followupMode=queue`                                                                                | 发普通消息                               | 追加到 queue，不打断当前轮                                                                                                                            |
-| `running, followupMode=guide`，满足模型/provider 无关的 runtime eligibility                                  | 发普通消息                               | admission 为 guide；等待完整 tool result batch 后最多内联消费一条，不启动第二个 turn                                                                  |
+| `running, followupMode=guide`，满足模型/provider 无关的 runtime eligibility                                  | 发普通消息                               | admission 为 guide；等待完整 tool result batch 后与其他已等待的 guide 一起内联消费，不启动第二个 turn                                                 |
 | `running, followupMode=guide`，已有普通 queue                                                                | 发普通消息                               | guide 仍进入当前 active turn；既有 queue 作为未来 turn FIFO 保持原相对顺序，不构成 fallback guard                                                     |
 | `running, followupMode=guide`，无 tool batch 即终态，或因附件/Stop/不可 steer active work 不满足 eligibility | 发普通消息                               | 同一 intent 原地回退 queue；保留 payload、IDs 和 admission FIFO；模型/provider 不能作为 fallback guard                                                |
 | `running`                                                                                                    | 发 `/goal xxx`                           | 追加到 queue；消费时已有 goal 就更新，没有 goal 就设置                                                                                                |
@@ -417,14 +417,16 @@ upload/adopt，删除、runtime restart 和 staged cleanup 也不得误清。没
 guide 与普通 queue 只共享输入事实和 admission FIFO，不共享消费触发器：
 
 ```text
-guide: tool batch committed -> drain at most one inline -> same product turn continues
+guide: tool batch committed -> drain all waiting guides inline (FIFO) -> same product turn continues
 queue: session ready -> target absent/complete -> promote one head item as a future turn
 ```
 
 guide 在 tool call 出现前提交是合法的；runtime 等待下一次完整 tool result batch。parallel tool call
-必须等所有 sibling result（成功或失败）都落事实后才能消费一条 guide。guide 被接收时，它携带的
-ModelSelection 同时成为 Session Selection，并在下一个 model step 创建新的 Active Model；接收前已经
-发出的请求继续使用原 Model。当前 turn text-only complete、stop 或 interrupted 且未出现可用 batch 时，
+必须等所有 sibling result（成功或失败）都落事实后才能消费 guide；同一边界按 admission FIFO 一次取出
+全部已等待的 guide；每条在 user message 与 promote 提交后各自写入一条 drained fact，中途失败时已提交的已显示，
+未提交的留在队列。guide 被接收时，它携带的 ModelSelection 同时成为 Session
+Selection，并在下一个 model step 创建新的 Active Model；同一边界取出多条时，最后一条带意图的 guide 决定 Selection、
+权限模式与 Plan 意图。接收前已经发出的请求继续使用原 Model。当前 turn text-only complete、stop 或 interrupted 且未出现可用 batch 时，
 runtime 必须用明确的 delivery/fallback fact 把同一 Submission 原地改投 queue，保留 Selection、payload、
 IDs 与 admission 顺序；live projection 与 cold hydration 必须一致，不能用新 ID 重新入队。
 
@@ -453,8 +455,8 @@ attachments 和来源 command，但第一方桌面、Web、手机 UI 不再调�
 
 queue 只保证当前 CLI 进程内可靠。CLI restart 后仍未进入 transcript/终态的 admitted input 进入 discarded
 ledger，`commands/query` 返回 `fault.command.inputDiscardedOnRestart` 及持久 `delivery`。UI 的 24 小时
-pending registry 只覆盖权威投递未知窗口：queue/guided projection、restart query 的 `queue/guide` 或
-`unknown` 都会立即清账；只有未进入 transcript 的 `startNow` 保留人工确认重发，禁止自动重放。
+pending registry 只覆盖权威投递未知窗口：queue/guided projection、restart query 的 `queue/guide`
+会立即清账；`unknown` 保留待确认线索直到明确结果、权威投影或既有 TTL；只有未进入 transcript 的 `startNow` 保留人工确认重发，禁止自动重放。
 
 如果 `completed, queue>0, autoDrain=false`，用户从输入框提交普通消息或 `/goal <新目标>`，UI 必须先弹确认框，不能用 composer 内联双按钮替换正常发送按钮。弹窗关闭、Esc 或点击遮罩都只取消本次提交，草稿、附件和 prompt history 不发生移交；`/compact` 例外，直接追加队尾并保持暂停。
 

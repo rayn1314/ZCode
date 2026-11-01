@@ -1,8 +1,9 @@
 import {
   SEND_MESSAGE_TOOL_NAME,
   SendMessageInputJsonSchema,
-  SendMessageInputSchema,
   SendMessageOutputSchema,
+  SendMessageRuntimeInputSchema,
+  createCoreError,
   SessionMessageChainExceededError,
   SessionMessageUndeliverableError,
   type SendMessageInput,
@@ -13,10 +14,17 @@ import {
   type SessionMessageSenderKind,
   type TraceContext,
 } from "@zcode/contracts";
-import type { ToolEntry, ToolExecutionContext, ToolHandler, ToolHandlerFailure } from "../types.js";
+import type {
+  ToolEntry,
+  ToolExecutionContext,
+  ToolHandler,
+  ToolHandlerFailure,
+  ToolInputValidationResult,
+} from "../types.js";
 import { assertNotOffPeakTurn } from "./off-peak.js";
 
 const MAX_SEND_MESSAGE_MODEL_BYTES = 4096;
+const SEND_MESSAGE_INVALID_INPUT_ERROR_CODE = 9;
 /** 两类收件人前缀：与 D2 的寻址约定一致，不解析 title/alias。 */
 const AGENT_RECIPIENT_PREFIX = "agent_";
 const SESSION_RECIPIENT_PREFIX = "sess_";
@@ -76,7 +84,7 @@ const SEND_MESSAGE_TOOL_OUTPUT_SCHEMA = {
 };
 
 const sendMessageHandler: ToolHandler = async (input, context) => {
-  const parsed = SendMessageInputSchema.parse(input) as SendMessageInput;
+  const parsed = SendMessageRuntimeInputSchema.parse(input) as SendMessageInput;
 
   // 统一寻址按前缀分流：`agent_*` 是本会话子代理注册表的便捷别名，`sess_*` 交给跨会话端口。
   // 不解析 title/alias——会话一律用主键寻址（spec D2）。
@@ -261,10 +269,11 @@ export const sendMessageToolEntry: ToolEntry = {
     needsApproval: false,
   },
   handler: sendMessageHandler,
+  validateInput: validateSendMessageInput,
   formatModelContent: formatSendMessageModelContent,
   inputSchema: SendMessageInputJsonSchema,
   outputSchema: SEND_MESSAGE_TOOL_OUTPUT_SCHEMA,
-  runtimeInputSchema: SendMessageInputSchema,
+  runtimeInputSchema: SendMessageRuntimeInputSchema,
   runtimeOutputSchema: SendMessageOutputSchema,
   permission: {
     permission: "agent.message.send",
@@ -302,6 +311,21 @@ export const sendMessageToolEntry: ToolEntry = {
     recordOutput: "summary",
   },
 };
+
+/**
+ * 修复原因：只有空白的 message 能通过 provider JSON Schema（minLength 1），runtime schema 的拒绝
+ * 要到 handler 才生效——Hook、权限都已跑过，模型收到的是原始 ZodError JSON。这里在 Hook 之前
+ * 用同一份 runtime schema 判定，按工具输入错误返回。
+ */
+function validateSendMessageInput(input: unknown): ToolInputValidationResult {
+  const parsed = SendMessageRuntimeInputSchema.safeParse(input);
+  if (parsed.success) return { result: true };
+  return {
+    result: false,
+    errorCode: SEND_MESSAGE_INVALID_INPUT_ERROR_CODE,
+    message: parsed.error.issues.map((issue) => issue.message).join("; "),
+  };
+}
 
 function formatSendMessageModelContent(output: unknown): string {
   const result = SendMessageOutputSchema.parse(output);

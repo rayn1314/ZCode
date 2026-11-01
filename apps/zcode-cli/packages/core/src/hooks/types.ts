@@ -5,6 +5,7 @@ import type {
   HookInput,
   HookJSONOutput,
   HookPermissionDecision,
+  HookOnError,
   HookSourceKind,
   HooksRuntimeConfig,
   Logger,
@@ -63,6 +64,8 @@ export interface HookRegistration {
   /** 失败时按事件可阻断性转化为阻断（P3）：仅对 blockable 事件生效，默认 fail-open。 */
   failClosed?: boolean;
   matcher?: string;
+  /** hook 自身出错时的处置（contracts 的 HookOnError）；缺席 = allow。 */
+  onError?: HookOnError;
   source?: string;
   sourceKind?: HookSourceKind;
   timeoutMs?: number;

@@ -8,6 +8,7 @@ import {
   collectSourceServerRemoteReleaseArchives,
 } from "./remoteAssetRelease.js";
 
+
 async function main(): Promise<void> {
   const linuxOnly = process.argv.slice(2).includes("--linux");
   const targets = linuxOnly

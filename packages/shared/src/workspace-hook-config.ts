@@ -27,6 +27,8 @@ export const workspaceHookProcessConfigSchema = z
     // once 仅执行一次；failClosed 失败/超时时阻断（默认 fail-open）。
     once: z.boolean().optional(),
     failClosed: z.boolean().optional(),
+    // hook 自身出错时放行还是拦截（contracts 的 HookOnError）；只对 PreToolUse 生效。
+    onError: z.enum(["allow", "deny"]).optional(),
   })
   .passthrough();
 
@@ -42,6 +44,8 @@ export const workspaceHookCommandConfigSchema = z
     statusMessage: z.string().min(1).optional(),
     once: z.boolean().optional(),
     failClosed: z.boolean().optional(),
+    // hook 自身出错时放行还是拦截（contracts 的 HookOnError）；只对 PreToolUse 生效。
+    onError: z.enum(["allow", "deny"]).optional(),
   })
   .passthrough();
 
