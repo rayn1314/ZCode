@@ -294,7 +294,6 @@ export function createSessionFacade(deps: CreateSessionFacadeDeps): SessionFacad
       closePromise ??= closeSessionResourceWithinDeadline(
         "session_shutdown",
         async () => {
-          const errors: unknown[] = [];
           // 关闭入口先阻止新调度并取消在飞 Memory Extraction，再等待取消链路收口。
           deps.runtime.beginShutdown();
           await deps.runtime.drainMemoryExtractions(60_000);
@@ -310,36 +309,38 @@ export function createSessionFacade(deps: CreateSessionFacadeDeps): SessionFacad
             ["dynamic_workflow", deps.closeDynamicWorkflowRuns],
             ["script_workflow", deps.closeScriptWorkflowRuns],
           ];
-          // deadline 只限制外部等待；真实 drain 未完成前，依赖资源必须继续由此链持有。
-          // dwf / script workflow 关闭失败只记错误，不能吃掉后面的资源关闭。
-          const closed = await Promise.allSettled(
-            owners.flatMap(([, close]) => (close ? [Promise.resolve().then(close)] : [])),
-          );
-          for (const result of closed) if (result.status === "rejected") errors.push(result.reason);
+          // 卡住或抛错的 runtime work / dwf / script workflow 关闭不能吃掉资源关闭：最坏情况是
+          // 留一行孤儿 run，下次构造时被收敛，而资源没关会漏子进程、MCP 连接与 sqlite 句柄。
+          for (const [name, close] of owners) {
+            if (close === undefined) continue;
+            try {
+              await close();
+            } catch (error: unknown) {
+              deps.logger.warn?.(`Closing ${name} failed; continuing to close resources`, {
+                errorMessage: error instanceof Error ? error.message : String(error),
+                event: `${name}.service.close_failed`,
+                module: "bootstrap.app",
+              });
+            }
+          }
           const closableSessionStore =
             deps.ownsSessionStore && isClosableSessionStore(deps.sessionStore)
               ? deps.sessionStore
               : undefined;
-          try {
-            await closeSessionResources({
-              beginShutdown: () => deps.runtime.beginShutdown(),
-              closeBrowserSession: () => deps.runtime.closeBrowserSession(),
-              closeExecution:
-                deps.ownsExecutionPort && deps.executionPort.close
-                  ? () => deps.executionPort.close?.()
-                  : undefined,
-              closeMcp: deps.ownsMcpPort && deps.mcpPort ? () => deps.mcpPort?.close() : undefined,
-              closeNodeReplBrowserBroker: deps.closeNodeReplBrowserBroker,
-              closeSessionStore: closableSessionStore
-                ? () => closableSessionStore.close()
+          await closeSessionResources({
+            beginShutdown: () => deps.runtime.beginShutdown(),
+            closeBrowserSession: () => deps.runtime.closeBrowserSession(),
+            closeExecution:
+              deps.ownsExecutionPort && deps.executionPort.close
+                ? () => deps.executionPort.close?.()
                 : undefined,
-              logger: deps.logger,
-              timeoutMs: null,
-            });
-          } catch (error) {
-            errors.push(error);
-          }
-          if (errors.length) throw new AggregateError(errors, "Session shutdown failed");
+            closeMcp: deps.ownsMcpPort && deps.mcpPort ? () => deps.mcpPort?.close() : undefined,
+            closeNodeReplBrowserBroker: deps.closeNodeReplBrowserBroker,
+            closeSessionStore: closableSessionStore ? () => closableSessionStore.close() : undefined,
+            logger: deps.logger,
+            // 外层 closeSessionResourceWithinDeadline 才是唯一 deadline；这里再套一层会双计时。
+            timeoutMs: null,
+          });
         },
         DEFAULT_SESSION_RESOURCE_CLOSE_TIMEOUT_MS,
         deps.logger,

@@ -417,7 +417,7 @@ describe("workflow concurrency governor — 主代理 subagent 池（docs/dynami
       void pool.acquire({ model: MODEL_A }).then(record("sub"));
       void pool.acquire({ model: MODEL_A }).then(record("sub"));
     }
-    void governor.admit("runA", KEY_A, new AbortController().signal).then(record("wf"));
+    void governor.admit("runA", MODEL_A, new AbortController().signal).then(record("wf"));
     await flush();
     outcome.completed(busy);
     await flush();

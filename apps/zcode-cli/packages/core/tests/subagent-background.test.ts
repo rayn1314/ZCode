@@ -55,7 +55,8 @@ describe("subagent background notifications", () => {
         "<tool-use-id>toolu_123</tool-use-id>",
         "<output-file>/tmp/zcode-agents/sess/agent/output.txt</output-file>",
         "<status>completed</status>",
-        "<summary>Agent &quot;Audit tests&quot; completed</summary>",
+        '<summary>Agent "Audit tests" completed</summary>',
+        "<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>",
         "<result>child result</result>",
         "<usage><subagent_tokens>9</subagent_tokens><tool_uses>2</tool_uses><duration_ms>42</duration_ms></usage>",
         "</task-notification>",
@@ -110,18 +111,19 @@ describe("subagent background notifications", () => {
     expect(completed).toContain("<status>completed</status>");
     expect(completed).toContain("<result>looks good</result>");
     expect(completed).toContain(
-      "<summary>Agent custom-reviewer task &quot;Review changes&quot; completed.</summary>",
+      '<summary>Agent custom-reviewer task "Review changes" completed.</summary>',
     );
     expect(completed).not.toContain("<error>");
     expect(completed).toContain("<subagent_tokens>7</subagent_tokens>");
     expect(failed).toContain("<status>failed</status>");
     expect(failed).toContain(
-      "<summary>Agent custom-reviewer task &quot;Review changes&quot; failed. child failed</summary>",
+      '<summary>Agent custom-reviewer task "Review changes" failed. child failed</summary>',
     );
-    expect(failed).toContain("<error>child failed</error>");
+    // 失败原因只出现在 summary 里：本地 agent 通知不再输出 <error> 块（上游 3.17.1 收口）。
+    expect(failed).not.toContain("<error>");
     expect(stopped).toContain("<status>stopped</status>");
     expect(stopped).toContain(
-      "<summary>Agent custom-reviewer task &quot;Review changes&quot; was stopped by the system.</summary>",
+      '<summary>Agent custom-reviewer task "Review changes" was stopped by the system.</summary>',
     );
     expect(stopped).not.toContain("<error>");
     expect(stopped).not.toContain("Explore");
@@ -150,7 +152,7 @@ describe("subagent background notifications", () => {
     );
     // summary 是同义短句：通知可能被 120k 上限截断，summary 是至少还读得到的一行。
     expect(notification).toContain(
-      "<summary>Agent general-purpose task &quot;Trace token accounting&quot; completed. It did the work but its final message was lost; resume it with SendMessage to its agentId instead of re-dispatching.</summary>",
+      '<summary>Agent general-purpose task "Trace token accounting" completed. It did the work but its final message was lost; resume it with SendMessage to its agentId instead of re-dispatching.</summary>',
     );
   });
 
@@ -176,7 +178,7 @@ describe("subagent background notifications", () => {
     });
     expect(delivered).not.toContain("<next-steps>");
     expect(delivered).toContain(
-      "<summary>Agent general-purpose task &quot;Survey configs&quot; completed.</summary>",
+      '<summary>Agent general-purpose task "Survey configs" completed.</summary>',
     );
   });
 
@@ -226,7 +228,7 @@ describe("subagent background notifications", () => {
 
     const byUser = formatLocalAgentTaskNotification({ ...base, stopInitiator: "user" });
     expect(byUser).toContain(
-      "<summary>Agent general-purpose task &quot;Long audit&quot; was stopped by the user.</summary>",
+      '<summary>Agent general-purpose task "Long audit" was stopped by the user.</summary>',
     );
     expect(byUser).toContain("The user stopped this agent on purpose.");
     expect(byUser).toContain("do not resume it and do not dispatch a replacement");
@@ -235,7 +237,7 @@ describe("subagent background notifications", () => {
 
     const byModel = formatLocalAgentTaskNotification({ ...base, stopInitiator: "model" });
     expect(byModel).toContain(
-      "<summary>Agent general-purpose task &quot;Long audit&quot; was stopped by you (TaskStop).</summary>",
+      '<summary>Agent general-purpose task "Long audit" was stopped by you (TaskStop).</summary>',
     );
     expect(byModel).toContain("You stopped this agent with TaskStop, so it did not fail.");
     expect(byModel).toContain("Resume it with SendMessage to its agentId");
@@ -243,7 +245,7 @@ describe("subagent background notifications", () => {
 
     const bySystem = formatLocalAgentTaskNotification(base);
     expect(bySystem).toContain(
-      "<summary>Agent general-purpose task &quot;Long audit&quot; was stopped by the system.</summary>",
+      '<summary>Agent general-purpose task "Long audit" was stopped by the system.</summary>',
     );
     expect(bySystem).toContain("not by you and not by the user");
     expect(bySystem).not.toContain("SendMessage");
@@ -441,14 +443,24 @@ describe("subagent background notifications", () => {
     const backgroundMessages = sessionStore.savedMessages.filter(
       (message) => message.source === "background_task",
     );
+    // 每批一条消息；第二批的两条通知是同一条消息的两个文本 part（存储没有事务入口时逐条写入）。
+    const notification = (id: number) =>
+      `<task-notification>\n<task-id>agent_idle_${id}</task-id>\n</task-notification>`;
     expect(
-      sessionStore.savedParts.filter(
-        (part) =>
-          part.type === "text" &&
-          part.metadata?.source === "background_task" &&
-          part.metadata?.visibility === "model-only",
-      ),
-    ).toHaveLength(3);
+      sessionStore.savedParts
+        .filter(
+          (part) =>
+            part.type === "text" &&
+            part.metadata?.source === "background_task" &&
+            part.metadata?.visibility === "model-only",
+        )
+        .map((part) => [part.messageID, part.type === "text" ? part.text : ""]),
+    ).toEqual([
+      [backgroundMessages[0]!.id, notification(1)],
+      [backgroundMessages[1]!.id, notification(2)],
+      [backgroundMessages[1]!.id, notification(3)],
+      [backgroundMessages[2]!.id, notification(4)],
+    ]);
     expect(backgroundMessages.map((message) => message.metadata?.originMeta)).toEqual([
       {
         backgroundSource: "subagent",
@@ -1838,9 +1850,10 @@ describe("subagent background notifications", () => {
 
     const notification = notifications[0]!;
     expect(notification).toContain(
-      `<summary>Agent general-purpose task &quot;Auto background test&quot; failed. ${providerMessage}</summary>`,
+      `<summary>Agent general-purpose task "Auto background test" failed. ${providerMessage}</summary>`,
     );
-    expect(notification).toContain(`<error>${providerMessage}</error>`);
+    // 原因随 summary 下发；本地 agent 通知不再额外输出 <error> 块（上游 3.17.1 收口）。
+    expect(notification).not.toContain("<error>");
     expect(notification).not.toContain("Turn execution failed");
     expect(await port.getTask?.("agent_background_rate_limit")).toMatchObject({
       status: "failed",

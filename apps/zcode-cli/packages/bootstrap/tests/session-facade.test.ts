@@ -85,6 +85,9 @@ describe("session facade shutdown", () => {
         closeBrowserSession: async () => {
           calls.push("browser");
         },
+        closeOwnedWork: async () => {
+          calls.push("runtime_work");
+        },
         drainMemoryExtractions,
         endSession: async (reason: string) => {
           calls.push(`end:${reason}`);
@@ -115,6 +118,7 @@ describe("session facade shutdown", () => {
       "drain:start",
       "drain",
       "end:session_closed",
+      "runtime_work",
       "dwf",
       "shutdown",
       "browser",
@@ -168,6 +172,9 @@ describe("session facade shutdown", () => {
         closeBrowserSession: async () => {
           calls.push("browser");
         },
+        closeOwnedWork: async () => {
+          calls.push("runtime_work");
+        },
         drainMemoryExtractions: async () => {
           calls.push("drain");
         },
@@ -192,6 +199,7 @@ describe("session facade shutdown", () => {
       "shutdown",
       "drain",
       "end:session_closed",
+      "runtime_work",
       "dwf",
       "shutdown",
       "browser",
