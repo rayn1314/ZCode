@@ -2,17 +2,20 @@
 // database is locked），把这份 Python 脚本和最终价格表写进临时目录，由 wsl.exe 送进
 // 发行版用其自带 python3 执行，stdout 只回传单数据源的聚合 JSON。
 // 口径与 ledgerAggregate.ts 的本机聚合逐行对齐，改动任一侧必须同步另一侧并跑对拍。
-// 行数约束：本文件受根 oxlint max-lines: 400 约束，且模板串内的 Python 行全部算代码行；
+// 行数约束：本文件受根 oxlint max-lines: 800 约束，且模板串内的 Python 行全部算代码行；
 // 脚本内的多行 dict / 多行 SQL 已按此压缩，动这里之前先量一遍行数（勿随手展开）。
 // 注意：脚本内不能新增变量赋值式的 sh 调用之外的东西——本文件只是 Python 源码模板。
 
-export const LEDGER_DUMP_SCRIPT_VERSION = 3;
+export const LEDGER_DUMP_SCRIPT_VERSION = 4;
 
 /** String.raw 保证 Python 源码里的 \n、\' 等转义按字面输出。 */
 export const LEDGER_DUMP_SCRIPT_PY = String.raw`#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """ZCode 用量账本 --dump 模式（内部产物，勿单独修改）：由 Windows 侧送进 WSL，用其自带 python3 读自己的账本库，只把聚合 JSON 写回 stdout（bytes + utf-8，避免终端编码不一致）。"""
 import argparse, base64, datetime as dt, json, re, sqlite3, sys, time, urllib.parse
+
+# 与 @zcode/shared 的 LEDGER_SPEED_MAX_BUCKETS 保持一致（Python 侧无法 import，改动须两侧同步）
+SPEED_MAX_BUCKETS = 2208
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
@@ -157,7 +160,7 @@ def session_tree(facts, quota):
 
 
 def build_source_payload(db_path, provider_config_path, prices_path, from_ms, to_ms,
-                         tz_offset_minutes, provider_label_filter, model_id):
+                         tz_offset_minutes, speed_bucket_ms, provider_label_filter, model_id):
     """聚合一个数据源（一份 ZCode 安装）。结构与 host 侧单源 payload 一致，可多份合并。"""
     now_ms = int(time.time() * 1000)
     scoped = from_ms is not None
@@ -180,6 +183,13 @@ def build_source_payload(db_path, provider_config_path, prices_path, from_ms, to
     con = open_readonly(db_path)
     try:
         cur = con.cursor()
+        # 无 started_at 下界的分组会退化成全表扫描（同一台库实测 0.24s → 11.4s）：
+        # all 范围先取索引上的最小值作下界；空库取不到就保持无条件。
+        if not scoped:
+            mn = cur.execute("SELECT MIN(started_at) FROM model_usage").fetchone()[0]
+            if mn is not None:
+                from_ms, scoped = mn, True
+                conds_date, args_date = build_filters(True, from_ms, to_ms, None, None)
         # 先拿时间范围内的供应商清单：既做下拉选项，也用来把筛选用的显示名解析成本地 id
         facet_providers = cur.execute(
             f"SELECT provider_id, COUNT(*) FROM model_usage {where_sql(conds_date)} "
@@ -270,6 +280,22 @@ def build_source_payload(db_path, provider_config_path, prices_path, from_ms, to
             "reasoningTokens": d["reasoningTokens"], "cost": d["cost"],
             "avgDurationMs": round(d["durSum"] / d["durWeight"]) if d["durWeight"] else None,
         } for d in sorted(daily_map.values(), key=lambda x: x["date"])]
+
+        # 响应速度序列：桶宽由 host 下发（多源必须同宽才能对齐）；耗时按 calls、首字延迟按
+        # ttftCalls 加权。桶键是绝对时间；超过上限只保留最近的桶并显式标记（不静默截断）。
+        speed_rows = cur.execute(
+            "SELECT CAST((COALESCE(started_at, 0) + ?) / ? AS INTEGER) AS idx, COUNT(*), "
+            "SUM(time_to_first_token_ms IS NOT NULL), CAST(ROUND(AVG(duration_ms)) AS INTEGER), "
+            "CAST(ROUND(AVG(time_to_first_token_ms)) AS INTEGER) "
+            f"FROM model_usage {where_sql(conds)} GROUP BY idx ORDER BY idx ASC",
+            [offset_ms, speed_bucket_ms] + list(args),
+        ).fetchall()
+        speed_truncated = len(speed_rows) > SPEED_MAX_BUCKETS
+        speed_buckets = [{
+            "bucketStartMs": idx * speed_bucket_ms - offset_ms, "calls": calls,
+            "ttftCalls": ttft_calls or 0, "avgDurationMs": dur, "avgTtftMs": ttft,
+        } for idx, calls, ttft_calls, dur, ttft in
+            (speed_rows[-SPEED_MAX_BUCKETS:] if speed_truncated else speed_rows)]
 
         models, total_cost, unpriced_calls, unpriced_models = [], 0.0, 0, set()
         for mid, pid, calls, it, ot, cr, dur in cur.execute(
@@ -372,7 +398,10 @@ def build_source_payload(db_path, provider_config_path, prices_path, from_ms, to
         con.close()
 
     return {
-        "overview": overview, "hourlyToday": hourly_today, "daily": daily, "models": models,
+        "overview": overview, "hourlyToday": hourly_today,
+        "speedSeries": {"granularity": "day" if speed_bucket_ms >= 86400000 else "hour",
+                        "truncated": speed_truncated, "buckets": speed_buckets},
+        "daily": daily, "models": models,
         "agents": agents, "sessions": sessions, "recent": recent, "errors": errors,
         "facets": facets, "pricesLoaded": bool(prices), "priceMeta": price_meta if prices else None,
     }
@@ -385,6 +414,7 @@ def main():
     parser.add_argument("--from-ms", default="")
     parser.add_argument("--to-ms", default="")
     parser.add_argument("--tz-offset", type=int, required=True)
+    parser.add_argument("--bucket-ms", type=int, required=True)
     # 可变筛选值走 base64url：wsl.exe 参数列表里不会出现原始用户字符串
     parser.add_argument("--provider-b64", default="")
     parser.add_argument("--model-b64", default="")
@@ -394,6 +424,7 @@ def main():
         int(args.from_ms) if args.from_ms else None,
         int(args.to_ms) if args.to_ms else None,
         args.tz_offset,
+        args.bucket_ms,
         decode_b64(args.provider_b64), decode_b64(args.model_b64),
     )
     sys.stdout.buffer.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))

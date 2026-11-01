@@ -12,7 +12,7 @@ export const LEDGER_REFRESH_OPTIONS = [0, 10_000, 30_000, 60_000, 300_000] as co
 /** 明细表翻页的每页条数选项；会话表与最近调用表共用一个偏好。 */
 export const LEDGER_PAGE_SIZE_OPTIONS = [20, 50, 100, 200] as const;
 
-export type LedgerDailyMetric = "tokens" | "calls" | "cost";
+export type LedgerDailyMetric = "tokens" | "calls" | "cost" | "speed";
 export type LedgerDonutMetric = "calls" | "tokens" | "cost";
 
 export interface LedgerPrefs {
@@ -69,7 +69,11 @@ export function loadLedgerPrefs(): LedgerPrefs {
       refreshIntervalMs: (LEDGER_REFRESH_OPTIONS as readonly number[]).includes(interval)
         ? interval
         : DEFAULT_LEDGER_PREFS.refreshIntervalMs,
-      dailyMetric: oneOf(parsed.dailyMetric, ["tokens", "calls", "cost"] as const, "tokens"),
+      dailyMetric: oneOf(
+        parsed.dailyMetric,
+        ["tokens", "calls", "cost", "speed"] as const,
+        "tokens",
+      ),
       donutMetric: oneOf(parsed.donutMetric, ["calls", "tokens", "cost"] as const, "calls"),
       tablePageSize: (LEDGER_PAGE_SIZE_OPTIONS as readonly number[]).includes(pageSize)
         ? pageSize

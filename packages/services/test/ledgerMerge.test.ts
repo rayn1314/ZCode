@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import type { LedgerDailyRow, LedgerRangeInfo } from "@zcode/shared";
+import type { LedgerDailyRow, LedgerRangeInfo, LedgerSpeedSeries } from "@zcode/shared";
 import {
   emptyLedgerPayload,
   mergeLedgerPayloads,
@@ -93,4 +93,82 @@ test("峰值日费用未定价时为 null", () => {
   ]);
   const merged = mergeLedgerPayloads([a], [], RANGE);
   assert.equal(merged.overview.peakDayCost, null);
+});
+
+// 契约见 spec/usage-ledger.md「响应速度序列」：桶键是绝对时间，跨源天然对齐；
+// 耗时按 calls 加权、首字延迟按 ttftCalls 加权——两个权重不同，覆盖率不均匀时不能共用总调用数。
+
+function speedBucket(
+  bucketStartMs: number,
+  calls: number,
+  over: Partial<LedgerSpeedSeries["buckets"][number]> = {},
+): LedgerSpeedSeries["buckets"][number] {
+  return { bucketStartMs, calls, ttftCalls: 0, avgDurationMs: null, avgTtftMs: null, ...over };
+}
+
+test("速度序列按绝对桶键对齐合并：耗时按 calls、首字延迟按 ttftCalls 分别加权", () => {
+  const a = payload("windows", []);
+  a.speedSeries = {
+    granularity: "hour",
+    truncated: false,
+    buckets: [
+      // 桶 1000：a 源 2 次调用、均值 1000ms；b 源 1 次、均值 4000ms ⇒ 合并 (2000+4000)/3 = 2000
+      speedBucket(1000, 2, { avgDurationMs: 1000 }),
+      // 桶 2000：a 源 1 次有 TTFT（3000ms）、1 次无；b 源 3 次有 TTFT（1000ms）
+      // ⇒ 合并 (3000*1 + 1000*3)/4 = 1500，而不是按 calls 加权的 (3000+3000)/4=2250
+      speedBucket(2000, 2, { ttftCalls: 1, avgTtftMs: 3000 }),
+    ],
+  };
+  const b = payload("wsl:Ubuntu", []);
+  b.speedSeries = {
+    granularity: "hour",
+    truncated: false,
+    buckets: [
+      speedBucket(1000, 1, { avgDurationMs: 4000 }),
+      speedBucket(2000, 3, { ttftCalls: 3, avgTtftMs: 1000 }),
+    ],
+  };
+  const merged = mergeLedgerPayloads([a, b], [], RANGE);
+  assert.equal(merged.speedSeries.granularity, "hour");
+  assert.equal(merged.speedSeries.truncated, false);
+  assert.deepEqual(merged.speedSeries.buckets, [
+    {
+      bucketStartMs: 1000,
+      calls: 3,
+      ttftCalls: 0,
+      avgDurationMs: 2000,
+      avgTtftMs: null,
+    },
+    {
+      bucketStartMs: 2000,
+      calls: 5,
+      ttftCalls: 4,
+      avgDurationMs: null,
+      avgTtftMs: 1500,
+    },
+  ]);
+});
+
+test("速度序列空桶与截断：某桶只有 TTFT 样本、合集超限时保留最近的桶并标记", () => {
+  const a = payload("windows", []);
+  a.speedSeries = {
+    granularity: "hour",
+    truncated: false,
+    buckets: [speedBucket(500, 1, { ttftCalls: 1, avgTtftMs: 800 })],
+  };
+  const b = payload("wsl:Ubuntu", []);
+  b.speedSeries = {
+    granularity: "hour",
+    truncated: true, // 源侧已截断：合并结果必须继承标记
+    buckets: [speedBucket(900, 2, { avgDurationMs: 500 })],
+  };
+  const merged = mergeLedgerPayloads([a, b], [], RANGE);
+  assert.equal(merged.speedSeries.truncated, true);
+  // 不同桶各自独立合并：只有 a 源有 TTFT 样本的桶保持 800，只有耗时的桶保持 500
+  const withTtft = merged.speedSeries.buckets.find((x) => x.bucketStartMs === 500);
+  assert.equal(withTtft?.avgTtftMs, 800);
+  assert.equal(withTtft?.avgDurationMs, null);
+  const durOnly = merged.speedSeries.buckets.find((x) => x.bucketStartMs === 900);
+  assert.equal(durOnly?.avgDurationMs, 500);
+  assert.equal(durOnly?.avgTtftMs, null);
 });

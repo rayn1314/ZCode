@@ -6,6 +6,8 @@ export interface AggregateContext {
   scoped: boolean;
   /** 分桶偏移（毫秒）：跨环境统一由 host 下发，两侧同一条时间轴。 */
   tzOffsetMs: number;
+  /** 速度序列桶宽（毫秒）：由 host 统一决定，TS 与 WSL Python 两侧同宽才能跨源对齐。 */
+  speedBucketMs: number;
   today0: number;
   month0: number;
   nowMs: number;

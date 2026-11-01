@@ -200,6 +200,8 @@ export async function runWslDump(params: {
   fromMs: number | null;
   toMs: number;
   tzOffsetMinutes: number;
+  /** 速度序列桶宽（ms）：host 统一决定，多源同宽才能对齐。 */
+  bucketMs: number;
   providerLabelFilter: string | null;
   modelId: string | null;
   spawnImpl?: SpawnLike;
@@ -223,6 +225,8 @@ export async function runWslDump(params: {
     String(params.toMs),
     "--tz-offset",
     String(params.tzOffsetMinutes),
+    "--bucket-ms",
+    String(params.bucketMs),
     "--provider-b64",
     encodeWslArg(params.providerLabelFilter ?? ""),
     "--model-b64",

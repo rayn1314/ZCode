@@ -1,5 +1,5 @@
 import type { LedgerSnapshot, LedgerSnapshotRequest, LedgerSource } from "@zcode/shared";
-import { ledgerSnapshotSchema } from "@zcode/shared";
+import { LEDGER_SPEED_HOUR_MAX_SPAN_MS, ledgerSnapshotSchema } from "@zcode/shared";
 import { writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -26,6 +26,7 @@ import {
   type LedgerRootRef,
 } from "./ledgerRoots.js";
 import {
+  MS_PER_DAY,
   dayStartMsInZone,
   localTzOffsetMinutes,
   resolveLedgerRange,
@@ -258,6 +259,7 @@ export class LedgerReader {
       fromMs: ctx.fromMs,
       toMs: ctx.toMs,
       tzOffsetMinutes: Math.round(ctx.tzOffsetMs / 60_000),
+      bucketMs: ctx.speedBucketMs,
       providerLabelFilter: ctx.providerLabelFilter,
       modelId: ctx.modelId,
       spawnImpl: this.options.spawnImpl,
@@ -293,11 +295,18 @@ export class LedgerReader {
     const range = resolveLedgerRange(request, nowMs, offsetMinutes);
     const priceTable = await this.options.priceLoader.load();
     const today = todayInZone(offsetMinutes, nowMs);
+    // 速度序列桶宽由 host 统一决定（各源必须同宽，桶键才能对齐）：跨度超过上限退化为按天。
+    // all 范围（fromMs=null）跨度未知，先按小时下发，超限的部分由聚合侧的截断护栏兜底。
+    const speedBucketMs =
+      range.fromMs !== null && (range.toMs ?? nowMs) - range.fromMs > LEDGER_SPEED_HOUR_MAX_SPAN_MS
+        ? MS_PER_DAY
+        : 3_600_000;
     const ctx: AggregateContext = {
       fromMs: range.fromMs,
       toMs: range.toMs ?? nowMs,
       scoped: range.fromMs !== null,
       tzOffsetMs: offsetMinutes * 60_000,
+      speedBucketMs,
       today0: dayStartMsInZone(offsetMinutes, today),
       month0: dayStartMsInZone(offsetMinutes, { ...today, day: 1 }),
       nowMs,

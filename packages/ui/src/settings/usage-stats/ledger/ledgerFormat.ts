@@ -71,6 +71,23 @@ export function formatLedgerHourLabel(hour: number): string {
   return `${String(hour).padStart(2, "0")}:00`;
 }
 
+/** 速度图纵轴刻度：把毫秒压成 h/m/s 紧凑标签（刻度空间有限，不用完整时长文案）。 */
+export function formatLedgerSpeedAxis(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) {
+    return "0";
+  }
+  if (ms >= 3_600_000) {
+    return `${(ms / 3_600_000).toFixed(1)}h`;
+  }
+  if (ms >= 60_000) {
+    return `${Math.round(ms / 60_000)}m`;
+  }
+  if (ms >= 1000) {
+    return `${Math.round(ms / 1000)}s`;
+  }
+  return `${Math.round(ms)}ms`;
+}
+
 /** 项目目录只留末两段，中间折叠（与账本工具口径一致）。 */
 export function shortenLedgerDirectory(directory: string | null): string {
   if (!directory) {

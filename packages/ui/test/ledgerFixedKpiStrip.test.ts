@@ -37,6 +37,7 @@ function makeSnapshot(overview: Partial<LedgerSnapshot["overview"]> = {}): Ledge
       ...overview,
     },
     hourlyToday: [],
+    speedSeries: { granularity: "hour", truncated: false, buckets: [] },
     daily: [],
     models: [],
     agents: [],

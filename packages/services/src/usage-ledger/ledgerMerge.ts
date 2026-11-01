@@ -1,4 +1,12 @@
-import type { LedgerDailyRow, LedgerRangeInfo, LedgerSnapshot, LedgerSource } from "@zcode/shared";
+import {
+  LEDGER_SPEED_MAX_BUCKETS,
+  type LedgerDailyRow,
+  type LedgerRangeInfo,
+  type LedgerSnapshot,
+  type LedgerSource,
+  type LedgerSpeedBucket,
+  type LedgerSpeedSeries,
+} from "@zcode/shared";
 import { selectLedgerSessionRows } from "./ledgerSessionTree.js";
 
 // 多源合并口径（与 WSL dump 脚本、单机聚合逐行对齐）：
@@ -8,6 +16,7 @@ import { selectLedgerSessionRows } from "./ledgerSessionTree.js";
 export interface LedgerSourcePayload {
   overview: LedgerSnapshot["overview"];
   hourlyToday: { hour: number; calls: number }[];
+  speedSeries: LedgerSpeedSeries;
   daily: LedgerDailyRow[];
   models: LedgerSnapshot["models"];
   agents: LedgerSnapshot["agents"];
@@ -87,6 +96,7 @@ export function emptyLedgerPayload(): LedgerSourcePayload {
   return {
     overview: emptyOverview(),
     hourlyToday: Array.from({ length: 24 }, (_, hour) => ({ hour, calls: 0 })),
+    speedSeries: { granularity: "hour", truncated: false, buckets: [] },
     daily: [],
     models: [],
     agents: [],
@@ -114,6 +124,7 @@ export function mergeLedgerPayloads(
       range,
       overview: emptyOverview(),
       hourlyToday: Array.from({ length: 24 }, (_, hour) => ({ hour, calls: 0 })),
+      speedSeries: { granularity: "hour", truncated: false, buckets: [] },
       daily: [],
       models: [],
       agents: [],
@@ -236,6 +247,66 @@ export function mergeLedgerPayloads(
     });
   }
 
+  // 速度序列逐桶合并：桶键是绝对时间，跨源天然对齐。耗时按 calls 加权、首字延迟按
+  // ttftCalls 加权——两者权重不同，TTFT 覆盖率各时段不均匀，不能共用总调用数。
+  const speedMap = new Map<
+    number,
+    {
+      calls: number;
+      ttftCalls: number;
+      durSum: number;
+      durWeight: number;
+      ttftSum: number;
+      ttftWeight: number;
+    }
+  >();
+  let speedTruncated = false;
+  for (const p of usable) {
+    if (p.speedSeries.truncated) {
+      speedTruncated = true;
+    }
+    for (const b of p.speedSeries.buckets) {
+      const t = speedMap.get(b.bucketStartMs) ?? {
+        calls: 0,
+        ttftCalls: 0,
+        durSum: 0,
+        durWeight: 0,
+        ttftSum: 0,
+        ttftWeight: 0,
+      };
+      t.calls += b.calls;
+      t.ttftCalls += b.ttftCalls;
+      if (b.calls > 0 && b.avgDurationMs !== null) {
+        t.durSum += b.avgDurationMs * b.calls;
+        t.durWeight += b.calls;
+      }
+      if (b.ttftCalls > 0 && b.avgTtftMs !== null) {
+        t.ttftSum += b.avgTtftMs * b.ttftCalls;
+        t.ttftWeight += b.ttftCalls;
+      }
+      speedMap.set(b.bucketStartMs, t);
+    }
+  }
+  let speedBuckets: LedgerSpeedBucket[] = [...speedMap.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([bucketStartMs, t]) => ({
+      bucketStartMs,
+      calls: t.calls,
+      ttftCalls: t.ttftCalls,
+      avgDurationMs: t.durWeight ? Math.round(t.durSum / t.durWeight) : null,
+      avgTtftMs: t.ttftWeight ? Math.round(t.ttftSum / t.ttftWeight) : null,
+    }));
+  // 各源各自裁到上限后，合集的并集仍可能超限（不同源的最近桶范围不完全重合）
+  if (speedBuckets.length > LEDGER_SPEED_MAX_BUCKETS) {
+    speedBuckets = speedBuckets.slice(-LEDGER_SPEED_MAX_BUCKETS);
+    speedTruncated = true;
+  }
+  const speedSeries: LedgerSpeedSeries = {
+    granularity: usable[0]?.speedSeries.granularity ?? "hour",
+    truncated: speedTruncated,
+    buckets: speedBuckets,
+  };
+
   const modelsMap = new Map<
     string,
     LedgerSnapshot["models"][number] & { durSum: number; durWeight: number }
@@ -355,6 +426,7 @@ export function mergeLedgerPayloads(
     range,
     overview: ov,
     hourlyToday: hourly,
+    speedSeries,
     daily,
     models,
     agents: [...agentsMap.values()].sort((a, b) => b.calls - a.calls),

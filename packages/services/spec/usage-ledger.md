@@ -48,8 +48,41 @@ LedgerPanel (ui/settings/usage-stats/ledger/)
 3. **合并**（ledgerMerge.ts）：计数求和；均值（耗时/TTFT）按调用数加权；recent 重排后截 **500 条**；sessions 重排后再截 **500 个顶层会话**（单源 200）——这是 UI 翻页的数据池上限（单源 recent SQL 500），明细表分页展示（每页 20/50/100/200 可调、偏好记忆），不再一屏平铺硬滚；sessions 的配额按**顶层会话数**计且**必须保父链完整**（不允许子行孤立出现，见「会话层级」）；**费用只累加非 null**——某源没有价格表时混入 0 会让总数凭空少一截。
 4. **时间分桶**：全部参数化整数算术 `(COALESCE(started_at,0)+tzOffsetMs)/86400000`，不用 strftime/date 修饰符；WSL 侧 Python 用同一偏移（host 下发 `tzOffsetMinutes`），跨环境同一条时间轴。
 5. **范围**：today=本地今日 0 点起；7d/30d 含今日；all 上界取 now（`started_at <= NULL` 恒假，不能留 null）；custom 起止可交换，止日为次日 0 点 -1。
-6. **模型 × 供应商明细**：models 按 (model_id, provider_id) 分组聚合，UI「模型与供应商」表整表分页展示（费用占比 = 单行费用 / 已计价费用合计，未定价行显示「--」），还原原 zcode-usage 工具页脚 tabs 区的模型表。**会话层级只改会话视图**：models / agents / daily / recent / overview / facets 一律仍按「每一次调用自身」的用量统计，不做子树合计（否则同一笔调用会在总览里被重复计入）。
-7. **固定口径 KPI 条**（今日 / 本月 / 活跃天数 / 峰值日）：今日与本月是**固定窗口**（今日 0 点起、本月 1 日 0 点起至 now），不随所选范围变化；活跃天数与峰值日按**所选范围**计算，与每日趋势图共用同一份合并后的 `daily`。峰值日 = 范围内 **token（`input + output`）最高**的那一天（并列取较早），展示该日的调用数、token 与费用（token 口径与今日/本月一致，缓存读是输入子集不再叠加）。**峰值日只在合并层推导**（`mergeLedgerPayloads` 基于合并后的 daily 取最大行）：跨源合并后的 daily 才是权威，单源各自的峰值在合并后无意义——故 `ledgerAggregate.ts` 与 WSL dump 均不产出这四个字段（schema 中为 optional），WSL 源缺该字段不影响合并。范围内无调用时 UI 显示「峰值日：--」。
+6. **时间下界是性能不变式，不是可选优化**：`model_usage` 的索引以 `started_at` 打头，带范围条件的分组可以按索引顺序流式聚合；不带下界的全表分组会退化成全表扫描 + 临时排序（同一台 9.7GB 库实测：681 个小时桶带下界 0.24s，无下界 11.4s）。因此 `all` 范围不能把 `fromMs=null` 直接交给 SQL，必须先取 `SELECT MIN(started_at)`（走索引，实测 0.4ms）作为下界。TS 直读与 WSL Python dump 两侧都必须这么做。
+7. **模型 × 供应商明细**：models 按 (model_id, provider_id) 分组聚合，UI「模型与供应商」表整表分页展示（费用占比 = 单行费用 / 已计价费用合计，未定价行显示「--」），还原原 zcode-usage 工具页脚 tabs 区的模型表。**会话层级只改会话视图**：models / agents / daily / recent / overview / facets 一律仍按「每一次调用自身」的用量统计，不做子树合计（否则同一笔调用会在总览里被重复计入）。
+8. **固定口径 KPI 条**（今日 / 本月 / 活跃天数 / 峰值日）：今日与本月是**固定窗口**（今日 0 点起、本月 1 日 0 点起至 now），不随所选范围变化；活跃天数与峰值日按**所选范围**计算，与每日趋势图共用同一份合并后的 `daily`。峰值日 = 范围内 **token（`input + output`）最高**的那一天（并列取较早），展示该日的调用数、token 与费用（token 口径与今日/本月一致，缓存读是输入子集不再叠加）。**峰值日只在合并层推导**（`mergeLedgerPayloads` 基于合并后的 daily 取最大行）：跨源合并后的 daily 才是权威，单源各自的峰值在合并后无意义——故 `ledgerAggregate.ts` 与 WSL dump 均不产出这四个字段（schema 中为 optional），WSL 源缺该字段不影响合并。范围内无调用时 UI 显示「峰值日：--」。
+
+## 响应速度序列（speedSeries）
+
+**背景与问题**
+
+账本原来的速度信息只有两个数字（`overview.avgDurationMs` / `avgTtftMs`，即 KPI 卡上的全局均值）和按天的耗时均值（`daily.avgDurationMs`），看不出波动，也没有首字延迟的时间序列。数据源 `model_usage` 每一行就是一次模型调用，自带 `duration_ms`（实测 100% 有值）与 `time_to_first_token_ms`（实测约 75% 有值，非流式/部分中转站不回填）。本节把这两个指标做成小时粒度的序列，并复用既有统一范围选择器回查历史。
+
+**行为**
+
+- 快照新增 `speedSeries: { granularity, truncated, buckets[] }`，每桶含 `bucketStartMs` / `calls` / `ttftCalls` / `avgDurationMs` / `avgTtftMs`。
+- **桶宽由 host 决定**（`AggregateContext.speedBucketMs`），TS 直读与 WSL Python 都只消费这个值、不各自判断：范围跨度超过 92 天用 `day`，否则用 `hour`；`all` 范围（`fromMs=null`）按 `hour` 下发，由截断护栏兜底。多源必须同宽，否则桶键无法对齐。
+- **桶键是绝对 UTC 毫秒**（`idx * bucketMs - tzOffsetMs`），跨源天然对齐；展示时由 UI 按本地时区格式化。
+- **加权口径**：耗时均值按 `calls` 加权，首字延迟均值按 `ttftCalls`（有 TTFT 值的调用数）加权——这两个权重不同，TTFT 缺失率在各时段并不均匀，用总调用数当权重会系统性算偏。
+- **截断护栏**：单源桶数超过 `2208`（≈92 天的小时数）时只保留最近的 2208 个桶并置 `truncated=true`，UI 明示「仅显示最近的小时数据」。不静默丢数据。
+- **UI**：趋势图第 4 个页签「速度」，两条线（平均耗时 / 平均首字延迟），纵轴显示毫秒刻度（其余三个页签的纵轴是隐藏的）。相邻桶之间缺失的小时补空桶让折线断开——不连线、不补零，否则「某个小时完全没有流量」会被画成「速度很快」。图注显示 TTFT 覆盖率（`ΣttftCalls / Σcalls`），避免覆盖率骤降时曲线「假性变快」。
+
+**所有权与不变式**
+
+- 唯一产出方是单源聚合（`ledgerAggregate.ts` / `ledgerDumpScript.ts`）；`ledgerMerge.ts` 只做逐桶加权合并，**不重新分桶**。
+- 速度序列不参与任何既有口径：`daily` / `models` / `agents` / `overview` 的统计与它无关，token 与费用计算不受影响。
+- 首字延迟覆盖率由 UI 从合并后的桶推导，协议不重复携带该字段。
+
+**失败语义**
+
+- 某源缺 `speedSeries` 或字段不全 → 快照 zod 解析硬失败（与 `childCount` 同一原则：生产侧与协议脱节必须立刻暴露，不静默补 0）。
+- 范围内无调用 → `buckets` 为空数组，UI 走既有图表空态。
+
+**性能约束（硬约束）**
+
+- **禁止逐调用散点**：30 天实测 29.7 万次调用，逐次下发会让 JSON 膨胀到几十 MB 并让图表卡死。任何更细的视图都必须服务端分桶后再下发。
+- 不新增 `wsl.exe` 往返、不提高轮询频率：小时分桶与既有查询共享同一遍扫描（实测 30 天 681 桶 0.24 秒）。
+- 前端复用已懒加载的趋势图组件，不为该视图新开 chunk 或 Suspense 边界。
 
 ## 会话层级
 

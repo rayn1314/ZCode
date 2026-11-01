@@ -54,6 +54,34 @@ export const ledgerHourlyBucketSchema = z.object({
 });
 export type LedgerHourlyBucket = z.infer<typeof ledgerHourlyBucketSchema>;
 
+// ── 响应速度序列 ────────────────────────────────────────────────────
+// 按小时（超长跨度退化为按天）分桶的耗时 / 首字延迟均值，供趋势图「速度」视图。
+// 桶键是绝对 epoch ms，多源合并天然对齐；展示按本地时区格式化。
+// 上限与桶宽判据见 spec/usage-ledger.md「响应速度序列」；WSL Python 侧有同名常量，改动须两侧同步。
+
+export const LEDGER_SPEED_MAX_BUCKETS = 2208;
+/** 超过这个跨度就退化为按天分桶（≈92 天的小时数 = 上述上限）。 */
+export const LEDGER_SPEED_HOUR_MAX_SPAN_MS = LEDGER_SPEED_MAX_BUCKETS * 3_600_000;
+
+export const ledgerSpeedBucketSchema = z.object({
+  /** 桶起点（epoch ms）。 */
+  bucketStartMs: z.number(),
+  calls: z.number(),
+  /** 有首字延迟值的调用数——TTFT 合并加权与覆盖率都用它，不能拿 calls 代替。 */
+  ttftCalls: z.number(),
+  avgDurationMs: z.number().nullable(),
+  avgTtftMs: z.number().nullable(),
+});
+export type LedgerSpeedBucket = z.infer<typeof ledgerSpeedBucketSchema>;
+
+export const ledgerSpeedSeriesSchema = z.object({
+  granularity: z.enum(["hour", "day"]),
+  /** 桶数超过上限时只保留最近的部分；UI 必须显式提示，不静默截断。 */
+  truncated: z.boolean(),
+  buckets: z.array(ledgerSpeedBucketSchema),
+});
+export type LedgerSpeedSeries = z.infer<typeof ledgerSpeedSeriesSchema>;
+
 export const ledgerDailyRowSchema = z.object({
   date: z.string(),
   calls: z.number(),
@@ -288,6 +316,7 @@ export const ledgerSnapshotSchema = z.object({
   generatedAt: z.number(),
   overview: ledgerOverviewSchema,
   hourlyToday: z.array(ledgerHourlyBucketSchema),
+  speedSeries: ledgerSpeedSeriesSchema,
   daily: z.array(ledgerDailyRowSchema),
   models: z.array(ledgerModelRowSchema),
   agents: z.array(ledgerAgentRowSchema),

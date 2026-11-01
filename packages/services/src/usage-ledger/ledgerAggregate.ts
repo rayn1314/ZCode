@@ -1,3 +1,4 @@
+import { LEDGER_SPEED_MAX_BUCKETS, type LedgerSpeedBucket } from "@zcode/shared";
 import type { LedgerSourcePayload } from "./ledgerMerge.js";
 import { calcLedgerCost } from "./ledgerPrices.js";
 import {
@@ -28,9 +29,16 @@ export function aggregateFromDb(
   ctx: AggregateContext,
   label: (pid: string | null) => string,
 ): LedgerSourcePayload {
+  // all 范围不能把空下界交给 SQL：没有 started_at 条件的全表分组会退化成全表扫描，
+  // 同一台 9.7GB 库实测 681 个小时桶从 0.24s 涨到 11.4s。取 MIN(started_at) 作唯一下界，
+  // 走索引 O(log n)（实测 0.4ms），见 spec「时间下界是性能不变式」。
+  const effectiveFromMs = ctx.scoped
+    ? ctx.fromMs
+    : numOrNull(db.queryOne("SELECT MIN(started_at) AS mn FROM model_usage", [])?.mn);
+  const scopedTime = effectiveFromMs !== null;
   const { conds: dateConds, args: dateArgs } = buildFilters(
-    ctx.scoped,
-    ctx.fromMs,
+    scopedTime,
+    effectiveFromMs,
     ctx.toMs,
     null,
     null,
@@ -50,10 +58,16 @@ export function aggregateFromDb(
         )
     : [];
 
-  const { conds, args } = buildFilters(ctx.scoped, ctx.fromMs, ctx.toMs, providerIds, ctx.modelId);
+  const { conds, args } = buildFilters(
+    scopedTime,
+    effectiveFromMs,
+    ctx.toMs,
+    providerIds,
+    ctx.modelId,
+  );
   const { conds: condsM, args: argsM } = buildFilters(
-    ctx.scoped,
-    ctx.fromMs,
+    scopedTime,
+    effectiveFromMs,
     ctx.toMs,
     providerIds,
     ctx.modelId,
@@ -211,6 +225,34 @@ export function aggregateFromDb(
       avgDurationMs: row.durWeight ? Math.round(row.durSum / row.durWeight) : null,
       cost: row.cost,
     }));
+
+  // 响应速度序列：按 host 下发的桶宽分组。耗时按 calls 加权、首字延迟按 ttftCalls 加权
+  // （TTFT 有值的调用才是有效样本，覆盖率各时段并不均匀）。桶键用绝对时间，跨源合并天然对齐。
+  // 超过上限只保留最近的桶并显式标 truncated —— 静默丢弃会让「回查很早的历史」无故缺失。
+  const speedRows = db.queryAll(
+    `SELECT CAST((COALESCE(started_at, 0) + ?) / ? AS INTEGER) AS idx,
+            COUNT(*) AS calls,
+            SUM(time_to_first_token_ms IS NOT NULL) AS ttftCalls,
+            CAST(ROUND(AVG(duration_ms)) AS INTEGER) AS dur,
+            CAST(ROUND(AVG(time_to_first_token_ms)) AS INTEGER) AS ttft
+     FROM model_usage ${where} GROUP BY idx ORDER BY idx ASC`,
+    [ctx.tzOffsetMs, ctx.speedBucketMs, ...args],
+  );
+  const speedTruncated = speedRows.length > LEDGER_SPEED_MAX_BUCKETS;
+  const speedBuckets: LedgerSpeedBucket[] = [];
+  for (const r of speedTruncated ? speedRows.slice(-LEDGER_SPEED_MAX_BUCKETS) : speedRows) {
+    const idx = numOrNull(r.idx);
+    if (idx === null) {
+      continue;
+    }
+    speedBuckets.push({
+      bucketStartMs: idx * ctx.speedBucketMs - ctx.tzOffsetMs,
+      calls: num(r.calls),
+      ttftCalls: num(r.ttftCalls),
+      avgDurationMs: numOrNull(r.dur),
+      avgTtftMs: numOrNull(r.ttft),
+    });
+  }
 
   const models: LedgerSourcePayload["models"] = [];
   let totalCost = 0;
@@ -399,6 +441,11 @@ export function aggregateFromDb(
       monthCost: monthTotals.cost,
     },
     hourlyToday,
+    speedSeries: {
+      granularity: ctx.speedBucketMs >= MS_PER_DAY ? "day" : "hour",
+      truncated: speedTruncated,
+      buckets: speedBuckets,
+    },
     daily,
     models,
     agents: [...agentsMap.values()].sort((a, b) => b.calls - a.calls),
