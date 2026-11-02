@@ -30,6 +30,15 @@ function assistantEntry(text: string): RuntimeMessageEntry {
 
 const PREFIX: RuntimeMessageEntry = userEntry("<system-reminder>prefix</system-reminder>", "context_prefix");
 
+/** 旧版前缀：无来源标记的 `<system-reminder>` 用户消息，仍算会话前缀（上游 3.17.1 起带来源标记的不再算）。 */
+const LEGACY_PREFIX: RuntimeMessageEntry = {
+  message: { role: "user", content: "<system-reminder>legacy prefix</system-reminder>" },
+};
+
+function entryText(entry: RuntimeMessageEntry): string {
+  return entry.kind === "attachment" ? entry.content : String(entry.message.content);
+}
+
 /** 收尾是 assistant 回答的 history（轮末压缩、降档压缩看到的就是这个形态）。 */
 function historyEndingWithAnswer(): RuntimeMessageEntry[] {
   return [
@@ -96,6 +105,29 @@ for (const trigger of [CompactTrigger.Manual, CompactTrigger.SessionMemory] as c
 }
 
 test("context prefix 只作为前缀传入，不进摘要正文", () => {
+  // 上游 3.17.1 起「带来源标记的条目都属于会话历史」（指令文件改为持久化公告），
+  // 只有 system 角色与无来源标记的旧版 <system-reminder> 用户消息仍算前缀。
+  const selection = selectCompactEntries({
+    entries: [LEGACY_PREFIX, ...historyEndingWithAnswer().slice(1)],
+    trigger: CompactTrigger.PostTurn,
+  });
+  const summarized = getRuntimeEntriesToSummarize(selection.entriesForSummary);
+  assert.equal(
+    summarized.some((entry) => entryText(entry) === entryText(LEGACY_PREFIX)),
+    false,
+  );
+  assert.equal(
+    selection.preservedEntries.some((entry) => entryText(entry) === entryText(LEGACY_PREFIX)),
+    false,
+  );
+  // 前缀仍留在 entriesForSummary 里（克隆副本），由压缩后的 canonical 前缀重建沿用。
+  assert.equal(
+    selection.entriesForSummary.some((entry) => entryText(entry) === entryText(LEGACY_PREFIX)),
+    true,
+  );
+});
+
+test("带来源标记的 context_prefix 属会话历史，会进摘要正文", () => {
   const selection = selectCompactEntries({
     entries: historyEndingWithAnswer(),
     trigger: CompactTrigger.PostTurn,
@@ -103,15 +135,6 @@ test("context prefix 只作为前缀传入，不进摘要正文", () => {
   const summarized = getRuntimeEntriesToSummarize(selection.entriesForSummary);
   assert.equal(
     summarized.some((entry) => entry.metadata?.source === "context_prefix"),
-    false,
-  );
-  assert.equal(
-    selection.preservedEntries.some((entry) => entry.metadata?.source === "context_prefix"),
-    false,
-  );
-  // 前缀仍留在 entriesForSummary 里（克隆副本），由压缩后的 canonical 前缀重建沿用。
-  assert.equal(
-    selection.entriesForSummary.some((entry) => entry.metadata?.source === "context_prefix"),
     true,
   );
 });

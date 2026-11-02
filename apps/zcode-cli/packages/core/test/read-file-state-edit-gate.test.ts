@@ -6,7 +6,7 @@ import { EditErrorCode, type MessagePart, type MessageWithParts } from "@zcode/c
 import { hydrateReadFileStateFromSession } from "../src/agent/read-file-state-hydrator.js";
 import { editToolEntry } from "../src/tool/handlers/edit.js";
 import { resolveWorkspacePath } from "../src/tool/path-policy.js";
-import { createReadFileStateKey } from "../src/tool/read-file-state.js";
+import { createReadFileStatePathKey } from "../src/tool/read-file-state.js";
 import type {
   ReadFileStateEntry,
   ReadFileStateMap,
@@ -147,7 +147,7 @@ test("edit gate: partial view with unchanged file is allowed", async () => {
   const { file, port } = createStubFile(content, 100);
   const readFileState: ReadFileStateMap = new Map();
   readFileState.set(
-    createReadFileStateKey(resolvedPath(), 1, undefined),
+    createReadFileStatePathKey(resolvedPath()),
     readEntry(resolvedPath(), content, 100, { isPartialView: true }),
   );
   const result = await runEdit(createContext(readFileState, port), "beta", "BETA");
@@ -159,7 +159,7 @@ test("edit gate: partial view with changed file is still stale", async () => {
   const { port } = createStubFile("alpha\nbeta\n", 200);
   const readFileState: ReadFileStateMap = new Map();
   readFileState.set(
-    createReadFileStateKey(resolvedPath(), 1, undefined),
+    createReadFileStatePathKey(resolvedPath()),
     readEntry(resolvedPath(), "alpha\nbeta\n", 100, { isPartialView: true }),
   );
   const result = await runEdit(createContext(readFileState, port), "alpha", "ALPHA");
@@ -171,7 +171,7 @@ test("edit gate: consecutive edits share state without re-reading", async () => 
   const { port } = createStubFile(content, 100);
   const readFileState: ReadFileStateMap = new Map();
   readFileState.set(
-    createReadFileStateKey(resolvedPath(), 1, undefined),
+    createReadFileStatePathKey(resolvedPath()),
     readEntry(resolvedPath(), content, 100),
   );
   const context = createContext(readFileState, port);
@@ -181,7 +181,7 @@ test("edit gate: consecutive edits share state without re-reading", async () => 
   // Edit 成功后用写回 revision 更新 readFileState；第二次 Edit 直接基于新状态放行。
   const second = await runEdit(context, "beta", "BETA2");
   assert.equal(second.failed, false);
-  const entry = readFileState.get(createReadFileStateKey(resolvedPath(), 1, undefined));
+  const entry = readFileState.get(createReadFileStatePathKey(resolvedPath()));
   assert.equal(entry?.content, "ALPHA\nBETA2\ngamma\n");
 });
 
@@ -237,7 +237,7 @@ test("hydrate: range read with freshness metadata is restored", async () => {
     workingDirectory: "/ws",
     workspaceRoot: "/ws",
   });
-  const entry = readFileState.get(createReadFileStateKey("/ws/foo.ts", 100, 50));
+  const entry = readFileState.get(createReadFileStatePathKey("/ws/foo.ts"));
   assert.ok(entry, "range read entry should be restored");
   assert.equal(entry.offset, 100);
   assert.equal(entry.limit, 50);
@@ -261,7 +261,7 @@ test("hydrate: range read without metadata is still skipped", async () => {
   assert.equal(result.restoredCount, 0);
 });
 
-test("hydrate: full read restore keeps legacy key and partial flag", async () => {
+test("hydrate: full read restore keeps the per-file entry and partial flag", async () => {
   const readFileState: ReadFileStateMap = new Map();
   const result = await hydrateReadFileStateFromSession({
     messages: [
@@ -276,7 +276,7 @@ test("hydrate: full read restore keeps legacy key and partial flag", async () =>
     workingDirectory: "/ws",
     workspaceRoot: "/ws",
   });
-  const entry = readFileState.get(createReadFileStateKey("/ws/foo.ts", 1, undefined));
+  const entry = readFileState.get(createReadFileStatePathKey("/ws/foo.ts"));
   assert.ok(entry, "full read entry should be restored");
   assert.equal(entry.isPartialView, true);
   assert.equal(result.restoredCount, 1);

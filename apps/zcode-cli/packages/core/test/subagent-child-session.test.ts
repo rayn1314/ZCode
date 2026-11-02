@@ -113,6 +113,17 @@ function createHarness(options: { withHost?: boolean } = {}): Harness {
     recordPendingModelChange(): void {
       order.push("pendingModel");
     },
+    // 上游 3.17.1 起子 runtime 的释放分两种：取消走 close，正常终态走 retire（保留可续跑句柄）；
+    // 还有后台工作时 owner 先不等释放。
+    async close(): Promise<void> {
+      order.push("close");
+    },
+    async retire(): Promise<void> {
+      order.push("retire");
+    },
+    hasResidencyBlockingWork(): boolean {
+      return false;
+    },
     sealBackgroundTaskNotifications(): void {
       order.push("seal");
     },
@@ -171,6 +182,8 @@ function createHarness(options: { withHost?: boolean } = {}): Harness {
       { name: "Agent", permission: { permission: "allow" } },
     ],
     logger: undefined,
+    // 上游 3.17.1 起 child 起始快照沿用父历史里最近一次宣告的环境；本测试不带历史。
+    messageHistory: { borrowReadOnlyRuntimeEntries: () => [] },
     modelFactory: () => CHILD_MODEL,
     notifyEventSinks: async (event: SessionEvent, traceContext: TraceContext) => {
       sinkNotifications.push({ event, trace: traceContext });
@@ -319,6 +332,8 @@ test("送序：落库 → 启动规格 → 模型选型 → executeTurn(subagent
     "modelSelected",
     "executeTurn:subagent",
     "seal",
+    // 正常终态保留可续跑句柄，释放走 retire 而不是 close。
+    "retire",
   ]);
   assert.equal(harness.entries.length, 1);
   assert.equal(harness.entries[0]?.sessionID, harness.bundles[0]?.childSessionId);
@@ -374,5 +389,10 @@ test("resume 不重写启动规格、不重发模型选型，且以 resume 标�
   // 规格不可变（spec D2）：只在首次 spawn 写一次，resume 不覆写。
   assert.equal(harness.entries.length, 1);
   // resume 先重水化已有 transcript，再执行本轮；模型选型与首轮一致时不重发（无 pendingModel/modelSelected）。
-  assert.deepEqual(harness.order, ["resumeFromStore", "executeTurn:subagent", "seal"]);
+  assert.deepEqual(harness.order, [
+    "resumeFromStore",
+    "executeTurn:subagent",
+    "seal",
+    "retire",
+  ]);
 });
