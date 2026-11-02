@@ -1583,7 +1583,7 @@ describe("session persistence", () => {
                 (message) =>
                   message.role === "user" &&
                   message.content.includes(
-                    `Contents of ${join(workspace, "AGENTS.md")} (workspace instructions):`,
+                    `Contents of ${join(workspace, "AGENTS.md")} (project instructions, checked into the codebase):`,
                   ),
               )?.content ?? "";
             return {
@@ -1608,14 +1608,13 @@ describe("session persistence", () => {
 
       expect(result.response).toBe("done");
       expect(capturedSystem).not.toContain("project-rule-314");
-      // 修复原因：workspace instructions 直接作为 meta user context 注入，标题只标识 AGENTS.md。
-      expect(capturedMetaUser).toContain("# agentsMd");
+      // 指令作为 context_prefix 公告注入 user 侧，直接以指令前言开头，不带聚合标题，带来源标签。
+      expect(capturedMetaUser).toMatch(
+        /^<system-reminder>\nCodebase and user instructions are shown below\./,
+      );
+      expect(capturedMetaUser).not.toContain("# agentsMd");
       expect(capturedMetaUser).not.toContain("# claudeMd");
       expect(capturedMetaUser).not.toContain("# user_instructions");
-      expect(capturedMetaUser).toContain("Codebase and user instructions are shown below.");
-      expect(capturedMetaUser).toContain(
-        `Contents of ${join(workspace, "AGENTS.md")} (workspace instructions):`,
-      );
       expect(capturedMetaUser).toContain("project-rule-314");
     } finally {
       store.close();
@@ -1837,9 +1836,10 @@ describe("session persistence", () => {
       const toolParts = parts.filter((part) => part.type === "tool");
 
       expect(counts.sessions).toBe(1);
-      expect(counts.messages).toBe(30);
-      expect(counts.parts).toBe(80);
-      expect(userMessages).toHaveLength(10);
+      // 上游 3.17.1 起模型可见公告也是持久化行：首轮多出 6 条 user 公告（各 1 个 text part）。
+      expect(counts.messages).toBe(36);
+      expect(counts.parts).toBe(86);
+      expect(userMessages).toHaveLength(16);
       expect(assistantMessages).toHaveLength(20);
       expect(toolParts).toHaveLength(10);
       expect(
@@ -2428,9 +2428,15 @@ describe("session persistence", () => {
       const storedMessages = await store.messages({ sessionID: sessionId });
 
       expect(result.response).toBe("second answer");
+      // 上游 3.17.1 起模型可见公告（environment / model / agent_listing / skills / context_prefix / date）
+      // 都是持久化行：首轮 1 user + 6 条公告 + 1 assistant，续聊再落 1 user + 1 assistant。
+      expect(storedMessages).toHaveLength(10);
       // agent 列表增量是持久化的模型可见提醒，恢复时保留但不展示为用户正文。
-      expect(storedMessages).toHaveLength(5);
-      expect(storedMessages[1]?.info.semantics).toMatchObject({
+      const agentListingRows = storedMessages.filter(
+        (message) => message.info.semantics?.source === "agent_listing_delta",
+      );
+      expect(agentListingRows).toHaveLength(1);
+      expect(agentListingRows[0]?.info.semantics).toMatchObject({
         source: "agent_listing_delta",
         transcriptVisibility: "hidden",
         providerVisibility: "visible",
@@ -2439,6 +2445,10 @@ describe("session persistence", () => {
         "system",
         "system",
         "system",
+        // 上游 3.17.1 起公告作为独立 user 消息重放：environment / model / agent 列表 / skills / 指令 / 日期。
+        "user",
+        "user",
+        "user",
         "user",
         "user",
         "user",
@@ -2446,18 +2456,17 @@ describe("session persistence", () => {
         "assistant",
         "user",
       ]);
-      expect(capturedMessages.map((message) => message.content)).toEqual([
-        expect.stringContaining("You are ZCode"),
-        // 修复原因：resume 使用现行 static # Harness + dynamic # Environment prompt 布局。
-        expect.stringContaining("# Harness"),
+      const contents = capturedMessages.map((message) => message.content);
+      expect(contents[0]).toContain("You are ZCode");
+      expect(contents.slice(3, 9)).toEqual([
         expect.stringContaining("# Environment"),
+        expect.stringContaining("You are powered by the model named"),
+        expect.stringContaining("Available agent types for the Agent tool"),
         expect.stringContaining("The following skills are available"),
-        expect.stringContaining("<system-reminder>"),
-        expect.stringContaining("Available agent types for the Agent tool:"),
-        "first prompt",
-        "first answer",
-        "second prompt",
+        expect.stringContaining("Codebase and user instructions are shown below"),
+        expect.stringContaining("Today's date is"),
       ]);
+      expect(contents.slice(9)).toEqual(["first prompt", "first answer", "second prompt"]);
     } finally {
       store.close();
       await removeTempRoot(tempRoot);
@@ -2532,26 +2541,32 @@ describe("session persistence", () => {
       });
       const result = await secondApp.submitPrompt("second prompt");
 
-      // 除两条对话正文外，还恢复首轮持久化的 agent 列表提醒。
-      expect(resume.messageCount).toBe(3);
-      expect(resume.appliedMessageCount).toBe(3);
+      // 首轮持久化的是 1 条 user + 6 条模型可见公告 + 1 条 assistant（上游 3.17.1 公告落库）。
+      expect(resume.messageCount).toBe(8);
+      expect(resume.appliedMessageCount).toBe(8);
       expect(result.response).toBe("second answer");
       // 冷恢复会先补齐持久标题事件，再发布 SessionResumed。
       expect(liveEventTypes).toEqual([
         SessionEventType.SessionTitleUpdated,
         SessionEventType.SessionResumed,
       ]);
-      expect(capturedMessages.map((message) => message.content)).toEqual([
-        expect.stringContaining("You are ZCode"),
-        expect.stringContaining("# Harness"),
-        expect.stringContaining("# Communicating with the user"),
-        expect.stringContaining("The following skills are available"),
-        expect.stringContaining("<system-reminder>"),
-        expect.stringContaining("Available agent types for the Agent tool:"),
-        "first prompt",
-        "first answer",
-        "second prompt",
-      ]);
+      const contents = capturedMessages.map((message) => String(message.content));
+      expect(contents[0]).toContain("You are ZCode");
+      expect(contents.some((content) => content.includes("# Communicating with the user"))).toBe(
+        true,
+      );
+      for (const marker of [
+        "# Environment",
+        "You are powered by the model named",
+        "Available agent types for the Agent tool",
+        "The following skills are available",
+        "Codebase and user instructions are shown below",
+        "Today's date is",
+      ]) {
+        expect(contents.some((content) => content.includes(marker)), marker).toBe(true);
+      }
+      // 公告都排在会话正文之前；尾部仍是「首轮问 → 首轮答 → 本轮问」。
+      expect(contents.slice(-3)).toEqual(["first prompt", "first answer", "second prompt"]);
     } finally {
       store.close();
       await removeTempRoot(tempRoot);
@@ -2782,7 +2797,7 @@ describe("session persistence", () => {
     }
   });
 
-  it("preserves the original git snapshot across resume so later repository changes do not rewrite the cached system prompt", async () => {
+  it("preserves the original git snapshot across resume so later repository changes do not rewrite the announced context", async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), "zcode-resume-git-snapshot-"));
     const dbPath = join(tempRoot, "session.sqlite");
     const store = await createSqliteSessionStore({ dbPath });
@@ -2874,20 +2889,24 @@ describe("session persistence", () => {
 
       await secondApp.submitPrompt("second prompt");
 
-      const dynamicSystem = capturedMessages[2]?.content ?? "";
-      // 冷恢复保留首次会话保存的模型，不用启动参数覆盖；模型说明随实际恢复的 Model 渲染。
-      expect(dynamicSystem).toContain("- You are powered by the model named zai/glm-4.6.");
-      expect(dynamicSystem).not.toContain("legacy/persisted-model");
-      // 修复原因：原始 git snapshot 现在与环境信息一起保存在 dynamic system[2]。
-      expect(dynamicSystem).toContain("gitStatus:");
-      expect(dynamicSystem).toContain("feature/original");
-      expect(dynamicSystem).toContain(" M first.ts");
-      expect(dynamicSystem).toContain("abc123 first commit");
-      expect(dynamicSystem).not.toContain(" M second.ts");
-      expect(dynamicSystem).not.toContain("def456 second commit");
+      const providerText = capturedMessages.map((message) => message.content).join("\n");
+      const messageWith = (marker: string) =>
+        capturedMessages.find((message) => message.content.includes(marker))?.content ?? "";
+      // 冷恢复保留首次会话保存的模型，不用启动参数覆盖；模型公告随实际恢复的 Model 渲染。
+      expect(messageWith("You are powered by the model named")).toContain(
+        "You are powered by the model named zai/glm-4.6.",
+      );
+      expect(providerText).not.toContain("legacy/persisted-model");
+      // 原始 git snapshot 是首轮持久化的 session_context 公告；恢复后沿用，不被新快照覆盖。
+      const gitContext = messageWith("# gitStatus");
+      expect(gitContext).toContain("Current branch: feature/original");
+      expect(gitContext).toContain(" M first.ts");
+      expect(gitContext).toContain("abc123 first commit");
+      expect(providerText).not.toContain(" M second.ts");
+      expect(providerText).not.toContain("def456 second commit");
     } finally {
       store.close();
-      await removeTempRoot(tempRoot);
+      await rm(tempRoot, { recursive: true, force: true });
     }
   });
 });
