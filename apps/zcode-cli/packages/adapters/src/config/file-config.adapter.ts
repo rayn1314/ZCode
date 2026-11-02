@@ -62,7 +62,12 @@ export interface PluginRemovePatchResult {
 const DEFAULT_CONFIG_FILE = "config.json";
 // 跟随数据根：并排安装的客户端各有独立的 CLI 配置（MCP、插件、模型），
 // 共用会让一方的改动直接改变另一方的行为。
-const DEFAULT_BASE_DIR = join(resolveZCodeDataRoot(), "cli");
+//
+// 必须调用时解析，不能固化成模块常量：数据根允许被数据根覆盖 / HOME / 测试注入改写，
+// 模块加载时的快照会让这些注入失效，同一进程内的不同身份也会共用一份配置。
+function getDefaultBaseDir(): string {
+  return join(resolveZCodeDataRoot(), "cli");
+}
 
 /**
  * Resolve path with ~ expansion
@@ -81,7 +86,7 @@ export function loadFileConfig(filePath?: string, options: FileConfigOptions = {
   const resolvedPath = filePath
     ? resolvePath(filePath)
     : join(
-        resolvePath(options.baseDir ?? DEFAULT_BASE_DIR),
+        resolvePath(options.baseDir ?? getDefaultBaseDir()),
         options.configFileName ?? DEFAULT_CONFIG_FILE,
       );
 
@@ -444,7 +449,7 @@ export async function removeSuppressedBuiltinInFileConfig(
  * Get default config file path
  */
 export function getDefaultConfigPath(): string {
-  return join(resolvePath(DEFAULT_BASE_DIR), DEFAULT_CONFIG_FILE);
+  return join(resolvePath(getDefaultBaseDir()), DEFAULT_CONFIG_FILE);
 }
 
 /**

@@ -11,7 +11,6 @@ import type {
 import {
   SESSION_MAILBOX_ENVELOPE_SUFFIX,
   buildSessionMailboxFileName,
-  isValidSessionMailboxSessionId,
   isValidSessionMessageChain,
   sessionMailboxMessageIdSuffix,
 } from "@zcode/shared";
@@ -246,7 +245,9 @@ export class NodeSessionMailboxAdapter implements SessionMailboxPort {
 
   private sessionDir(sessionId: SessionId, kind: MailboxDirKind): string {
     const normalizedSessionId = String(sessionId);
-    if (!isValidSessionMailboxSessionId(normalizedSessionId)) {
+    // 必须用本文件的兼容白名单：shared 的严格校验只认 sess_，会把旧 Host 已落库的
+    // session_* 目录判成非法并让 drain 直接抛错（合并时这里误用了 shared 版本）。
+    if (!SESSION_ID_PATTERN.test(normalizedSessionId)) {
       throw new Error(`Invalid session id: ${normalizedSessionId}`);
     }
 

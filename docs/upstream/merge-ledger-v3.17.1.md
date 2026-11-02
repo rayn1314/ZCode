@@ -495,8 +495,12 @@
    `session-resident-pool.test.ts` 集成用例已验证：去掉该登记 7 条转红、恢复后 167 条全绿。
 8. `desktop/vite.config.ts`：定义了 `defineConfig(({ mode }) => ...)`，却沿用上游的
    `command === "serve"` 判定，`command` 未声明 → 任何桌面构建（含 `pnpm package:desktop`）
-   都会在 vite 加载配置时报 `ReferenceError: command is not defined`。静态 typecheck 不覆盖
+   都会在 vite 加载配置报 `ReferenceError: command is not defined`。静态 typecheck 不覆盖
    vite 配置文件，所以合并门禁没拦住。2026-11-02 修复：签名补齐为 `({ command, mode })`。
+9. `adapters/src/mailbox/index.ts`：上游为重放旧 Host 已落库的 `session_*` mailbox 加了
+   `(?:sess|session)_` 本地白名单，但合并后的 `sessionDir()` 仍在调用 `@zcode/shared` 的
+   严格校验（只认 `sess_`），本地常量成了死代码 → 旧会话的 mailbox 消息 drain 直接抛
+   `Invalid session id`。2026-11-02 修复：`sessionDir()` 改用本地白名单，与上游一致。
 
 ### 保留 fork 语义（明确不跟随上游）
 
