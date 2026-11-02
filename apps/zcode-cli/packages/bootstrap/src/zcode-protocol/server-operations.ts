@@ -4070,6 +4070,13 @@ function createSessionRecordShell(
     updatedAt: now,
     workspace: input.workspace,
   };
+  // Bug 根因：合并上游 v3.17.1 时把 record 装配拆进本 helper，漏掉了 createRecord 原有的
+  // `context.sessions.set(...)`。于是 create/resume 只把 record 返回给调用方，进程级
+  // sessions 表始终为空：生命周期记成 ready，后续 v4 订阅却拿不到 record，统一报
+  // "Session runtime unavailable after initialization"（本地 CLI 0.17.1 新建/续聊全挂）。
+  // app 一旦物化就交给生命周期执行面持有——订阅接线抛错时也必须能找到并释放它。
+  context.sessions.set(input.app.sessionId, record);
+  context.assertServing?.();
   let subscribed = true;
   let unsubscribeSessionEvents = () => {};
   record.unsubscribe = () => {
@@ -4110,9 +4117,9 @@ export function createSubagentChildHost(
         );
       }
       const record = await createSubagentChildRecord(context, parentRecord, bundle);
-      // 顺序有两条硬理由：**App 构造成功之后才登记**（否则失败会留下半登记状态）；
-      // **先登记再 resume**，resume 期间回放出来的事件才能按 childSessionId 正确扇出。
-      context.sessions.set(bundle.childSessionId, record);
+      // 登记已由 createSessionRecordShell 统一完成（普通会话与子会话同一条写路径），
+      // 因此「App 构造成功后才登记、先登记再 resume」两条不变式仍然成立：resume 期间
+      // 回放出来的事件可以按 childSessionId 正确扇出。
       if (bundle.resume) {
         await record.app.resume();
       }

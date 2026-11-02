@@ -486,6 +486,17 @@
 5. `ui/v4/useConversationTimelineFind.ts`：上游分区签名 + fork 数组实现并存。
 6. `desktop/host/sourceServerConnectionManager.ts`、`ui/project-sidebar/remote-navigation.ts`：
    类型收窄跨 await 失效。
+7. `bootstrap/zcode-protocol/server-operations.ts`：把 `createRecord` 拆成
+   `createSessionRecordShell` 时漏掉了原体的 `context.sessions.set(sessionId, record)`。
+   进程级会话表因此恒为空，create/resume 本身成功但后续 v4 订阅拿不到 record，统一报
+   `Session runtime unavailable after initialization`——本地 CLI 只能用 0.17.1 仓库构建，
+   表现为新建会话与历史会话发送全部失败（远端跑 3.16.2 发布版不受影响）。
+   2026-11-02 修复：登记收口到 shared shell，子代理路径复用同一写路径；
+   `session-resident-pool.test.ts` 集成用例已验证：去掉该登记 7 条转红、恢复后 167 条全绿。
+8. `desktop/vite.config.ts`：定义了 `defineConfig(({ mode }) => ...)`，却沿用上游的
+   `command === "serve"` 判定，`command` 未声明 → 任何桌面构建（含 `pnpm package:desktop`）
+   都会在 vite 加载配置时报 `ReferenceError: command is not defined`。静态 typecheck 不覆盖
+   vite 配置文件，所以合并门禁没拦住。2026-11-02 修复：签名补齐为 `({ command, mode })`。
 
 ### 保留 fork 语义（明确不跟随上游）
 
