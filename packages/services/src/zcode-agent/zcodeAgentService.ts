@@ -217,7 +217,6 @@ import type {
   ZCodeSessionRuntimePreferencesScope,
   ZCodeSavedWorkflowScope,
   ZCodeStateUpdatedNotification,
-  ZCodeWorkspacePresentation,
   ZCodeWorkspaceRef,
   ZCodeSessionRuntimePreferencesResult,
 } from "@zcode/shared";
@@ -413,6 +412,7 @@ import { ZCodeAgentProcessManager } from "./zcodeAgentProcessManager.js";
 import type { ZCodeAgentProcessManagerOptions } from "./zcodeAgentProcessManager.js";
 import type { IOffPeakTaskService } from "#src/session/offPeakTask.js";
 import {
+  isZCodeProtocolClientUnavailableError,
   ZCodeProtocolRequestTimeoutError,
   type ZCodeProtocolClient,
 } from "./zcodeProtocolClient.js";
@@ -550,10 +550,6 @@ export function supportsLegacyRemoteTaskAllowlist(workspaceIdentity: string | un
     workspaceIdentity?.startsWith(SSH_REMOTE_WORKSPACE_IDENTITY_PREFIX) ||
     workspaceIdentity?.startsWith(WSL_REMOTE_WORKSPACE_IDENTITY_PREFIX),
   );
-}
-
-function isClosedStdioTransportError(error: unknown): boolean {
-  return error instanceof Error && error.message === "ZCode agent stdio transport is closed";
 }
 
 interface SessionEventSequenceState {
@@ -2532,6 +2528,15 @@ export function createZCodeAgentService(
       topicResources.set(key, bridge);
       return bridge;
     };
+    // 连接关闭后的统一收尾：释放本 client 绑定的工作区/会话归属，并由
+    // invalidateWorkspaceClient 按 identity 守卫清掉 active entry。
+    // 既由 onClose 事件触发，也由下面的迟到订阅补检触发，两条路径必须完全一致。
+    const handleClientClosed = () => {
+      for (const key of clientWorkspaces.get(client)?.keys() ?? [])
+        invalidateWorkspaceClient(key, client);
+      clientWorkspaces.delete(client);
+      clientSessions.delete(client);
+    };
     const disposables = [
       {
         dispose() {
@@ -3725,14 +3730,15 @@ export function createZCodeAgentService(
           message: `Unsupported ZCode Protocol request: ${request.method}`,
         });
       }),
-      client.onClose(() => {
-        for (const key of clientWorkspaces.get(client)?.keys() ?? [])
-          invalidateWorkspaceClient(key, client);
-        clientWorkspaces.delete(client);
-        clientSessions.delete(client);
-      }),
+      client.onClose(handleClientClosed),
     ];
     clientDisposables.set(client, disposables);
+    // Bug 根因：close 是一次性事件，而本订阅发生在 client 创建之后（getClient → wireClient）。
+    // 子进程若在这两步之间退出，事件当场丢失，activeClientsByWorkspaceKey 从此缓存一个
+    // 关闭态连接：后续每个请求都在 transport.send 处失败，且因为"缓存命中"永远不会重新
+    // 拉起进程，只能重启 App 才能恢复（实测：WSL 工作区点「运行工作流」连报 4 次，
+    // 期间无任何新进程启动）。订阅后补一次状态检查，让迟到订阅者立刻走同一套清理。
+    if (client.isClosed) handleClientClosed();
   }
 
   function rememberSessionTrace(
@@ -3806,10 +3812,14 @@ export function createZCodeAgentService(
   }
 
   /**
-   * stop/取消 RPC 超时或 watchdog 会回收 client/进程，但进程异步退出，
-   * client.onClose 尚未触发时 activeClientsByWorkspaceKey 仍指向已 disposed 的 client。
-   * 所有复用 active entry 的路径必须先经过本检查；disposed 时清理 stale entry 并返回 false，
-   * 让调用方重新拉起进程（start-if-needed）或按“无运行时”处理（existing-only）。
+   * 所有复用 active entry 的路径必须先经过本检查。
+   *
+   * 判据是「连接现在还能不能用」（`isClosed`），不是「有没有被主动 dispose」：
+   * stop/取消 RPC 超时、watchdog 回收、远端进程自己退出，都可能让连接先关、
+   * 而 disposed 尚未（或永远不会）置位。只看 disposed 会把死连接发给下一位调用方，
+   * 让该工作区在下一次重启前永久报 "ZCode agent stdio transport is closed"。
+   * 关闭态时清理 stale entry 并返回 false，让调用方重新拉起进程（start-if-needed）
+   * 或按“无运行时”处理（existing-only）。
    */
   function isReusableActiveClientEntry(
     params: ZCodeAgentWorkspaceTarget,
@@ -3818,17 +3828,63 @@ export function createZCodeAgentService(
     if (!active) {
       return false;
     }
-    if (!active.client.isDisposed) {
+    if (!active.client.isClosed) {
       return true;
     }
     const workspaceKey = resolveWorkspaceKey(params);
     activeClientsByWorkspaceKey.delete(workspaceKey);
     workspaceSyncQueueByWorkspaceKey.delete(workspaceKey);
-    logger.warn(undefined, "复用的 ZCode Protocol client 已 disposed，清理 stale entry", {
+    logger.warn(undefined, "复用的 ZCode Protocol client 已不可用，清理 stale entry", {
       workspaceKey,
       workspacePath: params.workspacePath,
+      disposed: active.client.isDisposed,
     });
     return false;
+  }
+
+  /**
+   * 「取连接 → 发送」必须是一个能自愈的动作。
+   *
+   * 连接可能在"取到"和"真正发出去"之间被对方关掉（子进程换代、watchdog 回收、远端重启）。
+   * 这类失败对用户没有任何意义：请求一个字节都没写出去，重试不会产生副作用（command 类
+   * 请求即便有时序侥幸写出，CLI 也按 commandId 幂等）。因此这里只针对"连接已不可用"
+   * 这一种错误重取一次健康连接并重发，其余错误原样抛给调用方。
+   *
+   * 不论失败发生在 acquire 之后（client 已经是关闭态）还是 operation 内部（发送时才暴露），
+   * 都走同一条清理路径：作废该 entry → 重新 acquire 会拉起新进程或复用另一条健康连接。
+   */
+  async function withClientRecovery<T>(
+    params: ZCodeAgentWorkspaceTarget,
+    acquire: () => Promise<ZCodeProtocolClient>,
+    operation: (client: ZCodeProtocolClient) => Promise<T>,
+  ): Promise<T> {
+    const workspaceKey = resolveWorkspaceKey(params);
+    for (let attempt = 0; ; attempt += 1) {
+      const client = await acquire();
+      const retriesExhausted = attempt > 0;
+      if (!client.isClosed) {
+        try {
+          return await operation(client);
+        } catch (error) {
+          // retriesExhausted 时不再吞错：第二次仍失败说明是真实故障，交给调用方暴露。
+          if (retriesExhausted || !isZCodeProtocolClientUnavailableError(error)) throw error;
+        }
+      }
+      if (retriesExhausted) {
+        // 连续两次都拿到关闭态连接：把最后一次的错误按原始语义暴露，不再无限重试。
+        throw new Error("ZCode agent stdio transport is closed");
+      }
+      logger.warn(undefined, "Agent 连接在发送前已不可用，作废后重新获取", {
+        workspaceKey,
+        workspacePath: params.workspacePath,
+        disposed: client.isDisposed,
+      });
+      // 与 onClose 清理走同一条 identity-guarded 路径，避免只删 active entry 却遗留
+      // preference/model sync 状态。
+      if (activeClientsByWorkspaceKey.get(workspaceKey)?.client === client) {
+        invalidateWorkspaceClient(workspaceKey, client);
+      }
+    }
   }
 
   async function resolveSessionDirectories(
@@ -4916,47 +4972,25 @@ export function createZCodeAgentService(
         workspacePath: params.workspacePath,
       });
       try {
-        let presentation: ZCodeWorkspacePresentation | undefined;
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          const client = await getReadOnlyClient(params);
-          try {
+        // 「取连接 → 发送」的自愈已统一在 withClientRecovery：配置更新可能正好重启该
+        // workspace Agent，旧 client 已取得但尚未发送请求时 transport 就被关闭；这类
+        // 换代竞态应自动重取一次，不暴露给用户。
+        const presentation = await withClientRecovery(
+          params,
+          () => getReadOnlyClient(params),
+          async (client) => {
             await ensureAccountProviderConfigSynced({
               client,
               reason: "workspace_read_presentation",
               workspace: params,
             });
-            presentation = await client.request(
+            return client.request(
               zcodeProtocolMethods.workspaceReadPresentation,
               { workspace: buildWorkspaceRef(params) },
               zcodeWorkspacePresentationSchema,
             );
-            break;
-          } catch (error) {
-            if (attempt > 0 || !isClosedStdioTransportError(error)) {
-              throw error;
-            }
-            // 读取 workspace 状态时，配置更新可能正好重启该 workspace Agent。
-            // 旧 client 已取得但尚未发送请求，stdio transport 就被关闭；只读请求重新获取
-            // 当前 client 并重试一次，避免把生命周期竞态直接暴露给用户。
-            logger.warn(
-              undefined,
-              "workspace/readPresentation 命中已关闭 transport，重新获取 Agent",
-              {
-                workspaceKey: resolveWorkspaceKey(params),
-                workspacePath: params.workspacePath,
-              },
-            );
-            const workspaceKey = resolveWorkspaceKey(params);
-            if (activeClientsByWorkspaceKey.get(workspaceKey)?.client === client) {
-              // transport.send 可能先观察到关闭，而 onClose 清理尚未执行；统一走 identity-
-              // guarded invalidation，避免只删 active entry 却遗留 preference/model sync 状态。
-              invalidateWorkspaceClient(workspaceKey, client);
-            }
-          }
-        }
-        if (!presentation) {
-          throw new Error("ZCode Protocol workspace/readPresentation did not return a result");
-        }
+          },
+        );
         logger.info(undefined, "ZCode Protocol workspace/readPresentation 完成", {
           durationMs: Date.now() - startedAt,
           slashCommandCount: presentation.slashCommands.length,
@@ -5557,9 +5591,7 @@ export function createZCodeAgentService(
     async collectLocalRuntimeChildProcesses(signal?: AbortSignal) {
       const managed = [processManager, pluginProcessManager, mcpStatusProcessManager]
         .flatMap((manager) => manager.listManagedProcesses())
-        .filter(
-          (runtime) => !runtime.client.isDisposed && !runtime.client.storageStartup.isWaiting,
-        );
+        .filter((runtime) => !runtime.client.isClosed && !runtime.client.storageStartup.isWaiting);
       return Promise.all(
         managed.map(async (runtime) => {
           let children: ZCodeProcessChildProcess[] = [];
@@ -6728,8 +6760,8 @@ export function createZCodeAgentService(
     async subscribeConversationV4(params: ZCodeAgentConversationSubscribeParams) {
       const subscribeStartedAt = performance.now();
       const existingClient = processManager.getExistingClient(params);
-      const cliProcessState: "reused" | "spawned" =
-        existingClient && !existingClient.isDisposed ? "reused" : "spawned";
+      // getExistingClient 已滤掉 killed / 关闭态，这里只回答"这次订阅有没有搭上现成进程"。
+      const cliProcessState: "reused" | "spawned" = existingClient ? "reused" : "spawned";
       const cliBootstrapStartedAt = performance.now();
       // 历史 topic 是任务列表点击后的只读事实源。provider/model 未配置时若复用
       // 模型执行门禁，列表虽然能出现但点击后仍无法打开；订阅只启动 CLI，不提升写能力。
@@ -6901,7 +6933,19 @@ export function createZCodeAgentService(
           throw error;
         }
       };
-      const client = await measure("host.runtime", () => getClient(params));
+      let client = await measure("host.runtime", () => getClient(params));
+      // 取到连接、到真正把命令发出去之间，连接仍可能被对方关掉（子进程换代、watchdog
+      // 回收、远端重启）。这一段前置调用都是幂等的 ensure/同步，命中关闭态就换一条健康
+      // 连接重做一次，而不是把"换代竞态"当成用户可见的失败。
+      const withHealthyClient = <T>(operation: (current: ZCodeProtocolClient) => Promise<T>) =>
+        withClientRecovery(
+          params,
+          () => getClient(params),
+          async (current) => {
+            client = current;
+            return operation(current);
+          },
+        );
       // 新 Host 可能连接旧 CLI；先检查执行端，避免 z.object 静默丢弃状态后仍执行用户输入。
       const genUiContext = (params.envelope.payload as { genUiContext?: unknown } | null)
         ?.genUiContext;
@@ -6910,7 +6954,7 @@ export function createZCodeAgentService(
         Array.isArray(genUiContext) &&
         genUiContext.length > 0
       ) {
-        await ensureGenUiContextSupport(client);
+        await withHealthyClient((current) => ensureGenUiContextSupport(current));
       }
       const planPayload = params.envelope.payload as {
         planEnabled?: boolean;
@@ -6922,7 +6966,9 @@ export function createZCodeAgentService(
         planPayload.config?.planEnabled ||
         planPayload.firstInput?.planEnabled
       ) {
-        await measure("host.plan_support", () => ensureIndependentPlanSupport(client));
+        await measure("host.plan_support", () =>
+          withHealthyClient((current) => ensureIndependentPlanSupport(current)),
+        );
       }
       // RPC facade 会清掉调用方可伪造的顶层 clientMode，再用 trusted carrier 注入 host
       // 真值；host 内部 adapter 直调仍兼容显式 clientMode。
@@ -6939,12 +6985,14 @@ export function createZCodeAgentService(
       };
       if (requiresProviderRegistryRefresh(envelope.type)) {
         await measure("host.provider_sync", () =>
-          ensureAccountProviderConfigSynced({
-            client,
-            reason: "v4_command",
-            workspace: params,
-            refreshRegistry: true,
-          }),
+          withHealthyClient((current) =>
+            ensureAccountProviderConfigSynced({
+              client: current,
+              reason: "v4_command",
+              workspace: params,
+              refreshRegistry: true,
+            }),
+          ),
         );
       }
       // TTFT 首版只允许可信桌面本地 continuous，手机/远端透传不能开启本地观测。
@@ -6987,8 +7035,14 @@ export function createZCodeAgentService(
         if (payload.sessionId) rememberClientTarget(client, params, payload.sessionId);
       }
       // ACK 往返可与执行重叠，诊断单列，不能与六个 TTFT 主阶段相加。
+      // envelope（含 commandId）在重试期间保持不变：连接关闭态是"还没写出去"的失败，
+      // 而 command 类请求即便时序上重复写出，CLI 也按 commandId 判重，不会重复执行。
       const ack: CommandAck = await measure("host.cli_ack", () =>
-        client.request(V4_METHODS.command, envelope, commandAckSchema),
+        withClientRecovery(
+          params,
+          () => getClient(params),
+          (current) => current.request(V4_METHODS.command, envelope, commandAckSchema),
+        ),
       );
       // Prompt command 在 committed TurnStarted 或 committed WorkspaceHookReviewRequested
       // 任一 authority 到达后即返回；人工审核不能占用 Host RPC，因此继续使用统一默认
@@ -7006,8 +7060,11 @@ export function createZCodeAgentService(
         commands: params.commands,
         ...(params.clock ? { clock: true } : {}),
       });
-      const client = await getReadOnlyClient(params);
-      return client.request(V4_METHODS.commandsQuery, query, commandsQueryResultSchema);
+      return withClientRecovery(
+        params,
+        () => getReadOnlyClient(params),
+        (client) => client.request(V4_METHODS.commandsQuery, query, commandsQueryResultSchema),
+      );
     },
 
     async attachmentBeginV4(params: ZCodeAgentAttachmentBeginParams) {

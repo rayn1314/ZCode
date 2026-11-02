@@ -68,6 +68,24 @@ class ZCodeProtocolClientError extends Error {
   }
 }
 
+/**
+ * 「这条连接已经不能用于任何后续请求」的统一判定。
+ *
+ * 两种文案来源不同、语义相同：
+ * - `ZCode agent stdio transport is closed`：transport 层发现 stdin/子进程已不可用；
+ * - `ZCode Protocol client is disposed`：Host 主动回收后，复用方仍拿它发请求。
+ *
+ * 上层据此判断"换一条连接重来"是否安全（发出去之前就发现连接没了，一个字节都没写），
+ * 以及缓存复用是否还有效。判定只在这里定义一次，避免各处各写一份字面量。
+ */
+export function isZCodeProtocolClientUnavailableError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return (
+    error.message === "ZCode agent stdio transport is closed" ||
+    error.message === "ZCode Protocol client is disposed"
+  );
+}
+
 export class ZCodeProtocolRequestTimeoutError extends Error {
   constructor(
     readonly method: ZCodeProtocolClientMethod,
@@ -126,16 +144,29 @@ export class ZCodeProtocolClient implements IDisposable {
   private readonly disposables: IDisposable[] = [];
   private nextRequestId = 1;
   private disposed = false;
+  private transportClosed = false;
   private readonly requestTimeoutMs: number;
 
   /**
-   * client 是否已 dispose（进程被回收/transport 关闭后为 true）。
-   * 调用方（如 getClient 复用 active entry）必须在复用前检查此标记，
-   * 避免对一个已被 processManager 回收但尚未触发 onClose 的 client 发请求，
-   * 否则会立即抛 "ZCode Protocol client is disposed"。
+   * 本 client 是否已被主动 dispose（Host 主动回收进程）。
+   * 只回答「谁关的」，不回答「还能不能用」；缓存复用必须用 {@link isClosed}。
    */
   get isDisposed(): boolean {
     return this.disposed;
+  }
+
+  /**
+   * 这条连接还能不能干活：已 dispose，**或** transport 已关闭（子进程退出、stdio 断开）。
+   *
+   * Bug 根因：旧实现只有 `isDisposed`，而 transport 关闭是"对方先走"的被动结局，
+   * 不会把 disposed 置位。于是所有"复用缓存连接"的判据都认为它还有效，把一条死连接
+   * 发给下一位调用方：请求在 `transport.send` 处立即抛 "ZCode agent stdio transport is
+   * closed"，既不会重试也不会重新拉起进程，界面表现为该工作区永久失效直到重启 App
+   * （实测：WSL 远端工作区点「运行工作流」连报 4 次，期间无任何新进程启动）。
+   * 因此关闭态是 client 自己的事实，一处判定、处处生效。
+   */
+  get isClosed(): boolean {
+    return this.disposed || this.transportClosed;
   }
 
   readonly onNotification = this.notificationEmitter.event;
@@ -164,6 +195,9 @@ export class ZCodeProtocolClient implements IDisposable {
     this.disposables.push(
       transport.onMessage((message) => this.handleMessage(message)),
       transport.onClose((event) => {
+        // 先记下"连接已不可用"，再走拒绝与通知：调用方可能在 onClose 回调里立刻
+        // 重新取连接，此时必须已经能看到关闭态，否则会拿到同一条死连接。
+        this.transportClosed = true;
         this.storageStartup.dispose();
         const suffix = event.reason ? `: ${event.reason}` : "";
         this.rejectAll(new Error(`ZCode agent transport closed${suffix}`));

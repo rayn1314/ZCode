@@ -697,7 +697,8 @@ export class ZCodeAgentProcessManager {
   }
 
   private publishAvailable(managed: ManagedZCodeAgentProcess, binding: RuntimeBinding): void {
-    if (!managed.spawned || managed.exited || managed.client.isDisposed) return;
+    // 关闭态（transport 已断）同样不能对外广播 available：否则订阅方会去连一条死连接。
+    if (!managed.spawned || managed.exited || managed.client.isClosed) return;
     const workspaceKey = resolveWorkspaceKey(binding.workspace);
     if (
       this.availableRuntimeIdentityByWorkspaceKey.get(workspaceKey) ===
@@ -1034,7 +1035,9 @@ export class ZCodeAgentProcessManager {
     }
     if (this.bindings.get(resolveWorkspaceKey(params)) !== binding) return this.getClient(params);
     const existing = this.processesByWorkspaceKey.get(workspaceKey);
-    if (existing && !existing.child.killed && !existing.client.isDisposed) {
+    // 复用前提是「连接现在真的能干活」。只看 isDisposed 会把已被对方关闭的连接发出去，
+    // 调用方随后在 transport.send 处立即失败且不会重新拉起进程（见 ZCodeProtocolClient.isClosed）。
+    if (existing && !existing.child.killed && !existing.client.isClosed) {
       this.publishAvailable(existing, binding);
       return existing.client;
     }
@@ -1099,7 +1102,9 @@ export class ZCodeAgentProcessManager {
     workspaceIdentity?: string;
   }): ZCodeProtocolClient | undefined {
     const managed = this.processesByWorkspaceKey.get(this.processKey(params));
-    return managed && !managed.child.killed && !managed.client.isDisposed
+    // observer/existing-only 路径同样只接受健康连接：把死连接当"无运行时"处理，
+    // 由调用方决定跳过观察或按需重启，绝不把它交给调用方去发请求。
+    return managed && !managed.child.killed && !managed.client.isClosed
       ? managed.client
       : undefined;
   }

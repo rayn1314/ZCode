@@ -1057,6 +1057,59 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     }
   });
 
+  it("已有连接被对方关闭后，下一次 getClient 重新拉起进程而不是交出死连接", async () => {
+    const workspacePath = mkdtempSync(join(tmpdir(), "zcode-agent-reconnect-"));
+    createdDirs.push(workspacePath);
+    const bootLogPath = join(workspacePath, "boot.log");
+    // 第一次启动的 Agent 回完一个响应就退出（模拟远端 runtime 换代/被回收），之后的启动保持存活。
+    // 契约：getClient 绝不把一条已关闭的连接交给调用方——否则调用方会在 transport.send 处
+    // 立刻失败，而且因为"缓存命中"永远不会重新拉起进程。
+    const manager = new ZCodeAgentProcessManager({
+      commandResolver: () => ({
+        command: process.execPath,
+        cwd: workspacePath,
+        args: [
+          "-e",
+          `
+          const fs = require("node:fs");
+          const bootLogPath = process.argv[1];
+          const bootCount = fs.existsSync(bootLogPath)
+            ? fs.readFileSync(bootLogPath, "utf8").split("\\n").filter(Boolean).length + 1
+            : 1;
+          fs.appendFileSync(bootLogPath, "boot\\n");
+          let buffer = "";
+          process.stdin.on("data", chunk => {
+            buffer += chunk;
+            let end;
+            while ((end = buffer.indexOf("\\n")) >= 0) {
+              const line = buffer.slice(0, end);
+              buffer = buffer.slice(end + 1);
+              if (!line.trim()) continue;
+              const request = JSON.parse(line);
+              process.stdout.write(JSON.stringify({ id: request.id, result: {} }) + "\\n");
+              if (bootCount === 1) setTimeout(() => process.exit(0), 0);
+            }
+          });
+        `,
+          bootLogPath,
+        ],
+      }),
+    });
+    try {
+      const first = await manager.getClient({ workspacePath });
+      await first.request("workspace/readState", {});
+      await vi.waitFor(() => expect(first.isClosed).toBe(true), { timeout: 5_000 });
+      // 关闭态（transport 已断、但没有人主动 dispose）必须视为不可复用。
+      const second = await manager.getClient({ workspacePath });
+      expect(second).not.toBe(first);
+      expect(second.isClosed).toBe(false);
+      await expect(second.request("workspace/readState", {})).resolves.toEqual({});
+      expect(readFileSync(bootLogPath, "utf8").split("\n").filter(Boolean)).toHaveLength(2);
+    } finally {
+      await manager.disposeAllAndWait();
+    }
+  });
+
   it("旧启动请求结清后，仍在迁移的 Agent 不进入空闲回收", async () => {
     const workspacePath = mkdtempSync(join(tmpdir(), "zcode-agent-migration-idle-"));
     createdDirs.push(workspacePath);
