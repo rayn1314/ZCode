@@ -31,6 +31,11 @@ export interface AiSdkMessageTransformOptions {
   providerKind?: "openai" | "anthropic" | "openai-compatible" | "gateway" | "custom";
   stripMedia?: boolean;
   inputFormat?: ModelInputFormat;
+  /**
+   * 声明「该模型要求每条历史 assistant 消息都带 reasoning_content」时为 true。
+   * 见 packages/shared/src/model-config.ts 的 completeModelReasoningReplayDataSchema。
+   */
+  reasoningReplayRequired?: boolean;
 }
 
 type AiSdkAssistantMessage = Extract<AiSdkModelMessage, { role: "assistant" }>;
@@ -302,7 +307,9 @@ function toAiSdkAssistantContent(
       }),
     ) ?? [];
 
-  if (typeof content === "string" && toolCallParts.length === 0) {
+  // 纯字符串内容通常直接透传，省去数组组装。但声明了推理回放时不能走这条捷径：
+  // 必须转成 part 数组才能插入空 reasoning 占位。
+  if (typeof content === "string" && toolCallParts.length === 0 && !options.reasoningReplayRequired) {
     return content;
   }
 
@@ -313,7 +320,29 @@ function toAiSdkAssistantContent(
         : []
       : content.flatMap((block) => contentBlockToAiSdkAssistantParts(block, options));
 
-  return [...contentParts, ...toolCallParts];
+  const parts = [...contentParts, ...toolCallParts];
+  return withReasoningReplayPlaceholder(parts, options);
+}
+
+/**
+ * 给缺少推理块的 assistant 消息补一个空 reasoning part。
+ *
+ * 背景（bug：严格上游要求每条历史 assistant 消息都回传 reasoning_content）：
+ * 模型只在需要时产出思考，纯工具调用轮本来就没有推理内容。ZCode 发送侧
+ * 的判定是 `reasoning.length > 0 ? { reasoning_content } : {}`，无推理即不发，
+ * 于是严格上游（Command Code、OpenCode Go 等）校验到缺失就返回 400
+ * invalid_request。这里按模型声明补空占位，等价于 opencode 的 requireReasoning。
+ *
+ * 只在消息已含 assistant 内容时补：完全空的消息由历史投影侧过滤，不在此处兜底。
+ */
+function withReasoningReplayPlaceholder(
+  parts: AiSdkAssistantContentPart[],
+  options: AiSdkAssistantTransformOptions,
+): AiSdkAssistantContentPart[] {
+  if (options.reasoningReplayRequired !== true) return parts;
+  if (parts.length === 0) return parts;
+  if (parts.some((part) => part.type === "reasoning")) return parts;
+  return [{ type: "reasoning", text: "" } as AiSdkAssistantContentPart, ...parts];
 }
 
 function contentBlockToAiSdkAssistantParts(

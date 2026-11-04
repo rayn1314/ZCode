@@ -65,6 +65,32 @@ export const modelOutputFormatDataSchema = z
   .object(sparseShape(completeModelOutputFormatDataSchema.shape))
   .strict();
 
+/**
+ * 推理内容的历史回放声明。
+ *
+ * 部分 OpenAI 兼容端点（Command Code、OpenCode Go 等）在思考模式下要求历史里
+ * **每一条** assistant 消息都带 `reasoning_content`，缺一条即 400 invalid_request。
+ * 而模型只在需要时产出思考，纯工具调用轮本来就没有推理内容，因此必须由声明
+ * 决定「缺推理时补空占位」还是「保持不发」。
+ *
+ * 只开放 `reasoning_content`：`@ai-sdk/openai-compatible` 的 assistant 序列化
+ * 只认这一个出口（`internal/index.mjs` 的 `reasoning.length > 0 ? { reasoning_content } : {}`），
+ * 另两个字段名仅存在于响应解析侧，声明了也发不出去。
+ */
+export const completeModelReasoningReplayDataSchema = z
+  .object({
+    field: z.literal("reasoning_content"),
+    /**
+     * true：无推理块的 assistant 消息补空 `reasoning_content`（对齐 opencode 的
+     * `requireReasoning`）。false：保持现有行为，没有推理就不发该字段。
+     */
+    required: z.boolean(),
+  })
+  .strict();
+export const modelReasoningReplayDataSchema = z
+  .object(sparseShape(completeModelReasoningReplayDataSchema.shape))
+  .strict();
+
 export const completeModelPropertiesDataSchema = z
   .object({
     requiresMfjsToolSchema: z.boolean(),
@@ -75,6 +101,11 @@ export const completeModelPropertiesDataSchema = z
     supportsJsonSchemaOutput: z.boolean(),
     supportsNativeWebSearch: z.boolean(),
     supportsMidConversationSystem: z.boolean(),
+    /**
+     * 缺省视为「不回放」。这是模型能力声明，绝大多数模型不需要它，
+     * 因此保持可选，避免所有既有构造点都要补字段。
+     */
+    reasoningReplay: completeModelReasoningReplayDataSchema.nullable().optional(),
   })
   .strict();
 export const modelPropertiesDataSchema = z
@@ -82,6 +113,7 @@ export const modelPropertiesDataSchema = z
     ...sparseShape(completeModelPropertiesDataSchema.shape),
     inputFormat: modelInputFormatDataSchema.nullable().optional(),
     outputFormat: modelOutputFormatDataSchema.nullable().optional(),
+    reasoningReplay: modelReasoningReplayDataSchema.nullable().optional(),
   })
   .strict();
 

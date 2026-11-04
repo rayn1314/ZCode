@@ -96,6 +96,8 @@ export function serializeRegistryModelConfig(
       supportsJsonSchemaOutput: config.properties.supportsJsonSchemaOutput,
       supportsNativeWebSearch: config.properties.supportsNativeWebSearch,
       supportsMidConversationSystem: config.properties.supportsMidConversationSystem,
+      // 逐字段显式转发：新增的模型属性必须在这里补一行，否则会静默丢失。
+      reasoningReplay: config.properties.reasoningReplay,
     },
     optionSpecs: {
       reasoningLevel: config.optionSpecs.reasoningLevel,

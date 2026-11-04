@@ -67,6 +67,7 @@ export function createGenerateTextOptions(input: {
       providerOptions,
       providerKind: input.resolved.providerKind,
       inputFormat: input.resolved.properties?.inputFormat,
+      reasoningReplayRequired: input.resolved.properties.reasoningReplay?.required === true,
     }),
     tools: toAiSdkTools(input.request.tools, {
       toolSearchEnabled: input.request.toolSearchEnabled,
@@ -130,6 +131,7 @@ export function createStreamTextOptions(input: {
       providerOptions,
       providerKind: input.resolved.providerKind,
       inputFormat: input.resolved.properties?.inputFormat,
+      reasoningReplayRequired: input.resolved.properties.reasoningReplay?.required === true,
     }),
     tools: toAiSdkTools(input.request.tools, {
       toolSearchEnabled: input.request.toolSearchEnabled,

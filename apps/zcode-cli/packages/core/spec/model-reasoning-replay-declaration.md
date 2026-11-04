@@ -4,7 +4,7 @@
 
 与既有 spec 的关系：本文只新增「推理回放」这一个模型级能力声明，不改动 `reasoningLevel` / `maxOutputTokens` 的既有量纲语义，不改动 Anthropic 协议的 thinking block 回放路径，不触碰上下文压缩、hook、子代理各篇结论。
 
-状态：**根因已坐实，D1–D4 待实现；D5 已落地**（2026-10-18 立项；2026-10-19 依据本机实机轨迹修正事实认定；2026-11-04 用 D5 诊断日志复现并坐实根因）。
+状态：**D1–D5 全部落地**（2026-10-18 立项；2026-10-19 依据本机实机轨迹修正事实认定；2026-11-04 用 D5 诊断日志复现并坐实根因；2026-11-04 完成 D1–D4 实现）。
 
 ## 背景与问题
 
@@ -141,6 +141,18 @@ SDK 发送侧**只认 `reasoning_content` 一个出口**（见背景第 1 条）
 1. **发送侧补空占位（核心修复）**：声明 `required = true` 的模型，序列化时对**没有任何推理块的 assistant 消息**补 `reasoning_content: ""`。这是 opencode `requireReasoning` 的等价语义，也是唯一直接消除 400 的手段。落点不在 SDK 内部（不改 patch），而在 `transform.ts` 构造 assistant part 时注入一个空文本 reasoning block——SDK 的 `reasoning.length > 0` 判定即可自然带出字段。
 2. **拦截空消息残骸**：审计发现的 8 条「仅 `step-start`」消息属于中断残骸，不应进入请求历史。在 `projectRequestHistory` 对声明模型过滤掉「无 text、无 tool、无 reasoning」的 assistant 消息，避免它们既缺推理又无内容地占用上游检查索引。
 3. **保留现状的部分**：`hasAssistantReasoningContent` 不改，`transform.ts` 的空壳清理对「有 text 有 tool 但无推理」的消息不额外处理——补占位由第 1 条统一覆盖。
+
+**落地位置（2026-11-04 已实现）**：
+
+| 项                                   | 文件                                                                                                                                             |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| schema 定义                          | `packages/shared/src/model-config.ts`（`completeModelReasoningReplayDataSchema`）                                                                |
+| 逐字段转发（两处，缺一即静默丢字段） | `packages/provider/src/resolver.ts`、`packages/provider/src/config/model-config.ts`（`ModelPropertiesConfig` 的字段声明 / `overlay` / `toJSON`） |
+| 透传到 transform 选项                | `apps/zcode-cli/packages/adapters/src/model/runner-options.ts`（`reasoningReplayRequired`）                                                      |
+| 补空占位                             | `apps/zcode-cli/packages/adapters/src/model/transform.ts`（`withReasoningReplayPlaceholder`）                                                    |
+| 空残骸过滤                           | `apps/zcode-cli/packages/adapters/src/model/runner.ts`（`projectRequestHistory` + `isEmptyAssistantArtifact`）                                   |
+
+两处实现细节值得记下：`completeModelPropertiesDataSchema` 的 `reasoningReplay` 是 `.nullable().optional()` 而非必填——否则所有既有构造点都要补字段；`transform.ts` 里「纯字符串内容直接透传」的捷径在 `reasoningReplayRequired` 时必须让路，否则插入不了占位 part。
 
 ### D5：让下一次偶发失败可取证 —— **已落地（2026-10-19）**
 

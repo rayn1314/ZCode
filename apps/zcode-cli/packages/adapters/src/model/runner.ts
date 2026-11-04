@@ -11,6 +11,7 @@ import {
 import type {
   Logger,
   Model,
+  ModelInputMessage,
   ModelOptions,
   ModelRequestAuth,
   ModelRequestDependencies,
@@ -411,6 +412,16 @@ function projectRequestHistory(
   request: AiSdkModelTextRequest,
   resolved: ResolvedAiSdkModel,
 ): AiSdkModelTextRequest {
+  // 声明了推理回放的模型才做空残骸过滤：严格上游要求每条 assistant 消息都带
+  // reasoning_content，而「无正文、无工具调用、无推理」的中断残骸既无可发送内容，
+  // 留在历史里只会占用上游的检查索引。未声明的模型走原路径不变。
+  if (resolved.properties.reasoningReplay?.required === true) {
+    const filtered = request.messages.filter((message) => !isEmptyAssistantArtifact(message));
+    if (filtered.length !== request.messages.length) {
+      return { ...request, messages: filtered };
+    }
+  }
+
   if (resolved.providerKind !== "anthropic") return request;
 
   // 结构归一化过去位于每次物理请求都会经过的 serializer，签名修复重试
@@ -421,4 +432,28 @@ function projectRequestHistory(
     modelId: resolved.modelId,
   });
   return messages === request.messages ? request : { ...request, messages };
+}
+
+/**
+ * 判断是否为「中断残骸」型 assistant 消息：没有任何可发送的内容。
+ *
+ * 这类消息来自流式中断或失败的轮次，落库后只剩一个空壳。它们既不该作为
+ * 有效历史，也不该在严格上游的 reasoning_content 校验里占位。
+ */
+function isEmptyAssistantArtifact(message: ModelInputMessage): boolean {
+  if (message.role !== "assistant") return false;
+  if ((message.toolCalls?.length ?? 0) > 0) return false;
+
+  if (typeof message.content === "string") return message.content.trim().length === 0;
+  if (!Array.isArray(message.content)) return true;
+
+  return message.content.every((block) => {
+    switch (block.type) {
+      case "reasoning":
+      case "text":
+        return block.text.trim().length === 0;
+      default:
+        return false;
+    }
+  });
 }

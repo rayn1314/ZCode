@@ -677,4 +677,91 @@ describe("AI SDK model message transform", () => {
       },
     ]);
   });
+
+  describe("reasoning replay placeholder", () => {
+    // 严格上游（Command Code、OpenCode Go 等）要求历史里每条 assistant 消息都带
+    // reasoning_content，缺失即 400。模型只在需要时产出思考，纯工具调用轮本来就没有
+    // 推理内容，因此由声明决定是否补空占位。
+    it("prepends an empty reasoning part to a tool-only assistant message when replay is required", () => {
+      const messages = toAiSdkMessages(
+        [
+          { role: "user", content: "start" },
+          {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ id: "call_1", name: "Read", input: { file_path: "README.md" } }],
+          },
+          { role: "tool", content: "result", toolCallId: "call_1", toolName: "Read" },
+        ],
+        { reasoningReplayRequired: true },
+      );
+
+      expect((messages[1] as any).content).toEqual([
+        { type: "reasoning", text: "" },
+        {
+          type: "tool-call",
+          toolCallId: "call_1",
+          toolName: "Read",
+          input: { file_path: "README.md" },
+        },
+      ]);
+    });
+
+    it("leaves a tool-only assistant message untouched when replay is not required", () => {
+      const messages = toAiSdkMessages([
+        { role: "user", content: "start" },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "call_1", name: "Read", input: { file_path: "README.md" } }],
+        },
+        { role: "tool", content: "result", toolCallId: "call_1", toolName: "Read" },
+      ]);
+
+      expect((messages[1] as any).content).toEqual([
+        {
+          type: "tool-call",
+          toolCallId: "call_1",
+          toolName: "Read",
+          input: { file_path: "README.md" },
+        },
+      ]);
+    });
+
+    it("does not duplicate the placeholder when the message already carries reasoning", () => {
+      const messages = toAiSdkMessages(
+        [
+          { role: "user", content: "start" },
+          {
+            role: "assistant",
+            content: [
+              { type: "reasoning", text: "thought" },
+              { type: "text", text: "answer" },
+            ],
+          },
+        ],
+        { reasoningReplayRequired: true },
+      );
+
+      expect((messages[1] as any).content).toEqual([
+        { type: "reasoning", text: "thought" },
+        { type: "text", text: "answer" },
+      ]);
+    });
+
+    it("adds the placeholder to a text-only assistant message when replay is required", () => {
+      const messages = toAiSdkMessages(
+        [
+          { role: "user", content: "start" },
+          { role: "assistant", content: "plain answer" },
+        ],
+        { reasoningReplayRequired: true },
+      );
+
+      expect((messages[1] as any).content).toEqual([
+        { type: "reasoning", text: "" },
+        { type: "text", text: "plain answer" },
+      ]);
+    });
+  });
 });

@@ -2597,6 +2597,120 @@ describe("AiSdkModelAdapter", () => {
     ).toBeUndefined();
   });
 
+  // 严格上游要求历史里每条 assistant 消息都带 reasoning_content。中断残骸
+  // （无正文、无工具调用、无推理）既无可发送内容，又会占用上游的检查索引，
+  // 因此在声明了推理回放时被排除出请求历史。
+  it("drops empty assistant artifacts from history when reasoning replay is required", async () => {
+    let captured: AiSdkModelTextRequest | undefined;
+    const runtime: AiSdkModelRuntime = {
+      async generateText(input) {
+        captured = input as never;
+        return {
+          text: "ok",
+          finishReason: "stop",
+          usage: usage(2, 3),
+          totalUsage: usage(2, 3),
+        } as never;
+      },
+      streamText() {
+        throw new Error("not used");
+      },
+    };
+    const adapter = new AiSdkModelAdapter({
+      registry: registry(),
+      runtime,
+    });
+
+    await executeAdapterGenerateText(adapter, {
+      providerId: "test" as never,
+      modelId: "model-a" as never,
+      properties: createTestModelProperties({}, { reasoningReplay: { field: "reasoning_content", required: true } }),
+      messages: [
+        { role: "user", content: "start" },
+        { role: "assistant", content: "" },
+        { role: "user", content: "next" },
+      ],
+    });
+
+    const assistants = (captured?.messages ?? []).filter((message) => message.role === "assistant");
+    expect(assistants).toHaveLength(0);
+  });
+
+  it("keeps empty assistant artifacts when reasoning replay is not declared", async () => {
+    let captured: AiSdkModelTextRequest | undefined;
+    const runtime: AiSdkModelRuntime = {
+      async generateText(input) {
+        captured = input as never;
+        return {
+          text: "ok",
+          finishReason: "stop",
+          usage: usage(2, 3),
+          totalUsage: usage(2, 3),
+        } as never;
+      },
+      streamText() {
+        throw new Error("not used");
+      },
+    };
+    const adapter = new AiSdkModelAdapter({
+      registry: registry(),
+      runtime,
+    });
+
+    await executeAdapterGenerateText(adapter, {
+      providerId: "test" as never,
+      modelId: "model-a" as never,
+      messages: [
+        { role: "user", content: "start" },
+        { role: "assistant", content: "" },
+        { role: "user", content: "next" },
+      ],
+    });
+
+    const assistants = (captured?.messages ?? []).filter((message) => message.role === "assistant");
+    expect(assistants).toHaveLength(1);
+  });
+
+  it("keeps a tool-only assistant message when reasoning replay is required", async () => {
+    let captured: AiSdkModelTextRequest | undefined;
+    const runtime: AiSdkModelRuntime = {
+      async generateText(input) {
+        captured = input as never;
+        return {
+          text: "ok",
+          finishReason: "stop",
+          usage: usage(2, 3),
+          totalUsage: usage(2, 3),
+        } as never;
+      },
+      streamText() {
+        throw new Error("not used");
+      },
+    };
+    const adapter = new AiSdkModelAdapter({
+      registry: registry(),
+      runtime,
+    });
+
+    await executeAdapterGenerateText(adapter, {
+      providerId: "test" as never,
+      modelId: "model-a" as never,
+      properties: createTestModelProperties({}, { reasoningReplay: { field: "reasoning_content", required: true } }),
+      messages: [
+        { role: "user", content: "start" },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "call_1", name: "Read", input: { file_path: "README.md" } }],
+        },
+        { role: "tool", content: "result", toolCallId: "call_1", toolName: "Read" },
+      ],
+    });
+
+    const assistants = (captured?.messages ?? []).filter((message) => message.role === "assistant");
+    expect(assistants).toHaveLength(1);
+  });
+
   it("uses ten retries by default for HTTP 200 provider 1302 rate limits", async () => {
     const events: ModelNetworkStatusEvent[] = [];
     let attempts = 0;
