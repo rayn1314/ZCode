@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -18,6 +19,18 @@ import { runCommand } from "./spawn-command.mjs";
 // 相对 cwd 的形式避开盘符冒号；对 bsdtar 与 Linux/macOS CI 无影响。
 function toTarPosixPath(pathValue) {
   return pathValue.replaceAll("\\", "/");
+}
+
+// Git Bash 里的 tar 是 GNU tar，会把 Windows 绝对路径的盘符冒号当成 rsh 的
+// `host:path` 语法，报 "Cannot connect to E: resolve failed"。仓库中的调用方
+// 多在 mkdtemp 出来的临时目录里解压、归档却在别处，relative() 必然跨出 cwd，
+// 于是 resolveTarArchiveArg 退回绝对路径、必然触发该问题。
+// Windows 自带 bsdtar 能正确处理盘符，优先用它；缺失时退回 PATH 上的 tar。
+const WINDOWS_BSDTAR = "C:\\Windows\\System32\\tar.exe";
+
+function resolveTarCommand() {
+  if (process.platform !== "win32") return "tar";
+  return existsSync(WINDOWS_BSDTAR) ? WINDOWS_BSDTAR : "tar";
 }
 
 function resolveTarArchiveArg(archivePath, cwd) {
@@ -56,7 +69,7 @@ export function extractPrebuiltArchive({ archivePath, archiveExt, extractDir, cw
 
   const tarCwd = cwd ?? process.cwd();
   runCommand(
-    "tar",
+    resolveTarCommand(),
     ["-xzf", resolveTarArchiveArg(archivePath, tarCwd), "-C", toTarPosixPath(extractDir)],
     { cwd: tarCwd },
   );
