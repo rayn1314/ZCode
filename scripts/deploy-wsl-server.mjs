@@ -25,7 +25,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -75,7 +75,7 @@ function readWslTarget() {
 
 // 部署脚本在 WSL 内执行；变量与路径都由本文件传入，避免 Windows cmd 解析把
 // `$d` / `$p` 之类的变量吃掉（历史上 `wsl bash -lc` 的引号嵌套踩过这个坑）。
-function renderDeployScript() {
+export function renderDeployScript() {
   return `#!/usr/bin/env bash
 set -euo pipefail
 
@@ -92,12 +92,14 @@ STATUS="$ROOT/run/status.json"
 
 echo "[deploy:wsl] server root: $ROOT"
 
+# 两个 reader 是尽力而为：键缺失或值为 null（如停机时 status.json 的 "pid": null）
+# 必须返回空串而不是非零退出码，否则 set -o pipefail 会让 grep 无匹配直接杀死脚本。
 read_json_string() {
-  grep -o "\\"$2\\"[[:space:]]*:[[:space:]]*\\"[^\\"]*\\"" "$1" 2>/dev/null | head -n 1 | sed 's/.*"\\([^"]*\\)"$/\\1/'
+  grep -o "\\"$2\\"[[:space:]]*:[[:space:]]*\\"[^\\"]*\\"" "$1" 2>/dev/null | head -n 1 | sed 's/.*"\\([^"]*\\)"$/\\1/' || true
 }
 
 read_json_number() {
-  grep -o "\\"$2\\"[[:space:]]*:[[:space:]]*[0-9][0-9]*" "$1" 2>/dev/null | head -n 1 | grep -o '[0-9][0-9]*$'
+  grep -o "\\"$2\\"[[:space:]]*:[[:space:]]*[0-9][0-9]*" "$1" 2>/dev/null | head -n 1 | grep -o '[0-9][0-9]*$' || true
 }
 
 if [ ! -f "$CURRENT" ] || [ ! -x "$LAUNCHER" ]; then
@@ -112,7 +114,7 @@ if [ ! -f "$TARBALL" ]; then
   exit 1
 fi
 
-ACTUAL_SHA=$(sha256sum "$TARBALL" | awk '{print $1}')
+ACTUAL_SHA=$(sha256sum "$TARBALL" | awk '{sub(/^\\\\/, ""); print $1}')
 if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
   echo "[deploy:wsl] 错误：归档 sha256 不一致" >&2
   echo "[deploy:wsl]   expected: $EXPECTED_SHA" >&2
@@ -141,7 +143,10 @@ fi
 # control.sock 可能是上次崩溃留下的残留文件，只判断文件类型会把已停机的服务当成在线，
 # 随后白等 60 秒 ready。status.json 里的 pid 是 Core 进程，kill -0 才是真实存活信号。
 DAEMON_ONLINE=0
-DAEMON_PID=$(read_json_number "$STATUS" pid)
+DAEMON_PID=""
+if [ -f "$STATUS" ]; then
+  DAEMON_PID=$(read_json_number "$STATUS" pid)
+fi
 if [ -n "$DAEMON_PID" ] && kill -0 "$DAEMON_PID" 2>/dev/null; then
   DAEMON_ONLINE=1
 fi
@@ -158,10 +163,12 @@ if [ "$RUNNING" -gt 0 ] && [ "$FORCE" != "1" ]; then
 fi
 
 echo "[deploy:wsl] 开始安装（官方 update --from-archive 路径）..."
+# launcher 本身不带 root 概念，server-cli 不传 --server-root 会落到自己的默认 root
+# （实测 2026-11-05：更新写进 ~/.zcode-rayn/server 而不是本 root，还报成功）。
 if [ "$FORCE" = "1" ]; then
-  "$LAUNCHER" update --from-archive "$TARBALL" --force
+  "$LAUNCHER" update --from-archive "$TARBALL" --force --server-root "$ROOT"
 else
-  "$LAUNCHER" update --from-archive "$TARBALL"
+  "$LAUNCHER" update --from-archive "$TARBALL" --server-root "$ROOT"
 fi
 
 if [ "$DAEMON_ONLINE" = "0" ]; then
@@ -264,4 +271,8 @@ function main() {
   }
 }
 
-process.exitCode = main();
+// 只在直接执行本文件时运行 main()，让测试可以安全 import renderDeployScript。
+const entryHref = process.argv[1] ? pathToFileURL(process.argv[1]).href : undefined;
+if (entryHref === import.meta.url) {
+  process.exitCode = main();
+}
