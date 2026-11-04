@@ -126,6 +126,21 @@ SDK 发送侧**只认 `reasoning_content` 一个出口**（见背景第 1 条）
 
 第一阶段只保证 `reasoning_content` 可落实；另两个枚举值保留在 schema 中（表达意图），实现上**显式抛出可读错误**，不允许「配了不生效」的静默失败。
 
+### D2b：DeepSeek 按官方规则默认声明（2026-11-04 补）
+
+**官方依据**（DeepSeek《Thinking Mode》文档）：
+
+- **带 `tools` 的请求**：`reasoning_content` 必须**逐轮全部回传**，文档明示「even for turns where the model did not perform a tool call」，否则 API 返回 400。
+- **不带 `tools` 的请求**：`reasoning_content` 无需回传，传了也会被忽略、不并入上下文。
+
+ZCode 是 Agent，`runner-options.ts` 对每轮请求无条件携带 `tools`，因此**所有 DeepSeek 模型都落入「必须回传」这一侧**，不需要按供应商逐个判断。这就是「自动加」的依据：不是猜，是官方规则与我们的调用形态必然相交。
+
+**为什么不放在 `modelRules`**：DeepSeek 同时存在 `anthropic-messages`（thinking block + signature）与 `openai-chat-completions` 两条链路。`modelRules` 只按模型名匹配、不区分协议，加在那里会让 Anthropic 侧也补 `reasoning_content`，破坏签名回放。声明因此挂在 **`modelApiRules` 的 `openai-chat-completions` 条目**上——这是唯一精确的交集。
+
+**副作用层面的收益**：官方文档说明带 tools 时历史 reasoning 会被拼进上下文，让模型接着自己的推理链走。不回传等于每轮从零思考，表现为重复推导、推翻自己刚得出的结论——用户实测到的「重复循环思考」与此吻合。因此回传不只是消 400，也是 DeepSeek 正常工作流的一部分。
+
+落地位置：`config/provider/zcode-builtin.json` 与 `zcode-builtin.test.json` 的 `modelApiRules` 四条 DeepSeek 规则各加 `properties.reasoningReplay`。守卫测试 `adapters/tests/builtin-reasoning-replay.test.ts` 断言「chat-completions 必加」与「anthropic 必不加」两侧。
+
 ### D3：用「用户声明」作为新逻辑闸门，不动存量路径
 
 新增行为仅在 `reasoningReplay.field === "reasoning_content"` 时启用；未声明模型走逐字节相同的现有代码。
