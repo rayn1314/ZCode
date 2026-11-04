@@ -4,7 +4,7 @@
 
 与既有 spec 的关系：本文只新增「推理回放」这一个模型级能力声明，不改动 `reasoningLevel` / `maxOutputTokens` 的既有量纲语义，不改动 Anthropic 协议的 thinking block 回放路径，不触碰上下文压缩、hook、子代理各篇结论。
 
-状态：**待实现**（2026-10-18 立项；2026-10-19 依据本机实机轨迹修正事实认定）。
+状态：**根因已坐实，D1–D4 待实现；D5 已落地**（2026-10-18 立项；2026-10-19 依据本机实机轨迹修正事实认定；2026-11-04 用 D5 诊断日志复现并坐实根因）。
 
 ## 背景与问题
 
@@ -42,7 +42,44 @@
 
 4. **偶发性的可取证据**：本机留存的三份轨迹显示，40 次连续请求成功，且其中存在无推理块的 assistant 消息（`content: ""` + toolCalls，对应响应 `reasoning=undefined`），说明「历史中部分 assistant 消息缺推理」本身**不足以**触发上游 400——上游对该形态是容忍的。因此触发条件是一类更窄的、会**剥离某条本该有推理的消息**的事件。
 
-   唯一已知的剥离点即第 3 条。候选触发事件（**未坐实**）：推理流被中断/未投递导致 `getOrCreateReasoningBlock` 建了空块后没有 delta；上下文压缩重写历史；会话内切换模型。
+   唯一已知的剥离点即第 3 条。候选触发事件（2026-10-19 时**未坐实**，已于 2026-11-04 坐实，见下节）：推理流被中断/未投递导致 `getOrCreateReasoningBlock` 建了空块后没有 delta；上下文压缩重写历史；会话内切换模型。
+
+### 根因（2026-11-04 用 D5 诊断日志实机坐实）
+
+D5 的 `model.reasoning.replay.shape` 自 2026-10-29 起持续记录。**2026-11-03T18:02:45Z 捕获到一次完整复现**，报错来自 `Command Code` 中转（`new-provider-6`，`providerKind=openai-compatible`，模型 `commandcode/reflection/beam:free`）：
+
+```
+Missing required parameter: 'messages[16].reasoning_content'.
+This model needs the reasoning of every earlier assistant message:
+send back the 'reasoning_content' returned with that message.
+If 'reasoning_content' is not available, consider starting a new session or conversation history.
+statusCode=400  retryable=false  sessionId=sess_c5cc86fc-…
+```
+
+**关键证据**：该请求发出前的诊断行（`zcode-2026-11-04.jsonl` 第 702 行，`2026-11-03T18:02:41Z`）为
+`am=96  rb=76  miss=20  empty=6` —— **96 条 assistant 消息里有 20 条完全没有任何 reasoning 块**。报错点 `messages[16]` 正落在这些消息里。
+
+对同一会话（`sess_c5cc86fc`）落库数据的逐条审计（`message` + `part` 表）给出 105 条 assistant 消息、29 条无推理，其构成分三类：
+
+| 类别           | 条数 | 形态                                              | 判定                                       |
+| -------------- | ---- | ------------------------------------------------- | ------------------------------------------ |
+| 纯工具调用轮   | 20   | `step-start + tool(+tool) + step-finish`，无 text | **正常**：模型这轮没产出思考，只有工具调用 |
+| 完全空消息     | 8    | 仅 `step-start`，无 text 无 tool                  | **异常**：中断/失败的残骸                  |
+| 有正文却无推理 | 1    | `step-start + text(433字) + step-finish`          | **异常**：正文落了、推理没落               |
+
+**结论：根因不是「ZCode 不回传」，也不是 `hasAssistantReasoningContent` 丢空块。**
+
+真正机制是——**「该模型要求每条 assistant 消息都带 `reasoning_content`」与「历史里客观存在无思考的轮次」之间的矛盾**，而 ZCode 没有任何机制在缺推理时补占位：
+
+1. 模型只在需要时产出思考。纯工具调用轮（20 条）**本来就没有推理内容**，这是正常行为，`hasAssistantReasoningContent` 只是如实反映了它。
+2. 严格的上游（Command Code、OpenCode Go 这类）要求**每一条**历史 assistant 消息都带该字段，缺一条就 400。
+3. ZCode 发送侧（`internal/index.mjs:157-163`）的逻辑是 `reasoning.length > 0 ? { reasoning_content } : {}` —— **没有推理就不发该字段**。这正是 opencode 用 `requireReasoning` 补空占位要解决的问题。
+
+**为什么「偶发」**：多数上游对缺失是容忍的（本机 5038 次请求、12.9 万条无推理消息，仅 1 次被拒）。只有严格校验的上游会拒，且拒的条件是「历史里恰好存在无推理轮次 + 该轮次落在上游检查的索引上」。同一会话换到宽松上游就恢复正常，所以表现为偶发。
+
+**为什么换供应商也会中招**：与 provider 预设无关。任何「严格校验 + openai-compatible」的上游都会命中，与 spec 早先对 `providerSiteRules` 无 `templateId` 的分析一致。
+
+**这一结论同时否证了 D4 原定的两条豁免方向**：`hasAssistantReasoningContent` 与 `transform.ts` 空壳清理都不是元凶，改它们不会解决问题。真正需要的是**发送侧补占位**（对应 D4 第 3 条），以及**把「完全空消息」这类残骸挡在历史外**。
 
 ### 观察到的报错
 
@@ -95,13 +132,15 @@ SDK 发送侧**只认 `reasoning_content` 一个出口**（见背景第 1 条）
 
 先例对照：`runner.ts:390` 的 `projectRequestHistory` 首行 `if (resolved.providerKind !== "anthropic") return request;`——该早退为 Anthropic 的 thinking/signature 治理服务。本文**不改这个早退**，另设显式闸门，避免波及存量模型。
 
-### D4：声明模型的落库与序列化豁免
+### D4：声明模型的落库与序列化豁免（2026-11-04 按坐实根因重写）
+
+> **重写说明**：原 D4 有两条豁免（「落库不丢空文本推理块」与「序列化不透支」）基于「`hasAssistantReasoningContent` 是元凶」的假设。根因坐实后该假设被否证——纯工具调用轮本就没有推理，如实丢弃是对的；改它既不解决问题，还会污染历史。以下为新方案。
 
 开启闸门后：
 
-1. **落库不丢空文本推理块**：`turn-model-step.ts` 的过滤对声明模型放宽——即文本为空时也保留该块（保持 assistant 消息的推理结构完整），依赖 `required` 决定是否补空占位。
-2. **序列化不透支**：`transform.ts` 的 reasoning 分支对声明模型豁免空壳清理，保证 reasoning part 一定进入 `ModelMessage`。
-3. **`required = true` 时补占位**：某条 assistant 消息完全没有推理内容时，仍输出 `reasoning_content: ""`（对齐 opencode 的 `requireReasoning` 语义，见 `openai-chat.ts` 字段决策链在 `reasoning.length === 0` 时仍返回 `"reasoning_content"`）。
+1. **发送侧补空占位（核心修复）**：声明 `required = true` 的模型，序列化时对**没有任何推理块的 assistant 消息**补 `reasoning_content: ""`。这是 opencode `requireReasoning` 的等价语义，也是唯一直接消除 400 的手段。落点不在 SDK 内部（不改 patch），而在 `transform.ts` 构造 assistant part 时注入一个空文本 reasoning block——SDK 的 `reasoning.length > 0` 判定即可自然带出字段。
+2. **拦截空消息残骸**：审计发现的 8 条「仅 `step-start`」消息属于中断残骸，不应进入请求历史。在 `projectRequestHistory` 对声明模型过滤掉「无 text、无 tool、无 reasoning」的 assistant 消息，避免它们既缺推理又无内容地占用上游检查索引。
+3. **保留现状的部分**：`hasAssistantReasoningContent` 不改，`transform.ts` 的空壳清理对「有 text 有 tool 但无推理」的消息不额外处理——补占位由第 1 条统一覆盖。
 
 ### D5：让下一次偶发失败可取证 —— **已落地（2026-10-19）**
 
@@ -147,8 +186,9 @@ SDK 发送侧**只认 `reasoning_content` 一个出口**（见背景第 1 条）
 | ---------------------- | -------------------------------------------------------------- | -------------------------------------------- |
 | `reasoningReplay` 声明 | provider 配置（shared schema infer）                           | 唯一权威；adapters/core 不复制、不改写       |
 | 推理内容本体           | 会话历史（`ModelReasoningContentBlock`）                       | 落库存原样文本；剥离只在明确的过滤点发生     |
-| 落库过滤               | `core/.../turn-model-step.ts` + `hasAssistantReasoningContent` | 声明模型不被丢空块；未声明模型路径逐字节不变 |
+| 落库过滤               | `core/.../turn-model-step.ts` + `hasAssistantReasoningContent` | **不改**：纯工具调用轮无推理是正常事实       |
 | 请求序列化             | `@ai-sdk/openai-compatible`                                    | `reasoning_content` 出口唯一，不写 SDK patch |
+| 空占位注入             | `adapters/model/transform.ts`（声明模型）                      | 补占位只发生在请求构造前，不改落库数据       |
 
 ## 迁移边界
 
@@ -160,17 +200,18 @@ SDK 发送侧**只认 `reasoning_content` 一个出口**（见背景第 1 条）
 ## 验收场景
 
 1. **多轮回放（正向）**：声明模型跑两轮以上带工具调用的对话，断言第二轮起请求体 assistant 消息含上一轮 `reasoning_content` 且文本一致。
-2. **空块不丢（正向）**：构造「推理块 text 为空、无 providerOptions」的流式落库，声明模型下该块保留；未声明模型下仍被丢弃（回归断言）。
-3. **空占位（正向）**：`required = true` 且某条 assistant 消息无推理时，序列化结果含 `reasoning_content`（空串）。
-4. **回归（负向）**：未声明 `reasoningReplay` 的既有模型，`turn-model-step` 落库与 `transform` 输出与改动前一致（对拍）。
+2. **纯工具调用轮补占位（正向，核心）**：构造历史含「`step-start + tool + step-finish`、无 text 无 reasoning」的 assistant 消息，声明 `required = true` 时序列化结果对该消息输出 `reasoning_content: ""`；`required = false` 时不输出（保持现状）。这是直接对应已坐实根因的用例。
+3. **空消息残骸过滤（正向）**：历史含「仅 `step-start`、无 text 无 tool 无 reasoning」的消息时，声明模型下该消息被排除出请求；未声明模型下保持现状（回归断言）。
+4. **回归（负向）**：未声明 `reasoningReplay` 的既有模型，`transform` 输出与改动前一致（对拍）；`hasAssistantReasoningContent` 行为完全不变。
 5. **不支持字段（失败）**：`field = "reasoning"` 抛 `ModelReasoningReplayUnsupportedFieldError`。
 6. **Anthropic 不受影响（回归）**：现有 thinking/signature 治理及其测试全绿。
 7. **诊断可用（正向，已落地）**：含 assistant 消息的模型请求后，日志出现 `event: "model.reasoning.replay.shape"`，含 `assistantMessages` / `reasoningBlocks` / `assistantMessagesWithoutReasoning` / `emptyReasoningBlocks` 四个计数；首轮请求不产生该行。已由 `adapters/tests/reasoning-replay-diagnostics.test.ts` 与 `adapters/tests/runner.test.ts` 三条用例覆盖。
 
 ## 未决问题
 
-1. **触发路径未坐实**：失败请求的轨迹已被轮转删除，无法比对。D4 的三条豁免基于「唯一已知剥离点」的代码走读，**不是实机坐实**。实现时应先补 D5 的诊断计数，重跑一次同类会话，用计数确认剥离是否真在发生；若计数正常，则 D4 的边界需按新证据重估。
-2. **`cancelled-stream-persistence.ts` 未纳入本次走读**：该文件同样创建 reasoning 块（`core/src/runtime/methods/cancelled-stream-persistence.ts:26`），需在实现阶段确认它是否也需接入 D4。
+1. ~~触发路径未坐实~~ **已坐实（2026-11-04）**：见「根因」一节。结论是「上游要求每条 assistant 消息都带 `reasoning_content`」与「历史中存在无思考轮次」的矛盾，修复方向是发送侧补占位，不是改落库过滤。
+2. **`cancelled-stream-persistence.ts` 仍未纳入走读**：该文件同样创建 reasoning 块（`core/src/runtime/methods/cancelled-stream-persistence.ts:26`）。审计发现的 8 条「仅 `step-start`」残骸是否与它有关，实现阶段需确认。
 3. **UI 入口**：`packages/ui/src` 当前没有 `openai-compatible` 的模型属性编辑表单，声明入口需新建或扩字段。细节待实现阶段按 `DESIGN.md` 补齐。
-4. **`MAX_ROLLOUT_FILES` 是否提高**：提高可保留更多偶发证据，代价是磁盘占用。待 D5 落地后按实际收益再定。
+4. **`MAX_ROLLOUT_FILES` 是否提高**：D5 已证明主日志足够定位问题（本次复现全靠它，model-io 轨迹仍不在），因此**建议不提高**，改为在需要时按 sessionId 定向排查。
 5. **另两个字段名的落地时点**：`reasoning` / `reasoning_text` 在 schema 中存在但不生效，第二阶段是否通过 `providerOptions` 注入支持，或直接移出枚举，待第一阶段后定。
+6. **是否需要「自动探测严格上游」**：本次证明只有部分上游强制校验（5038 次请求仅 1 次被拒）。是否要在首次 400 后自动标记该 provider 为 `required`，属于体验优化，需与用户另行对齐——默认按 D3 的显式声明走。
