@@ -4198,7 +4198,8 @@ describe("AgentRuntime session persistence", () => {
 
     expect(store.createdSessions[0]?.title).toBe("加一个退货功能");
     expect(store.savedMessages.filter((message) => message.role === "user")).toHaveLength(0);
-    expect(titleRequest?.messages.at(-1)?.content).toBe("加一个退货功能");
+    // objective 走标题 user 消息的 <query> 数据段，格式指令在数据之后。
+    expect(String(titleRequest?.messages.at(-1)?.content)).toContain("<query>\n加一个退货功能\n</query>");
     expect(session?.titleSource).toBe("generated");
     expect(generatedTitleEvent?.payload).toMatchObject({
       source: "generated",
