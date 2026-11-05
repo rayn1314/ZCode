@@ -52,6 +52,10 @@ export type SubagentChildRuntimeConfigOverrides = Pick<
   // 漏掉这一项子代理会退回默认暴露面（与父会话可派发工具面分叉）。
   | "toolSearch"
   | "toolset"
+  // 3.17.2：Bash 的 `cd` 只改执行 cwd，不绑定 workspace 身份；漏掉这两项子会话会落到
+  // 另一个 workspace，重启后无法按身份打开（见上游 subagent-workspace 用例）。
+  | "workspaceIdentity"
+  | "workspacePath"
   | "workingDirectory"
 >;
 
@@ -71,7 +75,11 @@ export interface SubagentChildCoreDeps {
   agentTelemetryCausationMode: AgentRuntimeDeps["agentTelemetryCausationMode"];
   /** 镜像回父时间线的 sink：子事件先按 childSessionId 落库，再通知父的外部 sinks。 */
   eventSink: AgentRuntimeDeps["eventSink"];
-  /** explore 用独立只读权限配置；general-purpose 与自定义 agent 继承父实例。 */
+  /**
+   * 所有子会话（含 Explore）统一继承父会话的权限服务。
+   * 3.17.2 起不再为 Explore 新建默认配置实例：那会让父会话的 allowedTools、disallowedTools
+   * 与会话内授权失效；只读性改由 profile 的 permissionMode 收紧与 shell AST 判定保证。
+   */
   permissionService: AgentRuntimeDeps["permissionService"];
   /** 父改写后的阻塞交互 broker：permission / AskUserQuestion 一律路由回父 session。 */
   permissionBroker: AgentRuntimeDeps["permissionBroker"];

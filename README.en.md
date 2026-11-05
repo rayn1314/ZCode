@@ -52,7 +52,8 @@ This repository builds on upstream [zai-org/ZCode](https://github.com/zai-org/ZC
 
 ## Updates
 
-- **2026-10-30**: Updated to ZCode v3.17.1.
+- **2026-11-03**: Updated to ZCode v3.17.2.
+- 2026-10-30: Updated to ZCode v3.17.1.
 - 2026-10-19: Updated to ZCode v3.16.2.
 - 2026-10-16: Updated to ZCode v3.16.1.
 - 2026-10-16: Updated to ZCode v3.15.4.

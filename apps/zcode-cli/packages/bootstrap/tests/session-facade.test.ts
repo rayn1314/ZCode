@@ -193,7 +193,9 @@ describe("session facade shutdown", () => {
       workingDirectory: "/workspace",
     });
 
-    await facade.close?.();
+    // 3.17.2 起 close 的结果必须代表真实完成：资源仍会全部关闭，但失败不再被吞掉，
+    // 而是聚合成 AggregateError 抛给调用方（避免生命周期把「失败」误判成已关闭）。
+    await expect(facade.close?.()).rejects.toThrow(/Session shutdown failed/);
 
     expect(calls).toEqual([
       "shutdown",
@@ -207,7 +209,6 @@ describe("session facade shutdown", () => {
       "mcp",
       "store",
     ]);
-    expect(warn).toHaveBeenCalledTimes(1);
   });
 });
 

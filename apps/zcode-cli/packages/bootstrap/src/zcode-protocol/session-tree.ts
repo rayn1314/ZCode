@@ -11,6 +11,7 @@
 // 它的持久化行按现有 delete 语义保留（delete 只做 close，不是删行——message 库无删除 API）。
 
 import type { SessionId } from "@zcode/contracts";
+import { abortMcpUiToolCallsForSession, clearMcpUiAppToolsForSession } from "./mcp-ui/index.js";
 import type { ZCodeProtocolAgentServerContext } from "./server-types.js";
 
 /** 子代理边的一半：只有任务类型同为 `subagent_child` 才是子会话，不是 fork / 选段侧聊。 */
@@ -78,6 +79,15 @@ export async function closeSessionRecord(
   // 幂等：record 已不在注册表（重复删除 / 并发竞态）时静默返回。
   if (!record) return;
 
+  // 会话关闭/删除时先收掉插件 UI 侧的资源占位，再走 runtime 关停：
+  // 在飞工具调用要被 abort（登记表不留孤儿），App-Provided Tools 的待执行页面调用要丢弃，
+  // 本会话全部资源订阅要清了让 refcount 归零的 uri 真正向 server 退订。
+  // 比 record.unsubscribe 早，是因为后者只解事件订阅，不触碰 MCP-UI 资源 refcount。
+  await runCloseStep(context, sessionId, "mcp_ui_release", async () => {
+    abortMcpUiToolCallsForSession(sessionId);
+    clearMcpUiAppToolsForSession(context, sessionId);
+    await record.app.unsubscribeMcpResourcesForUi?.(`${sessionId}|`);
+  });
   await runCloseStep(context, sessionId, "unsubscribe", () => record.unsubscribe?.());
   await runCloseStep(context, sessionId, "app_close", () => record.app.close?.());
   await runCloseStep(context, sessionId, "gateway_dispose", () =>

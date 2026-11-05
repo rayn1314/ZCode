@@ -101,8 +101,6 @@ type SessionFacade = Pick<
   | "updateTargetStatus"
 >;
 
-const DEFAULT_SESSION_RESOURCE_CLOSE_TIMEOUT_MS = 6_000;
-
 interface SessionResourceCloseInput {
   beginShutdown: () => void;
   closeBrowserSession: () => Promise<void>;
@@ -111,7 +109,6 @@ interface SessionResourceCloseInput {
   closeNodeReplBrowserBroker?: () => Promise<void> | void;
   closeSessionStore?: () => void;
   logger: Logger;
-  timeoutMs?: number | null;
 }
 
 interface CreateSessionFacadeDeps {
@@ -291,42 +288,33 @@ export function createSessionFacade(deps: CreateSessionFacadeDeps): SessionFacad
 
   return {
     close: async () => {
-      closePromise ??= closeSessionResourceWithinDeadline(
-        "session_shutdown",
-        async () => {
-          // 关闭入口先阻止新调度并取消在飞 Memory Extraction，再等待取消链路收口。
-          deps.runtime.beginShutdown();
-          await deps.runtime.drainMemoryExtractions(60_000);
-          // 正常结束会话：在 session store 关闭前发射 SessionEnded 并运行 SessionEnd hook。
-          await deps.runtime.endSession("session_closed");
-          // 引擎归本 App 所有，所以关闭要主动停下它。
-          // 位置是两个约束夹出来的：在 beginShutdown **之后**，结算带出的终态通知才会被丢掉
-          // （background-notifications.ts 在 shuttingDown 时不入队），不会把正在关闭的会话的模型
-          // 叫醒；在 closeSessionResources **之前**，子代理还有 execution / MCP / session store
-          // 可以干净地中止，引擎也还有 journal 可以写自己那一笔 stopped(interrupted)。
-          const owners: Array<[string, (() => Promise<void>) | undefined]> = [
-            ["runtime_work", () => deps.runtime.closeOwnedWork()],
-            ["dynamic_workflow", deps.closeDynamicWorkflowRuns],
-            ["script_workflow", deps.closeScriptWorkflowRuns],
-          ];
-          // 卡住或抛错的 runtime work / dwf / script workflow 关闭不能吃掉资源关闭：最坏情况是
-          // 留一行孤儿 run，下次构造时被收敛，而资源没关会漏子进程、MCP 连接与 sqlite 句柄。
-          for (const [name, close] of owners) {
-            if (close === undefined) continue;
-            try {
-              await close();
-            } catch (error: unknown) {
-              deps.logger.warn?.(`Closing ${name} failed; continuing to close resources`, {
-                errorMessage: error instanceof Error ? error.message : String(error),
-                event: `${name}.service.close_failed`,
-                module: "bootstrap.app",
-              });
-            }
-          }
-          const closableSessionStore =
-            deps.ownsSessionStore && isClosableSessionStore(deps.sessionStore)
-              ? deps.sessionStore
-              : undefined;
+      // close 的结果必须代表真实完成；调用方等待超时不能让生命周期永久误判 faulted。
+      // 先登记 Promise 再执行 shutdown 回调，保证同步重入也只关闭一次。
+      closePromise ??= Promise.resolve().then(async () => {
+        // 关闭入口先阻止新调度并取消在飞 Memory Extraction，再等待取消链路收口。
+        const errors: unknown[] = [];
+        deps.runtime.beginShutdown();
+        await deps.runtime.drainMemoryExtractions(60_000);
+        // 正常结束会话：在 session store 关闭前发射 SessionEnded 并运行 SessionEnd hook。
+        await deps.runtime.endSession("session_closed");
+        // 引擎归本 App 所有，所以关闭要主动停下它。
+        // 位置是两个约束夹出来的：在 beginShutdown **之后**，结算带出的终态通知才会被丢掉
+        // （background-notifications.ts 在 shuttingDown 时不入队），不会把正在关闭的会话的模型
+        // 叫醒；在 closeSessionResources **之前**，子代理还有 execution / MCP / session store
+        // 可以干净地中止，引擎也还有 journal 可以写自己那一笔 stopped(interrupted)。
+        const owners: Array<[string, (() => Promise<void>) | undefined]> = [
+          ["runtime_work", () => deps.runtime.closeOwnedWork()],
+          ["dynamic_workflow", deps.closeDynamicWorkflowRuns],
+          ["script_workflow", deps.closeScriptWorkflowRuns],
+        ];
+        // 所属工作实际收口后才释放依赖资源；慢关闭只诊断不替代完成（closeNamedResources）。
+        const closed = await closeNamedResources(owners, deps.logger);
+        for (const result of closed) if (result.status === "rejected") errors.push(result.reason);
+        const closableSessionStore =
+          deps.ownsSessionStore && isClosableSessionStore(deps.sessionStore)
+            ? deps.sessionStore
+            : undefined;
+        try {
           await closeSessionResources({
             beginShutdown: () => deps.runtime.beginShutdown(),
             closeBrowserSession: () => deps.runtime.closeBrowserSession(),
@@ -336,15 +324,20 @@ export function createSessionFacade(deps: CreateSessionFacadeDeps): SessionFacad
                 : undefined,
             closeMcp: deps.ownsMcpPort && deps.mcpPort ? () => deps.mcpPort?.close() : undefined,
             closeNodeReplBrowserBroker: deps.closeNodeReplBrowserBroker,
-            closeSessionStore: closableSessionStore ? () => closableSessionStore.close() : undefined,
+            closeSessionStore: closableSessionStore
+              ? () => closableSessionStore.close()
+              : undefined,
             logger: deps.logger,
-            // 外层 closeSessionResourceWithinDeadline 才是唯一 deadline；这里再套一层会双计时。
-            timeoutMs: null,
           });
-        },
-        DEFAULT_SESSION_RESOURCE_CLOSE_TIMEOUT_MS,
-        deps.logger,
-      );
+        } catch (error) {
+          errors.push(error);
+        }
+        if (errors.length)
+          throw new AggregateError(
+            errors,
+            `Session shutdown failed: ${errors.map((error) => (error instanceof Error ? error.message : String(error))).join("; ")}`,
+          );
+      });
       return await closePromise;
     },
     getMode: () => deps.runtime.getMode(),
@@ -780,6 +773,49 @@ export function createSessionFacade(deps: CreateSessionFacadeDeps): SessionFacad
   };
 }
 
+/** 慢关闭只提供诊断；不能用超时结果替代资源的真实完成。 */
+async function closeNamedResources(
+  resources: Array<[string, (() => Promise<void> | void) | undefined]>,
+  logger: Logger,
+): Promise<PromiseSettledResult<void>[]> {
+  const pending = new Set(resources.filter(([, close]) => close).map(([name]) => name));
+  const slow = setTimeout(() => {
+    if (pending.size)
+      logger.warn("Session resources are still closing", {
+        event: "session.resource_close.slow",
+        pendingResources: [...pending],
+        elapsedMs: 30_000,
+      });
+  }, 30_000);
+  slow.unref();
+  try {
+    return await Promise.allSettled(
+      resources.flatMap(([name, close]) =>
+        close
+          ? [
+              Promise.resolve()
+                .then(close)
+                .catch((cause: unknown) => {
+                  logger.warn("Session resource close failed", {
+                    event: "session.resource_close.failed",
+                    resource: name,
+                    error: cause instanceof Error ? cause.message : String(cause),
+                  });
+                  throw new Error(
+                    `${name}: ${cause instanceof Error ? cause.message : String(cause)}`,
+                    { cause },
+                  );
+                })
+                .finally(() => pending.delete(name)),
+            ]
+          : [],
+      ),
+    );
+  } finally {
+    clearTimeout(slow);
+  }
+}
+
 export async function closeSessionResources(input: SessionResourceCloseInput): Promise<void> {
   const errors: unknown[] = [];
   try {
@@ -802,24 +838,7 @@ export async function closeSessionResources(input: SessionResourceCloseInput): P
 
   // 独立资源并行释放；外部超时不能让仍在收尾的借用者碰到已关闭的 store。
   const completion = (async () => {
-    const results = await Promise.allSettled(
-      resources.flatMap(([name, close]) =>
-        close
-          ? [
-              Promise.resolve()
-                .then(close)
-                .catch((error: unknown) => {
-                  input.logger.warn("Session resource close failed", {
-                    event: "session.resource_close.failed",
-                    resource: name,
-                    error: error instanceof Error ? error.message : String(error),
-                  });
-                  throw error;
-                }),
-            ]
-          : [],
-      ),
-    );
+    const results = await closeNamedResources(resources, input.logger);
     for (const result of results) if (result.status === "rejected") errors.push(result.reason);
     try {
       input.closeSessionStore?.();
@@ -827,51 +846,12 @@ export async function closeSessionResources(input: SessionResourceCloseInput): P
       errors.push(error);
     }
     if (errors.length)
-      throw new AggregateError(errors, "Session resources could not be safely released");
+      throw new AggregateError(
+        errors,
+        `Session resources could not be safely released: ${errors.map((error) => (error instanceof Error ? error.message : String(error))).join("; ")}`,
+      );
   })();
-  if (input.timeoutMs === null) return completion;
-  return closeSessionResourceWithinDeadline(
-    "session_resources",
-    () => completion,
-    Math.max(1, Math.trunc(input.timeoutMs ?? DEFAULT_SESSION_RESOURCE_CLOSE_TIMEOUT_MS)),
-    input.logger,
-  );
-}
-
-async function closeSessionResourceWithinDeadline(
-  name: string,
-  close: () => Promise<void> | void,
-  timeoutMs: number,
-  logger: Logger,
-): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  const closePromise = Promise.resolve().then(close);
-  const outcome = await Promise.race([
-    closePromise.then(
-      () => ({ type: "completed" as const }),
-      (error: unknown) => ({ type: "failed" as const, error }),
-    ),
-    new Promise<{ type: "timed_out" }>((resolve) => {
-      timer = setTimeout(() => resolve({ type: "timed_out" }), timeoutMs);
-    }),
-  ]);
-  if (timer) clearTimeout(timer);
-
-  if (outcome.type === "completed") return;
-  if (outcome.type === "timed_out") {
-    logger.warn("Session resource close timed out", {
-      event: "session.resource_close.timed_out",
-      resource: name,
-      timeoutMs,
-    });
-    throw new Error(`Session resource close timed out: ${name}`);
-  }
-  logger.warn("Session resource close failed", {
-    error: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
-    event: "session.resource_close.failed",
-    resource: name,
-  });
-  throw outcome.error;
+  return completion;
 }
 
 async function persistSessionModelSelection(deps: CreateSessionFacadeDeps): Promise<void> {

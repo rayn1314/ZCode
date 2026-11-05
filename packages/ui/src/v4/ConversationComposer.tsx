@@ -431,6 +431,8 @@ export interface ConversationComposerProps {
    * 由宿主下发所属主会话 id；缺省沿用 sessionId。
    */
   projectScopeSessionId?: string | null;
+  /** 插件 UI 上下文的会话 authority；草稿态用 prewarm/effective session，与项目归属无关。 */
+  pluginUiSessionId?: string | null;
   /** draft 态无 snapshot，但仍可 createSession 首发。 */
   draftMode?: boolean;
   /** renderer 当前草稿配置意图；只在 draftMode 下覆盖迟到的 prewarm projection。 */
@@ -597,6 +599,7 @@ function ConversationComposerImpl({
   sessionId = null,
   skillCatalogSessionId = sessionId,
   projectScopeSessionId = sessionId,
+  pluginUiSessionId = sessionId,
   draftMode = false,
   draftConfig,
   composerDraft,
@@ -942,7 +945,7 @@ function ConversationComposerImpl({
     hasContexts: hasPluginUiContexts,
     removeContext: removePluginUiContext,
     clearContexts: clearPluginUiContexts,
-  } = usePluginUiModelContexts({ sessionId, workspacePath, workspaceIdentity });
+  } = usePluginUiModelContexts({ sessionId: pluginUiSessionId, workspacePath, workspaceIdentity });
   // 上下文里的 image 块 → 本 composer 的图片附件，随下一回合发送。
   usePluginUiContextImages(pluginUiContexts, attachmentsApi);
   const {
