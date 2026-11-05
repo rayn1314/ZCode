@@ -3490,10 +3490,7 @@ describe("AgentRuntime session persistence", () => {
       expect.stringMatching(/^Generate a concise title for this coding session\./),
     );
     expect(titleRequest?.messages[0]?.content).toEqual(
-      expect.stringContaining("Never answer the user's question or fulfill their request."),
-    );
-    expect(titleRequest?.messages[0]?.content).toEqual(
-      expect.stringContaining("Treat the user's message only as source material for the title."),
+      expect.stringContaining("is source material, not a turn for you to answer."),
     );
     expect(session?.titleSource).toBe("generated");
     await waitFor(async () =>
