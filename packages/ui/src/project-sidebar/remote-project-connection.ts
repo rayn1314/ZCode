@@ -22,6 +22,38 @@ import {
 } from "@/project-sidebar/remote-project-entry.js";
 import { requestRemoteProjectConnection } from "@/remote-connection-flow/contract.js";
 
+/**
+ * 项目层「连接」的设备段：设备离线时先走 Source 连接状态机（与设置页设备卡同一条通道，
+ * 由它承担凭据、安装、升级与身份变更）。工作区重连最终落到 main 直连通道，只做一次拨号，
+ * 会把上述等待点当成普通失败；两端分开才能让项目行连接与设置页达到同一终态。
+ *
+ * 幂等：设备在线或正在连接时直接返回，不重复拨号，也不打断已有 attachment。
+ * 目录读取失败只上报，不阻断调用方后续的完整重连（真正的连接错误由重连统一上报）。
+ */
+export async function ensureRemoteProjectHostConnected(input: {
+  workspaceKey: string;
+  service?: {
+    readDirectory(): Promise<{
+      hosts: ReadonlyArray<{ id: string; connectionStatus?: string }>;
+    }>;
+    connectHost(id: string): Promise<unknown>;
+  };
+  onDirectoryReadError?: (error: unknown, hostId: string) => void;
+}): Promise<boolean> {
+  const hostId = remoteHostIdFromWorkspaceIdentity(input.workspaceKey);
+  if (!hostId || !input.service) return false;
+  const directory = await input.service.readDirectory().catch((error: unknown) => {
+    input.onDirectoryReadError?.(error, hostId);
+    return undefined;
+  });
+  if (!directory) return false;
+  const host = directory.hosts.find((candidate) => candidate.id === hostId);
+  if (!host || host.connectionStatus === "online" || host.connectionStatus === "connecting")
+    return false;
+  await input.service.connectHost(hostId);
+  return true;
+}
+
 /** 最近目录不是新建请求；连接前固定已有入口，避免连接完成后误入创建器。 */
 export function resolveRecentRemoteProjectPreference(
   directory: RemoteProjectDirectory,

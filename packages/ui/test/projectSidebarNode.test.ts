@@ -78,6 +78,50 @@ it("等价任务数组不刷新项目；任务字段、顺序与成员变化仍�
   }
 });
 
+it("项目行「连接」先走设备连接（设置页同款），再走统一重连 owner", async () => {
+  const connectHost = vi.fn(async () => ({}));
+  const readDirectory = vi.fn(async () => ({
+    hosts: [{ id: "remote:server:example", connectionStatus: "offline" }],
+    entries: [],
+  }));
+  const onReconnectRemoteWorkspace = vi.fn(async () => {});
+  const base = fixture();
+  const props = {
+    ...base,
+    isDesktop: true,
+    project: {
+      ...base.project,
+      id: "remote-p",
+      hostId: "remote:server:example",
+      roots: [{ rootPath: "/srv/project" } as never],
+    },
+    remoteHost: { id: "remote:server:example", connectionStatus: "offline" } as never,
+    remoteService: { readDirectory, connectHost } as never,
+    availability: { online: false },
+    onReconnectRemoteWorkspace,
+  };
+  render(createElement(ProjectSidebarNode, props));
+  const actions = probes.node.mock.lastCall![0].additionalActions as Array<{
+    id: string;
+    run(): void;
+  }>;
+  const connect = actions.find((action) => action.id === "connect");
+  expect(connect).toBeTruthy();
+  connect!.run();
+  await vi.waitFor(() => expect(onReconnectRemoteWorkspace).toHaveBeenCalledOnce());
+  expect(connectHost).toHaveBeenCalledWith("remote:server:example");
+  expect(onReconnectRemoteWorkspace).toHaveBeenCalledWith("remote:server:example:/srv/project");
+  // 设备已在线时不得重复拨号：只走工作区恢复。
+  connectHost.mockClear();
+  readDirectory.mockResolvedValueOnce({
+    hosts: [{ id: "remote:server:example", connectionStatus: "online" }],
+    entries: [],
+  } as never);
+  connect!.run();
+  await vi.waitFor(() => expect(onReconnectRemoteWorkspace).toHaveBeenCalledTimes(2));
+  expect(connectHost).not.toHaveBeenCalled();
+});
+
 it("回调与项目身份变化不能被 memo 忽略，新建始终使用当前目标", () => {
   const props = fixture();
   const { rerender, getByText } = render(createElement(ProjectSidebarNode, props));

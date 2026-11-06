@@ -13,6 +13,7 @@ import { ProjectNode } from "@/project-sidebar/ProjectNode.js";
 import type { ProjectNodeProps } from "@/project-sidebar/ProjectNodeContent.js";
 import { projectSourceServerId } from "@/project-sidebar/view.js";
 import { useProjectWorkspaceActions } from "@/project-sidebar/useProjectWorkspaceActions.js";
+import { ensureRemoteProjectHostConnected } from "@/project-sidebar/remote-project-connection.js";
 import { useTabStoreApi } from "@/store/TabStoreProvider.js";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -117,7 +118,9 @@ export const ProjectSidebarNode = memo(
         additionalActions={[
           ...remoteActions(project),
           ...workspaceActions,
-          ...(remoteHost && remoteHost.connectionStatus !== "online"
+          // 与顶部断线提示、设置页设备卡同一入口：设备离线或项目未就绪都可直接发起连接，
+          // 最终都走「设备状态机 + 工作区恢复」，不再因入口不同得到不同终态。
+          ...(remoteHost && (remoteHost.connectionStatus !== "online" || !availability?.online)
             ? [
                 {
                   id: "connect",
@@ -126,13 +129,26 @@ export const ProjectSidebarNode = memo(
                   run: () =>
                     runProjectAction(async () => {
                       // 远端连接仍经现有意图分派，保留缺凭据、安装和升级流程。
-                      if (isDesktop && project.roots[0]) {
-                        await onReconnectRemoteWorkspace(
-                          buildRemoteHostWorkspaceIdentity(
+                      const workspaceKey = project.roots[0]
+                        ? buildRemoteHostWorkspaceIdentity(
                             project.hostId,
                             project.roots[0].rootPath,
-                          ),
-                        );
+                          )
+                        : undefined;
+                      if (isDesktop && workspaceKey) {
+                        // 设备段与设置页同一条通道（凭据 / 安装 / 升级 / 身份变更），
+                        // 工作区段再走顶部断线提示同一条完整恢复；两段都复用既有能力。
+                        await ensureRemoteProjectHostConnected({
+                          workspaceKey,
+                          service: remoteService,
+                          onDirectoryReadError: (error, hostId) =>
+                            logger.warn(
+                              "[project-sidebar] 读取远端项目目录失败，跳过前置设备连接",
+                              { hostId },
+                              error,
+                            ),
+                        });
+                        await onReconnectRemoteWorkspace(workspaceKey);
                       } else {
                         await remoteService!.connectHost(project.hostId);
                       }
