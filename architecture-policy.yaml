@@ -1082,6 +1082,9 @@ modules:
     managed: true
     requires:
       - data-roots
+      # session-tree 在关停会话时收 MCP-UI 侧的资源占位（在飞工具调用、App-Provided
+      # Tools 待执行调用、资源订阅 refcount），因此依赖 mcp-ui 的清理入口。
+      - mcp-ui
       - services
       - session
       - shared
