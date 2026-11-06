@@ -4,7 +4,8 @@ import {
   ZCODE_AGENT_PROVIDER,
   type ZCodeTaskMeta,
 } from "@zcode/shared";
-import type { SessionsIndexReconcileResult } from "@zcode/shared/zcode-protocol-v4";
+import type { SessionSummary, SessionsIndexReconcileResult } from "@zcode/shared/zcode-protocol-v4";
+import { isTerminalSessionPhase } from "@zcode/shared/zcode-protocol-v4";
 import type {
   TaskFactChange,
   TaskFactSource,
@@ -20,6 +21,27 @@ export type {
   TaskFactTarget,
   TaskFactMutation,
 } from "#src/task-facts/contract.js";
+
+/**
+ * 从 CLI 事实推导任务状态（`undefined` 表示不写，保持索引里的原值）。
+ *
+ * `lastOutcome` 是正常收口事实（`TurnComplete` / `TurnError` 落盘）。进程异常退出时它缺席，
+ * 但 sessions-index 的 phase 仍给出终态（store 摘要把缺席的 lastOutcome 按「成功轮收口」
+ * 投影成 `completedSuccess`）。只看 lastOutcome 会让这类行永久停在 `running`：写入侧
+ * `task_status=coalesce(?,task_status)` 会保留旧值，而终态迁移判据要求本进程观测到迁移，
+ * 冷启动永远不成立。
+ *
+ * 因此终态 phase 也作为 status 来源；非终态 phase 不写 status，避免把正在跑的会话钉成完成。
+ */
+function resolveCliReportedStatus(summary: Pick<SessionSummary, "lastOutcome" | "phase">): {
+  status?: ZCodeTaskMeta["status"];
+} {
+  if (summary.lastOutcome) {
+    return { status: summary.lastOutcome === "error" ? "error" : "completed" };
+  }
+  if (!isTerminalSessionPhase(summary.phase)) return {};
+  return { status: summary.phase === "error" ? "error" : "completed" };
+}
 
 export function createTaskFacts(options: {
   store: TaskFactStore;
@@ -95,7 +117,7 @@ export function createTaskFacts(options: {
         mode: "default",
         provider: ZCODE_AGENT_PROVIDER,
         ...(summary.parentSessionId ? { forkedFromTaskId: summary.parentSessionId } : {}),
-        ...(lastOutcome ? { status: lastOutcome === "error" ? "error" : "completed" } : {}),
+        ...resolveCliReportedStatus(summary),
       };
       return store.applyCliFacts({ meta, titleSource: summary.titleSource, lastOutcome });
     },

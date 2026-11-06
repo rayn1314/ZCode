@@ -19,12 +19,12 @@ import {
 } from "@zcode/shared";
 import {
   PROTOCOL_V4_LIMITS,
+  isTerminalSessionPhase,
   sessionsIndexTopic,
   sessionsIndexTopicFrameSchema,
   workspaceConfigTopic,
   workspaceConfigTopicFrameSchema,
   TopicWireFrameAssembler,
-  type SessionPhase,
   type SessionSummary,
   type SessionsIndexTopicFrame,
   type SessionsIndexTopicWireCandidate,
@@ -177,9 +177,9 @@ interface CreateZCodeTaskIndexSyncerOptions {
   taskIndexRepo: TaskIndexRepo;
 }
 
-/** phase 终态集合（sessions-index 的 conflated 最新态里判定迁移用）。 */
-function isTerminalPhase(phase: SessionPhase): boolean {
-  return phase === "completedSuccess" || phase === "completedInterrupted" || phase === "error";
+/** phase 终态集合的单一实现在 `@zcode/shared`（见 `isTerminalSessionPhase`）。 */
+function isTerminalPhase(phase: SessionSummary["phase"]): boolean {
+  return isTerminalSessionPhase(phase);
 }
 
 function resolveTerminalUnreadSignal(

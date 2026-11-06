@@ -1003,11 +1003,18 @@ export class TaskIndexRepo {
             titleOverridden: existing?.title_overridden === 1,
           });
         const source = params.titleSource ?? "default";
+        // task_status 的取值：正常收口沿用 lastOutcome 原值（含 interrupted，与索引历史口径一致）。
+        // 它缺席时接受 ingest 按终态 phase 填好的 meta.status：进程异常退出后 lastOutcome 永远是
+        // NULL，若只认 lastOutcome，下面 coalesce 会把上一进程留下的 running 永久保留。
+        // 两者都缺席才保持索引原值。
+        const reportedTaskStatus = params.lastOutcome ?? params.meta.status ?? null;
         db.prepare(`UPDATE tasks SET
           cli_title=CASE WHEN cli_title_source='custom' AND ?<>'custom' THEN cli_title ELSE ? END,
           cli_title_source=CASE WHEN cli_title_source='custom' AND ?<>'custom' THEN cli_title_source ELSE ? END,
           cli_created_at=?,cli_updated_at=max(coalesce(cli_updated_at,0),?),
           cli_last_outcome=coalesce(?,cli_last_outcome),cli_deleted=max(coalesce(cli_deleted,0),?),
+          meta_json=CASE WHEN ? IS NULL OR meta_json IS NULL OR json_valid(meta_json)=0 THEN meta_json
+                         ELSE json_set(meta_json,'$.status',?) END,
           title=CASE WHEN (handoff_pending & 2)<>0 THEN title WHEN cli_title_source='custom' AND ?<>'custom' THEN cli_title ELSE ? END,
           title_overridden=CASE WHEN (handoff_pending & 2)<>0 THEN title_overridden WHEN ?='custom' OR cli_title_source='custom' THEN 1 ELSE 0 END,
           updated_at=?,created_at=?,task_status=coalesce(?,task_status),deleted=max(deleted,?),
@@ -1021,12 +1028,16 @@ export class TaskIndexRepo {
           params.meta.updatedAt,
           params.lastOutcome ?? null,
           params.deleted ? 1 : 0,
+          // meta_json 里有一份 status 副本，远端 alias 合并的 project("status") 优先读它。
+          // 不同步会让收敛后的列值在下次身份合并时被旧的 running 覆盖回去。
+          params.meta.status ?? null,
+          params.meta.status ?? null,
           source,
           params.meta.title,
           source,
           params.meta.updatedAt,
           params.meta.createdAt,
-          params.lastOutcome ?? null,
+          reportedTaskStatus,
           params.deleted ? 1 : 0,
           params.deleted ? 1 : 0,
           params.meta.title,

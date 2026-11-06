@@ -7,7 +7,19 @@ import {
   interactionAutoResolutionSchema,
   sessionMetaStateSchema,
   sessionPhaseSchema,
+  type SessionPhase,
 } from "./snapshot.js";
+
+/**
+ * 该 phase 是否表示本轮已收口（已到终态）。
+ *
+ * 单一实现：`services` 的两种消费方（phase 终态迁移判据、CLI 事实摄入的 status 兜底）
+ * 必须用同一份词表，否则新增 phase 词时两处判据会静默分叉。非终态（`draft` /
+ * `prewarming` / `running`）一律返回 false。
+ */
+export function isTerminalSessionPhase(phase: SessionPhase): boolean {
+  return phase === "completedSuccess" || phase === "completedInterrupted" || phase === "error";
+}
 
 export const sessionPendingInteractionSummarySchema = z.object({
   interactionId: z.string(),
