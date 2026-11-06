@@ -760,6 +760,51 @@ describe("classifyModelFailure provider business codes", () => {
     },
   );
 
+  // 中转站把「等上游恢复等到重试窗口耗尽」包成 <池名>_retry_deadline（HTTP 200），语义是瞬态。
+  it.each(["daycard_retry_deadline", "MONTHLYCARD_RETRY_DEADLINE"])(
+    "maps upstream retry-deadline code %s to a retryable timeout",
+    (providerCode) => {
+      const failure = classifyModelFailure(
+        new ProviderBusinessError({
+          providerCode,
+          providerId: "custom:provider",
+          providerKind: "openai-compatible",
+          providerMessage: "等待上游恢复超时，请稍后重试",
+          responseStatus: 200,
+          statusCode: 200,
+        }),
+      );
+
+      // HTTP 200 只是传输层状态（错误藏在 body 里），不进分类结果。
+      expect(failure).toMatchObject({
+        code: "model_request_timeout",
+        reason: "timeout",
+        retryReason: "timeout",
+        retryable: true,
+      });
+    },
+  );
+
+  // 后缀识别只覆盖 _retry_deadline 这一语义家族；其它未登记业务码必须保持终止兜底。
+  it("keeps unregistered provider codes outside the retry-deadline family non-retryable", () => {
+    const failure = classifyModelFailure(
+      new ProviderBusinessError({
+        providerCode: "daycard_quota_exhausted",
+        providerId: "custom:provider",
+        providerKind: "openai-compatible",
+        providerMessage: "Provider returned an unregistered code.",
+        responseStatus: 200,
+        statusCode: 200,
+      }),
+    );
+
+    expect(failure).toMatchObject({
+      code: "model_request_failed",
+      reason: "unknown",
+      retryable: false,
+    });
+  });
+
   it("classifies Kimi error.type from AI SDK parsed error data", () => {
     const message = "Your account balance is insufficient.";
     const failure = classifyModelFailure(

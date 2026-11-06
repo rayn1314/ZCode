@@ -50,6 +50,23 @@ const RETRYABLE_OVERLOAD_MAPPING: ProviderBusinessCodeMapping = {
   retryable: true,
 };
 
+// 中转站把「等上游渠道恢复，等到重试窗口耗尽」包成业务码抛出，HTTP 状态仍是 200
+// （形如 daycard_retry_deadline：{"error":{"code":"daycard_retry_deadline","type":"upstream_timeout"}}）。
+// 前缀是站点自己的路由池名，后缀 _retry_deadline 才是语义：上游瞬断，渠道恢复后同一请求即可成功。
+// 若不登记，它会落进 unknown 的终止兜底，一次失败就终止整个轮次。
+const RETRYABLE_UPSTREAM_TIMEOUT_MAPPING: ProviderBusinessCodeMapping = {
+  code: ModelErrorCode.ModelRequestTimeout,
+  reason: ModelFailureReasonValue.Timeout,
+  retryReason: ModelRetryReasonValue.Timeout,
+  retryable: true,
+};
+
+/**
+ * 上游重试窗口耗尽的业务码固定以该后缀结尾，池名前缀随站点不同：
+ * 按后缀识别同一业务语义，避免每换一个中转站就补一行登记。
+ */
+const UPSTREAM_RETRY_DEADLINE_SUFFIX = "_retry_deadline";
+
 const PROVIDER_BUSINESS_CODE_MAPPINGS = new Map<string, ProviderBusinessCodeMapping>([
   [
     "500",
@@ -328,7 +345,14 @@ for (const code of ["engine_overloaded_error", "overloaded_error"]) {
 export function getProviderBusinessCodeMapping(
   providerCode: string,
 ): ProviderBusinessCodeMapping | undefined {
-  return PROVIDER_BUSINESS_CODE_MAPPINGS.get(providerCode);
+  const mapped = PROVIDER_BUSINESS_CODE_MAPPINGS.get(providerCode);
+  if (mapped !== undefined) {
+    return mapped;
+  }
+
+  return providerCode.toLowerCase().endsWith(UPSTREAM_RETRY_DEADLINE_SUFFIX)
+    ? RETRYABLE_UPSTREAM_TIMEOUT_MAPPING
+    : undefined;
 }
 
 export function isRetryableProviderBusinessNetworkFailure(
