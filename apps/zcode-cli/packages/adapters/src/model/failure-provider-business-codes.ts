@@ -49,6 +49,18 @@ const RETRYABLE_OVERLOAD_MAPPING: ProviderBusinessCodeMapping = {
   retryReason: ModelRetryReasonValue.ProviderOverloaded,
   retryable: true,
 };
+const RETRYABLE_SERVER_ERROR_MAPPING: ProviderBusinessCodeMapping = {
+  code: ModelErrorCode.ModelRequestFailed,
+  reason: ModelFailureReasonValue.ServerError,
+  retryReason: ModelRetryReasonValue.ServerError,
+  retryable: true,
+};
+const RETRYABLE_NETWORK_MAPPING: ProviderBusinessCodeMapping = {
+  code: ModelErrorCode.ModelRequestFailed,
+  reason: ModelFailureReasonValue.NetworkError,
+  retryReason: ModelRetryReasonValue.NetworkError,
+  retryable: true,
+};
 
 // 中转站把「等上游渠道恢复，等到重试窗口耗尽」包成业务码抛出，HTTP 状态仍是 200
 // （形如 daycard_retry_deadline：{"error":{"code":"daycard_retry_deadline","type":"upstream_timeout"}}）。
@@ -68,15 +80,7 @@ const RETRYABLE_UPSTREAM_TIMEOUT_MAPPING: ProviderBusinessCodeMapping = {
 const UPSTREAM_RETRY_DEADLINE_SUFFIX = "_retry_deadline";
 
 const PROVIDER_BUSINESS_CODE_MAPPINGS = new Map<string, ProviderBusinessCodeMapping>([
-  [
-    "500",
-    {
-      code: ModelErrorCode.ModelRequestFailed,
-      reason: ModelFailureReasonValue.ServerError,
-      retryReason: ModelRetryReasonValue.ServerError,
-      retryable: true,
-    },
-  ],
+  ["500", RETRYABLE_SERVER_ERROR_MAPPING],
   [
     "1006",
     {
@@ -153,24 +157,8 @@ const PROVIDER_BUSINESS_CODE_MAPPINGS = new Map<string, ProviderBusinessCodeMapp
   ],
   // BigModel 文档里的恢复类错误需要显式入表；同时把 1261 标成超窗，
   // 长期配额、套餐权限、公平使用限制和 provider 明确终止型业务码则显式终止，避免 generic 429 兜底误重试。
-  [
-    "1120",
-    {
-      code: ModelErrorCode.ModelRequestFailed,
-      reason: ModelFailureReasonValue.ServerError,
-      retryReason: ModelRetryReasonValue.ServerError,
-      retryable: true,
-    },
-  ],
-  [
-    "1230",
-    {
-      code: ModelErrorCode.ModelRequestFailed,
-      reason: ModelFailureReasonValue.ServerError,
-      retryReason: ModelRetryReasonValue.ServerError,
-      retryable: true,
-    },
-  ],
+  ["1120", RETRYABLE_SERVER_ERROR_MAPPING],
+  ["1230", RETRYABLE_SERVER_ERROR_MAPPING],
   [
     "1234",
     {
@@ -297,15 +285,7 @@ const PROVIDER_BUSINESS_CODE_MAPPINGS = new Map<string, ProviderBusinessCodeMapp
       retryable: true,
     },
   ],
-  [
-    "2007",
-    {
-      code: ModelErrorCode.ModelRequestFailed,
-      reason: ModelFailureReasonValue.ServerError,
-      retryReason: ModelRetryReasonValue.ServerError,
-      retryable: true,
-    },
-  ],
+  ["2007", RETRYABLE_SERVER_ERROR_MAPPING],
 ]);
 
 // 这些 code 均来自 provider 官方文档，且语义需要用户充值、调整套餐或等待长期额度重置。
@@ -341,6 +321,16 @@ for (const code of ["rate_limit_reached_error", "rate_limit_error"]) {
 for (const code of ["engine_overloaded_error", "overloaded_error"]) {
   PROVIDER_BUSINESS_CODE_MAPPINGS.set(code, RETRYABLE_OVERLOAD_MAPPING);
 }
+
+// 网关的「单用户并发上限」：请求本身没问题，等一个槽位就能成功，属瞬态。
+// ⚠️ 同一个词表达两件事，别混：套餐级并发闸（3008/3009/3010）是账号套餐的上限，重试只会
+// 放大风控、该引导升级，因此**故意**保持不自动重试；这里说的是网关按 key 计的并发，
+// 上游原文还明说 "please retry later"（2026-11 实测 3 次，new-provider-4 / new-provider-16）。
+PROVIDER_BUSINESS_CODE_MAPPINGS.set("gateway_concurrency_limit", RETRYABLE_RATE_LIMIT_MAPPING);
+
+// 上游 SSE 读到一半断开：传输层瞬态。已发出的可见输出由 runner 的「发过就不再重放」守卫兜住，
+// 这里只决定它值不值得再试一次。
+PROVIDER_BUSINESS_CODE_MAPPINGS.set("upstream_stream_read_error", RETRYABLE_NETWORK_MAPPING);
 
 export function getProviderBusinessCodeMapping(
   providerCode: string,
@@ -404,8 +394,59 @@ function isProviderBusinessInternalNetworkFailure(error: ProviderBusinessError):
   return normalizedMessage ? PROVIDER_INTERNAL_NETWORK_MESSAGES.has(normalizedMessage) : false;
 }
 
+/** 从 responseBodySummary 里读上游错误信封的 type（error.type → error.error_type → 顶层同名键）。 */
 function readResponseBodyErrorType(summary: unknown): string | undefined {
-  return normalizeProviderMessage(asRecord(asRecord(summary).error).type);
+  const record = asRecord(summary);
+  const errorRecord = asRecord(record.error);
+  return (
+    normalizeProviderMessage(errorRecord.type) ??
+    normalizeProviderMessage(errorRecord.error_type) ??
+    // 顶层 type 也不能漏：有的网关把它和 error 平级放。
+    normalizeProviderMessage(record.type) ??
+    normalizeProviderMessage(record.error_type)
+  );
+}
+
+/**
+ * 上游错误信封里的 type / error_type 是比 code 更粗的语义层。
+ *
+ * 为什么需要这一层：有的网关只给 type 不给 code，或者给的 code 是自家命名
+ * （`daycard_retry_deadline` 之类），code 查不到映射时业务错误就落进 unknown 兜底、
+ * 一次失败即终止整轮——但它其实是瞬态的。type 在业界取值较统一，可以据此补判。
+ *
+ * 只登记「各家语义一致」的取值：`api_error` 这类含义随厂商漂移的不进来（内部网络错误
+ * 另有更窄的原文匹配规则 isProviderBusinessInternalNetworkFailure）。
+ */
+const TRANSIENT_UPSTREAM_ERROR_TYPES = new Map<string, ProviderBusinessCodeMapping>([
+  ["timeout", RETRYABLE_UPSTREAM_TIMEOUT_MAPPING],
+  ["request_timeout", RETRYABLE_UPSTREAM_TIMEOUT_MAPPING],
+  ["upstream_timeout", RETRYABLE_UPSTREAM_TIMEOUT_MAPPING],
+  ["gateway_timeout", RETRYABLE_UPSTREAM_TIMEOUT_MAPPING],
+  ["read_timeout", RETRYABLE_UPSTREAM_TIMEOUT_MAPPING],
+  ["overloaded", RETRYABLE_OVERLOAD_MAPPING],
+  ["overloaded_error", RETRYABLE_OVERLOAD_MAPPING],
+  ["engine_overloaded", RETRYABLE_OVERLOAD_MAPPING],
+  ["engine_overloaded_error", RETRYABLE_OVERLOAD_MAPPING],
+  ["server_error", RETRYABLE_SERVER_ERROR_MAPPING],
+  ["internal_error", RETRYABLE_SERVER_ERROR_MAPPING],
+  ["internal_server_error", RETRYABLE_SERVER_ERROR_MAPPING],
+  ["service_unavailable", RETRYABLE_OVERLOAD_MAPPING],
+  ["unavailable", RETRYABLE_OVERLOAD_MAPPING],
+  ["rate_limit_error", RETRYABLE_RATE_LIMIT_MAPPING],
+  ["rate_limit_reached_error", RETRYABLE_RATE_LIMIT_MAPPING],
+  ["network_error", RETRYABLE_NETWORK_MAPPING],
+  ["upstream_stream_read_error", RETRYABLE_NETWORK_MAPPING],
+]);
+
+/**
+ * 只按上游声明的错误 type 判断这次业务失败是不是瞬态；读不到或不是瞬态类型时返回 undefined。
+ * 调用方必须把它放在「已登记业务码」之后：显式登记永远优先。
+ */
+export function getTransientUpstreamErrorTypeMapping(
+  summary: unknown,
+): ProviderBusinessCodeMapping | undefined {
+  const upstreamType = readResponseBodyErrorType(summary);
+  return upstreamType === undefined ? undefined : TRANSIENT_UPSTREAM_ERROR_TYPES.get(upstreamType);
 }
 
 function readResponseBodyErrorMessage(summary: unknown): string | undefined {

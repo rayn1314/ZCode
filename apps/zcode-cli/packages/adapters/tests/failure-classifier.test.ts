@@ -805,6 +805,117 @@ describe("classifyModelFailure provider business codes", () => {
     });
   });
 
+  // 网关按 key 计的并发上限：等一个槽位就能成功，属瞬态。
+  // 与套餐级并发闸（3008/3009/3010 故意不重试）同名不同义，见映射表注释。
+  it("retries the gateway per-user concurrency limit as a transient rate limit", () => {
+    const failure = classifyModelFailure(
+      new ProviderBusinessError({
+        providerCode: "gateway_concurrency_limit",
+        providerId: "custom:provider",
+        providerKind: "openai-compatible",
+        providerMessage: "Concurrency limit exceeded for user, please retry later",
+        responseStatus: 200,
+        statusCode: 200,
+      }),
+    );
+
+    expect(failure).toMatchObject({
+      code: "model_rate_limited",
+      reason: "rate_limited",
+      retryable: true,
+    });
+  });
+
+  // 上游 SSE 读到一半断开：传输层瞬态（已发出的可见输出由 runner 的重放守卫兜住）。
+  it("retries an upstream stream read error as a transient network failure", () => {
+    const failure = classifyModelFailure(
+      new ProviderBusinessError({
+        providerCode: "upstream_stream_read_error",
+        providerId: "custom:provider",
+        providerKind: "openai-compatible",
+        providerMessage: "upstream stream read error",
+        responseStatus: 200,
+        statusCode: 200,
+      }),
+    );
+
+    expect(failure).toMatchObject({
+      code: "model_request_failed",
+      reason: "network_error",
+      retryable: true,
+    });
+  });
+
+  // 未登记业务码 + 上游声明的瞬态 type：type 是这一层的兜底证据。
+  it.each([
+    ["upstream_timeout", "model_request_timeout", "timeout"],
+    ["overloaded_error", "model_request_failed", "provider_overloaded"],
+    ["server_error", "model_request_failed", "server_error"],
+  ])(
+    "falls back to the upstream error type %s for an unregistered code",
+    (upstreamType, expectedCode, expectedReason) => {
+      const failure = classifyModelFailure(
+        new ProviderBusinessError({
+          providerCode: "relay_custom_code",
+          providerId: "custom:provider",
+          providerKind: "openai-compatible",
+          providerMessage: "等待上游恢复超时，请稍后重试",
+          responseBodySummary: { error: { code: "relay_custom_code", type: upstreamType } },
+          responseStatus: 200,
+          statusCode: 200,
+        }),
+      );
+
+      expect(failure).toMatchObject({
+        code: expectedCode,
+        reason: expectedReason,
+        retryable: true,
+      });
+    },
+  );
+
+  // 同名不同义：429 也可能是「日/周额度用完」，原文给出重试窗口外的重置时刻时不值得重试。
+  it("does not retry a 429 whose reset instant is beyond the retry window", () => {
+    const resetAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const failure = classifyModelFailure(
+      new ProviderBusinessError({
+        providerCode: "TOO_MANY_REQUESTS",
+        providerId: "custom:provider",
+        providerKind: "openai-compatible",
+        providerMessage: `Limit window (604800s) exceeded. Resets ${resetAt}.`,
+        responseStatus: 429,
+        statusCode: 429,
+      }),
+    );
+
+    expect(failure).toMatchObject({
+      code: "model_rate_limited",
+      reason: "rate_limited",
+      retryable: false,
+      statusCode: 429,
+    });
+  });
+
+  it("still retries a 429 whose reset instant is inside the retry window", () => {
+    const resetAt = new Date(Date.now() + 2 * 60 * 1000).toISOString();
+    const failure = classifyModelFailure(
+      new ProviderBusinessError({
+        providerCode: "TOO_MANY_REQUESTS",
+        providerId: "custom:provider",
+        providerKind: "openai-compatible",
+        providerMessage: `Too many requests. Resets ${resetAt}.`,
+        responseStatus: 429,
+        statusCode: 429,
+      }),
+    );
+
+    expect(failure).toMatchObject({
+      code: "model_rate_limited",
+      reason: "rate_limited",
+      retryable: true,
+    });
+  });
+
   it("classifies Kimi error.type from AI SDK parsed error data", () => {
     const message = "Your account balance is insufficient.";
     const failure = classifyModelFailure(

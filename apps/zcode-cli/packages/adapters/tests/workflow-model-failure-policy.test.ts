@@ -5,12 +5,11 @@ import type { ClassifiedModelFailure } from "../src/model/failure-classifier.js"
 import {
   WORKFLOW_UNRECOGNIZED_CODE_MAX_CONSECUTIVE,
   inspectWorkflowModelFailure,
-  isPlausibleQuotaResetAt,
   nextUnrecognizedCodeStreak,
-  parseQuotaResetAt,
   resolveWorkflowModelFailurePolicy,
   retryAllowedByFailurePolicy,
 } from "../src/model/workflow-model-failure-policy.js";
+import { isPlausibleQuotaResetAt, parseQuotaResetAt } from "../src/model/failure-quota-reset.js";
 
 // apps/zcode-cli/packages/dynamic-workflow/docs/execution-engine.md「Terminal states」：Stop 集逐行一例，其余一切 retry。
 function failure(

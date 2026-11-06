@@ -1211,6 +1211,10 @@ function summarizeProviderBusinessBody(record: Record<string, unknown>): Record<
   copyScalar(record, summary, "message");
   copyScalar(record, summary, "request_id");
   copyScalar(record, summary, "requestId");
+  // 顶层 type 与 error.type 同权：未登记业务码要靠它判断失败是不是瞬态（见
+  // getTransientUpstreamErrorTypeMapping）。
+  copyScalar(record, summary, "type");
+  copyScalar(record, summary, "error_type");
 
   const errorRecord = asRecord(record.error);
   if (errorRecord) {

@@ -19,6 +19,8 @@ import type { ClassifiedModelFailure } from "./failure-classifier.js";
 import { isRetryableFailure } from "./failure-classifier.js";
 import type { ModelRetryBudget } from "@zcode/contracts";
 import { isUnboundedRetryBudget } from "./retry-budget.js";
+// 重置时刻解析与主对话的限流裁决共用一份实现：同一句原文在两处必须读出同一个时刻。
+import { isPlausibleQuotaResetAt, parseQuotaResetAt } from "./failure-quota-reset.js";
 
 /** `ProviderStop` 的判定键：通知文案表按它选句子（不是按 reason）。 */
 export type WorkflowProviderStopKind =
@@ -182,44 +184,6 @@ export interface WorkflowModelFailureInspection {
    * 两种来源都要落在 {@link isPlausibleQuotaResetAt} 的窗口里。
    */
   resetAt?: number;
-}
-
-/** 额度重置时刻的合理窗口：过去一天（时钟偏差）到未来 35 天（周、月额度）。窗口外的值不可信。 */
-const QUOTA_RESET_PAST_TOLERANCE_MS = 24 * 60 * 60 * 1000;
-const QUOTA_RESET_MAX_AHEAD_MS = 35 * 24 * 60 * 60 * 1000;
-
-/**
- * 重置时刻是否落在合理窗口里。Retry-After 与原文两种来源共用这一处判据：异常或恶意的
- * header（例如几年的秒数）不能比原文更容易把一个荒谬的时刻写进停止记录（MR !3072 评审 SG-01）。
- */
-export function isPlausibleQuotaResetAt(at: number, now: number): boolean {
-  return (
-    Number.isFinite(at) &&
-    at >= now - QUOTA_RESET_PAST_TOLERANCE_MS &&
-    at <= now + QUOTA_RESET_MAX_AHEAD_MS
-  );
-}
-/** 原文里的重置时刻，如「您的限额将在 2026-10-15 18:50:42 重置」（1308 / 1310 / 1316 等）。 */
-const QUOTA_RESET_TIME_PATTERN = /(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/u;
-/** 只在原文确实在说「重置」时才读时间，避免把别的时间戳当成重置时刻。 */
-const QUOTA_RESET_WORD_PATTERN = /重置|reset/iu;
-/**
- * 文案来自 bigmodel 服务端，时间不带时区，按北京时间解释。依据（2026-10-15 线上样本）：
- * `[1308][…您的限额将在 2026-10-15 18:50:42 重置。][20261015175300…]`——同一条原文里请求 id 的
- * 时间前缀是 17:53:00，与用户所在的北京时间一致，重置时刻落在其后一小时内。
- */
-const QUOTA_RESET_TIME_UTC_OFFSET = "+08:00";
-
-/**
- * 从额度错误的 provider 原文里读出重置时刻（epoch ms）。读不出、或落在合理窗口外时返回
- * undefined——宁可不填，也不让 workflow 在一个荒谬的时刻自动续跑。
- */
-export function parseQuotaResetAt(message: string, now: number): number | undefined {
-  if (!QUOTA_RESET_WORD_PATTERN.test(message)) return undefined;
-  const match = QUOTA_RESET_TIME_PATTERN.exec(message);
-  if (match === null) return undefined;
-  const at = Date.parse(`${match[1]}T${match[2]}${QUOTA_RESET_TIME_UTC_OFFSET}`);
-  return isPlausibleQuotaResetAt(at, now) ? at : undefined;
 }
 
 /**

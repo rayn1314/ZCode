@@ -29,9 +29,11 @@ import {
 } from "./model-execution.js";
 import {
   getProviderBusinessCodeMapping,
+  getTransientUpstreamErrorTypeMapping,
   isRetryableProviderBusinessNetworkFailure,
   isRetryableProviderBusinessTimeoutFailure,
 } from "./failure-provider-business-codes.js";
+import { isRateLimitResetBeyondRetryWindow } from "./failure-quota-reset.js";
 import { isModelStreamIdleTimeoutError } from "./stream-idle-timeout.js";
 import { RuntimeHeadersRefreshError } from "./runner-runtime-headers.js";
 
@@ -192,6 +194,25 @@ export function classifyModelFailure(
   }
 
   if (statusCode === 429) {
+    // 同名不同义：429 既可能是「你打得太快，等几秒」（退避重试就能过），也可能是
+    // 「今天的额度用完了」（重试预算 11 次约 6 分钟，永远够不到重置时刻）。
+    // 只有原文给出明确重置时刻且落在重试窗口之外时，才判它不值得自动重试。
+    const rateLimitMessage = readProviderBodyErrorMessage(unwrapped);
+    if (
+      rateLimitMessage !== undefined &&
+      isRateLimitResetBeyondRetryWindow(rateLimitMessage, Date.now())
+    ) {
+      return {
+        code: ModelErrorCode.ModelRateLimited,
+        message: rateLimitMessage,
+        reason: ModelFailureReasonValue.RateLimited,
+        retryReason: ModelRetryReasonValue.RateLimited,
+        retryable: false,
+        retryAfterMs,
+        statusCode,
+      };
+    }
+
     return {
       code: ModelErrorCode.ModelRateLimited,
       message: "Provider rate limited the model request.",
@@ -436,6 +457,19 @@ function classifyProviderBusinessFailure(
   }
 
   if (effectiveStatusCode === 429) {
+    // 与通用 429 分支同一条判据：原文给出重试窗口够不到的重置时刻时，重试只是白等。
+    if (isRateLimitResetBeyondRetryWindow(message, Date.now())) {
+      return {
+        code: ModelErrorCode.ModelRateLimited,
+        message,
+        reason: ModelFailureReasonValue.RateLimited,
+        retryReason: ModelRetryReasonValue.RateLimited,
+        retryable: false,
+        retryAfterMs,
+        statusCode: effectiveStatusCode,
+      };
+    }
+
     return {
       code: ModelErrorCode.ModelRateLimited,
       message,
@@ -466,6 +500,23 @@ function classifyProviderBusinessFailure(
       reason: ModelFailureReasonValue.ServerError,
       retryReason,
       retryable: true,
+      retryAfterMs,
+      statusCode: effectiveStatusCode,
+    };
+  }
+
+  // 走到这里说明业务码没登记、HTTP 状态也不足以定性（典型是 200：错误藏在 SSE body 里）。
+  // 上游自己的 type 仍可能说明这是瞬态，例如
+  // {"error":{"code":"daycard_retry_deadline","type":"upstream_timeout"}}。
+  // 显式登记永远优先——这里只是兜底，不覆盖上面任何一条明确分类。
+  const upstreamTypeMapping = getTransientUpstreamErrorTypeMapping(error.responseBodySummary);
+  if (upstreamTypeMapping !== undefined) {
+    return {
+      code: upstreamTypeMapping.code,
+      message,
+      reason: upstreamTypeMapping.reason,
+      retryReason: upstreamTypeMapping.retryReason,
+      retryable: upstreamTypeMapping.retryable,
       retryAfterMs,
       statusCode: effectiveStatusCode,
     };
@@ -641,4 +692,32 @@ function readBigModelBracketedProviderCode(value: unknown): string | undefined {
   }
   const match = value.trim().match(/^\[(\d{4})\](?=\[)/);
   return match?.[1];
+}
+
+/**
+ * 从 APICallError 的响应体里读一条 provider 原文消息，供「同名不同义」的限流判定使用。
+ * 读不到就返回 undefined——判据只认原文里明确写出的重置时刻，不靠状态码硬猜。
+ */
+function readProviderBodyErrorMessage(error: unknown): string | undefined {
+  const record = asPlainRecord(getApiCallResponseBody(error));
+  if (record === undefined) {
+    return undefined;
+  }
+  const errorRecord = asPlainRecord(record.error) ?? {};
+  return firstNonEmptyString(errorRecord.message, errorRecord.msg, record.message, record.msg);
+}
+
+function asPlainRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function firstNonEmptyString(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return undefined;
 }
