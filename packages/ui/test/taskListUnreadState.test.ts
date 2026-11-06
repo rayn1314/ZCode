@@ -48,10 +48,13 @@ describe("deriveTaskLeadingIndicator", () => {
     ).toBe("unread");
   });
 
-  it("蓝点优先级高于 running", () => {
+  it("运行态盖过残留蓝点，蓝点不得让运行中的行停在完成态外观", () => {
     expect(deriveTaskLeadingIndicator(createTaskMeta({ unreadAt: 123 }), activity("running"))).toBe(
-      "unread",
+      "loading",
     );
+    expect(
+      deriveTaskLeadingIndicator(createTaskMeta({ unreadAt: 123 }), activity("prewarming")),
+    ).toBe("loading");
   });
 
   it.each(["prewarming", "running"] as const)("%s 任务显示 loading", (phase) => {

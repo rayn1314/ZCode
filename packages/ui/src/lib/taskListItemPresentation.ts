@@ -15,14 +15,18 @@ export function deriveTaskLeadingIndicator(
     return "error";
   }
 
+  // 修复原因：蓝点语义是「上一轮完成时没看到」，新一轮开跑后它只是旧轮次的残留，
+  // 再压过转圈会让运行中的行看起来停在完成态（点开才收敛成转圈）。运行态由 sidecar
+  // 实时证明、且即将被用户看到，优先于残留未读；unreadAt 仍按既有合同只在打开时清除。
+  // spec: docs/ui/task-unread-state.md「UI 读取口径」。
+  if (activity?.phase === "prewarming" || activity?.phase === "running") {
+    return "loading";
+  }
+
   // unread 是 tasks-index membership 字段，蓝点必须直接读取当前
   // query-cache row；不再回退旧 Zustand map，避免两个未读权威互相打架。
   if (typeof task.unreadAt === "number") {
     return "unread";
-  }
-
-  if (activity?.phase === "prewarming" || activity?.phase === "running") {
-    return "loading";
   }
 
   // persisted status=running 只说明上次落盘时还没收到终态，不代表新进 app 后仍在实时运行。

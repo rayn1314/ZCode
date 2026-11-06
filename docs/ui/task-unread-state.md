@@ -88,6 +88,10 @@ SBV07：桌面验证菜单、更新时间顺序、分页、重载偏好、已读
 
 - 任务列表蓝点：task query row 的 joined `membership.unreadAt`
 - 系统角标与按未读列表：共享 Host `ProjectTree` 未读选择器；角标使用 `countProjectTreeUnreadTasks()`
+- 行首指示优先级：`error > loading > unread`。sessions-index activity sidecar 证明当前回合在跑
+  （`prewarming` / `running`）时显示转圈，不显示残留的 `unreadAt`：蓝点语义是「上一轮完成时没看到」，
+  新一轮开跑后它只是旧轮次残留，继续压过运行态会让行停在完成态外观，点开才收敛成转圈。
+  新一轮开始不为清未读新增写入路径——`unreadAt` 仍只在打开任务时按既有已读合同 CAS 清除。
 
 两个入口最终都只消费 tasks-index `unreadAt`；迁移期间可以复用聚合 helper，但不得回退旧
 `taskUnreadByTaskId` 作为业务事实。
