@@ -30,6 +30,7 @@ import {
 import {
   getProviderBusinessCodeMapping,
   getTransientUpstreamErrorTypeMapping,
+  isProviderUnavailableMessage,
   isRetryableProviderBusinessNetworkFailure,
   isRetryableProviderBusinessTimeoutFailure,
 } from "./failure-provider-business-codes.js";
@@ -323,6 +324,22 @@ export function classifyModelFailure(
     };
   }
 
+  // provider 原文自己声明「服务暂时不可用」时按瞬态处理：有的网关用 200 + 纯 message 返回，
+  // 既没有业务码也没有 type，落到这里只剩这一条证据。文案只收了「不可用 / 繁忙」这类词，
+  // 不含只写「请重试」的原文（配额类终止错误也常这么写）。
+  const providerBodyMessage = readProviderBodyErrorMessage(unwrapped);
+  if (isProviderUnavailableMessage(providerBodyMessage)) {
+    return {
+      code: ModelErrorCode.ModelRequestFailed,
+      message: providerBodyMessage ?? "Provider service is temporarily unavailable.",
+      reason: ModelFailureReasonValue.ServerError,
+      retryReason: ModelRetryReasonValue.ServerError,
+      retryable: true,
+      retryAfterMs,
+      statusCode,
+    };
+  }
+
   const retryable = isProviderMarkedRetryable(unwrapped);
   return {
     code: ModelErrorCode.ModelRequestFailed,
@@ -517,6 +534,21 @@ function classifyProviderBusinessFailure(
       reason: upstreamTypeMapping.reason,
       retryReason: upstreamTypeMapping.retryReason,
       retryable: upstreamTypeMapping.retryable,
+      retryAfterMs,
+      statusCode: effectiveStatusCode,
+    };
+  }
+
+  // 最后一层：业务码与 type 都没给出可用语义，但 provider 原文自己说了「服务暂时不可用」。
+  // 2026-11 实测形态：「站点服务暂时不可用，请稍后重试」。这类原文等于 provider 自己声明瞬态，
+  // 与 Retry-After 同级的可信度；不看它就等于把一次上游抖动判成终止。
+  if (isProviderUnavailableMessage(message)) {
+    return {
+      code: ModelErrorCode.ModelRequestFailed,
+      message,
+      reason: ModelFailureReasonValue.ServerError,
+      retryReason: ModelRetryReasonValue.ServerError,
+      retryable: true,
       retryAfterMs,
       statusCode: effectiveStatusCode,
     };

@@ -340,9 +340,42 @@ export function getProviderBusinessCodeMapping(
     return mapped;
   }
 
-  return providerCode.toLowerCase().endsWith(UPSTREAM_RETRY_DEADLINE_SUFFIX)
-    ? RETRYABLE_UPSTREAM_TIMEOUT_MAPPING
-    : undefined;
+  const normalized = providerCode.toLowerCase();
+  if (normalized.endsWith(UPSTREAM_RETRY_DEADLINE_SUFFIX)) {
+    return RETRYABLE_UPSTREAM_TIMEOUT_MAPPING;
+  }
+
+  // 有的网关把瞬态语义词直接放进 code（`service_unavailable`、`timeout`、`network_error`），
+  // type 反而空缺。这类词与 type 表是同一套词汇，复用同一张表判定；表里只有语义无歧义的取值。
+  return TRANSIENT_UPSTREAM_ERROR_TYPES.get(normalized);
+}
+
+/**
+ * provider 原文自己声明「服务暂时不可用」的措辞。
+ *
+ * 用在哪里：业务码没登记、也没有可用 type 时，这是最后一次机会——不看它，一次上游抖动
+ * 就会被判成 unknown 终止（2026-11 实测形态：「站点服务暂时不可用，请稍后重试」）。
+ *
+ * 刻意只收「不可用 / 繁忙」这类明确表示瞬时的词：只含「请重试」不算——配额类原文也常这么写，
+ * 那是终止语义。宁可漏判成可重试（最多多等一轮退避），不可把终止语义误当瞬态。
+ */
+const PROVIDER_UNAVAILABLE_MESSAGE_MARKERS = [
+  "暂时不可用",
+  "服务不可用",
+  "服务繁忙",
+  "系统繁忙",
+  "temporarily unavailable",
+  "service unavailable",
+  "temporarily not available",
+  "service is busy",
+];
+
+export function isProviderUnavailableMessage(message: string | undefined): boolean {
+  if (message === undefined) {
+    return false;
+  }
+  const normalized = message.toLowerCase();
+  return PROVIDER_UNAVAILABLE_MESSAGE_MARKERS.some((marker) => normalized.includes(marker));
 }
 
 export function isRetryableProviderBusinessNetworkFailure(

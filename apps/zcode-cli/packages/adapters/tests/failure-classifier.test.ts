@@ -874,6 +874,84 @@ describe("classifyModelFailure provider business codes", () => {
     },
   );
 
+  // 有的网关把瞬态语义词直接放进 code，type 反而空缺：code 与 type 共用同一套语义表。
+  it.each([
+    ["service_unavailable", "model_request_failed", "provider_overloaded"],
+    ["timeout", "model_request_timeout", "timeout"],
+  ])(
+    "maps the transient code word %s like the same word in type",
+    (providerCode, expectedCode, expectedReason) => {
+      const failure = classifyModelFailure(
+        new ProviderBusinessError({
+          providerCode,
+          providerId: "custom:provider",
+          providerKind: "openai-compatible",
+          providerMessage: "上游暂时不可用",
+          responseStatus: 200,
+          statusCode: 200,
+        }),
+      );
+
+      expect(failure).toMatchObject({
+        code: expectedCode,
+        reason: expectedReason,
+        retryable: true,
+      });
+    },
+  );
+
+  // 业务码与 type 都没给出可用语义，但 provider 原文自述「服务暂时不可用」→ provider 自己声明瞬态。
+  it("retries an unregistered business error whose message declares the service unavailable", () => {
+    const failure = classifyModelFailure(
+      new ProviderBusinessError({
+        providerCode: "site_10086",
+        providerId: "custom:provider",
+        providerKind: "openai-compatible",
+        providerMessage: "站点服务暂时不可用，请稍后重试",
+        responseStatus: 200,
+        statusCode: 200,
+      }),
+    );
+
+    expect(failure).toMatchObject({
+      code: "model_request_failed",
+      reason: "server_error",
+      retryable: true,
+      message: "站点服务暂时不可用，请稍后重试",
+    });
+  });
+
+  // 反例：只说「请充值后重试」的终止语义不能被当成瞬态（「重试」两个字不算证据）。
+  it("does not treat a quota message that merely says retry later as transient", () => {
+    const failure = classifyModelFailure(
+      new ProviderBusinessError({
+        providerCode: "site_10087",
+        providerId: "custom:provider",
+        providerKind: "openai-compatible",
+        providerMessage: "账户余额不足，请充值后重试",
+        responseStatus: 200,
+        statusCode: 200,
+      }),
+    );
+
+    expect(failure).toMatchObject({ reason: "unknown", retryable: false });
+  });
+
+  // 无业务码、HTTP 200、纯 message 的形态：走通用链路末位兜底，而不是业务错误分支。
+  it("retries a 200 response whose plain message says the service is unavailable", () => {
+    const error = new APICallError({
+      message: "OK",
+      responseBody: JSON.stringify({ error: { message: "站点服务暂时不可用，请稍后重试" } }),
+      statusCode: 200,
+    });
+
+    expect(classifyModelFailure(error)).toMatchObject({
+      code: "model_request_failed",
+      reason: "server_error",
+      retryable: true,
+    });
+  });
+
   // 同名不同义：429 也可能是「日/周额度用完」，原文给出重试窗口外的重置时刻时不值得重试。
   it("does not retry a 429 whose reset instant is beyond the retry window", () => {
     const resetAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
