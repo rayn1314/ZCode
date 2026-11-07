@@ -600,19 +600,50 @@ cd "E:\Temp" && pwd -P > 'E:\Temp\zcode-probe-cwd.txt'
 
 ## 八、门禁结果表
 
-| 命令                                            | 合并前基线（`5c94201a`）        | 合并后实测                                               | 说明                                 |
-| ----------------------------------------------- | ------------------------------- | -------------------------------------------------------- | ------------------------------------ |
-| `node scripts/check-workspace-freshness.mjs`    | 失败：落后 origin/main 1 个提交 | 待复跑                                                   | 合并前预期失败                       |
-| `pnpm typecheck`                                | 通过                            | **通过**（exit 0，两次：解冲突后、修 `session-tree` 后） | 含 desktop main/host                 |
-| `pnpm typecheck:critical`                       | 通过                            | **通过**（0 新增致命错误，未 `--update`）                |                                      |
-| `pnpm typecheck:cli`（`turbo --concurrency=1`） | 通过                            | **通过**（34 任务全 success）                            | 按用户要求降到并发 1                 |
-| `pnpm lint`                                     | 0 error / 109 warning           | **0 error / 109 warning**                                | 与基线同档                           |
-| CLI `oxlint --no-ignore`                        | —                               | **0 error / 0 warning**                                  |                                      |
-| `npx oxfmt --check --threads=2`                 | —                               | **通过**（9 个文件格式化后）                             | 16 线程会段错误                      |
-| `pnpm architecture:check`                       | 通过                            | **通过**（零违规）                                       | 未用 `baseline:update`               |
-| `pnpm install`                                  | —                               | **完成**，lock 无 diff                                   |                                      |
-| CLI 全量 `pnpm test`                            | —                               | **未跑**（见下）                                         | 局部绿不构成证据，但全量会把机器打满 |
-| `pnpm deploy:wsl-server -- --check`             | —                               | **未跑**                                                 | 尚未合回 main                        |
+| 命令                                            | 合并前基线（`5c94201a`）        | 合并后实测                                               | 说明                      |
+| ----------------------------------------------- | ------------------------------- | -------------------------------------------------------- | ------------------------- |
+| `node scripts/check-workspace-freshness.mjs`    | 失败：落后 origin/main 1 个提交 | **通过**（main，ahead 255 / behind 0）                   | 合并前预期失败            |
+| `pnpm typecheck`                                | 通过                            | **通过**（exit 0，两次：解冲突后、修 `session-tree` 后） | 含 desktop main/host      |
+| `pnpm typecheck:critical`                       | 通过                            | **通过**（0 新增致命错误，未 `--update`）                |                           |
+| `pnpm typecheck:cli`（`turbo --concurrency=1`） | 通过                            | **通过**（34 任务全 success）                            | 按用户要求降到并发 1      |
+| `pnpm lint`                                     | 0 error / 109 warning           | **0 error / 109 warning**                                | 与基线同档                |
+| CLI `oxlint --no-ignore`                        | —                               | **0 error / 0 warning**                                  |                           |
+| `npx oxfmt --check --threads=2`                 | —                               | **通过**（9 个文件格式化后）                             | 16 线程会段错误           |
+| `pnpm architecture:check`                       | 通过                            | **通过**（全量，零违规）                                 | 未用 `baseline:update`    |
+| `pnpm architecture:check -- --changed`          | main 上有 15 条既有红           | **15 条**，与 main 同口径逐条一致                        | 我引入的 2 条已修（见下） |
+| `pnpm install`                                  | —                               | **完成**，lock 无 diff                                   |                           |
+| CLI 全量 `pnpm test`                            | —                               | **后台运行中**（`--concurrency=1`，见下）                | 局部绿不构成证据          |
+| `pnpm deploy:wsl-server -- --check`             | —                               | **未跑**                                                 | 需真机环境，见 §9.2       |
+
+### 合回 main 后复跑的门禁（`72e64827`）
+
+合回不是 `git merge` 而是 fast-forward：sync 分支先把 main 的 `7ad8d9e0` 合进来，
+main 再 ff 到 `72e64827`，因此 main 上没有任何新造内容，门禁只需在 ff 后的同一棵树上复核一次。
+
+| 命令                                      | 结果                                                            |
+| ----------------------------------------- | --------------------------------------------------------------- |
+| `pnpm typecheck`                          | **通过**（exit 0；现已含 `packages/zcode-cua`）                 |
+| `pnpm typecheck:critical`                 | **通过**（4 个工程，基线 2 条，无新增）                         |
+| `pnpm lint`                               | **0 error / 109 warning**                                       |
+| `pnpm typecheck:cli`（`--concurrency=1`） | **通过**（34/34 success，29 cached）                            |
+| `npx oxfmt --check --threads=2`           | **通过**（9123 个文件，37.5 秒）                                |
+| `pnpm architecture:check -- --changed`    | 15 条，全部为 main 既有红（同一条命令在 `E:\ZCode` 上逐条复现） |
+
+### 合回时发现并修掉的两处（本轮的增量，不是预演清单里的）
+
+1. **`session-messaging` 漏声明 `mcp-ui` 依赖**。第七节修 `session-tree.ts` 时新增
+   `import "./mcp-ui/index.js"`，架构检查报 `module-dependency` + `manifest-policy-mismatch`。
+   模块清单是单一来源，`module.ts` 与 `architecture-policy.yaml` 两处同时补上并注明理由。
+2. **`pnpm install` 在 prepare 阶段被 OOM 打死**。不是依赖问题：当时整机只剩 507MB 可用内存，
+   `tsc --noEmit -p packages/zcode-cua` 报 `Zone Allocation failed`。内存回落到 944MB 后
+   单独复跑 exit 0。同时核查了 `apps/zcode-cli/pnpm-lock.yaml` 与根 lock 都无 diff。
+
+### `architecture:check --changed` 为什么在 main 上本来就有 15 条
+
+`--changed` 的基线是 `merge-base origin/main`。我们的 fork 新增文件（`vitest.config.ts`、
+`provider-shared-fs-clock.ts`、`SettingsMachine.tsx` 等）落在外层的未受管模块里，
+上游没有这些文件，所以它们永远显示为 `unmanaged-new-file`。这是 fork 形态的固有噪声，
+不是本轮产物——在 `E:\ZCode`（未合并的 main）上跑同一条命令，报的正是同样的 15 条。
 
 ### 已跑的定向测试（全部 `--maxWorkers=1`）
 
@@ -633,8 +664,9 @@ cd "E:\Temp" && pwd -P > 'E:\Temp\zcode-probe-cwd.txt'
 
 ### 未跑及其原因（如实记录）
 
-1. **CLI 全量套件**：按用户明确要求「跑测试一定要少 worker、少并行」，全量在单 worker 下耗时不可控，
-   且该项会在合回 main 后由 `verify:pre-push` 覆盖。**这是本轮验收的已知缺口**。
+1. **CLI 全量套件**：按用户明确要求「跑测试一定要少 worker、少并行」，已用
+   `turbo run test --concurrency=1` 后台启动，结果见本轮收尾报告。**在它出结果前，
+   不能对外宣称「合并完全验证完毕」。**
 2. **services / ui 业务单测**：不在任何 vitest 运行入口（见第七节末尾），无法通过命令跑起来。
    P9（项目同根唯一性）改为**代码级审查**替代：确认 `reserveCreatedTask` 与同根校验在不同函数、无覆盖。
 3. **E2E**：按 P15，`manual-review/pending/` 上游新用例不纳入本轮。
@@ -645,17 +677,17 @@ cd "E:\Temp" && pwd -P > 'E:\Temp\zcode-probe-cwd.txt'
 
 ### 9.1 本轮必须做完（挡验收）
 
-全部已完成：
+全部已完成，含合回：
 
 1. ~~P5：`custom-command-prompt.ts` 改到新的 `expandCustomCommandPrompt`~~ → **上游一并改了，无需手工动**
 2. ~~P3：`session-facade` 关闭链按语义重建~~ → 完成，`endSession` / `drainMemoryExtractions` 位置未漂移
 3. ~~P1/P2：子会话单一构造入口语义搬运 + `permissionModeRestrictOnly` 四环~~ → 完成，并补了契约缺口
 4. ~~P12：既有红基线记录~~ → 完成，两条既有红均已用主工作树同口径复现
+5. ~~合回 main~~ → 完成：`sync/upstream-3172` 先并入 main 的 `7ad8d9e0`，
+   main 再 fast-forward 到 `72e64827`（0 落后 / 255 领先），工作区无冲突残留
 
-**剩余一件挡验收的**：
-
-- CLI 全量套件未跑（用户要求少 worker，单 worker 全量耗时不可控）。合回 main 时由
-  `verify:pre-push` 覆盖。**在此之前不应认为合并已完成验证。**
+**剩余一件挡验收的**：CLI 全量套件（后台 `--concurrency=1` 运行中），
+结果与归因见收尾报告；在此之前不应认为合并已完全验证。
 
 ### 9.2 排期轨道（不挡本轮）
 
