@@ -55,6 +55,7 @@ R3 主规格（身份 / 连接 / 迁移）
 - [UX 子任务索引](../issues/remote-connection-ux/01-remote-connection-ux-optimization.md)：已完成实施与未决 ssh-agent 评估。
 - [测试方案](../testing/r3-remote-automation-plan.md)、[R3A 矩阵](../testing/r3-remote-automation-case-matrix.md)：完整验收目标及覆盖差距。
 - [case 目录](../conversation-session-case-catalog.md)、[覆盖矩阵](../testing/conversation-session-e2e-coverage-matrix.md)：稳定 ID、测试文件、pending/formal 状态和证据。
+- [远端 workspace 能力台账](../architecture/remote-workspace-capability-ledger.md)：云机上做不到 / 会做错的能力缺口（点火属主、桌面专属能力、Host 归属、协议面），配套决策见 [ADR 0005](../adr/0005-remote-workspace-execution-ownership.md)。
 - [SSH P0](../testing/ssh-remote-p0-e2e-plan.md)：专项断言与项目入口；[harness](../../harness/remote/README.md)：执行命令及环境隔离。
 - [2026-10 桌面 SSH 指南回归](../testing/desktop-ssh-guide-regression.md)：100 个调度场景原批次及后续定向修复，不能据此声称手机/WSL/Docker 全绿。
 - [2026-09-10 历史重跑](../testing/r3-remote-full-rerun-2026-09-10.md)：原基线结果；[历史归档索引](../archive/remote-r3/README.md)可定位更早证据。

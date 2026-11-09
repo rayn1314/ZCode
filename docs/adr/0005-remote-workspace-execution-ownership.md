@@ -1,0 +1,102 @@
+# 远端 workspace 的自动执行属主与能力分级
+
+- 状态：Accepted
+- 日期：2026-11-09
+- 配套台账：[docs/architecture/remote-workspace-capability-ledger.md](../architecture/remote-workspace-capability-ledger.md)
+
+## Context
+
+远端 workspace（SSH / WSL / Docker / server）与桌面共用同一份 services：云机 server 跑
+`createServerHostServices`，桌面 host 通过 `REMOTE_WORKSPACE_RPC_REGISTRATIONS`（38 项）转发，
+agent 进程、终端、git、文件监听、技能、MCP 全部在云机执行；`agent-process-idle-reclaim.md`
+还证明云机 server 是**按长期常驻设计**的。
+
+但「到点自动唤起」这件事只有一个属主：桌面 main fork 的 scheduler utility process
+（`packages/desktop/src/scheduler/index.ts:95,103` 是全仓仅有的两处 `claimDue` 调用）。
+由此产生三类症状：
+
+1. **A 类｜点火器在桌面**：远端 tab 里创建的 automation 落在云机自己的 `tasks-index`，
+   而云机上没有任何消费者 → 行永远不触发；多窗口时 `resolveCronDispatchHost`
+   （`packages/desktop/src/main/index.ts:723`）恒取 Map 首项，远端会话在别的窗口就派发失败。
+2. **B 类｜能力一刀切**：桌面 Electron 专属能力（CUA、浏览器执行器、插件 UI 沙箱、通知、
+   托盘、更新）在云机上确实没有实现，但界面用「看到 remote 就关掉」的方式处理，
+   30+ 处散落 `!isRemoteWorkspaceIdentity(...)`，既有关错（插件面板、产物 reveal）
+   也有关不全（远端 tab 仍对远端 host 发查询）。
+3. **C 类｜Host 归属用错**：`useServices()`（跟随当前 tab）与 `useBaseWorkspaceServices()`
+   （永远本机）用混，且表单提交按「当前 tab」而非「目标项目」解析 ——
+   在远端 tab 里选一个本机项目，会把本机路径发给云机 host。
+
+共同根因是**「谁执行、谁点火、谁承载 UI」三件事没有分别建模**，于是「是不是远端」
+成了唯一判据。参考 VS Code Remote SSH 的不变式：workspace-scoped 的一切在目标机执行、
+UI 侧能力留在窗口、远端 server 持久常驻、能力用 `extensionKind` 显式声明而不是靠判据推断。
+
+需要点明的是：**「远端 cron automation」此前是被显式排除的范围**，不是漏写 ——
+R3 测试方案把「远端 cron automation」列在「不扩展的产品范围」里
+（[docs/testing/r3-remote-automation-plan.md](../testing/r3-remote-automation-plan.md) §2）。
+本 ADR 是把这一项**重新纳入范围**的决定，同时给出它该遵循的属主规则。
+
+## Decision
+
+**1. 执行属主 = 目标环境；点火属主 = 调度器所在环境。**
+
+- **automation 是「跨环境派发记录」**：CRUD 一律落**本机权威库**（唯一 dispatcher 所在
+  的 `tasks-index`），`workspacePath` + `workspaceIdentity` 作为数据承载目标；
+  派发时按 target 解析执行服务 —— 这条路径已存在（`packages/desktop/src/host/index.ts:873`
+  `resolveAutomationTargetServices`：命中远端 logical session 就用远端 scoped services，
+  找不到且 identity 是远端身份就明确报错，**不回落本地**）。
+- **任务 / 会话 / goal 是「执行期事实」**：跟随**目标环境**的 host。
+
+于是两者不对称，且必须写死：自动化面板在远端 tab 下读写的仍是**本机库**
+（行自带 `workspacePath` + `workspaceIdentity` 标明目标），不是云机库；
+而 goal 的创建必须发给**目标项目所在** host。
+
+**2. UI 只允许两条服务通道，边界写死。**
+
+现有两个 hook 已经覆盖全部场景，**不新造第三套解析器**：
+
+- `useBaseWorkspaceServices()`（`packages/ui/src/hooks/useWorkspaceServices.tsx:129`）
+  = **本机权威**：automation CRUD、off-peak、跨 workspace 查询、管理面
+  （模型配置、迁移、压缩偏好、用量账本）。
+- `useWorkspaceServices(workspacePath, remoteSessionId, workspaceIdentity, remoteTarget)`
+  （同文件 `:223`）= **目标 workspace 的执行服务**：任务/会话/goal、文件、终端、模型目录。
+
+纪律：提交路径禁止「用当前 tab 的服务 + 参数里塞别的 workspace 路径」；
+表单必须先确定 target，再按 target 取通道。判断「这次请求属于权威还是目标」是唯一需要想的事。
+
+代价说明：这条纪律无法靠类型系统强制，靠的是表单里显式写出 target 并注释归属；
+复审时把「服务来源 ≠ 参数目标」当作缺陷处理。
+
+**3. 能力分级集中声明。**
+
+每个能力打 `execution: "workspace" | "ui-local" | "hybrid"` 标签，UI 只读表决定
+隐藏 / 降级 / 换通道，替换现有散落判断：
+
+- `workspace`：文件、终端、git/checkpoint、agent/会话、技能、MCP、插件安装、automation、off-peak（限本机）。
+- `ui-local`：CUA（操作本机屏幕）、浏览器执行器（WebContentsView/CDP）、插件 UI 沙箱、
+  系统通知、托盘、自动更新、在文件管理器打开本机路径。
+- `hybrid`：媒体预览（远端读 + 本机播放代理）、Gen UI sandbox、Bot 投递、插件面板 UI。
+
+`hybrid` 里当前被一刀切关掉的三项（插件面板、工作流产物 reveal、远端 reveal 通道）
+登记为待修复，不是必然缺失。
+
+**4. 调度器本轮不下沉到云机。**
+
+云机 server 不引入 `claimDue`。理由：SSH 默认走 stdio 形态，server 随连接退出
+（`packages/server/src/stdio-lifecycle.ts:100` 明确「只在 stdio 关闭时退出」），
+此时「下沉」没有语义；`zcode-server-cli serve --daemon` 那条常驻路径虽有 OS 服务
+KeepAlive + crash budget，但尚未成为 SSH 默认，且「云机上跑的任务谁付费、谁收结果」
+未定。等这两件事定案后，本 ADR 第 4 条改为「属主随数据所在环境」，第 1～3 条不变。
+
+## Consequences
+
+- **远端 workspace 的定时任务可用**：桌面开着 + 该项目连着时可触发；未连接时报明确错误，
+  不再静默躺在列表里。
+- **「远端 tab 建的任务永不触发」消失**：行落在本机库，纳入现有调度闭环。列表沿用既有产品行为
+  （`listAllAutomations`，全局视图展示所有项目的行），本次不改过滤口径；若日后改为按当前
+  workspace 过滤，是独立的产品决定，登记在台账遗留项。
+- **off-peak 仍限本机**：调度与执行都要求本机资源，远端 tab 继续隐藏入口；
+  但入口隐藏不等于允许查询 —— 资格查询同样要按 target 解析，不得打到远端 host。
+- **关闭桌面后云机不会继续跑任务**：本决策接受这一现状（台账 RWS-004），
+  与 VS Code 的持久 server 差距登记在案。
+- 新增能力时应先补 `execution` 标签再写 UI 判据；再出现「看到 remote 就关掉」的散落代码
+  视为违反本 ADR。
