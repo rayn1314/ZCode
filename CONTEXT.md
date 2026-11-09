@@ -30,6 +30,18 @@ _Avoid_: 把一次会话当成一个任务
 任务**定义**实体，持久化在 `automations` 表。一组可执行定义 + 三组可选配置互不排斥：开始调度（`cronExpr`，空串 = 纯模板仅手动运行）、截止时间（`deadlineMs` 墙钟，到点先放行一轮收尾再硬停）、会话目标（`objective` + 挂会话 `targetTaskId`，触发时经 `session/goal set` 落到 `session_target`）。四种形态：仅定时开始（= 原自动化）/ 仅截止（= 原目标任务）/ 纯模板 / 组合。任务**定义**在 automations，**执行状态**在 `session_target`（见 Session Goal 词条），两库以 targetTaskId/sessionId 关联，不双写、不物理合并。
 _Avoid_: 把执行状态（`session_target` 行）当任务实体；把「任务」与 Task（`tasks-index.sqlite` 的工作单元）混用
 
+**调度规则（Schedule Rule）**:
+automation 的权威调度描述，`scheduleRule` 字段承载首轮时刻（`startAt`）、真实间隔（每 N 小时 / N 天这类 cron 表达不了的）、`recurring` / `maxRuns` 与 `endAt`；`cronExpr` 只是兼容展示，两者冲突时以 `scheduleRule` 为准。`deadlineMs` 是**会话执行**截止（触发后那轮什么时候硬停），`endAt` 是**重复**截止（此后不再产生新的一次），两个截止不同义，不可互相替代。`catchUpMissed` 决定错过窗口后是否补跑一次。
+_Avoid_: 用 `cronExpr` 反推间隔与首轮时刻；把 `endAt` 当 `deadlineMs`
+
+**执行属主 / 点火属主（Execution vs Ignition Ownership）**:
+automation 行同时携带两个环境概念：**目标 workspace**（`workspacePath` + `workspaceIdentity`，任务在哪台机器/哪个目录执行）与**点火者**（跑 `claimDue` 的那个进程）。规则是「执行属主 = 目标环境，点火属主 = 调度器所在环境」：同一环境只允许一个 dispatch 循环，`claimDue` 只认自己库里的行。判据详见 [ADR 0005](docs/adr/0005-remote-workspace-execution-ownership.md)。
+_Avoid_: 把「在远端执行」当成「在远端点火」；用「是不是远端」当唯一判据决定能力开关
+
+**服务通道（Service Channel）**:
+UI 取服务只有两条通道：`useBaseWorkspaceServices()` = **本机权威**（automation CRUD、off-peak、跨 workspace 查询、管理面），`useWorkspaceServices(target)` = **目标 workspace 的执行服务**（任务/会话/goal/文件/终端/模型目录）。提交路径禁止「用当前 tab 的服务 + 参数里塞别的 workspace 路径」。
+_Avoid_: 新造第三套解析器；用 `useServices()` 写跨环境数据
+
 **Session（会话）**:
 一次可恢复的对话与执行上下文，归属于某个 workspace；一个 workspace 下可有多个 session。
 _Avoid_: 与 Task 混用
