@@ -142,6 +142,8 @@ export function OffPeakEditView({
   const { intl } = useZCodeIntl();
   const { settings, update: updateSettings } = useSettings();
   const confirmDialog = useConfirmDialog();
+  // 闲时任务只在本机调度与执行，候选必须保持「仅本机项目」：
+  // 这里刻意不传 includeRemote，远端项目不进入这个选择器（入口在远端 tab 也保持隐藏）。
   const localWorkspaceOptions = useAutomationProjectOptions();
   const preferredLocalWorkspace =
     localWorkspaceOptions.find(

@@ -10,7 +10,7 @@ import {
   PluginSearchEmptyState,
 } from "@/settings/PluginInstallEmptyState.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { useServices } from "@/hooks/useServices.js";
+import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog.js";
 import { useGoalManagementStore } from "@/store/goalManagementStore.js";
 import { GoalRow } from "./GoalRow.js";
@@ -56,7 +56,13 @@ export function GoalsPanel({
   onOpenSession,
 }: GoalsPanelProps) {
   const { intl } = useZCodeIntl();
-  const { zcodeAgentService } = useServices();
+  // goal 是执行期事实：列表/写命令跟随当前 workspace 的目标环境（本机或远端），
+  // 不能只是「当前 tab 的 services + 另一个 workspacePath」。
+  const zcodeAgentService = useWorkspaceServices(
+    workspacePath,
+    undefined,
+    workspaceIdentity,
+  ).zcodeAgentService;
   const confirmDialog = useConfirmDialog();
 
   const goals = useGoalManagementStore((state) => state.goals);
@@ -123,9 +129,14 @@ export function GoalsPanel({
           start: params.start,
           ...(params.sessionId ? { sessionId: params.sessionId } : {}),
         },
-        zcodeAgentService,
+        // 用表单按目标解析出的执行服务：新建目标可能不在当前 tab（跨项目/跨环境）。
+        params.agentService,
       );
       if (!sessionId) return false;
+      // 写入通道可能不是面板所在 Host（远端 tab 里选本机项目）。列表仍归属面板通道，
+      // store 内部那次回源用的是「目标服务 + 面板 workspacePath」的错配组合，
+      // 这里按面板服务再刷一次，收敛回本面板自己的列表。
+      void refresh(zcodeAgentService);
       setView({ mode: "list" });
       // 保存后跳转到目标承载会话，用所选项目路由（可能不是当前工作区）。
       onOpenSession({
@@ -135,7 +146,7 @@ export function GoalsPanel({
       });
       return true;
     },
-    [createGoal, onOpenSession, zcodeAgentService],
+    [createGoal, onOpenSession, refresh, zcodeAgentService],
   );
 
   const handleEditSubmit = useCallback(
@@ -150,9 +161,11 @@ export function GoalsPanel({
           tokenBudget: params.tokenBudget,
           start: params.start,
         },
-        zcodeAgentService,
+        // 目标行可能属于别的 Host：写入用表单按目标解析出的服务。
+        params.agentService,
       );
       if (!ok) return false;
+      void refresh(zcodeAgentService);
       setView({ mode: "list" });
       // 编辑态目标可能属于其它项目（跨项目全局列表），跳转回它所属的项目。
       onOpenSession({
@@ -162,7 +175,7 @@ export function GoalsPanel({
       });
       return true;
     },
-    [onOpenSession, updateGoal, zcodeAgentService],
+    [onOpenSession, refresh, updateGoal, zcodeAgentService],
   );
 
   const handleClear = useCallback(

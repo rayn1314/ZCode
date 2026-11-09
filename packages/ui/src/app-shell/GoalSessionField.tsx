@@ -10,7 +10,7 @@ import {
 import { Spinner } from "@/components/ui/spinner.js";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { useServices } from "@/hooks/useServices.js";
+import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { logger } from "@/logger.js";
 import { Field } from "./GoalFormField.js";
 
@@ -57,7 +57,13 @@ export function GoalSessionField({
   onSessionIdChange: (id: string) => void;
 }) {
   const { intl } = useZCodeIntl();
-  const { zcodeAgentService } = useServices();
+  // 会话候选属于目标项目所在 Host：项目可能不是当前 tab（远端 tab 里选本机项目，
+  // 或本机 tab 里选远端项目），必须按 target 取执行服务，而不是当前 tab 的服务。
+  const targetAgentService = useWorkspaceServices(
+    listWorkspacePath,
+    undefined,
+    listWorkspaceIdentity,
+  ).zcodeAgentService;
 
   const [sessions, setSessions] = useState<ZCodeSessionInfo[] | null>(null);
   const [sessionsLoading, setSessionsLoading] = useState(false);
@@ -67,7 +73,7 @@ export function GoalSessionField({
     if (editing || hostMode !== "existing") return;
     let cancelled = false;
     setSessionsLoading(true);
-    void zcodeAgentService
+    void targetAgentService
       .listSessions({
         workspacePath: listWorkspacePath,
         ...(listWorkspaceIdentity ? { workspaceIdentity: listWorkspaceIdentity } : {}),
@@ -89,7 +95,7 @@ export function GoalSessionField({
     return () => {
       cancelled = true;
     };
-  }, [editing, hostMode, listWorkspaceIdentity, listWorkspacePath, zcodeAgentService]);
+  }, [editing, hostMode, listWorkspaceIdentity, listWorkspacePath, targetAgentService]);
 
   const sessionOptions = sessions ?? [];
 

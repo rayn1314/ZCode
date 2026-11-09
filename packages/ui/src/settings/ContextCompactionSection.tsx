@@ -31,8 +31,11 @@ const DEFAULT_POST_TURN_OFFSET = 0;
  */
 export function ContextCompactionSection() {
   const { intl } = useZCodeIntl();
-  const { settings, loading, update } = useSettings();
   const localHostServices = useBaseWorkspaceServices();
+  // 压缩偏好是这台机器的运行偏好：SettingsPage 上这一分区的注释也说它「与设置数据同源
+  // （Local Host），不随远程 workspace 漂移」。useSettings() 默认取当前 tab 的服务，
+  // 远端 tab 下会读到云机的设置快照并写回云机，所以这里显式注入本机权威通道。
+  const { settings, loading, update } = useSettings({ services: localHostServices });
   const modelSelectionRead = useModelSelectionServiceView(localHostServices.modelSelectionService);
   const modelSelectionView =
     modelSelectionRead.state.status === "ready" ? modelSelectionRead.state.view : null;

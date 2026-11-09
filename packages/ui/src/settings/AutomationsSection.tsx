@@ -43,6 +43,7 @@ import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { AutomationScheduledTemplateIcon } from "@/settings/AutomationScheduledTemplateIcon.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useServices } from "@/hooks/useServices.js";
+import { useBaseWorkspaceServices, useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import {
@@ -80,6 +81,7 @@ import { OffPeakEditView, type OffPeakEditSubmit } from "@/settings/OffPeakEditV
 import {
   formatAutomationCardNextRun,
   hasAutomationFailureState,
+  resolveAutomationFailureReason,
   resolveAutomationStatusKind,
   type AutomationStatusKind,
 } from "@/settings/automationFormat.js";
@@ -544,14 +546,28 @@ export function AutomationsSection({
 }: AutomationsSectionProps) {
   const { intl, locale } = useZCodeIntl();
   const platform = usePlatform();
-  const { clientScenesService, offPeakTaskService, zcodeAgentService } = useServices();
+  const { clientScenesService, offPeakTaskService } = useServices();
+  // automation 行必须落在调度器所在的本机库：全仓 claimDue 只在桌面 scheduler，
+  // 目标 workspace 只是数据承载。远端 tab 下若用 useServices() 就会把行写进云机库，
+  // 而云机上没有任何消费者 —— 任务存得下、到点永不触发。因此这里固定本机权威通道。
+  const baseServices = useBaseWorkspaceServices();
+  const automationAgentService = baseServices.zcodeAgentService;
+  // goal 与 automation 相反，是执行期事实：跟随当前 tab 的目标环境。
+  const goalAgentService = useWorkspaceServices(
+    workspacePath,
+    undefined,
+    workspaceIdentity,
+  ).zcodeAgentService;
   const confirmDialog = useConfirmDialog();
   const { openCodingPlanUpgrade } = useCodingPlanUpgradeDialog();
   const providerSettingsRead = useProviderSettingsView();
   const providerSettingsView =
     providerSettingsRead.state.status === "ready" ? providerSettingsRead.state.view : null;
   const { status: entryStatus, label: entryLabel, retry: retryEntry } = useCodingPlanEntryGate();
-  const { settings: sharedSettings, update: updateSharedSettings } = useSettings();
+  // keep-awake 与 provider 家庭域都是这台机器的偏好，与 automation 同源（本机权威）。
+  const { settings: sharedSettings, update: updateSharedSettings } = useSettings({
+    services: baseServices,
+  });
   useOffPeakEligibility(sharedSettings, providerSettingsView?.revision);
 
   const automations = useAutomationManagementStore((state) => state.automations);
@@ -770,14 +786,15 @@ export function AutomationsSection({
     void initialize({
       workspacePath,
       workspaceIdentity,
-      agentService: zcodeAgentService,
+      // 列表/CRUD 一律本机权威：远端 tab 只是把 workspaceIdentity 当作数据目标。
+      agentService: automationAgentService,
     }).then(() => {
       if (!disposed) setLoadedWorkspaceKey(workspaceKey);
     });
     return () => {
       disposed = true;
     };
-  }, [workspacePath, workspaceIdentity, zcodeAgentService, initialize]);
+  }, [workspacePath, workspaceIdentity, automationAgentService, initialize]);
 
   // 目标列表与 automation 列表共用 workspace 生命周期：切换/进入时初始化一次，
   // 刷新跟随列表手动刷新；与 GoalsPanel 一样只读投影，不做乐观更新。
@@ -786,9 +803,10 @@ export function AutomationsSection({
     void initializeGoals({
       workspacePath,
       workspaceIdentity,
-      agentService: zcodeAgentService,
+      // goal 跟随目标环境：当前 tab 是远端就是远端 host。
+      agentService: goalAgentService,
     });
-  }, [workspacePath, workspaceIdentity, initializeGoals, zcodeAgentService]);
+  }, [workspacePath, workspaceIdentity, initializeGoals, goalAgentService]);
 
   useEffect(() => {
     const nextTab = resolveAutomationTabAfterOffPeakChange(tab, offPeakVisible);
@@ -882,8 +900,8 @@ export function AutomationsSection({
     setRefreshing(true);
     try {
       await Promise.all([
-        refresh(zcodeAgentService),
-        refreshGoals(zcodeAgentService),
+        refresh(automationAgentService),
+        refreshGoals(goalAgentService),
         offPeakRefresh(offPeakTaskService),
         ...(offPeakGrayEnabled ? [offPeakRefreshCodingPlanSupport(offPeakTaskService)] : []),
       ]);
@@ -898,7 +916,8 @@ export function AutomationsSection({
     offPeakTaskService,
     refresh,
     refreshGoals,
-    zcodeAgentService,
+    automationAgentService,
+    goalAgentService,
   ]);
 
   // New task 页模板卡跳转过来：消费预填草稿 → 切 idle tab + 打开创建表单预填。
@@ -1097,7 +1116,11 @@ export function AutomationsSection({
       workspaceIdentity: targetIdentity,
     }: AutomationEditSubmit) => {
       if (view.mode === "edit") {
-        const ok = await updateAutomation(view.automation.automationId, input, zcodeAgentService);
+        const ok = await updateAutomation(
+          view.automation.automationId,
+          input,
+          automationAgentService,
+        );
         if (!ok) {
           toast(
             intl.formatMessage({
@@ -1119,7 +1142,7 @@ export function AutomationsSection({
           workspacePath: targetPath,
           workspaceIdentity: targetIdentity,
         },
-        zcodeAgentService,
+        automationAgentService,
       );
       void reportAutomationCreateResult(platform, {
         automationId: created?.automationId,
@@ -1153,13 +1176,13 @@ export function AutomationsSection({
       showAutomationCreateLimitToast,
       updateAutomation,
       view,
-      zcodeAgentService,
+      automationAgentService,
     ],
   );
 
   const handleToggle = useCallback(
     async (automation: ZCodeAutomation, enabled: boolean) => {
-      await setEnabled(automation.automationId, enabled, zcodeAgentService);
+      await setEnabled(automation.automationId, enabled, automationAgentService);
       const message = useAutomationManagementStore.getState().error;
       if (message) toast(intl.formatMessage({ id: getAutomationActionErrorToastId("toggle") }));
       else {
@@ -1180,12 +1203,12 @@ export function AutomationsSection({
         setNow(Date.now());
       }
     },
-    [intl, setEnabled, zcodeAgentService],
+    [intl, setEnabled, automationAgentService],
   );
 
   const handleRestart = useCallback(
     async (automation: ZCodeAutomation) => {
-      await restartAutomation(automation.automationId, zcodeAgentService);
+      await restartAutomation(automation.automationId, automationAgentService);
       const message = useAutomationManagementStore.getState().error;
       if (message)
         toast(
@@ -1195,7 +1218,7 @@ export function AutomationsSection({
         );
       else setNow(Date.now());
     },
-    [intl, restartAutomation, zcodeAgentService],
+    [intl, restartAutomation, automationAgentService],
   );
 
   const handleRunNow = useCallback(
@@ -1210,14 +1233,14 @@ export function AutomationsSection({
         automation,
         providerSettingsView,
       });
-      const result = await runAutomationNow(automation.automationId, zcodeAgentService);
+      const result = await runAutomationNow(automation.automationId, automationAgentService);
       logger.debug("[automations] 立即运行交互结束", {
         automationId: automation.automationId,
         source,
         result,
       });
       if (result === "queued") {
-        await loadRuns(automation.automationId, zcodeAgentService, true);
+        await loadRuns(automation.automationId, automationAgentService, true);
         const latestSessionId = useAutomationManagementStore
           .getState()
           .runsCache[automation.automationId]?.runs?.find(
@@ -1262,7 +1285,7 @@ export function AutomationsSection({
       platform,
       providerSettingsView,
       runAutomationNow,
-      zcodeAgentService,
+      automationAgentService,
     ],
   );
 
@@ -1288,7 +1311,7 @@ export function AutomationsSection({
         automation,
         providerSettingsView,
       });
-      await deleteAutomation(automation.automationId, zcodeAgentService);
+      await deleteAutomation(automation.automationId, automationAgentService);
       const message = useAutomationManagementStore.getState().error;
       if (message) toast(intl.formatMessage({ id: getAutomationActionErrorToastId("delete") }));
       // 若在编辑该任务的整页,删除后回列表。
@@ -1298,7 +1321,7 @@ export function AutomationsSection({
           : prev,
       );
     },
-    [confirmDialog, deleteAutomation, intl, platform, providerSettingsView, zcodeAgentService],
+    [confirmDialog, deleteAutomation, intl, platform, providerSettingsView, automationAgentService],
   );
 
   const handleOffPeakOpenSession = useCallback(
@@ -1340,10 +1363,10 @@ export function AutomationsSection({
         showKeyboardHints: false,
       });
       if (!confirmed) return;
-      const ok = await clearGoal(entry.sessionId, zcodeAgentService);
+      const ok = await clearGoal(entry.sessionId, goalAgentService);
       if (!ok) toast(intl.formatMessage({ id: "goals.error.save" }));
     },
-    [clearGoal, confirmDialog, intl, zcodeAgentService],
+    [clearGoal, confirmDialog, goalAgentService],
   );
 
   const handleOffPeakOpen = useCallback((task: ZCodeOffPeakTask) => {
@@ -1540,11 +1563,11 @@ export function AutomationsSection({
           runsEntry={view.mode === "edit" ? runsCache[view.automation.automationId] : undefined}
           onLoadRuns={() => {
             if (view.mode === "edit")
-              void loadRuns(view.automation.automationId, zcodeAgentService, true);
+              void loadRuns(view.automation.automationId, automationAgentService, true);
           }}
           onDeleteRun={(runId) => {
             if (view.mode === "edit") {
-              void deleteRun(view.automation.automationId, runId, zcodeAgentService);
+              void deleteRun(view.automation.automationId, runId, automationAgentService);
             }
           }}
           onOpenSession={
@@ -1802,6 +1825,11 @@ export function AutomationsSection({
                       {visibleAutomations.map((automation) => {
                         const status = resolveAutomationStatusKind(automation);
                         const hasFailure = hasAutomationFailureState(automation);
+                        // 失败原因来自 automation.last_error（scheduler/host 落库的派发失败）。
+                        // 远端未连接、无可用窗口这两类只需要用户点一下就能处理，必须可见。
+                        const failureReason = hasFailure
+                          ? resolveAutomationFailureReason(automation, intl)
+                          : null;
                         const statusMeta = STATUS_META[status];
                         const StatusIcon = statusMeta.icon;
                         const scheduleText = describeAutomationCardSchedule(automation, intl);
@@ -1890,16 +1918,28 @@ export function AutomationsSection({
                                           })}
                                         </span>
                                       </span>
-                                      {/* 失败态也只展示 cron 摘要，禁止把已过期 nextRunAt 误写成“下次运行”。 */}
-                                      <span className="inline-flex min-w-0 items-center rounded-md bg-success/10 py-0.5 pl-1 pr-2 font-normal text-success opacity-40">
-                                        <span className="flex size-5 shrink-0 items-center justify-center">
-                                          <AutomationClockIcon
-                                            className="size-4"
-                                            aria-hidden="true"
-                                          />
+                                      {/* 失败态也只展示 cron 摘要，禁止把已过期 nextRunAt 误写成“下次运行”。
+                                          有派发失败原因时优先展示原因：让用户看到「远端未连接 / 无可用窗口」，
+                                          而不是任务在列表里静默躺着。 */}
+                                      {failureReason ? (
+                                        <span
+                                          data-testid="automation-failure-reason"
+                                          className="inline-flex min-w-0 items-center py-0.5 pl-1 pr-2 font-normal text-destructive/80"
+                                          title={failureReason}
+                                        >
+                                          <span className="truncate">{failureReason}</span>
                                         </span>
-                                        <span className="truncate pl-1">{scheduleCardText}</span>
-                                      </span>
+                                      ) : (
+                                        <span className="inline-flex min-w-0 items-center rounded-md bg-success/10 py-0.5 pl-1 pr-2 font-normal text-success opacity-40">
+                                          <span className="flex size-5 shrink-0 items-center justify-center">
+                                            <AutomationClockIcon
+                                              className="size-4"
+                                              aria-hidden="true"
+                                            />
+                                          </span>
+                                          <span className="truncate pl-1">{scheduleCardText}</span>
+                                        </span>
+                                      )}
                                     </>
                                   ) : status === "active" ? (
                                     <AutomationScheduleBadge

@@ -2198,6 +2198,8 @@ export function SettingsPage({
                           ) : activeSection === "contextCompaction" ? (
                             // 压缩偏好经 useSettingService 同步门下发到 workspace 级 RPC，
                             // 与设置数据同源（Local Host），不随远程 workspace 漂移。
+                            // 这一来源由 ContextCompactionSection 显式注入本机权威通道保证：
+                            // 偏好是这台机器的运行策略，远端 tab 下也不能读写云机的设置。
                             <ContextCompactionSection />
                           ) : activeSection === "plugin" ? (
                             <PluginsSection

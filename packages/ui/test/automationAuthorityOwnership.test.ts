@@ -1,0 +1,135 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+/**
+ * 界面层 Host 归属（ADR 0005 第 2 条）的源码契约。
+ *
+ * 这些组件依赖整棵渲染树（平台、Intl、多个 zustand store、对话框上下文），
+ * 单测里无法只挂载它们去观察 RPC 走了哪条通道；仓库对同类巨型组件的既有做法也是
+ * 源码契约断言（见 automationsPopulatedListFidelity.test.ts）。运行期行为由
+ * automationProjectOptions / automationWorkspaceSelection / useOffPeakEligibility
+ * 三个用例覆盖。
+ *
+ * 换行统一归一成 LF：Windows 检出是 CRLF，跨行片段会匹配不到。
+ */
+const read = (relative: string) =>
+  readFileSync(new URL(relative, import.meta.url), "utf8").replaceAll("\r\n", "\n");
+
+const automationsSectionSource = read("../src/settings/AutomationsSection.tsx");
+const automationEditViewSource = read("../src/settings/AutomationEditView.tsx");
+const offPeakEditViewSource = read("../src/settings/OffPeakEditView.tsx");
+const goalEditViewSource = read("../src/app-shell/GoalEditView.tsx");
+const goalSessionFieldSource = read("../src/app-shell/GoalSessionField.tsx");
+const compactionSectionSource = read("../src/settings/ContextCompactionSection.tsx");
+
+describe("automation CRUD runs on the local-authority channel", () => {
+  it("takes zcodeAgentService from useBaseWorkspaceServices, not from the current tab", () => {
+    expect(automationsSectionSource).toContain("const baseServices = useBaseWorkspaceServices();");
+    expect(automationsSectionSource).toContain(
+      "const automationAgentService = baseServices.zcodeAgentService;",
+    );
+    // 只剩两处属性读取（automation 权威通道 + goal 目标通道）；
+    // 一旦有人再写出「当前 tab 的 zcodeAgentService」，数量就会变。
+    expect(automationsSectionSource.match(/\bzcodeAgentService\b/g)).toHaveLength(2);
+    expect(automationsSectionSource).not.toMatch(
+      /const \{[^}]*\bzcodeAgentService\b[^}]*\} = useServices\(\)/,
+    );
+  });
+
+  it("passes the local-authority service to every automation store action", () => {
+    expect(automationsSectionSource).toMatch(
+      /createAutomation\([\s\S]{0,400}?automationAgentService,/,
+    );
+    for (const call of [
+      "refresh(automationAgentService)",
+      "updateAutomation(\n          view.automation.automationId,\n          input,\n          automationAgentService,\n        )",
+      "setEnabled(automation.automationId, enabled, automationAgentService)",
+      "restartAutomation(automation.automationId, automationAgentService)",
+      "runAutomationNow(automation.automationId, automationAgentService)",
+      "loadRuns(automation.automationId, automationAgentService, true)",
+      "deleteAutomation(automation.automationId, automationAgentService)",
+      "deleteRun(view.automation.automationId, runId, automationAgentService)",
+    ]) {
+      expect(automationsSectionSource).toContain(call);
+    }
+    expect(automationsSectionSource).toContain("agentService: automationAgentService");
+  });
+
+  it("keeps goal data on the target environment's channel (goals follow the target, unlike automation)", () => {
+    expect(automationsSectionSource).toContain("agentService: goalAgentService");
+    expect(automationsSectionSource).toContain("refreshGoals(goalAgentService)");
+    expect(automationsSectionSource).toContain("clearGoal(entry.sessionId, goalAgentService)");
+    expect(automationsSectionSource).toContain(
+      "useWorkspaceServices(\n    workspacePath,\n    undefined,\n    workspaceIdentity,\n  )",
+    );
+  });
+
+  it("reads keep-awake/provider-family settings from the local authority", () => {
+    expect(automationsSectionSource).toContain("useSettings({\n    services: baseServices,\n  })");
+  });
+});
+
+describe("automation form target resolution", () => {
+  it("offers local and online remote projects and never silently retargets", () => {
+    expect(automationEditViewSource).toContain(
+      "useAutomationProjectOptions({ includeRemote: true })",
+    );
+    // 首选无效 -> 明确置空，而不是回落到 options[0]：两处 reconcile 都传 "none"。
+    expect(
+      automationEditViewSource.match(
+        /workspaceIdentity: defaultWorkspaceIdentity,\s+\},\s+"none",/g,
+      ),
+    ).toHaveLength(2);
+    expect(automationEditViewSource).toContain('data-testid="automation-project-required"');
+  });
+
+  it("reads sessions and model catalog from the selected target's services", () => {
+    expect(automationEditViewSource).toContain("targetAgentService.listSessions({");
+    expect(automationEditViewSource).not.toMatch(/useServices\(\)/);
+    // 模型目录沿用目标解析结果（selectionOwner），会话候选排在它之后取同一个通道。
+    const ownerIndex = automationEditViewSource.indexOf(
+      "const selectionOwner = useWorkspaceServicesResolution(",
+    );
+    const sessionsIndex = automationEditViewSource.indexOf("targetAgentService.listSessions({");
+    expect(ownerIndex).toBeGreaterThanOrEqual(0);
+    expect(sessionsIndex).toBeGreaterThan(ownerIndex);
+  });
+
+  it("only sends projectId for local targets: remote project ids do not exist in the local library", () => {
+    expect(automationEditViewSource).toContain(
+      "isLocalAutomationWorkspaceTarget(selectedWorkspace)",
+    );
+  });
+
+  it("keeps off-peak project candidates local-only", () => {
+    expect(offPeakEditViewSource).toContain("useAutomationProjectOptions();");
+    expect(offPeakEditViewSource).not.toContain("includeRemote: true");
+  });
+});
+
+describe("goal creation follows the target environment", () => {
+  it("resolves services for the selected target and submits them explicitly", () => {
+    expect(goalEditViewSource).toContain(
+      "const targetServices = useWorkspaceServices(\n    selectedProject.workspacePath,",
+    );
+    expect(goalEditViewSource).toContain("agentService: targetServices.zcodeAgentService");
+    // 选择器给出的是 path + identity，选中本机项目不能再丢掉远端身份。
+    expect(goalEditViewSource).toContain("if (createdProject) return createdProject;");
+  });
+
+  it("lists sessions of the target project rather than the current tab", () => {
+    expect(goalSessionFieldSource).toContain("useWorkspaceServices(\n    listWorkspacePath,");
+    expect(goalSessionFieldSource).toContain("targetAgentService");
+    expect(goalSessionFieldSource).not.toMatch(/useServices\(\)/);
+  });
+});
+
+describe("context compaction stays on the local authority", () => {
+  it("injects base services into useSettings so remote tabs cannot drift", () => {
+    expect(compactionSectionSource).toContain(
+      "const localHostServices = useBaseWorkspaceServices();",
+    );
+    expect(compactionSectionSource).toContain("useSettings({ services: localHostServices })");
+    expect(compactionSectionSource).not.toContain("useSettings();");
+  });
+});

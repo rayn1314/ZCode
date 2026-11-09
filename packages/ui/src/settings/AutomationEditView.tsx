@@ -127,7 +127,6 @@ import {
   type AutomationEditRequiredField,
 } from "@/settings/automationEditValidation.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { useServices } from "@/hooks/useServices.js";
 import { useConfirmDialog, useYoloModeConfirmation } from "@/hooks/useConfirmDialog.js";
 import { useAutomationProjectOptions } from "@/hooks/useAutomationProjectOptions.js";
 import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js";
@@ -139,6 +138,7 @@ import { startUserAction } from "@/lib/userActionTelemetry.js";
 import { logger } from "@/logger.js";
 import {
   findAutomationWorkspaceOptionByKey,
+  isLocalAutomationWorkspaceTarget,
   reconcileAutomationWorkspaceSelectionKey,
   resolveAutomationWorkspaceSelectionKey,
   type AutomationWorkspaceOption,
@@ -1245,7 +1245,6 @@ export function AutomationEditView({
   onOpenSession,
 }: AutomationEditViewProps) {
   const { intl } = useZCodeIntl();
-  const { zcodeAgentService } = useServices();
   const confirmDialog = useConfirmDialog();
   const [tab, setTab] = useState<AutomationSettingsHistoryTab>("settings");
   const [runsPage, setRunsPage] = useState(1);
@@ -1300,10 +1299,12 @@ export function AutomationEditView({
   // 目标项目 key(仅新建时可改;编辑锁定为 automation 所属项目)。
   const [workspaceKey, setWorkspaceKey] = useState<string | null>(null);
 
-  const localWorkspaceOptions = useAutomationProjectOptions();
+  // 目标候选 = 本机项目 + 在线远端项目（带 workspaceIdentity）。automation 行落在本机权威库，
+  // 远端项目是合法的数据承载目标；离线的远端项目不进候选，避免必然失败的派发。
+  const selectableWorkspaceOptions = useAutomationProjectOptions({ includeRemote: true });
   const editingWorkspaceOption = editing
     ? findAutomationWorkspaceOptionByKey(
-        localWorkspaceOptions,
+        selectableWorkspaceOptions,
         resolveAutomationWorkspaceSelectionKey(editing),
       )
     : undefined;
@@ -1319,8 +1320,8 @@ export function AutomationEditView({
               label: editingWorkspaceOption?.label ?? workspaceLabelFromPath(editing.workspacePath),
             },
           ]
-        : localWorkspaceOptions,
-    [editing, editingWorkspaceOption, localWorkspaceOptions],
+        : selectableWorkspaceOptions,
+    [editing, editingWorkspaceOption, selectableWorkspaceOptions],
   );
   const workspaceOptionsRef = useRef(workspaceOptions);
   workspaceOptionsRef.current = workspaceOptions;
@@ -1376,10 +1377,15 @@ export function AutomationEditView({
       setObjective("");
       setTargetTaskId(undefined);
       setWorkspaceKey(
-        reconcileAutomationWorkspaceSelectionKey(workspaceOptionsRef.current, null, {
-          workspacePath: defaultWorkspacePath,
-          workspaceIdentity: defaultWorkspaceIdentity,
-        }),
+        reconcileAutomationWorkspaceSelectionKey(
+          workspaceOptionsRef.current,
+          null,
+          {
+            workspacePath: defaultWorkspacePath,
+            workspaceIdentity: defaultWorkspaceIdentity,
+          },
+          "none",
+        ),
       );
     }
   }, [editing, initialDraft, defaultWorkspacePath, defaultWorkspaceIdentity]);
@@ -1401,13 +1407,18 @@ export function AutomationEditView({
 
   useEffect(() => {
     if (editing) return;
-    // 候选为空或默认项目已失效时不能保留 default workspace 并允许落库。
-    // 任何 tab 变化都重新把选择收敛到当前有效项目；没有候选时必须明确置空。
+    // 新建态的选择只能落在当前有效候选里：首选仍然有效就保留，否则明确置空（fallback "none"）。
+    // 曾静默回落到 options[0]，让远端 tab 的新建任务被改写成第一个本地项目 —— 数据落错地方。
     setWorkspaceKey((currentWorkspaceKey) =>
-      reconcileAutomationWorkspaceSelectionKey(workspaceOptions, currentWorkspaceKey, {
-        workspacePath: defaultWorkspacePath,
-        workspaceIdentity: defaultWorkspaceIdentity,
-      }),
+      reconcileAutomationWorkspaceSelectionKey(
+        workspaceOptions,
+        currentWorkspaceKey,
+        {
+          workspacePath: defaultWorkspacePath,
+          workspaceIdentity: defaultWorkspaceIdentity,
+        },
+        "none",
+      ),
     );
   }, [defaultWorkspaceIdentity, defaultWorkspacePath, editing, workspaceOptions]);
 
@@ -1516,6 +1527,17 @@ export function AutomationEditView({
   const selectedWorkspacePath = selectedWorkspace?.workspacePath ?? "";
   const selectedWorkspaceIdentity = selectedWorkspace?.workspaceIdentity;
 
+  // 模型目录、会话候选属于「目标项目所在 Host」的执行事实：先定 target，再按 target 取通道。
+  // 禁止「当前 tab 的 services + 参数里塞别的 workspacePath」——远端 tab 里选本机项目时，
+  // 那会把本机路径发给云机 host（ADR 0005 第 2 条）。
+  const selectionOwner = useWorkspaceServicesResolution(
+    selectedWorkspacePath || null,
+    selectedWorkspace?.remoteSessionId,
+    selectedWorkspaceIdentity,
+    selectedWorkspace?.remoteTarget,
+  );
+  const targetAgentService = selectionOwner.services.zcodeAgentService;
+
   // 「执行会话」候选：随目标项目读取既有会话（只读查询，不拉起 runtime）。
   // 表单测试会 mock 掉 listSessions，这里用 promise 链把同步缺失转成可捕获的拒绝。
   const [sessionOptions, setSessionOptions] = useState<ZCodeSessionInfo[] | null>(null);
@@ -1526,7 +1548,7 @@ export function AutomationEditView({
     setSessionsLoading(true);
     Promise.resolve()
       .then(() =>
-        zcodeAgentService.listSessions({
+        targetAgentService.listSessions({
           workspacePath: selectedWorkspacePath,
           ...(selectedWorkspaceIdentity ? { workspaceIdentity: selectedWorkspaceIdentity } : {}),
         }),
@@ -1548,7 +1570,7 @@ export function AutomationEditView({
     return () => {
       cancelled = true;
     };
-  }, [selectedWorkspaceIdentity, selectedWorkspacePath, zcodeAgentService]);
+  }, [selectedWorkspaceIdentity, selectedWorkspacePath, targetAgentService]);
   const originalSelection = useMemo(() => {
     if (!model) return null;
     const identity = parseModelPickerValue(model);
@@ -1558,12 +1580,6 @@ export function AutomationEditView({
   }, [model, thoughtLevel]);
   // 模型候选属于当前表单目标 Host。项目切换时立即切换订阅；远程目标未连接时
   // 等待远端时保持 unavailable；本地空项目直接读取同 Host 模型目录，不创建假 cwd。
-  const selectionOwner = useWorkspaceServicesResolution(
-    selectedWorkspacePath || null,
-    selectedWorkspace?.remoteSessionId,
-    selectedWorkspaceIdentity,
-    selectedWorkspace?.remoteTarget,
-  );
   const modelSelectionRead = useModelSelectionServiceView(
     selectionOwner.services.modelSelectionService,
     Boolean(selectedWorkspace) && selectionOwner.connectionKind !== "remote-waiting",
@@ -1750,6 +1766,8 @@ export function AutomationEditView({
     builder.frequency === "none" &&
     (scheduleStartAt === undefined || scheduleStartAt <= Date.now());
   const hasValidWorkspace = Boolean(editing || selectedWorkspace);
+  // 有候选却没选中任何目标：新建时必须明确提示并禁用提交，而不是悄悄落到某个项目上。
+  const workspaceTargetRequired = !editing && workspaceOptions.length > 0 && !selectedWorkspace;
   const submissionContextReady =
     hasValidWorkspace &&
     (Boolean(editing) || selectedWorkspace !== null) &&
@@ -1974,17 +1992,25 @@ export function AutomationEditView({
       // 防止刚改选择尚未取得对应 View 时，快速保存采用上一个输入的有效结果。
       if (modelSelection.current !== model || thoughtLevelRef.current !== thoughtLevel)
         return false;
-      const input: CreateAutomationInput | UpdateAutomationInput = {
-        ...(!editing && selectedWorkspace?.projectId
+      // 归属判据：automation 的 CRUD 一律打本机权威库（唯一调度器所在），目标项目只是数据承载。
+      // 本机项目的 projectId 能在本机项目表解析；远端虚拟项目 id 属于云机项目表，
+      // 带进本机库会解析到不存在的项目，所以远端目标只用 workspacePath + identity 承载。
+      const localProjectId =
+        !editing &&
+        selectedWorkspace?.projectId &&
+        isLocalAutomationWorkspaceTarget(selectedWorkspace)
           ? { projectId: selectedWorkspace.projectId }
-          : {}),
+          : {};
+      const input: CreateAutomationInput | UpdateAutomationInput = {
+        ...localProjectId,
         // Bugfix: 权限下拉和保存按钮是两个独立控件，快速选择 Plan 后立即保存时，
         // React state 可能还没刷新到 submit 闭包；用 ref 保留最后一次选择，避免落库成默认 build。
         ...buildSubmitInput({
           modeValue: modeRef.current,
         }),
       };
-      // 编辑态锁定原项目;新建态用选中的项目。
+      // target 只描述「数据落在哪个 workspace/环境」；请求通道由调用方固定为本机权威通道。
+      // 两者必须分开看：目标可以是远端，但行必须写进本机库，派发时才按 target 解析远端执行服务。
       const target = editing
         ? {
             workspacePath: editing.workspacePath,
@@ -2972,10 +2998,15 @@ export function AutomationEditView({
                         <SelectTrigger
                           data-testid="automation-project-select"
                           variant="ghost"
+                          aria-invalid={workspaceTargetRequired}
                           className={AUTOMATION_INSTRUCTIONS_TOOLBAR_TRIGGER_CLASSNAME}
                         >
                           <FolderOpen className="size-4" aria-hidden="true" />
-                          <SelectValue />
+                          <SelectValue
+                            placeholder={intl.formatMessage({
+                              id: "automations.form.project.selectionPlaceholder",
+                            })}
+                          />
                         </SelectTrigger>
                         <SelectContent>
                           {workspaceOptions.map((option) => (
@@ -3097,6 +3128,15 @@ export function AutomationEditView({
                   </div>
                 </AutomationInstructionsToolbar>
               </AutomationInstructionsComposer>
+              {/* 目标落点决定数据写进哪个项目/环境，缺目标时给可见提示（提交按钮同时被禁用）。 */}
+              {workspaceTargetRequired ? (
+                <p
+                  data-testid="automation-project-required"
+                  className="pl-1 text-ui-base leading-5 text-danger"
+                >
+                  {intl.formatMessage({ id: "automations.form.project.selectionRequired" })}
+                </p>
+              ) : null}
             </div>
 
             {/* 「设为会话目标」段：会话持续目标 + 执行截止 + 承载会话。

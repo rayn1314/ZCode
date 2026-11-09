@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ArrowLeft } from "lucide-react";
 import type { ZCodeSessionGoalListEntry } from "@zcode/shared";
+import type { IZCodeAgentService } from "@zcode/services";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
 import { Textarea } from "@/components/ui/textarea.js";
 import { SettingsBreadcrumbReporter } from "@/settings/SettingsHeaderBreadcrumb.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { workspaceLabelFromPath } from "./goalDisplay.js";
 import { Field } from "./GoalFormField.js";
 import { GoalProjectField, type GoalProjectSelection } from "./GoalProjectField.js";
@@ -22,6 +24,12 @@ export interface GoalEditSubmit {
   /** 目标任务项目：新建=选择器所选，编辑=该目标所属项目。 */
   workspacePath: string;
   workspaceIdentity?: string;
+  /**
+   * 目标环境（= 上面 workspacePath/Identity）的执行服务。
+   * goal 是执行期事实，必须发给目标所在 Host；表单先定 target 再取通道，
+   * 调用方不能再拿当前 tab 的服务配别的路径（ADR 0005 RWS-014）。
+   */
+  agentService: IZCodeAgentService;
 }
 
 interface GoalEditViewProps {
@@ -86,8 +94,8 @@ export function GoalEditView({
   const [budgetValue, setBudgetValue] = useState("");
   const [hostMode, setHostMode] = useState<GoalHostMode>("new");
   const [existingSessionId, setExistingSessionId] = useState<string>("");
-  // 新建时选择的目标项目路径；null = 默认当前工作区。
-  const [createdProjectPath, setCreatedProjectPath] = useState<string | null>(null);
+  // 新建时选择的目标项目；null = 默认当前工作区。
+  const [createdProject, setCreatedProject] = useState<GoalProjectSelection | null>(null);
 
   // 打开/切换编辑对象时重置表单。
   useEffect(() => {
@@ -108,11 +116,12 @@ export function GoalEditView({
     setBudgetValue("");
     setHostMode("new");
     setExistingSessionId("");
-    setCreatedProjectPath(null);
+    setCreatedProject(null);
   }, [editing]);
 
-  // 任务所属项目：编辑态锁定为该目标所在项目；新建态跟随选择器
-  // （默认当前工作区；identity 只在选中当前工作区时透传，本地候选项目不编造身份）。
+  // 任务所属项目：编辑态锁定为该目标所在项目；新建态跟随选择器（默认当前工作区）。
+  // 选择器给出的是完整目标（path + identity），远端当前工作区的身份必须原样带下去，
+  // 否则本机路径/远端路径会被发到错误的 Host。
   const selectedProject = useMemo<GoalProjectSelection>(() => {
     if (editing) {
       return {
@@ -121,12 +130,20 @@ export function GoalEditView({
         label: workspaceLabelFromPath(editing.workspacePath),
       };
     }
+    if (createdProject) return createdProject;
     return {
-      workspacePath: createdProjectPath ?? workspacePath,
-      ...(createdProjectPath == null && workspaceIdentity ? { workspaceIdentity } : {}),
-      label: workspaceLabelFromPath(createdProjectPath ?? workspacePath),
+      workspacePath,
+      ...(workspaceIdentity ? { workspaceIdentity } : {}),
+      label: workspaceLabelFromPath(workspacePath),
     };
-  }, [createdProjectPath, editing, workspaceIdentity, workspacePath]);
+  }, [createdProject, editing, workspaceIdentity, workspacePath]);
+
+  // goal 执行在本机/远端目标 Host：按所选 target 的服务通道取 agentService，供会话候选查询与提交。
+  const targetServices = useWorkspaceServices(
+    selectedProject.workspacePath,
+    undefined,
+    selectedProject.workspaceIdentity,
+  );
 
   const deadlineMs = parseDateTimeLocalValue(deadlineValue);
   // 截止字段是否被“用户新填/改过”：编辑态与原值不同，新建态任何非空填写都算改动。
@@ -181,6 +198,7 @@ export function GoalEditView({
         ...(selectedProject.workspaceIdentity
           ? { workspaceIdentity: selectedProject.workspaceIdentity }
           : {}),
+        agentService: targetServices.zcodeAgentService,
       });
     },
     [
@@ -195,6 +213,7 @@ export function GoalEditView({
       onSubmit,
       selectedProject.workspaceIdentity,
       selectedProject.workspacePath,
+      targetServices,
       trimmedBudget,
     ],
   );
@@ -289,8 +308,9 @@ export function GoalEditView({
         <GoalProjectField
           editing={editing}
           workspacePath={workspacePath}
-          value={selectedProject.workspacePath}
-          onValueChange={setCreatedProjectPath}
+          workspaceIdentity={workspaceIdentity}
+          value={selectedProject}
+          onValueChange={setCreatedProject}
         />
 
         <GoalSessionField

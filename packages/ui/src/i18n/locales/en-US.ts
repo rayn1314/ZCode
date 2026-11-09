@@ -8623,6 +8623,9 @@ const enUS: Record<string, string> = {
   "automations.lifecycle.paused": "Paused",
   "automations.lifecycle.completed": "Completed",
   "automations.lifecycle.failed": "Failure",
+  "automations.failure.remoteHostUnavailable":
+    "The target remote project is not connected, so the task was not dispatched",
+  "automations.failure.noWindow": "No window was available to dispatch the task",
   "automations.retryQueued": "Retry #{attempt} in queue",
   "automations.nextRun": "Next run {when}",
   "automations.runCount": "Ran {count} times",
@@ -8685,6 +8688,8 @@ const enUS: Record<string, string> = {
   "automations.form.title.label": "Task title",
   "automations.form.title.placeholder": "e.g. Daily standup summary",
   "automations.form.project.localRequired": "Open a local project first",
+  "automations.form.project.selectionPlaceholder": "Choose a target project",
+  "automations.form.project.selectionRequired": "Choose a target project before creating",
   "automations.form.schedule.label": "Schedule",
   "automations.form.start.label": "Starts",
   "automations.form.start.asap": "As soon as possible",

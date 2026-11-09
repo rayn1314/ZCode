@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import { buildRemoteHostWorkspaceIdentity } from "@zcode/shared";
 import type { VirtualProject } from "@zcode/services";
 import type { WorkspaceTabState } from "@/store/tabStore.js";
+import type { ProjectAvailability } from "@/project-sidebar/contract.js";
+import { projectKey } from "@/project-sidebar/view.js";
+import { useOptionalProjectDirectory } from "@/project-sidebar/ProjectDirectoryProvider.js";
 import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { logger } from "@/logger.js";
 
@@ -9,28 +13,63 @@ export interface AutomationProjectOption {
   hostId: string;
   workspacePath: string;
   label: string;
+  /** 远端目标身份；本机项目不带（不允许给本机编造 identity）。 */
+  workspaceIdentity?: string;
 }
 
 export function isRemoteAutomationWorkspace(tab: WorkspaceTabState | undefined): boolean {
   return Boolean(tab?.remoteSessionId || tab?.remoteTarget || tab?.workspaceIdentity);
 }
 
+export interface AutomationProjectOptionsScope {
+  /**
+   * true = 候选并入「在线远端项目」。automation 行落在本机权威库、派发时才按 target
+   * 解析远端执行服务，所以远端项目也是一个合法目标；off-peak 只在本机调度与执行，
+   * 必须保持默认的仅本机候选。
+   */
+  includeRemote?: boolean;
+}
+
 export function resolveAutomationProjectOptions(
   projects: readonly VirtualProject[],
+  availability?: ReadonlyMap<string, ProjectAvailability>,
+  scope: AutomationProjectOptionsScope = {},
 ): AutomationProjectOption[] {
-  return projects
-    .filter((project) => !project.deleted && project.hostId === "local")
-    .map((project) => ({
-      projectId: project.id,
-      hostId: project.hostId,
-      workspacePath: project.roots.find((root) => root.isPrimary)?.rootPath ?? "",
-      label: project.name,
-    }));
+  return projects.flatMap((project) => {
+    if (project.deleted) return [];
+    const workspacePath = project.roots.find((root) => root.isPrimary)?.rootPath ?? "";
+    if (project.hostId === "local") {
+      // 空项目是合法候选：目录在提交时才初始化，不能因为还没建根目录就藏掉入口。
+      return [
+        { projectId: project.id, hostId: project.hostId, workspacePath, label: project.name },
+      ];
+    }
+    if (!scope.includeRemote) return [];
+    // 远端目标必须是可派发的完整目标：没有根目录就无从生成身份；离线项目下发后只会
+    // 变成一条注定派发失败的行（派发期不回落本地），因此不进入候选。
+    if (!workspacePath) return [];
+    if (availability?.get(projectKey(project))?.online === false) return [];
+    return [
+      {
+        projectId: project.id,
+        hostId: project.hostId,
+        workspacePath,
+        label: project.name,
+        workspaceIdentity: buildRemoteHostWorkspaceIdentity(project.hostId, workspacePath),
+      },
+    ];
+  });
 }
 
 /** 定义选择 Host 的虚拟项目；空项目在提交时初始化目录，不随打开的 tab 增减。 */
-export function useAutomationProjectOptions(): AutomationProjectOption[] {
+export function useAutomationProjectOptions(
+  scope: AutomationProjectOptionsScope = {},
+): AutomationProjectOption[] {
+  const { includeRemote = false } = scope;
   const services = useBaseWorkspaceServices();
+  // 远端项目的在线状态只有项目目录树持有；没有目录 owner（嵌入 pane/测试）时按未知处理，
+  // 不因此排除远端候选，与 useSavedWorkflowProjectOptions 的语义保持一致。
+  const availability = useOptionalProjectDirectory()?.availability;
   const [projects, setProjects] = useState<VirtualProject[]>([]);
   useEffect(() => {
     let generation = 0;
@@ -55,5 +94,8 @@ export function useAutomationProjectOptions(): AutomationProjectOption[] {
       subscription.dispose();
     };
   }, [services]);
-  return useMemo(() => resolveAutomationProjectOptions(projects), [projects]);
+  return useMemo(
+    () => resolveAutomationProjectOptions(projects, availability, { includeRemote }),
+    [availability, includeRemote, projects],
+  );
 }

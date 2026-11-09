@@ -40,6 +40,26 @@ export function hasAutomationRetryQueueState(automation: AutomationFailureLike):
   );
 }
 
+/**
+ * 派发失败原因（automation.last_error，由 scheduler/host 写入）。
+ * 归属类失败（目标远端未连接、没有可用窗口）是用户能自己处理的两类，映射成可读文案；
+ * 其余错误原样展示，展示真实根因，不编造兜底话术。
+ */
+export function resolveAutomationFailureReason(
+  automation: AutomationFailureLike,
+  intl: IntlLike,
+): string | null {
+  const raw = automation.lastError?.trim();
+  if (!raw) return null;
+  if (/Remote Host 当前不可用|Remote Host 缺少 workspaceIdentity/.test(raw)) {
+    return intl.formatMessage({ id: "automations.failure.remoteHostUnavailable" });
+  }
+  if (/no local host available/i.test(raw)) {
+    return intl.formatMessage({ id: "automations.failure.noWindow" });
+  }
+  return raw;
+}
+
 /** 定时任务生命周期展示状态：终态优先，其次 paused/enabled，最后 active。 */
 export function resolveAutomationStatusKind(
   automation: AutomationStatusLike,
