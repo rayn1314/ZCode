@@ -21,9 +21,12 @@ const service = vi.hoisted(() => ({
 vi.mock("@/hooks/useWorkspaceServices.js", () => ({
   useBaseWorkspaceServices: () => services,
 }));
-// 项目目录只在「远端候选」分支参与判断；没有 provider 时 hook 拿到 undefined，语义等同未知。
+// 项目目录是候选的唯一来源（本机 + 已登记远端）；没有 provider 时才退回 readProjects。
 const directory = vi.hoisted(() => ({
-  current: null as { availability: ReadonlyMap<string, ProjectAvailability> } | null,
+  current: null as {
+    availability: ReadonlyMap<string, ProjectAvailability>;
+    tree?: { projects: VirtualProject[]; tasks: [] };
+  } | null,
 }));
 vi.mock("@/project-sidebar/ProjectDirectoryProvider.js", () => ({
   useOptionalProjectDirectory: () => directory.current,
@@ -181,5 +184,25 @@ describe("automation virtual project options", () => {
     expect(result.current[1]?.workspaceIdentity).toBe(
       buildRemoteHostWorkspaceIdentity(REMOTE_HOST_ID, "/srv/app"),
     );
+  });
+
+  it("uses the merged project directory as the candidate source, including remote projects", async () => {
+    // 本机 Host 的 readProjects() 只返回本机项目；远端候选只能来自目录 owner 的树。
+    const local = project("local", ["E:/local"]);
+    const remote = project("remote", ["/srv/app"], { hostId: REMOTE_HOST_ID });
+    directory.current = {
+      availability: availabilityOf([
+        [local, true],
+        [remote, true],
+      ]),
+      tree: { projects: [local, remote], tasks: [] },
+    };
+
+    const { result } = renderHook(() => useAutomationProjectOptions({ includeRemote: true }));
+
+    await waitFor(() =>
+      expect(result.current.map((option) => option.projectId)).toEqual(["local", "remote"]),
+    );
+    expect(service.readProjects).not.toHaveBeenCalled();
   });
 });

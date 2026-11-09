@@ -17,6 +17,7 @@ const read = (relative: string) =>
 
 const automationsSectionSource = read("../src/settings/AutomationsSection.tsx");
 const automationEditViewSource = read("../src/settings/AutomationEditView.tsx");
+const automationWorkspaceOptionsSource = read("../src/settings/automationWorkspaceOptions.ts");
 const offPeakEditViewSource = read("../src/settings/OffPeakEditView.tsx");
 const goalEditViewSource = read("../src/app-shell/GoalEditView.tsx");
 const goalSessionFieldSource = read("../src/app-shell/GoalSessionField.tsx");
@@ -95,10 +96,21 @@ describe("automation form target resolution", () => {
     expect(sessionsIndex).toBeGreaterThan(ownerIndex);
   });
 
-  it("only sends projectId for local targets: remote project ids do not exist in the local library", () => {
-    expect(automationEditViewSource).toContain(
-      "isLocalAutomationWorkspaceTarget(selectedWorkspace)",
+  it("binds the selected project for both local and remote targets", () => {
+    // projectId 属于目标 Host 的项目表：Host 按 workspaceIdentity 路由到目标 Host 解析，
+    // UI 不再按「是否远端」过滤 projectId（见 packages/ui/spec/automation-target-project-binding.md）。
+    expect(automationEditViewSource).toContain("const targetProjectId =");
+    expect(automationEditViewSource).toContain("!editing && selectedWorkspace?.projectId");
+    expect(automationEditViewSource).not.toContain("isLocalAutomationWorkspaceTarget");
+    expect(automationWorkspaceOptionsSource).not.toContain("isLocalAutomationWorkspaceTarget");
+  });
+
+  it("shows the owning project on cards in the all-projects view", () => {
+    expect(automationsSectionSource).toContain(
+      'const showProjectBadge = effectiveListScope === "all";',
     );
+    expect(automationsSectionSource).toContain('data-testid="automation-project-chip"');
+    expect(automationsSectionSource).toContain("resolveProjectDisplay(automation)");
   });
 
   it("keeps off-peak project candidates local-only", () => {

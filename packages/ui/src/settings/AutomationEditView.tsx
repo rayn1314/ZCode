@@ -138,11 +138,12 @@ import { startUserAction } from "@/lib/userActionTelemetry.js";
 import { logger } from "@/logger.js";
 import {
   findAutomationWorkspaceOptionByKey,
-  isLocalAutomationWorkspaceTarget,
+  findAutomationWorkspaceOptionForWorkspace,
   reconcileAutomationWorkspaceSelectionKey,
   resolveAutomationWorkspaceSelectionKey,
   type AutomationWorkspaceOption,
 } from "@/settings/automationWorkspaceOptions.js";
+import { useAutomationProjectDisplayResolver } from "@/settings/automationProjectDisplay.js";
 import {
   buildCronExpr,
   canVisualizeCronInAutomationEditor,
@@ -1302,12 +1303,22 @@ export function AutomationEditView({
   // 目标候选 = 本机项目 + 在线远端项目（带 workspaceIdentity）。automation 行落在本机权威库，
   // 远端项目是合法的数据承载目标；离线的远端项目不进候选，避免必然失败的派发。
   const selectableWorkspaceOptions = useAutomationProjectOptions({ includeRemote: true });
+  const resolveProjectDisplay = useAutomationProjectDisplayResolver();
   const editingWorkspaceOption = editing
-    ? findAutomationWorkspaceOptionByKey(
+    ? (findAutomationWorkspaceOptionByKey(
         selectableWorkspaceOptions,
         resolveAutomationWorkspaceSelectionKey(editing),
-      )
+      ) ??
+      // 历史行没有 projectId/hostId，选择键只有 workspace key，与带 projectId 的候选对不上；
+      // 按 path + identity 找回同一候选，编辑页才能回填正确项目名（而不是退回路径猜测）。
+      findAutomationWorkspaceOptionForWorkspace(selectableWorkspaceOptions, editing))
     : undefined;
+  // 编辑态项目标签：候选命中用候选名；候选未加载/项目离线时按行上的 (hostId, projectId)
+  // 从目录缓存取项目名，最后才退回路径名。禁止把远端身份串当项目名。
+  const editingWorkspaceLabel = editing
+    ? (editingWorkspaceOption?.label ??
+      (resolveProjectDisplay(editing).label || workspaceLabelFromPath(editing.workspacePath)))
+    : "";
   const workspaceOptions = useMemo<AutomationWorkspaceOption[]>(
     () =>
       editing
@@ -1317,11 +1328,11 @@ export function AutomationEditView({
               workspaceIdentity: editing.workspaceIdentity,
               projectId: editing.projectId,
               hostId: editing.hostId,
-              label: editingWorkspaceOption?.label ?? workspaceLabelFromPath(editing.workspacePath),
+              label: editingWorkspaceLabel,
             },
           ]
         : selectableWorkspaceOptions,
-    [editing, editingWorkspaceOption, selectableWorkspaceOptions],
+    [editing, editingWorkspaceLabel, selectableWorkspaceOptions],
   );
   const workspaceOptionsRef = useRef(workspaceOptions);
   workspaceOptionsRef.current = workspaceOptions;
@@ -1520,7 +1531,7 @@ export function AutomationEditView({
           workspaceIdentity: editing.workspaceIdentity,
           projectId: editing.projectId,
           hostId: editing.hostId,
-          label: editingWorkspaceOption?.label ?? workspaceLabelFromPath(editing.workspacePath),
+          label: editingWorkspaceLabel,
         }
       : null);
   // 新建态无有效项目时保留空目标，避免模型配置读取悄悄回退到 conversation/default workspace。
@@ -1993,16 +2004,14 @@ export function AutomationEditView({
       if (modelSelection.current !== model || thoughtLevelRef.current !== thoughtLevel)
         return false;
       // 归属判据：automation 的 CRUD 一律打本机权威库（唯一调度器所在），目标项目只是数据承载。
-      // 本机项目的 projectId 能在本机项目表解析；远端虚拟项目 id 属于云机项目表，
-      // 带进本机库会解析到不存在的项目，所以远端目标只用 workspacePath + identity 承载。
-      const localProjectId =
-        !editing &&
-        selectedWorkspace?.projectId &&
-        isLocalAutomationWorkspaceTarget(selectedWorkspace)
-          ? { projectId: selectedWorkspace.projectId }
-          : {};
+      // projectId 属于「目标 Host 的项目表」：本机目标在本机表解析，远端目标由 Host 按
+      // workspaceIdentity 路由到目标 Host 解析（见 packages/ui/spec/automation-target-project-binding.md）。
+      // 因此远端目标也要写 projectId，否则列表与编辑页无法按项目归组/回填。
+      // 编辑态锁定原项目（update 不改 projectId），只有新建需要选目标项目。
+      const targetProjectId =
+        !editing && selectedWorkspace?.projectId ? { projectId: selectedWorkspace.projectId } : {};
       const input: CreateAutomationInput | UpdateAutomationInput = {
-        ...localProjectId,
+        ...targetProjectId,
         // Bugfix: 权限下拉和保存按钮是两个独立控件，快速选择 Plan 后立即保存时，
         // React state 可能还没刷新到 submit 闭包；用 ref 保留最后一次选择，避免落库成默认 build。
         ...buildSubmitInput({

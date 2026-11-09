@@ -67,21 +67,25 @@ export function useAutomationProjectOptions(
 ): AutomationProjectOption[] {
   const { includeRemote = false } = scope;
   const services = useBaseWorkspaceServices();
-  // 远端项目的在线状态只有项目目录树持有；没有目录 owner（嵌入 pane/测试）时按未知处理，
-  // 不因此排除远端候选，与 useSavedWorkflowProjectOptions 的语义保持一致。
-  const availability = useOptionalProjectDirectory()?.availability;
-  const [projects, setProjects] = useState<VirtualProject[]>([]);
+  // 项目候选必须覆盖「本机 + 已登记的远端项目」：目录 owner 的项目树是唯一来源
+  // （它同时给出远端在线状态）。只读基础 Host 的 readProjects() 拿不到远端项目。
+  const directory = useOptionalProjectDirectory();
+  const availability = directory?.availability;
+  const directoryProjects = directory?.tree?.projects;
+  // 没有目录 owner（嵌入 pane / 测试）时才退回基础 Host 的本机项目读取，避免维护第二份目录。
+  const [serviceProjects, setServiceProjects] = useState<VirtualProject[]>([]);
   useEffect(() => {
+    if (directoryProjects) return;
     let generation = 0;
     const refresh = async () => {
       const request = ++generation;
       try {
         if (!services.projectService) throw new Error("project.service-unavailable");
         const projects = await services.projectService.readProjects();
-        if (request === generation) setProjects(projects);
+        if (request === generation) setServiceProjects(projects);
       } catch (error) {
         if (request !== generation) return;
-        setProjects([]);
+        setServiceProjects([]);
         logger.error("[automation-projects] 读取项目选项失败", error);
       }
     };
@@ -93,7 +97,8 @@ export function useAutomationProjectOptions(
       generation++;
       subscription.dispose();
     };
-  }, [services]);
+  }, [directoryProjects, services]);
+  const projects = directoryProjects ?? serviceProjects;
   return useMemo(
     () => resolveAutomationProjectOptions(projects, availability, { includeRemote }),
     [availability, includeRemote, projects],

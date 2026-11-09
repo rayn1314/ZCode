@@ -1,0 +1,102 @@
+# 定时任务列表跟随当前 workspace，并保留「全部项目」总览
+
+- 主责包：`packages/ui`
+- 跨包影响：无（`packages/services`、`packages/shared` 均未改动；列表数据源仍是本机权威的 `listAllAutomations()`，不新增服务端参数）
+
+## 背景与问题
+
+产品依据：[ADR 0005 决策补充（2026-11-09）](../../../docs/adr/0005-remote-workspace-execution-ownership.md) 与
+[远端 workspace 能力台账](../../../docs/architecture/remote-workspace-capability-ledger.md) 遗留节的「已拍定，待排期」：
+
+> 远端 tab 的自动化列表：改为按当前 workspace 过滤，顶部保留「全部项目」开关。
+
+第一性原则是「本机是遥控器，执行在远端计算机上」：进了哪个环境，就看哪个环境的定时任务。
+但旧行为是**反过来的**——
+
+- `automationManagementStore` 的 `loadInto` 调 `listAllAutomations()`，把**所有项目**的行灌进
+  `state.automations`（本机权威库是正确的，问题在视图层）；
+- `AutomationsSection` 直接渲染这份全量列表，于是站在项目 A 的 tab 里，会看到项目 B、C 的任务，
+  还能点开编辑；远端项目与本地项目的行混在一起，用户无法从列表判断「现在这个环境有哪些任务」；
+- 无 workspace 上下文的挂载点（未打开项目的全局设置页）只落一张「打开一个工作区以管理它的定时任务」
+  提示卡，连全局总览都看不到。
+
+因此需要：**视图层按当前 workspace 过滤，同时保留一键切到「全部项目」的总览**。
+
+## 设计决策
+
+1. **过滤在视图层，数据源不动。** 仍然 `listAllAutomations()` 取全量、前端过滤；不新增服务端参数，
+   不改 `packages/services`、`packages/shared`，也不改 `automationManagementStore`。
+   理由：列表读的是**本机权威库**（唯一 dispatcher 所在库），行自带 `workspacePath` + `workspaceIdentity`
+   标明数据承载目标；过滤只是同一份数据的视图投影，下沉到服务层会让「跨项目总览」变成两次请求。
+2. **匹配口径沿用全仓唯一的 workspace 身份 key：`workspaceIdentity?.trim() || workspacePath`。**
+   直接调用 `@zcode/shared` 的 `resolveWorkspaceKey`，不另发明比较方式，也不只按 path 匹配：
+   远端行（如 `remote:ssh:<host>:<port>:<user>:<path>`）与同一个远端 tab 的 `workspaceIdentity` 必须能对上，
+   而同一个 `/srv/app` 在本地与远端是**两个不同的项目**。
+3. **顶部开关「当前项目 / 全部项目」，状态只存组件本地。** 默认「当前项目」（跟随传入的 workspace）。
+   开关是列表视图偏好，不是设置项：不写进 settings 持久化，不引入新的状态所有者。
+4. **没有 workspace 上下文就不显示开关，也不过滤。** 三个挂载点逐个核对：
+   - `WorkspaceShellLayout` 两处（`:2466`、`:2908`）传 `workspaceAbsPath` + `workspaceIdentity`，是当前 workspace → 默认过滤；
+   - `SettingsPage:2299` 传 `activeWorkspacePath` + `activeWorkspaceIdentity`，有活动 tab 时同样是明确 workspace → 默认过滤；
+   - `SettingsPage` 在**未打开任何项目**（`Root.tsx` 的独立设置页分支）时 `activeWorkspacePath === null`：
+     没有「当前项目」可跟随，此时显示**全部项目的只读总览**，并且**不渲染开关**——
+     不给用户一个永远切不动、或切了也不生效的控件。
+5. **写入口跟着 workspace 走。** 创建/编辑/启停/删除都需要一个目标项目，`automationManagementStore`
+   的写动作也以当前列表作用域为前置条件；无 workspace 上下文的全局总览因此只做浏览：
+   收起刷新、创建入口、模板区、卡片点击与行内操作菜单，避免按钮点了必然失败。
+6. **空态分三档，不能把「过滤后为空」显示成「没有数据」。** 见下节。
+
+## 行为
+
+作用域判定（`packages/ui/src/settings/automationWorkspaceScope.ts`）：
+
+- 当前身份 key = `resolveCurrentWorkspaceKey({ workspacePath, workspaceIdentity })`，即
+  `workspaceIdentity?.trim() || workspacePath`，两者都为空（trim 后）时为 `null` → 无上下文；
+- 行身份 key = `resolveAutomationRowWorkspaceKey(row)`，用行上的 `workspacePath` / `workspaceIdentity` 同口径计算；
+- `filterAutomationsByWorkspaceScope(rows, { scope, workspacePath, workspaceIdentity })`：
+  `scope === "all"` 或当前 key 为 `null` 时原样返回全部行；否则只保留行 key 与当前 key 相等的行。
+
+列表行为（`AutomationsSection`）：
+
+| 场景                                 | 列表内容                           | 顶部开关   | 写入口 |
+| ------------------------------------ | ---------------------------------- | ---------- | ------ |
+| 明确 workspace，「当前项目」（默认） | 只含本项目的行                     | 显示       | 正常   |
+| 明确 workspace，「全部项目」         | 所有项目的行（保持服务端返回顺序） | 显示       | 正常   |
+| 无 workspace 上下文（全局设置页）    | 所有项目的行                       | **不显示** | 收起   |
+
+空状态：
+
+- 有行 → 正常渲染卡片网格（状态筛选、形态筛选、`hasAnyTasks` 派生的 tab / 模板 / keep-awake 全部按**过滤后**的行数判断）；
+- 「当前项目」过滤后为 0 行，但本机库里还有其它项目的行 → 显示
+  `data-automations-workspace-scope-empty` 空态：标题「当前项目还没有定时任务」、
+  提示「其它项目可能还有任务，切到「全部项目」可以查看。」，并给出直接切到「全部项目」的按钮
+  （`automations.workspaceScope.empty.*`，中英双语）；
+- 「全部项目」也为 0 行（或全局总览为空）→ 沿用现有空态卡 `data-automations-empty-state`
+  （`automations.empty.title`）。
+
+其它约束：
+
+- 创建数量上限仍按**全量**行数判断（`AUTOMATION_CREATE_LIMIT` 是跨项目总量，不是当前项目内的数量）；
+- 深链定位（`openAutomationId`）仍对全量行解析，不受视图作用域影响；
+- 遗留目标（`legacyGoals`）只属于当前 workspace，无上下文时整段不渲染。
+
+## 所有权与不变式
+
+- **数据源所有者不变**：`automationManagementStore` 持有全量行（本机权威库），`AutomationsSection`
+  只读投影；不新增第二份列表状态、不新增服务端查询参数。
+- **身份比较只有一个口径**：视图过滤与全仓其它 workspace 作用域逻辑共用 `resolveWorkspaceKey`；
+  禁止在这里出现「按 path 前缀比较」「按 host 比较」等第二套判定。
+- **作用域状态的所有者是组件本体**：`useState` 本地状态，跟随传入 workspace 变化时保持用户选择，
+  不落盘、不进 settings、不跨挂载点共享。
+- **无上下文 ⇒ 不过滤 + 无开关**：两者必须同时成立，不能出现「显示全部但仍有一个切不动的开关」。
+- 挂载点只通过已有的 `workspacePath` / `workspaceIdentity` props 表达上下文，不新增 props。
+
+## 失败语义
+
+- `listAllAutomations()` 失败：沿用 `automationManagementStore` 既有语义——`error` 落 store、
+  列表保持上一次数据（首次加载则为空）。视图层不因过滤而改变失败展示；无上下文挂载同样只依赖这一条通道。
+- 行缺少 `workspacePath`（历史数据脏行）：`resolveAutomationRowWorkspaceKey` 得到空串，
+  「当前项目」视图不会把它算到任何项目下；「全部项目」视图仍能看到它——宁可让用户在总览里发现脏数据，
+  也不要静默丢弃。
+- 无 workspace 上下文的只读总览不会发起写操作：即使底层 `automationManagementStore` 的写动作
+  在空作用域下会被前置条件拦下，界面也不提供会失败的入口。
+- 本 spec 不引入重试、超时或兜底分支：过滤是纯函数，空结果是正常状态而不是错误。

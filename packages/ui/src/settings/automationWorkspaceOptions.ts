@@ -56,15 +56,6 @@ export function findAutomationWorkspaceOptionForWorkspace(
 }
 
 /**
- * 目标是否本机项目。自动化 CRUD 一律发往本机权威 Host，而本机库的 projectId 解析
- * （prepareProjectExecution）只认本机项目表；远端项目的 id 属于云机项目表，
- * 把它带过去会解析到不存在的项目，因此远端目标只用 workspacePath + identity 承载。
- */
-export function isLocalAutomationWorkspaceTarget(option: { workspaceIdentity?: string }): boolean {
-  return !option.workspaceIdentity?.trim();
-}
-
-/**
  * 首选失效时的回落策略。
  * - `first-candidate`：回落到首个候选。适用于「移到项目 / 运行于」这类选择器——选中任何
  *   候选都是用户可接受的目的地，先给一个可用值只是少一次点击。

@@ -1,0 +1,74 @@
+/* 定时任务列表的 workspace 作用域（见 packages/ui/spec/automation-list-workspace-scope.md）。
+   列表数据仍是本机权威的全量 listAllAutomations()，这里只决定「当前项目」视图展示哪些行。
+   身份 key 沿用全仓唯一口径 workspaceIdentity?.trim() || workspacePath，不另发明比较方式。 */
+import { resolveWorkspaceKey, type ZCodeAutomation } from "@zcode/shared";
+
+export type AutomationListScope = "current" | "all";
+
+/** 默认跟随当前 workspace：进了哪个环境就看哪个环境的任务。 */
+export const DEFAULT_AUTOMATION_LIST_SCOPE: AutomationListScope = "current";
+
+export const AUTOMATION_LIST_SCOPES: readonly AutomationListScope[] = ["current", "all"];
+
+interface WorkspaceScopeInput {
+  workspacePath?: string | null;
+  workspaceIdentity?: string | null;
+}
+
+/** 当前 workspace 的身份 key；没有任何 workspace 上下文（未打开项目的全局设置页）时为 null。 */
+export function resolveCurrentWorkspaceKey(workspace: WorkspaceScopeInput): string | null {
+  const workspacePath = workspace.workspacePath?.trim() ?? "";
+  const workspaceIdentity = workspace.workspaceIdentity?.trim() || undefined;
+  // identity 优先：远端项目即便没有可见 path 也能定位。
+  if (!workspacePath && !workspaceIdentity) return null;
+  return resolveWorkspaceKey({ workspacePath, workspaceIdentity });
+}
+
+/**
+ * 行的身份 key：取行上固化的 workspacePath / workspaceIdentity。
+ * 远端行的 identity 形如 remote:ssh:<host>:<port>:<user>:<path>，与当前 tab 的 identity 同口径。
+ */
+export function resolveAutomationRowWorkspaceKey(
+  automation: Pick<ZCodeAutomation, "workspacePath" | "workspaceIdentity">,
+): string {
+  return resolveWorkspaceKey({
+    workspacePath: automation.workspacePath,
+    ...(automation.workspaceIdentity ? { workspaceIdentity: automation.workspaceIdentity } : {}),
+  });
+}
+
+/** 有明确 workspace 才提供「当前项目 / 全部项目」开关；无上下文时不渲染永不生效的控件。 */
+export function hasAutomationWorkspaceContext(workspace: WorkspaceScopeInput): boolean {
+  return resolveCurrentWorkspaceKey(workspace) !== null;
+}
+
+/**
+ * 按作用域过滤全量行。无 workspace 上下文时没有「当前项目」，只能看全部。
+ * 返回新数组：调用方直接拿去做状态/形态筛选，不共享 store 里的数组引用。
+ */
+export function filterAutomationsByWorkspaceScope<
+  T extends Pick<ZCodeAutomation, "workspacePath" | "workspaceIdentity">,
+>(automations: readonly T[], params: { scope: AutomationListScope } & WorkspaceScopeInput): T[] {
+  const currentKey = resolveCurrentWorkspaceKey(params);
+  if (params.scope === "all" || currentKey === null) return [...automations];
+  return automations.filter(
+    (automation) => resolveAutomationRowWorkspaceKey(automation) === currentKey,
+  );
+}
+
+/**
+ * 空态三分：过滤后为空不是「没有数据」，必须和「库里确实没有任务」区分开，
+ * 否则用户会以为任务丢了。`currentProjectEmpty` 会提示并可一键切到「全部项目」。
+ */
+export function resolveAutomationScopeEmptyState(params: {
+  scope: AutomationListScope;
+  hasWorkspaceContext: boolean;
+  totalCount: number;
+  scopedCount: number;
+}): "list" | "currentProjectEmpty" | "allEmpty" {
+  if (params.scopedCount > 0) return "list";
+  if (params.hasWorkspaceContext && params.scope === "current" && params.totalCount > 0) {
+    return "currentProjectEmpty";
+  }
+  return "allEmpty";
+}

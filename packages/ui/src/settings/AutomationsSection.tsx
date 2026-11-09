@@ -8,7 +8,7 @@ import {
   type ComponentType,
   type SVGProps,
 } from "react";
-import { CircleCheck, RotateCcw, TriangleAlert } from "lucide-react";
+import { CircleCheck, FolderOpen, RotateCcw, TriangleAlert } from "lucide-react";
 import {
   AUTOMATION_CREATE_LIMIT,
   BUILTIN_MODEL_PROVIDER_IDS,
@@ -87,6 +87,7 @@ import {
 } from "@/settings/automationFormat.js";
 import { describeAutomationCardSchedule } from "@/settings/automationCardSchedule.js";
 import { AutomationEditView, type AutomationEditSubmit } from "@/settings/AutomationEditView.js";
+import { useAutomationProjectDisplayResolver } from "@/settings/automationProjectDisplay.js";
 import { AutomationScheduleBadge } from "@/settings/AutomationScheduleBadge.js";
 import {
   AutomationClockIcon,
@@ -114,6 +115,16 @@ import {
   type AutomationStatusFilter,
   type AutomationTabState,
 } from "@/settings/automationStatusFilter.js";
+import {
+  AUTOMATION_LIST_SCOPES,
+  DEFAULT_AUTOMATION_LIST_SCOPE,
+  filterAutomationsByWorkspaceScope,
+  hasAutomationWorkspaceContext,
+  resolveAutomationScopeEmptyState,
+  resolveCurrentWorkspaceKey,
+  type AutomationListScope,
+} from "@/settings/automationWorkspaceScope.js";
+import { SettingsSegmentedTabs } from "@/settings/SettingsSegmentedTabs.js";
 import {
   AUTOMATION_SHAPE_FILTERS,
   applyAutomationShapeFilter,
@@ -571,6 +582,17 @@ export function AutomationsSection({
   useOffPeakEligibility(sharedSettings, providerSettingsView?.revision);
 
   const automations = useAutomationManagementStore((state) => state.automations);
+  // 列表作用域：默认跟随当前 workspace（本机是遥控器，进哪个环境就看哪个环境的任务），
+  // 顶部开关可切到「全部项目」保住全局总览。开关是列表视图偏好，只存组件本地状态，不落盘。
+  const hasWorkspaceContext = hasAutomationWorkspaceContext({ workspacePath, workspaceIdentity });
+  const [listScope, setListScope] = useState<AutomationListScope>(DEFAULT_AUTOMATION_LIST_SCOPE);
+  // 无 workspace 上下文（未打开项目的全局设置页）没有「当前项目」可跟随：只看全部，且不渲染开关。
+  const effectiveListScope: AutomationListScope = hasWorkspaceContext ? listScope : "all";
+  // 「全部项目」视图混排了多个项目，卡片必须能看出各行属于哪个项目（本机与远端同一口径）。
+  // 当前项目视图里所有行同属一个项目，不重复显示标签。
+  const resolveProjectDisplay = useAutomationProjectDisplayResolver();
+  const showProjectBadge = effectiveListScope === "all";
+  // 创建上限是跨项目总量，必须按全量行判断，不受视图作用域影响。
   const automationCreateLimitReached = automations.length >= AUTOMATION_CREATE_LIMIT;
   const loading = useAutomationManagementStore((state) => state.loading);
   const operationId = useAutomationManagementStore((state) => state.operationId);
@@ -677,26 +699,44 @@ export function AutomationsSection({
       !isCurrentOffPeakCodingPlanSupported(offPeakCodingPlanSupport, sharedSettings));
   const offPeakVisible =
     !currentWorkspaceIsRemote && (offPeakGrayEnabled || offPeakTasks.length > 0);
-  const hasAnyTasks = automations.length > 0 || offPeakTasks.length > 0;
+  // 全量行在前端按身份 key 过滤：数据源与写入通道都不变，远端行按 workspaceIdentity 对齐当前 tab。
+  const scopedAutomations = useMemo(
+    () =>
+      filterAutomationsByWorkspaceScope(automations, {
+        scope: effectiveListScope,
+        workspacePath,
+        workspaceIdentity,
+      }),
+    [automations, effectiveListScope, workspacePath, workspaceIdentity],
+  );
+  const hasAnyTasks = scopedAutomations.length > 0 || offPeakTasks.length > 0;
   const visibleTabs = resolveVisibleAutomationTabs({
     hasAnyTasks,
     offPeakVisible,
   });
   const hasVisibleTaskCards =
-    tab === "scheduled" ? automations.length > 0 : offPeakTasks.length > 0;
+    tab === "scheduled" ? scopedAutomations.length > 0 : offPeakTasks.length > 0;
   // 状态筛选与形态筛选独立叠加：先按生命周期状态归组，再按定时/目标/模板形态归组。
   const visibleAutomations = applyAutomationShapeFilter(
-    filterAutomationsByStatus(automations, statusFilter),
+    filterAutomationsByStatus(scopedAutomations, statusFilter),
     shapeFilter,
   );
+  // 空态三分：有行→列表；当前项目为空但库里还有其它项目→提示可切到全部项目；
+  // 全部项目也为空→现有空态卡。避免过滤后列表凭空消失看起来像数据丢了。
+  const taskListState = resolveAutomationScopeEmptyState({
+    scope: effectiveListScope,
+    hasWorkspaceContext,
+    totalCount: automations.length,
+    scopedCount: scopedAutomations.length,
+  });
   // 目标关联：目标形态 automation 通过 targetTaskId 引用承载会话，这里建立 sessionId 索引。
   const goalBySessionId = useMemo(
     () => new Map(goals.map((entry) => [entry.sessionId, entry])),
     [goals],
   );
   const goalShapeAutomations = useMemo(
-    () => automations.filter((automation) => isGoalShapeAutomation(automation)),
-    [automations],
+    () => scopedAutomations.filter((automation) => isGoalShapeAutomation(automation)),
+    [scopedAutomations],
   );
   const referencedGoalSessionIds = useMemo(
     () =>
@@ -717,6 +757,7 @@ export function AutomationsSection({
       ? goalShapeAutomations.length
       : applyAutomationShapeFilter(goalShapeAutomations, shapeFilter).length;
   const showLegacyGoalsSection =
+    hasWorkspaceContext &&
     tab === "scheduled" &&
     (shapeFilter === "all" || shapeFilter === "goal") &&
     legacyGoals.length > 0;
@@ -726,11 +767,14 @@ export function AutomationsSection({
     visibleGoalShapeAutomations === 0 &&
     legacyGoals.length === 0;
   const visibleOffPeakTasks = filterOffPeakTasksByStatus(offPeakTasks, statusFilter);
-  const { showOffPeakTemplates, showScheduledTemplates } = resolveAutomationTemplateVisibility({
+  const templateVisibility = resolveAutomationTemplateVisibility({
     hasAnyTasks,
     offPeakCreationEnabled,
     tab,
   });
+  // 模板卡点击进入创建整页，需要一个目标项目：无 workspace 上下文的全局总览收起模板区。
+  const showOffPeakTemplates = templateVisibility.showOffPeakTemplates && hasWorkspaceContext;
+  const showScheduledTemplates = templateVisibility.showScheduledTemplates && hasWorkspaceContext;
   const hasVisibleTemplates = showOffPeakTemplates || showScheduledTemplates;
   const showTaskTemplateSeparator = hasVisibleTaskCards && hasVisibleTemplates;
   const [loadedWorkspaceKey, setLoadedWorkspaceKey] = useState<string | null>(null);
@@ -773,18 +817,17 @@ export function AutomationsSection({
     offPeakTakeNumberAvailabilityStatus,
   ]);
 
-  // 列表按当前项目加载(主视图由 WorkspaceShellLayout 传入当前 workspace)。
+  // 列表按项目加载(主视图由 WorkspaceShellLayout 传入当前 workspace)。
+  // 数据源是全量 listAllAutomations()，所以无 workspace 上下文（全局设置页）也要加载：
+  // 用空作用域键初始化，项目过滤在前端按身份 key 完成（见 scopedAutomations）。
+  const listScopeWorkspacePath = workspacePath?.trim() ?? "";
   useEffect(() => {
-    if (!workspacePath) return;
-    const workspaceKey = resolveWorkspaceKey({
-      workspacePath,
-      workspaceIdentity,
-    });
+    const workspaceKey = resolveCurrentWorkspaceKey({ workspacePath, workspaceIdentity });
     let disposed = false;
     setLoadedWorkspaceKey(null);
     setNow(Date.now());
     void initialize({
-      workspacePath,
+      workspacePath: listScopeWorkspacePath,
       workspaceIdentity,
       // 列表/CRUD 一律本机权威：远端 tab 只是把 workspaceIdentity 当作数据目标。
       agentService: automationAgentService,
@@ -794,7 +837,7 @@ export function AutomationsSection({
     return () => {
       disposed = true;
     };
-  }, [workspacePath, workspaceIdentity, automationAgentService, initialize]);
+  }, [listScopeWorkspacePath, workspaceIdentity, automationAgentService, initialize]);
 
   // 目标列表与 automation 列表共用 workspace 生命周期：切换/进入时初始化一次，
   // 刷新跟随列表手动刷新；与 GoalsPanel 一样只读投影，不做乐观更新。
@@ -1077,8 +1120,8 @@ export function AutomationsSection({
       return;
     }
     if (currentWorkspaceIsRemote) {
-      // Automations 创建只能绑定本地项目；远端当前会话不能隐式成为创建目标。
-      // 仍保留管理页，但把创建收敛到带本地项目选择器的表单。
+      // 远端当前会话可以是数据目标，但「通过对话创建」会把当前会话隐式当成目标；
+      // 收敛到带项目选择器的表单，让用户显式选本机或已登记的远端项目。
       setView({ mode: "create", draft: null });
       return;
     }
@@ -1498,12 +1541,12 @@ export function AutomationsSection({
   );
 
   if (!workspacePath) {
-    return (
-      <div className="rounded-lg border border-card-border bg-card px-3 py-2 text-ui-base text-foreground-subtle">
-        {intl.formatMessage({ id: "automations.noWorkspace" })}
-      </div>
-    );
+    // 无 workspace 上下文的全局挂载：列表仍按全量展示（见下方 pageTab / 列表分支），
+    // 但创建/编辑整页需要一个目标项目，写入口已收起，这里只做收窄。
+    if (view.mode !== "list") return null;
   }
+  // 整页编辑器总是带着当前项目打开；无上下文时上面的分支已提前返回，这里只保证类型。
+  const editorWorkspacePath = workspacePath ?? "";
 
   // 闲时任务创建/编辑整页（表单范式）。
   if (view.mode === "offpeak-create" || view.mode === "offpeak-edit") {
@@ -1519,7 +1562,7 @@ export function AutomationsSection({
           modelSelectionView={
             offPeakGrayConfig?.modelSelectionView ?? { revision: 0, providers: [] }
           }
-          defaultWorkspacePath={workspacePath ?? ""}
+          defaultWorkspacePath={editorWorkspacePath}
           defaultWorkspaceIdentity={workspaceIdentity}
           saving={
             offPeakOperationId?.startsWith("offpeak:create") ||
@@ -1548,7 +1591,7 @@ export function AutomationsSection({
         <AutomationEditView
           editing={view.mode === "edit" ? view.automation : null}
           initialDraft={view.mode === "create" ? view.draft : null}
-          defaultWorkspacePath={workspacePath}
+          defaultWorkspacePath={editorWorkspacePath}
           defaultWorkspaceIdentity={workspaceIdentity}
           saving={
             operationId?.startsWith("automation:create") ||
@@ -1630,6 +1673,27 @@ export function AutomationsSection({
     <div data-automations-content className={cn(SETTINGS_FRAME_CONTENT_CLASSNAME, "flex flex-col")}>
       {pageHeader}
 
+      {/* 列表作用域开关：默认跟随当前 workspace；「全部项目」保住全局总览。
+          无 workspace 上下文（未打开项目的全局设置页）不渲染——没有可跟随的项目，
+          开关切不动，也不该给用户一个永远不生效的控件。 */}
+      {hasWorkspaceContext ? (
+        <div
+          className="mt-5"
+          data-automations-workspace-scope
+          role="group"
+          aria-label={intl.formatMessage({ id: "automations.workspaceScope.label" })}
+        >
+          <SettingsSegmentedTabs
+            items={AUTOMATION_LIST_SCOPES.map((scope) => ({
+              value: scope,
+              label: intl.formatMessage({ id: `automations.workspaceScope.${scope}` }),
+            }))}
+            value={listScope}
+            onValueChange={setListScope}
+          />
+        </div>
+      ) : null}
+
       {/* Tab：Scheduled 常驻；Idle 仅在灰度命中或有闲时存量时出现（D31），不再提供 All 混排视图。
          有任务时右上对齐创建（4866-1735）；空态创建入口在大卡内（4889-2013），不重复顶栏按钮。 */}
       {visibleTabs.length > 0 ? (
@@ -1654,26 +1718,29 @@ export function AutomationsSection({
             ))}
           </div>
           <div className="flex items-center gap-3">
-            <ControlHintTooltip
-              title={intl.formatMessage({
-                id: refreshing ? "automations.refreshing" : "automations.refresh",
-              })}
-            >
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                aria-label={intl.formatMessage({ id: "automations.refresh" })}
-                onClick={() => void handleRefresh()}
-                disabled={refreshing}
+            {/* 刷新与创建都需要目标项目（写通道 + 列表作用域），无上下文的总览只保留浏览。 */}
+            {hasWorkspaceContext ? (
+              <ControlHintTooltip
+                title={intl.formatMessage({
+                  id: refreshing ? "automations.refreshing" : "automations.refresh",
+                })}
               >
-                <AutomationRefreshIcon
-                  className={cn("size-3.5", refreshing && "animate-spin")}
-                  aria-hidden="true"
-                />
-              </Button>
-            </ControlHintTooltip>
-            {tab !== "idle" ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label={intl.formatMessage({ id: "automations.refresh" })}
+                  onClick={() => void handleRefresh()}
+                  disabled={refreshing}
+                >
+                  <AutomationRefreshIcon
+                    className={cn("size-3.5", refreshing && "animate-spin")}
+                    aria-hidden="true"
+                  />
+                </Button>
+              </ControlHintTooltip>
+            ) : null}
+            {hasWorkspaceContext && tab !== "idle" ? (
               <AutomationCreateDropdown
                 onViaChat={handleCreateViaChat}
                 onManually={handleCreateManually}
@@ -1787,16 +1854,16 @@ export function AutomationsSection({
                 </section>
               ) : null}
 
-              {/* Task created：当前项目已创建的真实定时任务(全部)。点整张卡片进编辑。
+              {/* Task created：当前作用域内的真实定时任务。点整张卡片进编辑。
                  闲时任务 tab 下整个定时任务区（卡片/空状态/通过对话创建）都不渲染。 */}
-              {tab === "idle" ? null : automations.length > 0 ? (
+              {tab === "idle" ? null : taskListState === "list" ? (
                 <section className="flex w-full flex-col gap-4">
                   <div className="flex items-center justify-between">
                     <h2 className="text-ui-base font-medium leading-5 text-foreground-subtle">
                       {intl.formatMessage({ id: "automations.createdLabel" })}
                     </h2>
                     {/* 无 tab 行时创建入口落在本区标题右侧；有 tab 行时入口已在顶栏，避免重复。 */}
-                    {visibleTabs.length === 0 ? (
+                    {visibleTabs.length === 0 && hasWorkspaceContext ? (
                       <AutomationCreateDropdown
                         onViaChat={handleCreateViaChat}
                         onManually={handleCreateManually}
@@ -1866,30 +1933,69 @@ export function AutomationsSection({
                         // failed 才是可恢复终态，允许用户手动重排下一次运行。
                         const canRestart = canRestartAutomation(automation);
                         const canToggle = canToggleAutomation(automation);
+                        // 所属项目：按 (hostId, projectId) 在目录里解析；解析不到时退化为 workspace 路径。
+                        const projectDisplay = showProjectBadge
+                          ? resolveProjectDisplay(automation)
+                          : null;
                         return (
                           <div
                             key={automation.automationId}
                             data-testid={TID_AUTOMATION_CARD}
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => setView({ mode: "edit", automation })}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter" || event.key === " ") {
-                                event.preventDefault();
-                                setView({ mode: "edit", automation });
-                              }
-                            }}
+                            // 无 workspace 上下文的总览只做浏览：整卡进编辑页需要一个目标项目，
+                            // 这里不挂点击/键盘交互，避免点开才发现存不了。
+                            role={hasWorkspaceContext ? "button" : undefined}
+                            tabIndex={hasWorkspaceContext ? 0 : undefined}
+                            onClick={
+                              hasWorkspaceContext
+                                ? () => setView({ mode: "edit", automation })
+                                : undefined
+                            }
+                            onKeyDown={
+                              hasWorkspaceContext
+                                ? (event) => {
+                                    if (event.key === "Enter" || event.key === " ") {
+                                      event.preventDefault();
+                                      setView({ mode: "edit", automation });
+                                    }
+                                  }
+                                : undefined
+                            }
                             className={cn(
                               // 任务卡与模板卡曾分别使用 surface/border，跨主题下描边深浅不一致。
-                              "group relative flex h-full min-h-0 cursor-pointer gap-3 overflow-hidden rounded-xl border border-card-border bg-background p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused",
+                              "group relative flex h-full min-h-0 gap-3 overflow-hidden rounded-xl border border-card-border bg-background p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused",
+                              hasWorkspaceContext && "cursor-pointer",
                               // 已完成任务保持静态弱化，不在 hover 时恢复透明度或改变背景。
                               status === "completed" ? "opacity-60" : "hover:bg-hover",
                             )}
                           >
                             <div className="flex h-full min-w-0 flex-1 flex-col gap-3">
-                              <span className="block truncate pr-12 text-ui-base font-medium leading-5 text-foreground">
-                                {automation.title}
-                              </span>
+                              <div className="flex h-5 min-w-0 items-center gap-2 pr-12">
+                                <span className="min-w-0 flex-1 truncate text-ui-base font-medium leading-5 text-foreground">
+                                  {automation.title}
+                                </span>
+                                {projectDisplay?.label ? (
+                                  <span
+                                    data-testid="automation-project-chip"
+                                    data-project-resolved={projectDisplay.resolved}
+                                    title={projectDisplay.tooltip}
+                                    className="inline-flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-ui-base font-normal text-foreground-subtle"
+                                  >
+                                    <FolderOpen className="size-3 shrink-0" aria-hidden="true" />
+                                    <span className="truncate">{projectDisplay.label}</span>
+                                    {projectDisplay.deviceLabel ? (
+                                      <span className="shrink-0 text-foreground-subtlest">
+                                        · {projectDisplay.deviceLabel}
+                                      </span>
+                                    ) : null}
+                                    {projectDisplay.offline ? (
+                                      <span className="shrink-0 text-foreground-subtlest">
+                                        ·{" "}
+                                        {intl.formatMessage({ id: "automations.project.offline" })}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                ) : null}
+                              </div>
                               <p
                                 className="text-wrap-phrase line-clamp-2 h-10 text-ui-base font-normal leading-5 text-foreground-subtle"
                                 title={automation.objective?.trim() || undefined}
@@ -2000,17 +2106,19 @@ export function AutomationsSection({
 
                             <div className="absolute right-3 top-3 flex items-center gap-1">
                               {busy ? <Spinner className="size-3.5" /> : null}
-                              <AutomationActionsMenu
-                                automation={automation}
-                                busy={busy}
-                                canRestart={canRestart}
-                                canToggle={canToggle}
-                                onRunNow={handleRunNow}
-                                onEdit={(target) => setView({ mode: "edit", automation: target })}
-                                onToggle={handleToggle}
-                                onRestart={handleRestart}
-                                onDelete={handleDelete}
-                              />
+                              {hasWorkspaceContext ? (
+                                <AutomationActionsMenu
+                                  automation={automation}
+                                  busy={busy}
+                                  canRestart={canRestart}
+                                  canToggle={canToggle}
+                                  onRunNow={handleRunNow}
+                                  onEdit={(target) => setView({ mode: "edit", automation: target })}
+                                  onToggle={handleToggle}
+                                  onRestart={handleRestart}
+                                  onDelete={handleDelete}
+                                />
+                              ) : null}
                             </div>
                           </div>
                         );
@@ -2018,6 +2126,28 @@ export function AutomationsSection({
                     </div>
                   )}
                 </section>
+              ) : taskListState === "currentProjectEmpty" ? (
+                /* 当前项目没有任务、但本机库里还有其它项目的行：把「为什么这里为空」说清楚，
+                   并给出一键切到「全部项目」的入口，不能把列表变成空白让用户以为数据丢了。 */
+                <div
+                  data-automations-workspace-scope-empty
+                  className="flex w-full flex-col items-center gap-3 rounded-[10px] border border-card-border px-4 py-6 text-center"
+                >
+                  <p className="text-ui-base font-medium leading-5 text-foreground-subtle">
+                    {intl.formatMessage({ id: "automations.workspaceScope.empty.title" })}
+                  </p>
+                  <p className="text-ui-base leading-5 text-foreground-subtlest">
+                    {intl.formatMessage({ id: "automations.workspaceScope.empty.hint" })}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setListScope("all")}
+                  >
+                    {intl.formatMessage({ id: "automations.workspaceScope.empty.action" })}
+                  </Button>
+                </div>
               ) : (
                 /* 空状态卡先于 Keep-awake，按钮组整体较卡片中心下移 8px。 */
                 <div
@@ -2028,20 +2158,23 @@ export function AutomationsSection({
                     <p className="text-ui-base font-medium leading-5 text-foreground-subtlest">
                       {intl.formatMessage({ id: "automations.empty.title" })}
                     </p>
-                    <div className="flex flex-wrap items-center justify-center gap-3">
-                      <AutomationCreateDropdown
-                        onViaChat={handleCreateViaChat}
-                        onManually={handleCreateManually}
-                      />
-                      {/* 有闲时任务时右上已有创建入口，空卡不再重复（4866-1735 vs 4889-2013）。 */}
-                      {offPeakCreationEnabled && offPeakTasks.length === 0 ? (
-                        <OffPeakCreateButton
-                          greyReason={offPeakCreateGrey.reason}
-                          greyTooltip={offPeakCreateGrey.tooltip}
-                          onCreate={() => setView({ mode: "offpeak-create" })}
+                    {/* 无 workspace 上下文的全局总览没有创建目标，收起空态卡里的创建入口。 */}
+                    {hasWorkspaceContext ? (
+                      <div className="flex flex-wrap items-center justify-center gap-3">
+                        <AutomationCreateDropdown
+                          onViaChat={handleCreateViaChat}
+                          onManually={handleCreateManually}
                         />
-                      ) : null}
-                    </div>
+                        {/* 有闲时任务时右上已有创建入口，空卡不再重复（4866-1735 vs 4889-2013）。 */}
+                        {offPeakCreationEnabled && offPeakTasks.length === 0 ? (
+                          <OffPeakCreateButton
+                            greyReason={offPeakCreateGrey.reason}
+                            greyTooltip={offPeakCreateGrey.tooltip}
+                            onCreate={() => setView({ mode: "offpeak-create" })}
+                          />
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               )}
