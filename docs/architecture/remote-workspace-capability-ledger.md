@@ -296,16 +296,21 @@ RWS-007 / 008 / 009 / 010 / 011 / 012 都是「缺一条远端通道」，共享
 - RWS-021：CLI `automation-port` 与协议 schema 的能力面已经分叉两处，值得一次对齐。
 - RWS-017：命令中心两处会话来源不一致（host-only 与全 workspace），属独立小修。
 
+**已拍定，待排期**（2026-11-09 决策补充，见 [ADR 0005 文末](../adr/0005-remote-workspace-execution-ownership.md#决策补充2026-11-09)）
+
+- RWS-013 的 projectId：远端目标绑定远端项目（服务层补 host-scoped project 解析）。
+- RWS-019 / 020：协议直接承载结构化 `scheduleRule`，并补 `endAt` / `modelSelection` / `mode`。
+- 远端 tab 的自动化列表：改为按当前 workspace 过滤，顶部保留「全部项目」开关。
+- RWS-004：调度器下沉为目标态，下行属主跟数据所在环境（远端行落云机库、云机自 claim）；
+  前置＝SSH 默认改 `serve --daemon` 常驻。凭据沿用现有 Provisioning（用户自己的 key /
+  登录态），**不存在「谁付费」的产品问题**；执行记录留在执行环境，不回抄本机库。
+
 **需要决策才能动**
 
-- RWS-004：调度器下沉 + 云机常驻 —— 需先定「云机上跑的任务谁付费、谁收结果」。
 - RWS-016：账本按 host 还是本机权威。
-- RWS-019 / 020：协议要不要直接暴露 `scheduleRule`、要不要补 `endAt`/`modelSelection`/`mode`。
-- 远端 tab 的「自动化」列表是否要继续显示**所有项目**的行（现状据 `listAllAutomations` 是全局视图，
-  与 ADR 措辞里的「按 workspace identity 过滤」不一致；本轮按既有产品行为保留全局视图）。
 
 **已接受现状**
 
-- 关闭桌面后云机不继续跑任务（RWS-004 的直接后果）。
+- 关闭桌面后云机不继续跑任务 —— **过渡期现状**（RWS-004 目标态是下沉常驻，已排期）。
 - off-peak 不支持远端（调度与执行都要求本机资源）。
-- 远端目标的 automation 行不带 projectId（见上文取舍）。
+- 远端目标的 automation 行暂不带 projectId（过渡期取舍，已拍定要绑，待服务层解析落地）。
