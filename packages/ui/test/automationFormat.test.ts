@@ -326,7 +326,8 @@ describe("automationFormat", () => {
             : id,
     };
 
-    // “4 分钟后提醒”被存成 minute scheduleRule 作兼容展示，一次性任务应显示自定义。
+    // “4 分钟后提醒”被存成 minute scheduleRule 作兼容展示：一次性任务没有频率，
+    // 展示成“每 4 分钟”会误导，改成展示它真正落在哪个时刻。
     expect(
       describeAutomationCardSchedule(
         {
@@ -343,7 +344,7 @@ describe("automationFormat", () => {
         },
         intl,
       ),
-    ).toBe("自定义");
+    ).toBe("automations.schedule.onceAt");
 
     // 有限次（recurring=false + maxRuns>1）确实按频率重复，保留“每 N 分钟”。
     expect(
@@ -445,5 +446,61 @@ describe("automationFormat", () => {
     expect(formatAutomationCardNextRun(now, now, timeIntl)).toBeNull();
     expect(formatAutomationCardNextRun(now - 1, now, timeIntl)).toBeNull();
     expect(formatAutomationCardNextRun(undefined, now, timeIntl)).toBeNull();
+  });
+
+  describe("一次性任务（重复 = 不重复）", () => {
+    // 把参数原样拼出来，方便断言「日期与时刻都来自用户选的值」而不是只看 id。
+    const onceIntl = {
+      formatMessage: ({ id }: { id: string }, values?: Record<string, string>) =>
+        `${id}|${values?.["date"] ?? ""}|${values?.["time"] ?? ""}`,
+    };
+    const oneShotBuilder = {
+      ...parseCronToBuilder("0 15 20 11 *"),
+      frequency: "none" as const,
+      hour: 15,
+      minute: 0,
+    };
+
+    it("摘要显示具体日期与时刻，而不是「自定义」", () => {
+      const text = describeCronBuilder({ ...oneShotBuilder, startDate: "2026-11-20" }, onceIntl);
+      expect(text).toBe("automations.schedule.onceAt|2026-11-20|15:00");
+    });
+
+    it("兼容 cron 按所选年月日与时分组装", () => {
+      expect(buildCronExpr({ ...oneShotBuilder, startDate: "2026-11-20" })).toBe("0 15 20 11 *");
+    });
+
+    it("卡片摘要对一次性任务同样给出时刻，不退回自定义", () => {
+      const text = describeAutomationCardSchedule(
+        {
+          cronExpr: "0 15 20 11 *",
+          recurring: false,
+          maxRuns: 1,
+          nextRunAt: new Date(2026, 10, 20, 15, 0, 0).getTime(),
+        },
+        onceIntl,
+      );
+      expect(text).toBe("automations.schedule.onceAt|2026-11-20|15:00");
+    });
+
+    it("卡片摘要优先用 scheduleRule.startAt 而不是兼容 cron", () => {
+      const text = describeAutomationCardSchedule(
+        {
+          cronExpr: "* * * * *",
+          recurring: false,
+          maxRuns: 1,
+          scheduleRule: {
+            unit: "minute",
+            interval: 4,
+            hour: 9,
+            minute: 30,
+            anchorAt: new Date(2026, 10, 20, 9, 30, 0).getTime(),
+            startAt: new Date(2026, 10, 20, 9, 30, 0).getTime(),
+          },
+        },
+        onceIntl,
+      );
+      expect(text).toBe("automations.schedule.onceAt|2026-11-20|09:30");
+    });
   });
 });

@@ -5876,6 +5876,7 @@ export function createZCodeAgentService(
         workspaceIdentity: params.workspaceIdentity,
         recurring: params.recurring ?? true,
         maxRuns: params.maxRuns,
+        catchUpMissed: params.catchUpMissed,
         endAt: params.endAt,
         scheduleRule: params.scheduleRule,
       });
@@ -5895,6 +5896,7 @@ export function createZCodeAgentService(
           mode: params.mode === null ? null : (params.mode as ZCodeTaskMode | undefined),
           recurring: params.recurring,
           maxRuns: params.maxRuns,
+          catchUpMissed: params.catchUpMissed,
           endAt: params.endAt,
           scheduleRule: params.scheduleRule,
           scheduleEditedByUser: params.scheduleEditedByUser,

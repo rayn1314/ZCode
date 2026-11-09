@@ -77,6 +77,7 @@ interface AutomationRow {
   location_kind: string;
   recurring: number;
   max_runs: number | null;
+  catch_up_missed: number;
   end_at: number | null;
   schedule_rule: string | null;
   schedule_edited_by_user: number;
@@ -147,6 +148,7 @@ function rowToAutomation(row: AutomationRow): ZCodeAutomation {
     locationKind: row.location_kind === "remote" ? "remote" : "local",
     recurring: row.recurring === 1,
     maxRuns: row.max_runs ?? undefined,
+    catchUpMissed: row.catch_up_missed === 1,
     endAt: row.end_at ?? undefined,
     scheduleRule: row.schedule_rule
       ? (JSON.parse(row.schedule_rule) as ZCodeAutomation["scheduleRule"])
@@ -357,7 +359,7 @@ export class AutomationRepo {
           automation_id, title, cron_expr, prompt, objective, deadline_ms, model, provider, model_selection,
           workspace_key, workspace_path, workspace_identity, project_id, host_id, additional_directories,
           target_task_id, bot_delivery_target, location_kind,
-          recurring, max_runs, end_at, schedule_rule, schedule_edited_by_user,
+          recurring, max_runs, catch_up_missed, end_at, schedule_rule, schedule_edited_by_user,
           run_count, enabled, lifecycle_status,
           next_run_at, last_run_at, running, claimed_at,
           dispatch_status, dispatch_attempts, retry_at, last_error,
@@ -367,7 +369,7 @@ export class AutomationRepo {
           @automation_id, @title, @cron_expr, @prompt, @objective, @deadline_ms, @model, @provider, @model_selection,
           @workspace_key, @workspace_path, @workspace_identity, @project_id, @host_id, @additional_directories,
           @target_task_id, @bot_delivery_target, 'local',
-          @recurring, @max_runs, @end_at, @schedule_rule, 0,
+          @recurring, @max_runs, @catch_up_missed, @end_at, @schedule_rule, 0,
           0, @enabled, @lifecycle_status,
           @next_run_at, NULL, 0, NULL,
           'idle', 0, NULL, NULL,
@@ -404,6 +406,7 @@ export class AutomationRepo {
           : null,
         recurring: params.recurring ? 1 : 0,
         max_runs: params.maxRuns ?? null,
+        catch_up_missed: params.catchUpMissed === true ? 1 : 0,
         end_at: params.endAt ?? null,
         schedule_rule: params.scheduleRule ? JSON.stringify(params.scheduleRule) : null,
         enabled: options.lifecycleStatus === "completed" ? 0 : 1,
@@ -550,6 +553,12 @@ export class AutomationRepo {
       thought_level: existing.thought_level,
       recurring: params.recurring === undefined ? existing.recurring : params.recurring ? 1 : 0,
       max_runs: params.maxRuns === undefined ? existing.max_runs : params.maxRuns,
+      catch_up_missed:
+        params.catchUpMissed === undefined
+          ? existing.catch_up_missed
+          : params.catchUpMissed
+            ? 1
+            : 0,
       end_at: params.endAt === undefined ? existing.end_at : params.endAt,
       schedule_rule:
         params.scheduleRule === undefined
@@ -867,6 +876,7 @@ export class AutomationRepo {
             a.location_kind AS a_location_kind,
             a.recurring AS a_recurring,
             a.max_runs AS a_max_runs,
+            a.catch_up_missed AS a_catch_up_missed,
             a.end_at AS a_end_at,
             a.schedule_rule AS a_schedule_rule,
             a.schedule_edited_by_user AS a_schedule_edited_by_user,
@@ -951,6 +961,7 @@ export class AutomationRepo {
             location_kind: row["a_location_kind"] as string,
             recurring: row["a_recurring"] as number,
             max_runs: (row["a_max_runs"] as number | null) ?? null,
+            catch_up_missed: (row["a_catch_up_missed"] as number | null) ?? 0,
             end_at: (row["a_end_at"] as number | null) ?? null,
             schedule_rule: (row["a_schedule_rule"] as string | null) ?? null,
             schedule_edited_by_user: row["a_schedule_edited_by_user"] as number,
@@ -1513,7 +1524,7 @@ export class AutomationRepo {
           model = @model, provider = @provider,
           model_selection = @model_selection,
           mode = @mode, thought_level = @thought_level,
-          recurring = @recurring, max_runs = @max_runs, end_at = @end_at,
+          recurring = @recurring, max_runs = @max_runs, catch_up_missed = @catch_up_missed, end_at = @end_at,
           schedule_rule = @schedule_rule,
           schedule_edited_by_user = @schedule_edited_by_user,
           next_run_at = @next_run_at, lifecycle_status = @lifecycle_status,
@@ -1535,6 +1546,7 @@ export class AutomationRepo {
         thought_level: row.thought_level,
         recurring: row.recurring,
         max_runs: row.max_runs,
+        catch_up_missed: row.catch_up_missed,
         end_at: row.end_at,
         schedule_rule: row.schedule_rule,
         schedule_edited_by_user: row.schedule_edited_by_user,

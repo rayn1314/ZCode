@@ -215,6 +215,8 @@ export interface ZCodeAgentCreateAutomationParams extends ZCodeAgentWorkspaceTar
   mode?: string;
   recurring?: boolean;
   maxRuns?: number;
+  /** 错过触发窗口时是否补跑一次；缺省 false。 */
+  catchUpMissed?: boolean;
   endAt?: number;
   scheduleRule?: ZCodeAutomationScheduleRule;
 }
@@ -231,6 +233,7 @@ export interface ZCodeAgentUpdateAutomationParams extends ZCodeAgentWorkspaceTar
   mode?: string | null;
   recurring?: boolean;
   maxRuns?: number | null;
+  catchUpMissed?: boolean;
   endAt?: number | null;
   scheduleRule?: ZCodeAutomationScheduleRule | null;
   scheduleEditedByUser?: boolean;

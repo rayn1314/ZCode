@@ -48,6 +48,8 @@ export const TID_AUTOMATION_YEAR_DAY_OPTION = "automation-year-day-option";
 export const TID_AUTOMATION_SCHEDULE_PREVIEW = "automation-schedule-preview";
 export const TID_AUTOMATION_SCHEDULE_ADD = "automation-schedule-add";
 export const TID_AUTOMATION_SCHEDULE_DELETE = "automation-schedule-delete";
+/** 「开始」从「尽快」切成具体日期的入口；一次性任务的开始日期用同一控件。 */
+export const TID_AUTOMATION_START_DATE_PICK = "automation-start-date-pick";
 export const TID_CRON_CREATE_CARD = "cron-create-card";
 export const TID_CRON_CREATE_OPEN = "cron-create-open";
 export const TID_OFFPEAK_CREATE_CARD = "offpeak-create-card";

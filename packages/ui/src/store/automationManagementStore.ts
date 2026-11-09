@@ -33,6 +33,7 @@ export interface CreateAutomationInput {
   mode?: string;
   recurring?: boolean;
   maxRuns?: number;
+  catchUpMissed?: boolean;
   endAt?: number;
   scheduleRule?: ZCodeAutomationScheduleRule;
   // 「设为会话目标」三字段：objective 目标描述、deadlineMs 执行截止（未来墙钟）、
@@ -53,6 +54,7 @@ export interface UpdateAutomationInput {
   mode?: string | null;
   recurring?: boolean;
   maxRuns?: number | null;
+  catchUpMissed?: boolean;
   endAt?: number | null;
   scheduleRule?: ZCodeAutomationScheduleRule | null;
   scheduleEditedByUser?: boolean;

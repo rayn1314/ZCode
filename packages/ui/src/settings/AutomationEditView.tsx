@@ -40,6 +40,7 @@ import {
   TID_AUTOMATION_SCHEDULE_ADD,
   TID_AUTOMATION_SCHEDULE_DELETE,
   TID_AUTOMATION_SCHEDULE_PREVIEW,
+  TID_AUTOMATION_START_DATE_PICK,
   TID_AUTOMATION_YEAR_DAY_OPTION,
   TID_AUTOMATION_YEAR_MONTH_OPTION,
   TID_AUTOMATION_YEAR_MONTHDAY,
@@ -151,6 +152,7 @@ import {
   formatGmtOffset,
   isSessionCreatedAutomation as resolveIsSessionCreatedAutomation,
   parseCronToBuilder,
+  parseStartDateValue,
   resolveAutomationStatusKind,
   WEEKDAY_ORDER,
   type AutomationStatusKind,
@@ -165,7 +167,15 @@ import type {
 } from "@/store/automationManagementStore.js";
 
 const MODEL_ITEM_NEVER_LOCKED = () => false;
-const FREQUENCIES: CronFrequency[] = ["hourly", "daily", "weekdays", "weekly", "monthly", "custom"];
+const FREQUENCIES: CronFrequency[] = [
+  "none",
+  "hourly",
+  "daily",
+  "weekdays",
+  "weekly",
+  "monthly",
+  "custom",
+];
 const isCronFrequency = (value: string): value is CronFrequency =>
   FREQUENCIES.includes(value as CronFrequency);
 /** 运行历史每页条数。 */
@@ -1129,11 +1139,28 @@ function initialBuilder(
   const parsedBuilder = parseCronToBuilder(editing.cronExpr);
   if (!editing.scheduleRule) return parsedBuilder;
 
+  // 一次性任务（recurring=false 且上限 1）在表单里是「重复=不重复」+ 具体开始时刻，
+  // 不能回显成「自定义」再让用户重选一遍频率。
+  const isOneShot = editing.recurring === false && (editing.maxRuns ?? 1) <= 1;
+  const ruleStartAt = editing.scheduleRule.startAt ?? editing.scheduleRule.anchorAt;
+  if (isOneShot) {
+    return {
+      ...parsedBuilder,
+      frequency: "none",
+      hour: editing.scheduleRule.hour,
+      minute: editing.scheduleRule.minute,
+      startDate: toDateInputValue(ruleStartAt),
+    };
+  }
+
   return {
     ...parsedBuilder,
     frequency: "custom",
     hour: editing.scheduleRule.hour,
     minute: editing.scheduleRule.minute,
+    startDate: editing.scheduleRule.startAt
+      ? toDateInputValue(editing.scheduleRule.startAt)
+      : parsedBuilder.startDate,
     customInterval: editing.scheduleRule.interval,
     customUnit: editing.scheduleRule.unit,
     customWeekdays: editing.scheduleRule.weekdays ?? [1],
@@ -1260,6 +1287,12 @@ export function AutomationEditView({
   const currentEditSignaturesRef = useRef<AutomationEditFieldSignatures | null>(null);
   const touchedFieldBaselinesRef = useRef<Partial<AutomationEditFieldSignatures>>({});
   const [endAt, setEndAt] = useState<number | undefined>(() => editing?.endAt);
+  // 结束条件之「最多运行 N 次」：空 = 不限（无限重复）。一次性任务固定 1 次，不显示该输入。
+  const [maxRunsInput, setMaxRunsInput] = useState(() =>
+    editing?.maxRuns !== undefined ? String(editing.maxRuns) : "",
+  );
+  // 任务级「错过也补跑」：到点时电脑关着/App 没开，开机后是否补跑一次。
+  const [catchUpMissed, setCatchUpMissed] = useState(() => editing?.catchUpMissed === true);
   // 「设为会话目标」段：执行截止（墙钟 ms，未来）、目标描述、承载会话（可选，不选=触发时新建会话）。
   const [deadlineMs, setDeadlineMs] = useState<number | undefined>(() => editing?.deadlineMs);
   const [objective, setObjective] = useState(() => editing?.objective ?? "");
@@ -1685,6 +1718,21 @@ export function AutomationEditView({
     [activeThoughtOption, effectiveReasoningLevel],
   );
 
+  // 「开始日期」→ 首轮绝对时刻（本地日历）；缺省 undefined = 尽快（下一次匹配时刻）。
+  const scheduleStartAt = useMemo(() => {
+    const startDate = parseStartDateValue(builder.startDate);
+    if (!startDate) return undefined;
+    return new Date(
+      startDate.getFullYear(),
+      startDate.getMonth(),
+      startDate.getDate(),
+      builder.hour,
+      builder.minute,
+      0,
+      0,
+    ).getTime();
+  }, [builder.startDate, builder.hour, builder.minute]);
+
   const requiredFieldErrors = useMemo(
     () =>
       resolveAutomationEditRequiredFieldErrors({
@@ -1697,6 +1745,10 @@ export function AutomationEditView({
   const deadlineUnchanged = editing ? editing.deadlineMs === deadlineMs : false;
   const deadlineInvalid =
     deadlineMs !== undefined && !deadlineUnchanged && deadlineMs <= Date.now();
+  // 一次性任务必须有明确的未来开始时刻：「尽快」对一次性没有意义（不知道该落在哪天）。
+  const oneShotScheduleInvalid =
+    builder.frequency === "none" &&
+    (scheduleStartAt === undefined || scheduleStartAt <= Date.now());
   const hasValidWorkspace = Boolean(editing || selectedWorkspace);
   const submissionContextReady =
     hasValidWorkspace &&
@@ -1705,7 +1757,11 @@ export function AutomationEditView({
     selectedModelItem !== null &&
     Boolean(effectiveReasoningLevel) &&
     !modelSelectionView?.selectionIssue;
-  const canSubmit = submissionContextReady && requiredFieldErrors.length === 0 && !deadlineInvalid;
+  const canSubmit =
+    submissionContextReady &&
+    requiredFieldErrors.length === 0 &&
+    !deadlineInvalid &&
+    !oneShotScheduleInvalid;
 
   const requestRequiredFieldValidation = useCallback(
     (source: "save" | "run-now") => {
@@ -1716,42 +1772,91 @@ export function AutomationEditView({
         source,
         invalidFields: requiredFieldErrors,
         deadlineInvalid,
+        oneShotScheduleInvalid,
       });
-      return requiredFieldErrors.length === 0 && !deadlineInvalid;
+      return requiredFieldErrors.length === 0 && !deadlineInvalid && !oneShotScheduleInvalid;
     },
-    [deadlineInvalid, editing?.automationId, requiredFieldErrors],
+    [deadlineInvalid, editing?.automationId, oneShotScheduleInvalid, requiredFieldErrors],
   );
 
-  const currentScheduleRule = useMemo<ZCodeAutomationScheduleRule | undefined>(
-    () =>
-      builder.frequency === "custom"
-        ? {
-            unit: builder.customUnit,
-            interval: builder.customInterval,
-            hour: builder.hour,
-            minute: builder.minute,
-            anchorAt: editing?.scheduleRule?.anchorAt ?? Date.now(),
-            weekdays: builder.customWeekdays,
-            monthDays: builder.customMonthDays,
-            // months 仅对 yearly 有意义；其它单位置空，JSON.stringify 会丢弃 undefined。
-            months: builder.customUnit === "yearly" ? [builder.customMonth] : undefined,
-            monthlyMode: builder.customMonthlyMode,
-          }
-        : undefined,
-    [builder, editing?.scheduleRule?.anchorAt],
-  );
+  const currentScheduleRule = useMemo<ZCodeAutomationScheduleRule | undefined>(() => {
+    if (builder.frequency === "none") {
+      // 一次性：startAt 是权威触发时刻；unit/interval 只是中性载体，不参与推进。
+      const start = scheduleStartAt ?? Date.now();
+      return {
+        unit: "daily",
+        interval: 1,
+        hour: builder.hour,
+        minute: builder.minute,
+        anchorAt: start,
+        startAt: start,
+      };
+    }
+    if (builder.frequency === "custom") {
+      return {
+        unit: builder.customUnit,
+        interval: builder.customInterval,
+        hour: builder.hour,
+        minute: builder.minute,
+        anchorAt: editing?.scheduleRule?.anchorAt ?? scheduleStartAt ?? Date.now(),
+        startAt: scheduleStartAt,
+        weekdays: builder.customWeekdays,
+        monthDays: builder.customMonthDays,
+        // months 仅对 yearly 有意义；其它单位置空，JSON.stringify 会丢弃 undefined。
+        months: builder.customUnit === "yearly" ? [builder.customMonth] : undefined,
+        monthlyMode: builder.customMonthlyMode,
+      };
+    }
+    // 只有用户显式选了开始日期时才落规则；否则继续走纯 cron 语义（开始 = 下一次匹配）。
+    if (scheduleStartAt === undefined) return undefined;
+    const base = {
+      hour: builder.hour,
+      minute: builder.minute,
+      anchorAt: scheduleStartAt,
+      startAt: scheduleStartAt,
+      interval: 1,
+    };
+    switch (builder.frequency) {
+      case "hourly":
+        return { ...base, unit: "hourly", hour: 0 };
+      case "daily":
+        return { ...base, unit: "daily" };
+      case "weekdays":
+        return { ...base, unit: "weekly", weekdays: [1, 2, 3, 4, 5] };
+      case "weekly":
+        return { ...base, unit: "weekly", weekdays: builder.weekdays };
+      case "monthly":
+        return { ...base, unit: "monthly", monthDays: [builder.dayOfMonth] };
+      default:
+        return undefined;
+    }
+  }, [builder, editing?.scheduleRule?.anchorAt, scheduleStartAt]);
 
   const buildSubmitInput = useCallback(
     ({ modeValue }: { modeValue: string }): CreateAutomationInput | UpdateAutomationInput => {
       if (!effectiveSelection || !effectiveReasoningLevel) {
         throw new Error("Automation model selection is required");
       }
+      // 「重复 = 不重复」就是一次性任务：recurring=false 且上限 1。
+      // 「重复 = 某频率」时由「最多运行 N 次」决定有限还是无限：填了次数 = 有限次，留空 = 无限重复。
+      const oneShot = builder.frequency === "none";
+      const parsedMaxRuns = /^\d+$/.test(maxRunsInput.trim())
+        ? Math.max(1, Number(maxRunsInput.trim()))
+        : undefined;
+      const recurring = oneShot ? false : parsedMaxRuns === undefined;
       return {
         title: title.trim(),
         cronExpr,
         prompt: prompt.trim(),
-        // 编辑会话内创建的有限次任务时，不能固定改成循环任务。
-        recurring: editing?.recurring ?? true,
+        recurring,
+        ...(oneShot
+          ? { maxRuns: 1 }
+          : parsedMaxRuns !== undefined
+            ? { maxRuns: parsedMaxRuns }
+            : editing && recurring
+              ? { maxRuns: null }
+              : {}),
+        catchUpMissed,
         ...(editing ? { endAt: endAt ?? null } : endAt ? { endAt } : {}),
         // 「设为会话目标」三字段：编辑态用 null 显式清除；新建态缺省不携带。
         ...(editing
@@ -1782,11 +1887,14 @@ export function AutomationEditView({
       };
     },
     [
+      builder.frequency,
+      catchUpMissed,
       cronExpr,
       currentScheduleRule,
       deadlineMs,
       editing,
       endAt,
+      maxRunsInput,
       objective,
       preserveSessionCreatedSchedule,
       prompt,
@@ -1806,6 +1914,9 @@ export function AutomationEditView({
       schedule: JSON.stringify({
         cronExpr,
         endAt: endAt ?? null,
+        // 结束条件与错过补跑同属调度语义，必须参与脏检查，否则改了不会出现在待保存状态里。
+        maxRuns: maxRunsInput.trim() || null,
+        catchUpMissed,
         scheduleRule: preserveSessionCreatedSchedule
           ? null
           : normalizeAutomationScheduleRule(currentScheduleRule ?? null),
@@ -1815,10 +1926,12 @@ export function AutomationEditView({
       model,
     };
   }, [
+    catchUpMissed,
     cronExpr,
     currentScheduleRule,
     editing,
     endAt,
+    maxRunsInput,
     preserveSessionCreatedSchedule,
     mode,
     model,
@@ -2297,6 +2410,11 @@ export function AutomationEditView({
                               ...previous,
                               frequency,
                               ...(frequency === "weekdays" ? { weekdays: [1, 2, 3, 4, 5] } : {}),
+                              ...(frequency === "none"
+                                ? {
+                                    startDate: previous.startDate ?? toDateInputValue(Date.now()),
+                                  }
+                                : {}),
                             }));
                             setScheduleRemoved(false);
                           }}
@@ -2335,7 +2453,15 @@ export function AutomationEditView({
                             ...prev,
                             frequency: value,
                             ...(value === "weekdays" ? { weekdays: [1, 2, 3, 4, 5] } : {}),
+                            // 一次性必须有具体日期：默认落到今天，用户再按需改。
+                            ...(value === "none"
+                              ? { startDate: prev.startDate ?? toDateInputValue(Date.now()) }
+                              : {}),
                           }));
+                          // 从「不重复」切回某个频率时清掉一次性遗留的 1 次上限，否则新频率会变成只跑一次。
+                          if (builder.frequency === "none" && value !== "none") {
+                            setMaxRunsInput("");
+                          }
                         }}
                       >
                         {/* 修复原因：频率触发器曾写死深色值，导致浅色主题下对比失真；
@@ -2445,6 +2571,20 @@ export function AutomationEditView({
                           </span>
                           <AutomationChevronDownIcon />
                         </button>
+                      ) : null}
+
+                      {/* 一次性任务的「开始」就是它的执行日期，直接放在时间前面。 */}
+                      {builder.frequency === "none" ? (
+                        <EndDatePicker
+                          value={builder.startDate ?? toDateInputValue(Date.now())}
+                          min={toDateInputValue(Date.now())}
+                          disabled={false}
+                          intl={intl}
+                          onChange={(value) => {
+                            markFieldTouched("schedule");
+                            setBuilder((prev) => ({ ...prev, startDate: value }));
+                          }}
+                        />
                       ) : null}
 
                       {builder.frequency !== "custom" && builder.frequency !== "hourly" ? (
@@ -2605,6 +2745,151 @@ export function AutomationEditView({
                         <AutomationTrashIcon />
                       </button>
                     </div>
+
+                    {/* 第二行：把「什么时候开始」「什么时候结束」「错过怎么办」从频率里拆出来。
+                        放在同一字段内而不是塞进主行，避免标签行被撑高（主行是 36px 固定高度）。 */}
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pl-1 pt-1 text-ui-base leading-5 text-foreground-subtle">
+                      {builder.frequency !== "none" ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>{intl.formatMessage({ id: "automations.form.start.label" })}</span>
+                          {builder.startDate ? (
+                            <>
+                              <EndDatePicker
+                                value={builder.startDate}
+                                min={toDateInputValue(Date.now())}
+                                disabled={false}
+                                intl={intl}
+                                onChange={(value) => {
+                                  markFieldTouched("schedule");
+                                  setBuilder((prev) => ({ ...prev, startDate: value }));
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="text-foreground-subtle underline-offset-2 hover:text-foreground hover:underline"
+                                onClick={() => {
+                                  markFieldTouched("schedule");
+                                  setBuilder((prev) => ({ ...prev, startDate: undefined }));
+                                }}
+                              >
+                                {intl.formatMessage({ id: "automations.form.start.asap" })}
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              data-testid={TID_AUTOMATION_START_DATE_PICK}
+                              className="rounded-full bg-hover px-2 py-px text-foreground hover:bg-selected"
+                              onClick={() => {
+                                markFieldTouched("schedule");
+                                setBuilder((prev) => ({
+                                  ...prev,
+                                  startDate: toDateInputValue(Date.now()),
+                                }));
+                              }}
+                            >
+                              {intl.formatMessage({ id: "automations.form.start.asap" })}
+                            </button>
+                          )}
+                        </span>
+                      ) : null}
+
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>{intl.formatMessage({ id: "automations.form.ends.label" })}</span>
+                        {builder.frequency === "none" ? (
+                          <span>{intl.formatMessage({ id: "automations.form.ends.once" })}</span>
+                        ) : (
+                          <>
+                            <span className="inline-flex items-center gap-1">
+                              <span>
+                                {intl.formatMessage({
+                                  id: "automations.form.ends.maxRunsPrefix",
+                                })}
+                              </span>
+                              <Input
+                                value={maxRunsInput}
+                                inputMode="numeric"
+                                placeholder={intl.formatMessage({
+                                  id: "automations.form.ends.maxRunsPlaceholder",
+                                })}
+                                onChange={(event) => {
+                                  markFieldTouched("schedule");
+                                  // 只接受非负整数文本，避免把 "1e3" / "-2" 写进 maxRuns。
+                                  const next = event.target.value.replace(/\D/g, "");
+                                  setMaxRunsInput(next);
+                                }}
+                                className="h-7 w-14 rounded-lg border-input-border bg-input px-2 text-center tabular-nums text-foreground"
+                              />
+                              <span>
+                                {intl.formatMessage({
+                                  id: "automations.form.ends.maxRunsSuffix",
+                                })}
+                              </span>
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              {endAt !== undefined ? (
+                                <>
+                                  <EndDatePicker
+                                    value={toDateInputValue(endAt)}
+                                    min={toDateInputValue(Date.now())}
+                                    disabled={false}
+                                    intl={intl}
+                                    onChange={(value) => {
+                                      markFieldTouched("schedule");
+                                      setEndAt(localDateEndTimestamp(value));
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="text-foreground-subtle underline-offset-2 hover:text-foreground hover:underline"
+                                    onClick={() => {
+                                      markFieldTouched("schedule");
+                                      setEndAt(undefined);
+                                    }}
+                                  >
+                                    {intl.formatMessage({ id: "automations.form.ends.never" })}
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="rounded-full bg-hover px-2 py-px text-foreground hover:bg-selected"
+                                  onClick={() => {
+                                    markFieldTouched("schedule");
+                                    setEndAt(
+                                      localDateEndTimestamp(
+                                        toDateInputValue(Date.now() + 7 * 24 * 60 * 60_000),
+                                      ),
+                                    );
+                                  }}
+                                >
+                                  {intl.formatMessage({ id: "automations.form.ends.onDate" })}
+                                </button>
+                              )}
+                            </span>
+                          </>
+                        )}
+                      </span>
+
+                      <label className="inline-flex cursor-pointer items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={catchUpMissed}
+                          className="size-3.5 accent-primary"
+                          onChange={(event) => {
+                            markFieldTouched("schedule");
+                            setCatchUpMissed(event.target.checked);
+                          }}
+                        />
+                        <span>{intl.formatMessage({ id: "automations.form.catchUp.label" })}</span>
+                      </label>
+                    </div>
+
+                    {oneShotScheduleInvalid ? (
+                      <p className="pl-1 pt-1 text-ui-base leading-5 text-danger">
+                        {intl.formatMessage({ id: "automations.form.schedule.invalidStart" })}
+                      </p>
+                    ) : null}
                   </>
                 )}
 

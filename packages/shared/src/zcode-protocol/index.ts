@@ -4144,6 +4144,8 @@ export const zcodeAutomationScheduleRuleSchema = z
     hour: z.number().int().min(0).max(23),
     minute: z.number().int().min(0).max(59),
     anchorAt: z.number().int(),
+    /** 首次触发时刻；缺省回退 anchorAt（旧记录）。 */
+    startAt: timestampMsSchema.optional(),
     weekdays: z.array(z.number().int().min(0).max(6)).optional(),
     monthDays: z.array(z.number().int().min(1).max(31)).optional(),
     /** yearly 用：1-12 人类月份。缺省回退 anchorAt 的月份（兼容未写该字段的旧记录）。 */
@@ -4184,6 +4186,8 @@ export const zcodeAutomationProtocolSchema = z
     runCount: z.number().int().nonnegative(),
     recurring: z.boolean(),
     maxRuns: z.number().int().positive().optional(),
+    /** 错过触发窗口时是否补跑一次；缺省 false。 */
+    catchUpMissed: z.boolean().optional(),
     // 自定义重复规则；缺省时调度回退到解析 cronExpr。会话卡片必须读到本字段才能展示
     // cron 无法表达的真实间隔（如每50小时、每40天，兼容 cronExpr 只是 0 * * * *）。
     scheduleRule: zcodeAutomationScheduleRuleSchema.optional(),
@@ -4209,6 +4213,7 @@ export const zcodeAutomationCreateParamsSchema = z
     botDeliveryTarget: zcodeAutomationBotDeliveryTargetSchema.optional(),
     recurring: z.boolean().optional(),
     maxRuns: z.number().int().positive().optional(),
+    catchUpMissed: z.boolean().optional(),
     // 会话侧自定义重复 carrier：每 N 分钟/小时/天/周/月/年均通过此字段归一化为权威 scheduleRule，
     // cronExpr 仅作合法兼容展示。
     intervalUnit: zcodeAutomationIntervalUnitSchema.optional(),
@@ -4256,6 +4261,7 @@ export const zcodeAutomationUpdateParamsSchema = z
     targetTaskId: nonEmptyString.nullable().optional(),
     recurring: z.boolean().optional(),
     maxRuns: z.number().int().positive().nullable().optional(),
+    catchUpMissed: z.boolean().optional(),
     // 会话侧自定义重复 carrier（同 create 侧语义）。
     intervalUnit: zcodeAutomationIntervalUnitSchema.optional(),
     interval: z.number().int().min(1).max(200).optional(),
@@ -4271,6 +4277,7 @@ export const zcodeAutomationUpdateParamsSchema = z
       input.targetTaskId !== undefined ||
       input.recurring !== undefined ||
       input.maxRuns !== undefined ||
+      input.catchUpMissed !== undefined ||
       input.intervalUnit !== undefined,
     { message: "automation update requires at least one field" },
   )

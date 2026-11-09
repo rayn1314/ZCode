@@ -143,8 +143,12 @@ export class AutomationService {
     }
     // 标准 `*/N` cron 会对齐墙钟刻度，11:46 创建“每 10 分钟”会在 11:50
     // 提前触发。产品语义是从创建时刻计时，因此缺少显式规则时在领域层补上分钟锚点。
+    // 用户显式选了开始时间时，推进基准就是那个时刻而不是创建时刻。
     const scheduleRule = normalizedParams.scheduleRule
-      ? { ...normalizedParams.scheduleRule, anchorAt: createdAt }
+      ? {
+          ...normalizedParams.scheduleRule,
+          anchorAt: normalizedParams.scheduleRule.startAt ?? createdAt,
+        }
       : isTemplate
         ? undefined
         : inferMinuteIntervalScheduleRule(normalizedParams.cronExpr, createdAt);
@@ -279,16 +283,23 @@ export class AutomationService {
     if (effectiveDirectScheduleRule) {
       assertValidAutomationScheduleRule(effectiveDirectScheduleRule);
     }
+    // 「定义未变」= 频率参数与开始时刻都没改；只有这种保存才保留旧锚点。
+    // startAt 不在 scheduleRuleDefinition 的展示字段里，必须单独比较，否则改开始时间不会重新计时。
+    const unchangedScheduleDefinition = Boolean(
+      existing.scheduleRule &&
+      effectiveDirectScheduleRule &&
+      scheduleRuleDefinition(existing.scheduleRule) ===
+        scheduleRuleDefinition(effectiveDirectScheduleRule) &&
+      (existing.scheduleRule.startAt ?? null) === (effectiveDirectScheduleRule.startAt ?? null),
+    );
     const explicitScheduleRule = effectiveDirectScheduleRule
       ? {
           ...effectiveDirectScheduleRule,
-          // 规则内容没变只是保存其它字段时保留原锚点；真正修改频率才从本次保存重新计时。
-          anchorAt:
-            existing.scheduleRule &&
-            scheduleRuleDefinition(existing.scheduleRule) ===
-              scheduleRuleDefinition(effectiveDirectScheduleRule)
-              ? existing.scheduleRule.anchorAt
-              : updatedAt,
+          // 规则内容没变只是保存其它字段时保留原锚点；真正修改频率或开始时间才重新计时。
+          // 开始时间本身就是推进基准，显式给了就锚在那里，否则从本次保存开始。
+          anchorAt: unchangedScheduleDefinition
+            ? (existing.scheduleRule?.anchorAt ?? updatedAt)
+            : (effectiveDirectScheduleRule.startAt ?? updatedAt),
         }
       : effectiveDirectScheduleRule;
     // cron 改变但调用方没有显式 scheduleRule 时，旧规则不能继续覆盖新 cron；分钟间隔以本次

@@ -52,6 +52,10 @@ export function assertValidAutomationScheduleRule(rule: ZCodeAutomationScheduleR
   if (!Number.isInteger(rule.minute) || rule.minute < 0 || rule.minute > 59) {
     throw new InvalidAutomationScheduleRuleError("minute 必须是 0-59 的整数");
   }
+  // 开始时间是绝对墙钟毫秒；非法值会让 nextRunAt 变成 NaN 而被当作“永不到期”静默丢任务。
+  if (rule.startAt !== undefined && (!Number.isSafeInteger(rule.startAt) || rule.startAt <= 0)) {
+    throw new InvalidAutomationScheduleRuleError("startAt 必须是有效的毫秒时间戳");
+  }
   if (
     rule.monthlyMode !== undefined &&
     rule.monthlyMode !== "date" &&

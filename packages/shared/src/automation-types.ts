@@ -38,6 +38,12 @@ export interface ZCodeAutomationScheduleRule {
   hour: number;
   minute: number;
   anchorAt: number;
+  /**
+   * 首次触发时刻（毫秒，绝对墙钟）。与 anchorAt 拆开：anchorAt 是「推进基准」，
+   * startAt 是用户选的「什么时候开始」。缺省回退 anchorAt（旧记录 = 创建/修改时刻）。
+   * 间隔类以它为推进原点；日历类以它所在日/周/月/年为搜索起点且不早于它。
+   */
+  startAt?: number;
   weekdays?: number[];
   monthDays?: number[];
   /** yearly 用：1-12 人类月份。缺省回退 anchorAt 的月份（兼容未写该字段的旧记录）。 */
@@ -96,6 +102,11 @@ export interface ZCodeAutomation {
   /** true=无限循环；false=有限次（配合 maxRuns）。 */
   recurring: boolean;
   maxRuns?: number;
+  /**
+   * 错过触发窗口（关机/休眠/退出）时是否补跑一次。默认 false = 记 skipped 并推进下一周期
+   * （一次性任务直接进入终态）；true = 照常派发，scheduledAt 保留原计划时刻。
+   */
+  catchUpMissed?: boolean;
   /** 自定义重复的截止时间（本地所选日期的日末，毫秒时间戳）。 */
   endAt?: number;
   scheduleRule?: ZCodeAutomationScheduleRule;
@@ -185,6 +196,8 @@ export interface ZCodeAutomationCreateParams {
   botDeliveryTarget?: ZCodeAutomationBotDeliveryTarget;
   recurring: boolean;
   maxRuns?: number;
+  /** 错过触发窗口时是否补跑一次；缺省 false。 */
+  catchUpMissed?: boolean;
   endAt?: number;
   scheduleRule?: ZCodeAutomationScheduleRule;
   /**
@@ -216,6 +229,8 @@ export interface ZCodeAutomationUpdateParams {
   recurring?: boolean;
   /** undefined=通常不修改；recurring=true 时领域层会自动清空旧上限；显式 null 必须同时传 recurring=true。 */
   maxRuns?: number | null;
+  /** undefined=不修改；true/false 显式切换「错过也补跑」。 */
+  catchUpMissed?: boolean;
   /** undefined=不修改；null=永不结束。 */
   endAt?: number | null;
   /** undefined=不修改；null=恢复为普通 cron。 */

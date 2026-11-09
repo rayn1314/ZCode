@@ -379,4 +379,45 @@ describe("automationCron", () => {
       ).toThrow();
     });
   });
+
+  describe("startAt：把「开始时间」与「重复频率」拆开", () => {
+    it("分钟间隔：起点在未来时首轮就是起点，不被 floor 公式推成 origin+interval", () => {
+      const startAt = new Date(2023, 10, 14, 20, 5, 0).getTime();
+      const from = new Date(2023, 10, 14, 20, 0, 0).getTime();
+      const next = computeScheduleRuleNextRunAt(
+        { unit: "minute", interval: 5, hour: 20, minute: 5, anchorAt: startAt, startAt },
+        from,
+      );
+      expect(next).toBe(startAt);
+    });
+
+    it("每天：首轮落在 startAt 当天，不早于 startAt", () => {
+      const startAt = new Date(2023, 11, 1, 9, 0, 0).getTime();
+      const from = new Date(2023, 10, 14, 20, 0, 0).getTime();
+      const next = computeScheduleRuleNextRunAt(
+        { unit: "daily", interval: 1, hour: 9, minute: 0, anchorAt: startAt, startAt },
+        from,
+      );
+      expect(next).toBe(startAt);
+    });
+
+    it("每天：基准已过 startAt 时按起点周期推进到下一个匹配时刻", () => {
+      const startAt = new Date(2023, 11, 1, 9, 0, 0).getTime();
+      const from = new Date(2023, 11, 3, 10, 0, 0).getTime();
+      const next = computeScheduleRuleNextRunAt(
+        { unit: "daily", interval: 1, hour: 9, minute: 0, anchorAt: startAt, startAt },
+        from,
+      );
+      expect(next).toBe(new Date(2023, 11, 4, 9, 0, 0).getTime());
+    });
+
+    it("缺省 startAt 时回退 anchorAt，行为与改造前一致", () => {
+      const anchor = new Date(2023, 10, 14, 20, 0, 0).getTime();
+      const next = computeScheduleRuleNextRunAt(
+        { unit: "daily", interval: 1, hour: 9, minute: 0, anchorAt: anchor },
+        anchor,
+      );
+      expect(next).toBe(new Date(2023, 10, 15, 9, 0, 0).getTime());
+    });
+  });
 });

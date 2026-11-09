@@ -51,7 +51,14 @@ export function resolveAutomationStatusKind(
 }
 
 /** cron builder 支持的频率类型（覆盖 Feishu 自定义重复里最常用的几种）。 */
-export type CronFrequency = "hourly" | "daily" | "weekdays" | "weekly" | "monthly" | "custom";
+export type CronFrequency =
+  | "none"
+  | "hourly"
+  | "daily"
+  | "weekdays"
+  | "weekly"
+  | "monthly"
+  | "custom";
 export type CustomRepeatUnit = "minute" | "hourly" | "daily" | "weekly" | "monthly" | "yearly";
 export type CustomMonthlyMode = "date" | "weekday";
 
@@ -61,6 +68,11 @@ export interface CronBuilderState {
   hour: number;
   /** daily/weekly/monthly 用：0-59 */
   minute: number;
+  /**
+   * 「什么时候开始」：本地日期 YYYY-MM-DD。缺省 = 尽快（下一次匹配时刻），
+   * 一次性任务必填。它是 scheduleRule.startAt 的 UI 载体，与重复频率解耦。
+   */
+  startDate?: string;
   /** weekly 用：0(周日)-6(周六) 的集合 */
   weekdays: number[];
   /** monthly 用：1-31 */
@@ -79,6 +91,22 @@ export interface CronBuilderState {
 export const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
 
 const pad2 = (value: number): string => String(value).padStart(2, "0");
+
+/**
+ * 「开始日期」输入值（YYYY-MM-DD）→ 本地日期。非法/缺省返回 null，调用方按「尽快」处理。
+ * 用本地日历构造而不是 `new Date(字符串)`：后者按 UTC 解析，跨时区会偏一天。
+ */
+export function parseStartDateValue(value: string | undefined): Date | null {
+  if (!value) return null;
+  const parts = value.split("-");
+  if (parts.length !== 3) return null;
+  const year = Number(parts[0]);
+  const month = Number(parts[1]);
+  const day = Number(parts[2]);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null;
+  const date = new Date(year, month - 1, day);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
 const AUTOMATION_CARD_RELATIVE_NEXT_RUN_THRESHOLD_MS = 30 * 24 * 60 * 60 * 1000;
 
 export function isSessionCreatedAutomation(
@@ -99,6 +127,11 @@ export function buildAutomationEditCronExpr(
 export function buildCronExpr(state: CronBuilderState): string {
   const { frequency, hour, minute, weekdays, dayOfMonth, rawExpr } = state;
   switch (frequency) {
+    case "none": {
+      // 一次性任务的 cron 只作兼容展示；权威触发时刻是 scheduleRule.startAt。
+      const start = parseStartDateValue(state.startDate) ?? new Date();
+      return `${minute} ${hour} ${start.getDate()} ${start.getMonth() + 1} *`;
+    }
     case "hourly":
       // 每小时的第 <minute> 分钟。
       return `${minute} * * * *`;
@@ -269,6 +302,11 @@ function weekdayLabel(day: number, intl: IntlLike): string {
 export function describeCronBuilder(state: CronBuilderState, intl: IntlLike): string {
   const time = `${pad2(state.hour)}:${pad2(state.minute)}`;
   switch (state.frequency) {
+    case "none": {
+      const start = parseStartDateValue(state.startDate) ?? new Date();
+      const dateLabel = `${start.getFullYear()}-${pad2(start.getMonth() + 1)}-${pad2(start.getDate())}`;
+      return intl.formatMessage({ id: "automations.schedule.onceAt" }, { date: dateLabel, time });
+    }
     case "hourly":
       return intl.formatMessage(
         { id: "automations.schedule.hourly" },

@@ -136,6 +136,22 @@ const definitions = [
     checksumInput: [TASK_GOAL_MERGE_MIGRATION_SQL],
     apply: applyTaskGoalMergeMigration,
   },
+  {
+    // fork 的任务级「错过也补跑」开关。AUTOMATION_SCHEMA 与 columns 参与 0001 的 checksum，
+    // 只能冻结不改；新列沿用 0004 的幂等 ADD COLUMN 做法，新库同样在初始化后跑一次。
+    id: "0008_automation_catch_up_missed",
+    touchedTables: ["automations"],
+    checksumInput: ["automations.catch_up_missed", "integer-not-null-default-0"],
+    apply: (db: DatabaseSync) => {
+      const exists = db
+        .prepare("PRAGMA table_info(automations)")
+        .all()
+        .some((entry) => entry.name === "catch_up_missed");
+      if (!exists) {
+        db.exec("ALTER TABLE automations ADD COLUMN catch_up_missed INTEGER NOT NULL DEFAULT 0");
+      }
+    },
+  },
 ] as const;
 /**
  * 已发布迁移的冻结顺序表。账本判定「最后应用的迁移」用的是 `ORDER BY id DESC LIMIT 1`，

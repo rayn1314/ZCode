@@ -135,10 +135,18 @@ async function handleClaimed(automation: ZCodeAutomation, now: number): Promise<
   });
   const isRetry = automation.dispatchAttempts > 0;
 
-  // misfire：首轮（非重试）且计划触发时间已远早于 now → 认定错过窗口，跳过不补跑。
+  // misfire：首轮（非重试）且计划触发时间已远早于 now → 认定错过窗口。
+  // 任务级 catchUpMissed=true 时不跳过：照常派发一次，scheduledAt 仍用原计划时刻，
+  // runId 的幂等边界不变；补跑结束后按正常结算推进（一次性任务随之进入终态）。
   const missed =
     !isRetry && automation.nextRunAt != null && automation.nextRunAt <= now - MISFIRE_GRACE_MS;
-  if (missed) {
+  if (missed && automation.catchUpMissed === true) {
+    log(
+      "info",
+      `catch-up missed window automation=${automation.automationId} scheduledAt=${scheduledAt} lateMs=${now - scheduledAt}`,
+    );
+  }
+  if (missed && automation.catchUpMissed !== true) {
     // 纯一次性任务（如 delayMinutes 落成的 minute scheduleRule）错过窗口后，
     // 通用重算会给出 anchorAt + k*interval 的下一周期，让“只跑一次”的提醒在后续周期
     // 继续执行。一次性语义是确定的目标时刻，错过即终态，不得再排程新的执行承诺。

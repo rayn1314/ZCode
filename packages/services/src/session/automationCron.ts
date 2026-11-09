@@ -135,14 +135,19 @@ export function computeScheduleRuleNextRunAt(
   from = Date.now(),
 ): number | null {
   const interval = Math.max(1, Math.floor(rule.interval));
-  const anchor = new Date(rule.anchorAt);
+  // 「什么时候开始」与「多久重复一次」是两个概念：startAt 是用户选的首轮时刻，
+  // anchorAt 只是推进基准。旧记录没有 startAt 时回退到 anchorAt，行为与改造前一致。
+  const originMs = rule.startAt ?? rule.anchorAt;
+  const anchor = new Date(originMs);
 
   if (rule.unit === "minute") {
     const step = interval * 60 * 1_000;
-    // 分钟间隔从创建/修改时刻开始，不能像 `*/N` cron 一样提前命中下一个墙钟刻度。
-    // 始终从固定 anchor 推导还能避免 scheduler 晚派发后逐轮累积漂移。
-    const steps = Math.max(1, Math.floor((from - rule.anchorAt) / step) + 1);
-    return rule.anchorAt + steps * step;
+    // 分钟间隔从起点开始，不能像 `*/N` cron 一样提前命中下一个墙钟刻度。
+    // 始终从固定原点推导还能避免 scheduler 晚派发后逐轮累积漂移。
+    // 起点在未来时首轮就是起点本身，floor 公式会把它推成 origin + interval。
+    if (from < originMs) return originMs;
+    const steps = Math.max(1, Math.floor((from - originMs) / step) + 1);
+    return originMs + steps * step;
   }
 
   if (rule.unit === "hourly") {
@@ -153,6 +158,9 @@ export function computeScheduleRuleNextRunAt(
     return base.getTime() + steps * step;
   }
 
+  // 日历类：候选必须严格晚于「现在」且不早于用户选的开始时刻（originMs - 1 让等于起点的时刻可被选中）。
+  const calendarFrom = Math.max(from, originMs - 1);
+
   if (rule.unit === "daily") {
     for (let index = 0; index < 36_600; index += 1) {
       const date = new Date(
@@ -161,7 +169,7 @@ export function computeScheduleRuleNextRunAt(
         anchor.getDate() + index * interval,
       );
       const candidate = atTime(date, rule.hour, rule.minute).getTime();
-      if (candidate > from) return candidate;
+      if (candidate > calendarFrom) return candidate;
     }
     return null;
   }
@@ -179,7 +187,7 @@ export function computeScheduleRuleNextRunAt(
           anchorWeek.getDate() + week * 7 + dayOffset,
         );
         const candidate = atTime(date, rule.hour, rule.minute).getTime();
-        if (candidate > from) return candidate;
+        if (candidate > calendarFrom) return candidate;
       }
     }
     return null;
@@ -199,7 +207,7 @@ export function computeScheduleRuleNextRunAt(
               .filter((date) => date.getMonth() === month.getMonth());
       for (const date of candidates) {
         const candidate = atTime(date, rule.hour, rule.minute).getTime();
-        if (candidate > from) return candidate;
+        if (candidate > calendarFrom) return candidate;
       }
     }
     return null;
