@@ -1262,6 +1262,8 @@ function toProtocolAutomation(automation: ZCodeAutomation) {
     runCount: automation.runCount,
     recurring: automation.recurring,
     maxRuns: automation.maxRuns,
+    // 回读必须与入参一一对应：endAt 曾被漏在这里，用户设了重复截止、回读却是「未设置」。
+    endAt: automation.endAt,
     // 透传权威 scheduleRule；会话卡片必须读到本字段才能展示 cron 无法表达的真实间隔
     // （如每50小时、每40天），否则只能从兼容 cronExpr 推断出「每小时的第00分」等错误展示。
     scheduleRule: automation.scheduleRule,
@@ -3436,6 +3438,10 @@ export function createZCodeAgentService(
                 // 协议面曾整段丢掉 catchUpMissed：手机/协议侧勾选「错过也补跑」后落库恒为 0，
                 // 与直接通道 createAutomation 的行为不一致，只能等关掉再开才"看起来生效"。
                 catchUpMissed: parsed.data.catchUpMissed,
+                endAt: parsed.data.endAt,
+                // 结构化规则与散字段的优先级由协议 schema 保证（互斥组合在入口已拒绝）；
+                // 这里只透传，anchorAt/nextRunAt 的重算仍归 AutomationService 所有。
+                scheduleRule: parsed.data.scheduleRule,
               });
               if (automation.targetTaskId) {
                 const taskMeta = await automationTaskIndexRepo
@@ -3689,12 +3695,19 @@ export function createZCodeAgentService(
                   prompt: parsed.data.prompt,
                   objective: parsed.data.objective,
                   deadlineMs: parsed.data.deadlineMs,
+                  // 协议 update 曾缺这两项：手机端改模型/权限模式会被静默忽略，
+                  // 而直接通道 updateAutomation 能改。三态语义与 shared 类型一致（null=清空）。
+                  modelSelection: parsed.data.modelSelection,
+                  mode: parsed.data.mode,
                   targetTaskId: parsed.data.targetTaskId,
                   recurring: parsed.data.recurring,
                   maxRuns: parsed.data.maxRuns,
                   // 同 create 侧：协议 update 曾丢弃 catchUpMissed，导致协议/手机端改不动这个开关
                   // （undefined 在 repo 里表示"不修改"，于是请求被静默当成未提交该字段）。
                   catchUpMissed: parsed.data.catchUpMissed,
+                  // undefined=不修改，null=清除；两者不可合并（同 shared 类型语义）。
+                  endAt: parsed.data.endAt,
+                  scheduleRule: parsed.data.scheduleRule,
                   // 会话侧长间隔 carrier（intervalUnit+interval）透传给 service 归一化为权威 scheduleRule。
                   intervalUnit: parsed.data.intervalUnit,
                   interval: parsed.data.interval,

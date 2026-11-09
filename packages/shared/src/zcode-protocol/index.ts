@@ -4188,6 +4188,8 @@ export const zcodeAutomationProtocolSchema = z
     maxRuns: z.number().int().positive().optional(),
     /** 错过触发窗口时是否补跑一次；缺省 false。 */
     catchUpMissed: z.boolean().optional(),
+    /** 自定义重复的截止时间（本地所选日期的日末，毫秒）；与 deadlineMs（会话执行截止）不同义。 */
+    endAt: z.number().int().nonnegative().optional(),
     // 自定义重复规则；缺省时调度回退到解析 cronExpr。会话卡片必须读到本字段才能展示
     // cron 无法表达的真实间隔（如每50小时、每40天，兼容 cronExpr 只是 0 * * * *）。
     scheduleRule: zcodeAutomationScheduleRuleSchema.optional(),
@@ -4214,6 +4216,11 @@ export const zcodeAutomationCreateParamsSchema = z
     recurring: z.boolean().optional(),
     maxRuns: z.number().int().positive().optional(),
     catchUpMissed: z.boolean().optional(),
+    /** 自定义重复截止（本地所选日期的日末，毫秒）。与 deadlineMs（会话执行截止）不同义。 */
+    endAt: z.number().int().positive().optional(),
+    // 结构化调度规则与 services/UI 领域模型同构：承载 cron 表达不了的首轮时刻与真实间隔。
+    // 与 intervalUnit、relativeDelayMinutes 互斥，且优先于 cronExpr（cronExpr 只作兼容展示）。
+    scheduleRule: zcodeAutomationScheduleRuleSchema.optional(),
     // 会话侧自定义重复 carrier：每 N 分钟/小时/天/周/月/年均通过此字段归一化为权威 scheduleRule，
     // cronExpr 仅作合法兼容展示。
     intervalUnit: zcodeAutomationIntervalUnitSchema.optional(),
@@ -4224,6 +4231,20 @@ export const zcodeAutomationCreateParamsSchema = z
   .refine((input) => (input.intervalUnit === undefined) === (input.interval === undefined), {
     message: "intervalUnit and interval must be set together",
     path: ["interval"],
+  })
+  // 两种周期载体不能同时提交：谁是权威无法确定，交给领域层抛错只会变成 -32603 而非参数非法。
+  .refine((input) => input.scheduleRule === undefined || input.intervalUnit === undefined, {
+    message: "scheduleRule cannot combine with the intervalUnit carrier",
+    path: ["scheduleRule"],
+  })
+  .refine((input) => input.scheduleRule === undefined || input.relativeDelayMinutes === undefined, {
+    message: "scheduleRule cannot combine with a relative delayMinutes",
+    path: ["scheduleRule"],
+  })
+  // 空 cron 是纯模板任务，领域层会丢弃调度规则；拒绝而不是让 scheduleRule 静默消失。
+  .refine((input) => input.scheduleRule === undefined || input.cronExpr.trim() !== "", {
+    message: "scheduleRule requires a non-empty cronExpr",
+    path: ["scheduleRule"],
   })
   // 周期 carrier 与一次性相对延迟语义冲突，禁止同传。
   .refine((input) => input.intervalUnit === undefined || input.relativeDelayMinutes === undefined, {
@@ -4257,11 +4278,19 @@ export const zcodeAutomationUpdateParamsSchema = z
     objective: z.string().nullable().optional(),
     /** undefined=不修改；null=清除执行截止。 */
     deadlineMs: z.number().int().positive().nullable().optional(),
+    /** undefined=不修改；null=清空并回退到 Workspace 首选。 */
+    modelSelection: modelSelectionSchema.nullable().optional(),
+    /** undefined=不修改；null=清空并回退到 workspace 默认权限模式。 */
+    mode: zcodeTaskModeSchema.nullable().optional(),
     /** undefined=不修改；null=解除会话绑定。 */
     targetTaskId: nonEmptyString.nullable().optional(),
     recurring: z.boolean().optional(),
     maxRuns: z.number().int().positive().nullable().optional(),
     catchUpMissed: z.boolean().optional(),
+    /** undefined=不修改；null=永不结束。与 deadlineMs（会话执行截止）不同义。 */
+    endAt: z.number().int().positive().nullable().optional(),
+    /** undefined=不修改；null=清除规则，调度回退到 cronExpr 语义。 */
+    scheduleRule: zcodeAutomationScheduleRuleSchema.nullable().optional(),
     // 会话侧自定义重复 carrier（同 create 侧语义）。
     intervalUnit: zcodeAutomationIntervalUnitSchema.optional(),
     interval: z.number().int().min(1).max(200).optional(),
@@ -4274,10 +4303,14 @@ export const zcodeAutomationUpdateParamsSchema = z
       input.prompt !== undefined ||
       input.objective !== undefined ||
       input.deadlineMs !== undefined ||
+      input.modelSelection !== undefined ||
+      input.mode !== undefined ||
       input.targetTaskId !== undefined ||
       input.recurring !== undefined ||
       input.maxRuns !== undefined ||
       input.catchUpMissed !== undefined ||
+      input.endAt !== undefined ||
+      input.scheduleRule !== undefined ||
       input.intervalUnit !== undefined,
     { message: "automation update requires at least one field" },
   )
@@ -4294,6 +4327,16 @@ export const zcodeAutomationUpdateParamsSchema = z
     message: "intervalUnit and interval must be set together",
     path: ["interval"],
   })
+  // 同 create 侧：直传 scheduleRule（含显式 null 清除）与 carrier 不能混用。
+  .refine((input) => input.scheduleRule === undefined || input.intervalUnit === undefined, {
+    message: "scheduleRule cannot combine with the intervalUnit carrier",
+    path: ["scheduleRule"],
+  })
+  // 显式把 cron 清成模板的同时又要写调度规则，是自相矛盾的 patch。
+  .refine(
+    (input) => !input.scheduleRule || input.cronExpr === undefined || input.cronExpr.trim() !== "",
+    { message: "scheduleRule requires a non-empty cronExpr", path: ["scheduleRule"] },
+  )
   .refine((input) => input.intervalUnit === undefined || input.recurring !== false, {
     message: "intervalUnit is a recurring carrier and cannot combine with recurring=false",
     path: ["recurring"],
