@@ -1,6 +1,7 @@
 [
   "packages/desktop/scripts/gen-ui-runtime-assets.test.ts",
   "packages/desktop/test/app-asar-repack.test.ts",
+  "packages/desktop/test/automationDispatchProjectBinding.test.ts",
   "packages/desktop/test/build-native-search-tools.test.ts",
   "packages/desktop/test/bundleMirrorFallback.test.ts",
   "packages/desktop/test/bundledNpmAssets.test.ts",
@@ -27,6 +28,7 @@
   "packages/desktop/test/desktopAppWorkspaceReadiness.test.ts",
   "packages/desktop/test/desktopE2EContainerScript.test.ts",
   "packages/desktop/test/desktopProductIdentity.test.ts",
+  "packages/desktop/test/desktopSchedulerThinShell.test.ts",
   "packages/desktop/test/devDesktopRemoteProdScript.test.ts",
   "packages/desktop/test/devElectronAppBundle.test.ts",
   "packages/desktop/test/devStartupReadyState.test.ts",

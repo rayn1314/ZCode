@@ -1,0 +1,591 @@
+// 定时任务调度循环（进程无关）：桌面 scheduler utility process 与后续云机 Core 共用同一份实现。
+// 本模块只回答三件事——什么时候该跑（claimDue）、该跑谁（认领到的行）、跑完怎么结算（状态机回写）；
+// 「把这一次派发送到目标环境」由调用方注入的 executor 完成，因此这里不认识 Electron 消息通道、
+// 不碰 UI 与 agent runtime，也不预设派发链是「desktop → main → host」还是「云机进程内直连」。
+// 契约与不变量见 packages/services/spec/automation-scheduler-loop.md。
+import { computeAutomationNextRunAt, isOneShotAutomation } from "./automationCron.js";
+import type { AutomationRepo } from "./automationRepo.js";
+import type { OffPeakTaskRepo } from "./offPeakTaskRepo.js";
+import {
+  resolveWorkspaceKey,
+  type ModelSelection,
+  type ZCodeAutomation,
+  type ZCodeAutomationTrigger,
+  type ZCodeOffPeakTask,
+} from "@zcode/shared";
+
+/** 轮询间隔：cron 最小粒度是分钟，20s 轮询足以按时命中且开销低。 */
+export const AUTOMATION_SCHEDULER_POLL_INTERVAL_MS = 20_000;
+/**
+ * misfire 宽限：next_run_at 早于 now 超过该值，视为「关机/休眠/退出期间错过的窗口」→ 记 skipped 不补跑。
+ * 取值需明显大于一次正常轮询延迟（避免把正常到点误判成 misfire），又能覆盖短暂卡顿。
+ */
+export const AUTOMATION_SCHEDULER_MISFIRE_GRACE_MS = 5 * 60_000;
+/** 闲时任务派发失败退避：30s 起、指数翻倍、上限 15 分钟；与 automation 的退避常量各自独立。 */
+export const OFF_PEAK_DISPATCH_RETRY_BASE_MS = 30_000;
+export const OFF_PEAK_DISPATCH_RETRY_CAP_MS = 15 * 60_000;
+
+export type AutomationSchedulerLogLevel = "info" | "warn" | "error";
+
+export type AutomationSchedulerLog = (level: AutomationSchedulerLogLevel, message: string) => void;
+
+/** 一次 cron / manual 派发：循环已认领并写好 run 台账，executor 只负责把它送到目标环境。 */
+export interface AutomationDispatchRequest {
+  automation: ZCodeAutomation;
+  runId: string;
+  trigger: ZCodeAutomationTrigger;
+  /** run 台账已固定的模型选择；缺省时由目标 Host 首次形成 Submission 时固定。 */
+  modelSelection?: ModelSelection;
+}
+
+/**
+ * 派发结果三态：成功、可恢复失败（退避重试）、确定性失败（直接终态）。
+ * executor 在「派发结果可达」时 resolve，不等任务执行完成。
+ */
+export type AutomationDispatchResult =
+  | { ok: true; sessionId?: string | null }
+  | { ok: false; error?: string; failureKind?: "transient" | "permanent" };
+
+/** 一次闲时任务派发：modelSelection 由循环保证非空。 */
+export interface OffPeakDispatchRequest {
+  task: ZCodeOffPeakTask;
+  modelSelection: ModelSelection;
+}
+
+export type OffPeakDispatchResult =
+  | {
+      ok: true;
+      /** Host 在放行 CLI 生命周期通知前已落 running：只清退避，不得覆写新票等待或接管状态。 */
+      lifecycleManaged?: true;
+      conversationId?: string;
+      sessionId?: string;
+    }
+  | { ok: false; error?: string; failureKind?: "transient" | "permanent" };
+
+export interface AutomationSchedulerExecutor {
+  dispatchAutomation(request: AutomationDispatchRequest): Promise<AutomationDispatchResult>;
+  dispatchOffPeakTask(request: OffPeakDispatchRequest): Promise<OffPeakDispatchResult>;
+}
+
+/** 循环用到的仓储方法面：只取实际调用到的，测试可以只实现这些。 */
+type AutomationLoopRepo = Pick<
+  AutomationRepo,
+  | "ensureReady"
+  | "claimDue"
+  | "claimManualRuns"
+  | "upsertRunClaimed"
+  | "getRun"
+  | "skipAndReschedule"
+  | "get"
+  | "markRunDispatch"
+  | "markDispatched"
+  | "markDispatchFailed"
+  | "markManualRunDispatched"
+  | "releaseClaim"
+  | "releaseManualClaim"
+>;
+
+type OffPeakLoopRepo = Pick<
+  OffPeakTaskRepo,
+  | "claimDue"
+  | "releaseClaim"
+  | "markRunning"
+  | "markTerminal"
+  | "countActive"
+  | "recoverInterrupted"
+>;
+
+export interface AutomationSchedulerLoopDeps {
+  automationRepo: AutomationLoopRepo;
+  offPeakRepo: OffPeakLoopRepo;
+  executor: AutomationSchedulerExecutor;
+  log: AutomationSchedulerLog;
+  /** 时钟唯一来源：到期判定与结算时间戳都取它。默认 Date.now。 */
+  now?: () => number;
+  /** 闲时任务执行中计数变化（桌面据此 + 设置决定 powerSaveBlocker）；仅在值变化时回调。 */
+  onOffPeakActiveCountChanged?: (count: number) => void;
+}
+
+export interface AutomationSchedulerLoop {
+  /** 就绪 → off-peak 中断恢复 → 首轮 tick → 按轮询间隔持续 tick。重复调用无副作用。 */
+  start(): Promise<void>;
+  /**
+   * 跑一轮：认领 → 派发 → （结果回来时）结算。
+   * 不含就绪门控与轮询合流，供测试或自有时钟的调用方驱动；派发不等待结果，因此本方法很快返回。
+   */
+  runTick(): Promise<void>;
+  /** 请求一轮：忙碌时合流到本轮之后立即补跑，避免用户白等一次轮询间隔。 */
+  requestTick(): void;
+  /** 等在途派发与结算全部结束（测试与优雅退出用）。 */
+  idle(): Promise<void>;
+  /** 停轮询并释放本实例在途认领（退出路径尽力而为，幂等）。 */
+  dispose(): Promise<void>;
+}
+
+type InFlight = {
+  automationId: string;
+  workspaceKey: string;
+  trigger: ZCodeAutomationTrigger;
+};
+
+/** 派发时间戳：优先用 next_run_at（重试期间不变，保证 runId 稳定），退到 retry_at / now。 */
+function resolveScheduledAt(automation: ZCodeAutomation, now: number): number {
+  return automation.nextRunAt ?? automation.retryAt ?? now;
+}
+
+/** runId 是派发幂等边界：同一个 automation 的同一个计划时刻只会有一行 run 台账。 */
+function buildRunId(automationId: string, scheduledAt: number): string {
+  return `${automationId}:${scheduledAt}`;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function createAutomationSchedulerLoop(
+  deps: AutomationSchedulerLoopDeps,
+): AutomationSchedulerLoop {
+  const now = deps.now ?? (() => Date.now());
+  const log = deps.log;
+
+  let ticking = false;
+  let tickRequested = false;
+  let starting = false;
+  let ready = false;
+  let disposed = false;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** runId → 在途派发上下文；退出时据此释放认领。进程崩溃丢表时靠 claimDue 的僵尸回收兜底。 */
+  const inFlight = new Map<string, InFlight>();
+  /** 进程内退避表：offPeakTaskId → 下次允许派发时间/已失败次数。进程重启即重置，无害。 */
+  const offPeakRetryAt = new Map<string, number>();
+  const offPeakRetryAttempts = new Map<string, number>();
+  /** 在途派发集合：仅用于退出时释放认领；迟到结果凭 offPeakTaskId 即可结算，不依赖它。 */
+  const offPeakInFlight = new Set<string>();
+  /** 未结算的派发 promise：只为让心跳/测试能等到归零，以及避免 unhandled rejection。 */
+  const pendingDispatches = new Set<Promise<void>>();
+  let lastOffPeakActiveCount = -1;
+
+  function trackDispatch(task: Promise<void>): void {
+    pendingDispatches.add(task);
+    void task.finally(() => pendingDispatches.delete(task));
+  }
+
+  async function reportOffPeakActiveCount(): Promise<void> {
+    try {
+      const count = await deps.offPeakRepo.countActive();
+      if (count === lastOffPeakActiveCount) return;
+      lastOffPeakActiveCount = count;
+      deps.onOffPeakActiveCountChanged?.(count);
+    } catch (error) {
+      log("warn", `off-peak active count report failed: ${errorMessage(error)}`);
+    }
+  }
+
+  /** 派发后异步结算：结算完成再请求一轮（manual 可能刚因 single-flight 锁被挡住）。 */
+  function startAutomationDispatch(request: AutomationDispatchRequest): void {
+    const settleTask = (async () => {
+      try {
+        const result = await deps.executor.dispatchAutomation(request);
+        await settleAutomationDispatchResult(request, result);
+      } catch (error) {
+        log(
+          "error",
+          `settle dispatch result failed runId=${request.runId}: ${errorMessage(error)}`,
+        );
+      }
+      requestTick();
+    })();
+    trackDispatch(settleTask);
+  }
+
+  async function dispatchClaimedAutomation(automation: ZCodeAutomation, at: number): Promise<void> {
+    const scheduledAt = resolveScheduledAt(automation, at);
+    const runId = buildRunId(automation.automationId, scheduledAt);
+    const workspaceKey = resolveWorkspaceKey({
+      workspacePath: automation.workspacePath,
+      workspaceIdentity: automation.workspaceIdentity,
+    });
+    const isRetry = automation.dispatchAttempts > 0;
+
+    // misfire：首轮（非重试）且计划触发时间已远早于 now → 认定错过窗口。
+    // 任务级 catchUpMissed=true 时不跳过：照常派发一次，scheduledAt 仍用原计划时刻，
+    // runId 的幂等边界不变；补跑结束后按正常结算推进（一次性任务随之进入终态）。
+    const missed =
+      !isRetry &&
+      automation.nextRunAt != null &&
+      automation.nextRunAt <= at - AUTOMATION_SCHEDULER_MISFIRE_GRACE_MS;
+    if (missed && automation.catchUpMissed === true) {
+      log(
+        "info",
+        `catch-up missed window automation=${automation.automationId} scheduledAt=${scheduledAt} lateMs=${at - scheduledAt}`,
+      );
+    }
+    if (missed && automation.catchUpMissed !== true) {
+      // 纯一次性任务（如 delayMinutes 落成的 minute scheduleRule）错过窗口后，
+      // 通用重算会给出 anchorAt + k*interval 的下一周期，让“只跑一次”的提醒在后续周期
+      // 继续执行。一次性语义是确定的目标时刻，错过即终态，不得再排程新的执行承诺。
+      const finalize = isOneShotAutomation(automation);
+      const nextRunAt = finalize ? null : computeAutomationNextRunAt(automation, at);
+      await deps.automationRepo.skipAndReschedule({
+        automationId: automation.automationId,
+        runId,
+        workspaceKey,
+        scheduledAt,
+        reason: "computer_asleep_or_app_not_running",
+        nextRunAt,
+        finalize,
+      });
+      log(
+        "info",
+        `skip missed window automation=${automation.automationId} scheduledAt=${scheduledAt}${finalize ? " finalized=one-shot" : ""}`,
+      );
+      return;
+    }
+
+    // 正常派发：先落/更新 run 台账（claimed），再把请求交给 executor。
+    await deps.automationRepo.upsertRunClaimed({
+      runId,
+      automationId: automation.automationId,
+      workspaceKey,
+      scheduledAt,
+      trigger: "schedule",
+      // 原意图在 dispatch request 中传递，首次有效选择由目标 Host 固定；此处不提前冻结。
+    });
+    inFlight.set(runId, {
+      automationId: automation.automationId,
+      workspaceKey,
+      trigger: "schedule",
+    });
+    const run = await deps.automationRepo.getRun(runId);
+    const modelSelection = run?.modelSelection ?? automation.modelSelection;
+    startAutomationDispatch({
+      automation,
+      runId,
+      trigger: "schedule",
+      ...(modelSelection ? { modelSelection } : {}),
+    });
+  }
+
+  function dispatchClaimedManual(
+    automation: ZCodeAutomation,
+    run: { runId: string; modelSelection?: ModelSelection },
+  ): void {
+    inFlight.set(run.runId, {
+      automationId: automation.automationId,
+      workspaceKey: resolveWorkspaceKey({
+        workspacePath: automation.workspacePath,
+        workspaceIdentity: automation.workspaceIdentity,
+      }),
+      trigger: "manual",
+    });
+    startAutomationDispatch({
+      automation,
+      runId: run.runId,
+      trigger: "manual",
+      ...(run.modelSelection ? { modelSelection: run.modelSelection } : {}),
+    });
+  }
+
+  async function settleAutomationDispatchResult(
+    request: AutomationDispatchRequest,
+    result: AutomationDispatchResult,
+  ): Promise<void> {
+    const { automation, runId, trigger } = request;
+    const automationId = automation.automationId;
+    // workspaceKey 与认领时写入 run 台账的值同源（resolveWorkspaceKey 是纯函数），
+    // 因此结算路径不依赖在途上下文存活。
+    const workspaceKey = resolveWorkspaceKey({
+      workspacePath: automation.workspacePath,
+      workspaceIdentity: automation.workspaceIdentity,
+    });
+    inFlight.delete(runId);
+    const at = now();
+
+    if (result.ok) {
+      if (trigger === "manual") {
+        await deps.automationRepo.markManualRunDispatched({
+          runId,
+          sessionId: result.sessionId ?? null,
+          dispatchedAt: at,
+        });
+        // host ok 只表示 prompt accepted/queued，真实终态由 host subscription 收口，
+        // 因此这里不释放 manual claim。
+        return;
+      }
+      await deps.automationRepo.markRunDispatch({
+        runId,
+        dispatchStatus: "dispatched",
+        sessionId: result.sessionId ?? null,
+      });
+      const automationRow = await deps.automationRepo.get(automationId);
+      const nextRunAt = automationRow ? computeAutomationNextRunAt(automationRow, at) : null;
+      await deps.automationRepo.markDispatched(automationId, { dispatchedAt: at, nextRunAt });
+      return;
+    }
+
+    await deps.automationRepo.markRunDispatch({
+      runId,
+      dispatchStatus: "failed_to_dispatch",
+      error: result.error ?? "dispatch failed",
+    });
+    if (trigger === "manual") {
+      // host 只回报 accepted/queued 是否成功：派发失败说明没有可等待的 turn，必须放开 single-flight 锁。
+      await releaseManualClaimForSettledRun({ automationId, runId, workspaceKey });
+      return;
+    }
+    const kind = result.failureKind ?? "transient";
+    await deps.automationRepo.markDispatchFailed(automationId, {
+      failedAt: at,
+      error: result.error ?? "dispatch failed",
+      kind,
+      // transient 达上限后循环任务跳下一个正常 next_run_at。
+      nextRunAt: await deps.automationRepo
+        .get(automationId)
+        .then((row) => (row ? computeAutomationNextRunAt(row, at) : null)),
+    });
+  }
+
+  /**
+   * 释放 manual single-flight 锁。`workspaceKey` 正常来自在途上下文；
+   * 缺失时依次回退 run 台账与 automation（防御性，与历史行为一致）。
+   */
+  async function releaseManualClaimForSettledRun(params: {
+    automationId: string;
+    runId: string;
+    workspaceKey?: string;
+  }): Promise<void> {
+    const releaseWorkspaceKey =
+      params.workspaceKey ??
+      (await deps.automationRepo.getRun(params.runId).then((run) => run?.workspaceKey)) ??
+      (await deps.automationRepo
+        .get(params.automationId)
+        .then((automation) => automation?.workspaceKey));
+    if (!releaseWorkspaceKey) {
+      log(
+        "error",
+        `manual claim release skipped: workspaceKey missing automation=${params.automationId} runId=${params.runId}`,
+      );
+      return;
+    }
+    await deps.automationRepo.releaseManualClaim(params.automationId, releaseWorkspaceKey);
+  }
+
+  /**
+   * 认领后派发闲时任务。退避中的任务立即释放认领等下轮（进程内退避表；每轮 claim+release
+   * 两次写，任务数小、WAL 下开销可忽略——若退避任务成规模再把退避下沉进 claimDue）。
+   */
+  async function dispatchClaimedOffPeakTask(task: ZCodeOffPeakTask, at: number): Promise<void> {
+    const retryAt = offPeakRetryAt.get(task.offPeakTaskId) ?? 0;
+    if (retryAt > at) {
+      await deps.offPeakRepo.releaseClaim(task.offPeakTaskId, { now: at });
+      return;
+    }
+    if (!task.modelSelection) {
+      // 仓库只认领 schedulable=1 的任务，而清空 Selection 时会同步写 schedulable=0，
+      // 所以这里理论上不可达；保留守卫是为了不把"待修复"任务派发成无模型的 run。
+      await deps.offPeakRepo.releaseClaim(task.offPeakTaskId, { now: at });
+      log(
+        "warn",
+        `off-peak task claimed without model selection, released task=${task.offPeakTaskId}`,
+      );
+      return;
+    }
+    offPeakInFlight.add(task.offPeakTaskId);
+    startOffPeakDispatch({ task, modelSelection: task.modelSelection });
+    log("info", `off-peak dispatch requested task=${task.offPeakTaskId}`);
+  }
+
+  function startOffPeakDispatch(request: OffPeakDispatchRequest): void {
+    const offPeakTaskId = request.task.offPeakTaskId;
+    const settleTask = (async () => {
+      try {
+        const result = await deps.executor.dispatchOffPeakTask(request);
+        offPeakInFlight.delete(offPeakTaskId);
+        await settleOffPeakDispatchResult(offPeakTaskId, result);
+      } catch (error) {
+        log(
+          "error",
+          `settle off-peak dispatch result failed task=${offPeakTaskId}: ${errorMessage(error)}`,
+        );
+      }
+    })();
+    trackDispatch(settleTask);
+  }
+
+  /**
+   * 闲时任务派发结果结算。
+   *
+   * 不能忽略 failureKind：缺模型/凭证等确定性配置错误若也无限退避，
+   * 导致任务永久显示等待算力并反复消耗服务端 ticket。只有 transient 才允许回 queued。
+   */
+  async function settleOffPeakDispatchResult(
+    offPeakTaskId: string,
+    result: OffPeakDispatchResult,
+  ): Promise<void> {
+    const at = now();
+    if (result.ok) {
+      offPeakRetryAt.delete(offPeakTaskId);
+      offPeakRetryAttempts.delete(offPeakTaskId);
+      if (result.lifecycleManaged) return;
+      const updated = await deps.offPeakRepo.markRunning(offPeakTaskId, {
+        startedAt: at,
+        ...(result.conversationId ? { conversationId: result.conversationId } : {}),
+        ...(result.sessionId ? { sessionId: result.sessionId } : {}),
+      });
+      if (!updated) {
+        await deps.offPeakRepo.releaseClaim(offPeakTaskId, { now: at });
+        log(
+          "warn",
+          `off-peak dispatch result dropped (task no longer queued) task=${offPeakTaskId}`,
+        );
+      }
+      return;
+    }
+
+    const error = result.error ?? "dispatch failed";
+    if (result.failureKind === "permanent") {
+      offPeakRetryAt.delete(offPeakTaskId);
+      offPeakRetryAttempts.delete(offPeakTaskId);
+      const failed = await deps.offPeakRepo.markTerminal(offPeakTaskId, {
+        status: "failed",
+        endedAt: at,
+        failureReason: error,
+        dispatchError: error,
+      });
+      if (!failed) {
+        await deps.offPeakRepo.releaseClaim(offPeakTaskId, { now: at });
+        log(
+          "warn",
+          `off-peak permanent dispatch result dropped (task already changed) task=${offPeakTaskId}`,
+        );
+        return;
+      }
+      log("warn", `off-peak dispatch permanently failed task=${offPeakTaskId}: ${error}`);
+      return;
+    }
+
+    const attempts = (offPeakRetryAttempts.get(offPeakTaskId) ?? 0) + 1;
+    offPeakRetryAttempts.set(offPeakTaskId, attempts);
+    const backoff = Math.min(
+      OFF_PEAK_DISPATCH_RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1),
+      OFF_PEAK_DISPATCH_RETRY_CAP_MS,
+    );
+    offPeakRetryAt.set(offPeakTaskId, at + backoff);
+    await deps.offPeakRepo.releaseClaim(offPeakTaskId, { error, now: at });
+    log(
+      "warn",
+      `off-peak dispatch failed task=${offPeakTaskId} attempts=${attempts} retryIn=${backoff}ms: ${error}`,
+    );
+  }
+
+  /** 单轮本体：顺序与拆分前的 tick 逐条一致。 */
+  async function runTickOnce(): Promise<void> {
+    const at = now();
+    const claimed = await deps.automationRepo.claimDue(at);
+    for (const automation of claimed) {
+      await dispatchClaimedAutomation(automation, at);
+    }
+    const manualRuns = await deps.automationRepo.claimManualRuns(at);
+    for (const manualRun of manualRuns) {
+      dispatchClaimedManual(manualRun.automation, manualRun.run);
+    }
+    const offPeakClaimed = await deps.offPeakRepo.claimDue(at);
+    for (const task of offPeakClaimed) {
+      await dispatchClaimedOffPeakTask(task, at);
+    }
+    await reportOffPeakActiveCount();
+  }
+
+  async function tick(): Promise<void> {
+    if (disposed || !ready || ticking) return;
+    ticking = true;
+    try {
+      do {
+        tickRequested = false;
+        try {
+          await runTickOnce();
+        } catch (error) {
+          log("error", `tick failed: ${errorMessage(error)}`);
+        }
+        // manual run 的唤醒可能与当前 tick 重叠；因 ticking=true 直接丢弃会让
+        // 用户仍需等待下一轮轮询。记录 pending，并在本轮完成后立即补跑。
+      } while (tickRequested && !disposed);
+    } finally {
+      ticking = false;
+    }
+  }
+
+  function requestTick(): void {
+    if (disposed) return;
+    if (!ready || ticking) {
+      tickRequested = true;
+      return;
+    }
+    void tick();
+  }
+
+  async function start(): Promise<void> {
+    if (ready || starting || disposed) return;
+    starting = true;
+    try {
+      await deps.automationRepo.ensureReady();
+      // 闲时任务中断恢复：本循环是 app 级单例、先于任何派发启动——此刻 DB 里的
+      // running 必属上一个 app 实例残留，安全置回 queued（session 保留供 resume 续跑）。
+      try {
+        const recovered = await deps.offPeakRepo.recoverInterrupted(now());
+        if (recovered > 0) {
+          log("info", `off-peak recovered ${recovered} interrupted task(s) back to queued`);
+        }
+      } catch (error) {
+        log("error", `off-peak recoverInterrupted failed: ${errorMessage(error)}`);
+      }
+      ready = true;
+      log("info", "cron scheduler started");
+      requestTick();
+      pollTimer = setInterval(requestTick, AUTOMATION_SCHEDULER_POLL_INTERVAL_MS);
+    } finally {
+      starting = false;
+    }
+  }
+
+  async function dispose(): Promise<void> {
+    if (disposed) return;
+    disposed = true;
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = null;
+    // 释放本实例仍在途的认领，避免下次启动等到 CLAIM_STALE 才回收。
+    for (const [, context] of inFlight) {
+      try {
+        if (context.trigger === "manual") {
+          await deps.automationRepo.releaseManualClaim(context.automationId, context.workspaceKey);
+        } else {
+          await deps.automationRepo.releaseClaim(context.automationId);
+        }
+      } catch {
+        // 忽略：退出路径尽力而为。
+      }
+    }
+    inFlight.clear();
+    for (const offPeakTaskId of offPeakInFlight) {
+      try {
+        await deps.offPeakRepo.releaseClaim(offPeakTaskId);
+      } catch {
+        // 忽略：退出路径尽力而为。
+      }
+    }
+    offPeakInFlight.clear();
+  }
+
+  return {
+    start,
+    runTick: runTickOnce,
+    requestTick,
+    async idle(): Promise<void> {
+      while (pendingDispatches.size > 0) {
+        await Promise.all(pendingDispatches);
+      }
+    },
+    dispose,
+  };
+}

@@ -293,6 +293,19 @@ export {
   type ClientScenesResponse,
 } from "./client-scenes/clientScenes.js";
 export { isValidCronExpr } from "./session/automationCronValidation.js";
+// 调度循环的注入契约（executor / 循环实例 / 派发结果三态）。
+// 实现文件依赖仓储与 cron 计算，工厂只从 ./node.js 导出；根入口保持「只导类型与描述符」的惯例。
+export type {
+  AutomationDispatchRequest,
+  AutomationDispatchResult,
+  AutomationSchedulerExecutor,
+  AutomationSchedulerLog,
+  AutomationSchedulerLogLevel,
+  AutomationSchedulerLoop,
+  AutomationSchedulerLoopDeps,
+  OffPeakDispatchRequest,
+  OffPeakDispatchResult,
+} from "./session/automationSchedulerLoop.js";
 // 闲时任务管理服务（与 automation 服务面独立）；接口/描述符 browser-safe。
 export { IOffPeakTaskService } from "./session/offPeakTask.js";
 export type { OffPeakUpdateTaskParams } from "./session/offPeakTask.js";

@@ -7,7 +7,7 @@ import type {
   ZCodeAutomationRun,
   ZCodeAutomationUpdateParams,
 } from "@zcode/shared";
-import { resolveWorkspaceKey } from "@zcode/shared";
+import { remoteHostIdFromWorkspaceIdentity, resolveWorkspaceKey } from "@zcode/shared";
 import { AutomationRepo } from "#src/session/automationRepo.js";
 import {
   assertValidAutomationIntervalCarrier,
@@ -28,6 +28,28 @@ import {
 export interface AutomationWorkspaceScope {
   workspacePath: string;
   workspaceIdentity?: string;
+}
+
+/** 创建时解析项目执行快照的目标上下文。 */
+export interface PrepareProjectExecutionTarget {
+  /** 行目标的 workspace 身份；远端 projectId 必须用它确定所属 Host。 */
+  workspaceIdentity?: string;
+}
+
+/**
+ * automation 目标项目的 Host 归属：`projectId` 只在**它所属 Host 的项目表**里有意义。
+ * 远端身份统一交给 `remoteHostIdFromWorkspaceIdentity` 解析，禁止在本机表里兜底解析，
+ * 也不手写 identity 字符串切分（Workspace Identity 约束）。
+ */
+export function resolveAutomationProjectHostId(params: {
+  workspaceIdentity?: string | null;
+  /** 当前服务所属的 Host；缺省 `local`。 */
+  ownerHostId?: string | null;
+}): string {
+  const ownerHostId = params.ownerHostId?.trim() || "local";
+  const workspaceIdentity = params.workspaceIdentity?.trim();
+  if (!workspaceIdentity) return ownerHostId;
+  return remoteHostIdFromWorkspaceIdentity(workspaceIdentity) ?? ownerHostId;
 }
 
 /** scope → workspaceKey；缺省返回 undefined（不加归属过滤，供 scheduler/host 跨 workspace 用）。 */
@@ -64,6 +86,7 @@ export class AutomationService {
     private readonly repo: AutomationRepo = new AutomationRepo(),
     private readonly prepareProjectExecution?: (
       projectId: string,
+      target?: PrepareProjectExecutionTarget,
     ) => Promise<ProjectExecutionSnapshot>,
   ) {}
 
@@ -165,7 +188,13 @@ export class AutomationService {
     if (createParams.projectId) {
       if (createParams.targetTaskId) throw new Error("project.bound-task");
       if (!this.prepareProjectExecution) throw new Error("project.creation-unavailable");
-      execution = await this.prepareProjectExecution(createParams.projectId);
+      // 目标身份决定 projectId 在哪个 Host 的项目表里解析：远端目标不能当本机项目解析。
+      execution = await this.prepareProjectExecution(
+        createParams.projectId,
+        createParams.workspaceIdentity
+          ? { workspaceIdentity: createParams.workspaceIdentity }
+          : undefined,
+      );
     }
     return this.repo.create(
       { ...createParams, ...execution },

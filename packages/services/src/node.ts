@@ -344,9 +344,33 @@ export {
   CLAIM_STALE_MS,
   computeRetryAt,
 } from "./session/automationRepo.js";
-export { AutomationService, InvalidCronExprError } from "./session/automationService.js";
+export {
+  AutomationService,
+  InvalidCronExprError,
+  // 供 Host 装配与测试确认「远端 projectId 只在其所属 Host 内解析」的口径。
+  resolveAutomationProjectHostId,
+} from "./session/automationService.js";
+import { resolveAutomationProjectHostId } from "./session/automationService.js";
 // 闲时任务与 automation 同库不同表；类型/常量全独立。
 export { OffPeakTaskRepo, OFF_PEAK_CLAIM_STALE_MS } from "./session/offPeakTaskRepo.js";
+// 调度循环本体（进程无关）：executor 由宿进程注入，桌面 scheduler 与云机 Core（P2）共用同一份实现，
+// 调度参数只在这里有一份定义。契约见 packages/services/spec/automation-scheduler-loop.md。
+export {
+  AUTOMATION_SCHEDULER_POLL_INTERVAL_MS,
+  AUTOMATION_SCHEDULER_MISFIRE_GRACE_MS,
+  OFF_PEAK_DISPATCH_RETRY_BASE_MS,
+  OFF_PEAK_DISPATCH_RETRY_CAP_MS,
+  createAutomationSchedulerLoop,
+  type AutomationDispatchRequest,
+  type AutomationDispatchResult,
+  type AutomationSchedulerExecutor,
+  type AutomationSchedulerLog,
+  type AutomationSchedulerLogLevel,
+  type AutomationSchedulerLoop,
+  type AutomationSchedulerLoopDeps,
+  type OffPeakDispatchRequest,
+  type OffPeakDispatchResult,
+} from "./session/automationSchedulerLoop.js";
 // host 域终态回填 files_changed 复用现有 task diff 汇总。
 export { buildTaskChangeSummary } from "./session/taskChangeSummary.js";
 export { OffPeakTaskService } from "./session/offPeakTaskService.js";
@@ -2306,11 +2330,32 @@ export function createLocalServices(options: {
     },
     afterChange: () => broadcastService.send({ channel: "state:task-groups", payload: {} }),
   });
-  const prepareProjectExecution = async (projectId: string) => ({
-    ...(await projectService.prepareSession({ projectId })),
-    hostId: options?.projectStorageHostId ?? "local",
-    workspaceIdentity: undefined,
-  });
+  const prepareProjectExecution = async (
+    projectId: string,
+    target?: { workspaceIdentity?: string },
+  ) => {
+    const ownerHostId = options?.projectStorageHostId ?? "local";
+    // Bug 原因：旧实现无条件写 hostId: "local" 并清空 workspaceIdentity，把远端项目的
+    // projectId 拿到本机项目表解析 —— 要么命中不存在的项目，要么把远端行改写成「本机 + 丢失身份」。
+    // 远端 projectId 属于目标 Host 的项目表，按 identity 取归属后路由给该 Host 的 IProjectService。
+    const hostId = resolveAutomationProjectHostId({
+      workspaceIdentity: target?.workspaceIdentity,
+      ownerHostId,
+    });
+    const prepared = await projectService.prepareSession({
+      projectId,
+      ...(hostId !== ownerHostId ? { hostId } : {}),
+    });
+    return {
+      ...prepared,
+      hostId,
+      // 本机项目不编造 identity；远端目标保留真实身份，派发按 identity 找 logical session。
+      workspaceIdentity:
+        hostId !== ownerHostId
+          ? (prepared.workspaceIdentity ?? target?.workspaceIdentity)
+          : undefined,
+    };
+  };
   const zcodeAgentService = createZCodeAgentService({
     useSharedTaskRuntime: async (target) => {
       if (options?.projectStorageHostId && options.projectStorageHostId !== "local") return false;
