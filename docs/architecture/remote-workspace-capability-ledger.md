@@ -32,7 +32,7 @@
 | RWS-001 | P0     | 点火属主  | 远端 tab 创建的 automation 落在云机库，无人消费                                                       | 高风险待复现 | 待验证 |
 | RWS-002 | P1     | 点火属主  | 多窗口派发恒取首个 host，远端会话在别窗即失败                                                         | 已确认       | 修复中 |
 | RWS-003 | P1     | 点火属主  | 无窗口时派发停摆且界面无提示                                                                          | 已确认       | 待验证 |
-| RWS-004 | P2     | 点火属主  | SSH stdio server 随连接退出，桌面一断云机即停                                                         | 已确认       | 不修复 |
+| RWS-004 | P2     | 点火属主  | 云机缺打卡循环与进程内执行器（常驻已成立，原「stdio 随连接退出」判断被取证推翻）                      | 已确认       | 待实施 |
 | RWS-005 | P2     | 点火属主  | 闲时任务入口隐藏但资格查询仍打到远端 host                                                             | 已确认       | 待验证 |
 | RWS-006 | P2     | UI 专属   | CUA 在远端 workspace 关闭                                                                             | 已确认       | 不修复 |
 | RWS-007 | P2     | UI 专属   | 插件 UI 面板在远端 workspace 整体关闭                                                                 | 已确认       | 待修复 |
@@ -95,13 +95,18 @@
 
 **处置**：错误落到 automation 行并显示在卡片上，避免「列表躺着不动」。
 
-### RWS-004 SSH stdio server 随连接退出（不修复）
+### RWS-004 云机上的打卡循环缺失（原题：SSH stdio server 随连接退出）
 
-**证据**：`packages/server/src/stdio-lifecycle.ts:100-106`（明确不按空闲退出，只在 stdio
-关闭/报错时结束）；对比 `zcode-server-cli` daemon 形态的 OS 服务 KeepAlive
-（`src/cli.ts:285-427`、`supervisor/supervisor.ts` crash budget）。
+**证据**：`packages/server/src/stdio-lifecycle.ts:100-106`（stdio 形态不按空闲退出，只在
+stdio 关闭/报错时结束）。**但生产连接路径根本不走 stdio**：桌面连接是 probe `status.json`
+→ 必要时 `serve --daemon`（`packages/desktop/src/host/sourceServerConnectionManager.ts:1490`、
+`packages/server/src/source-server/transportAdapter.ts:431`），daemon 由 OS 用户服务或脱离式
+supervisor 保活（`zcode-server-cli/src/cli.ts:298-381`）。真正缺的是：`packages/server/src`
+与 `packages/zcode-server-cli/src` 里 automation 相关代码为零（无循环、无进程内执行器），
+行仍写在桌面库。
 
-**决策依据**：见 ADR 第 4 条。属主下沉要等 daemon 形态成为 SSH 默认、且「谁付费/谁收结果」定案。
+**决策依据**：ADR 第 4 条已更正原判断；终局形态与实施阶段见
+[云机常驻与调度下沉方案](remote-automation-scheduler-sinking-plan.md)。
 
 ### RWS-005 闲时任务：入口隐藏但查询仍打到远端 host
 
@@ -301,9 +306,12 @@ RWS-007 / 008 / 009 / 010 / 011 / 012 都是「缺一条远端通道」，共享
 - RWS-013 的 projectId：远端目标绑定远端项目（服务层补 host-scoped project 解析）。
 - RWS-019 / 020：协议直接承载结构化 `scheduleRule`，并补 `endAt` / `modelSelection` / `mode`。
 - 远端 tab 的自动化列表：改为按当前 workspace 过滤，顶部保留「全部项目」开关。
-- RWS-004：调度器下沉为目标态，下行属主跟数据所在环境（远端行落云机库、云机自 claim）；
-  前置＝SSH 默认改 `serve --daemon` 常驻。凭据沿用现有 Provisioning（用户自己的 key /
-  登录态），**不存在「谁付费」的产品问题**；执行记录留在执行环境，不回抄本机库。
+- RWS-004：调度器下沉为目标态，下行属主跟数据所在环境（远端行落云机库、云机自 claim）。
+  **常驻前置已成立**（生产连远端走 probe → `serve --daemon`，daemon 由 OS 服务/supervisor 保活），
+  缺的是循环 + 进程内执行器 + 行归属切换，见
+  [下沉方案](remote-automation-scheduler-sinking-plan.md)。凭据沿用现有 Provisioning
+  （用户自己的 key / 登录态），**不存在「谁付费」的产品问题**；执行记录留在执行环境，
+  不回抄本机库。
 
 **需要决策才能动**
 
@@ -311,6 +319,7 @@ RWS-007 / 008 / 009 / 010 / 011 / 012 都是「缺一条远端通道」，共享
 
 **已接受现状**
 
-- 关闭桌面后云机不继续跑任务 —— **过渡期现状**（RWS-004 目标态是下沉常驻，已排期）。
+- 关闭桌面后云机不继续跑任务 —— **过渡期现状**（云机常驻已成立，但云机上没有打卡循环；
+  RWS-004 已排期）。
 - off-peak 不支持远端（调度与执行都要求本机资源）。
 - 远端目标的 automation 行暂不带 projectId（过渡期取舍，已拍定要绑，待服务层解析落地）。

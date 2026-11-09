@@ -81,11 +81,18 @@ R3 测试方案把「远端 cron automation」列在「不扩展的产品范围�
 
 **4. 调度器本轮不下沉到云机（过渡期结论，终局见文末「决策补充」）。**
 
-云机 server 不引入 `claimDue`。理由：SSH 默认走 stdio 形态，server 随连接退出
-（`packages/server/src/stdio-lifecycle.ts:100` 明确「只在 stdio 关闭时退出」），
-此时「下沉」没有语义；`zcode-server-cli serve --daemon` 那条常驻路径虽有 OS 服务
-KeepAlive + crash budget，但尚未成为 SSH 默认，且「云机上跑的任务谁付费、谁收结果」
-未定。等这两件事定案后，本 ADR 第 4 条改为「属主随数据所在环境」，第 1～3 条不变。
+云机 server 本轮不引入 `claimDue`。当初的理由是「SSH 默认走 stdio 形态，server 随连接退出
+（`packages/server/src/stdio-lifecycle.ts:100`），下沉没有语义」。**该理由已被取证推翻**：
+桌面连接远端的生产路径是「probe `status.json`（PID 存活才可信）→ 必要时 `serve --daemon`」
+（`packages/desktop/src/host/sourceServerConnectionManager.ts:1490`、
+`packages/server/src/source-server/transportAdapter.ts:431`），全程收口到 daemon；stdio 入口
+仍在源码里但已无生产调用点。daemon 由 OS 用户服务或脱离式 supervisor 保活
+（`packages/zcode-server-cli/src/cli.ts:298-381`），撕开桌面连接不会杀它。
+
+因此下沉的真实缺口不是「常驻」，而是**云机上没有循环、没有进程内派发执行器、行还写在桌面库**。
+按本 ADR 第 1 条的属主规则（下行属主跟数据所在环境）推出的终局形态与实施阶段，见
+[云机常驻与调度下沉方案](../architecture/remote-automation-scheduler-sinking-plan.md)；
+第 1～3 条不因该方案改变。
 
 ## Consequences
 
@@ -130,10 +137,20 @@ KeepAlive + crash budget，但尚未成为 SSH 默认，且「云机上跑的任
 因此云机夜间跑任务用的是**用户本人的同一份凭据**，不存在「算谁的账」这个问题，
 也不需要新增计费决定。
 
-于是第 4 条剩下的只是两个工程前置，不再需要产品抉择：
+于是第 4 条剩下的只是工程前置，不再需要产品抉择。**取证后修正一处判断**：原来写「SSH 默认
+形态要从 stdio 改为 `serve --daemon`」——其实生产路径早就是 daemon（见第 4 条的更正），
+常驻这条前置**已经成立**。真正缺的三样是：
 
-1. **云机常驻**：SSH 默认形态要从 stdio 改为 `serve --daemon`（OS 服务保活 + crash budget），
-   否则桌面断开云机进程即退出，闹钟搬上去也无意义。
-2. **结果归属跟随执行环境**：执行记录留在云机会话与云机库，桌面与手机是查询端；桌面离线
+1. **云机上没有打卡循环**：`packages/server/src` 与 `packages/zcode-server-cli/src` 里
+   automation 相关代码为零，`claimDue` 只在桌面 scheduler。状态机、认领、退避、结算原语
+   全在 `@zcode/services`（进程无关），所以是把循环搬过去，不是重写。
+2. **云机上没有进程内派发执行器**：现在派发走「scheduler → main → window host → CronRun
+   消息」三段，云机侧要改成直接调 `IZCodeTaskService`。
+3. **行还写在桌面库**：云机的 `automations` 表与迁移已就绪，缺的是写入路径与归属切换。
+
+4. **结果归属跟随执行环境**：执行记录留在云机会话与云机库，桌面与手机是查询端；桌面离线
    期间的结果下次上线补看，手机远控在线时实时收。不把执行记录复制回本机权威库，
    避免同一事实两份账。
+
+实施阶段、风险与需要用户点头的事项见
+[云机常驻与调度下沉方案](../architecture/remote-automation-scheduler-sinking-plan.md)。
