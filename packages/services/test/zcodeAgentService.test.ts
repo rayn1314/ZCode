@@ -21,7 +21,7 @@ import { ZCodeAgentProcessManager } from "../src/zcode-agent/zcodeAgentProcessMa
 import type { ZCodeProtocolClient } from "../src/zcode-agent/zcodeProtocolClient.js";
 import { ZCODE_AGENT_MCP_STATUS_MODE_UNSUPPORTED_ERROR_CODE } from "../src/zcode-agent/zcodeAgentErrors.js";
 import type { ZCodeAgentServiceEvent } from "../src/zcode-agent/zcodeAgent.js";
-import { getTasksIndexDatabasePath, setDataBaseDir } from "../src/paths.js";
+import { getTasksIndexDatabasePath, setDataBaseDir, setDataRootDir } from "../src/paths.js";
 
 const protocolModelProperties = {
   inputFormat: {
@@ -1287,6 +1287,9 @@ describe("createZCodeAgentService", () => {
 
   afterEach(() => {
     setDataBaseDir(null);
+    // 与 setDataBaseDir 成对复位：两个封根用例改用了优先级更高的 setDataRootDir
+    // （env ZCODE_DATA_ROOT 会压过 base dir，只设 base dir 的封根是失效的）。
+    setDataRootDir(null);
     for (const dir of createdDirs.splice(0).reverse()) {
       // 根因同 zcodeAgentService.v4.test.ts：Windows 上仍有打开句柄的目录删不掉，
       // `force: true` 不重试，afterEach 会以 EPERM 把断言已通过的用例判成失败。
@@ -1477,6 +1480,9 @@ describe("createZCodeAgentService", () => {
     const sandboxRoot = mkdtempSync(join(tmpdir(), "zcode-agent-service-run-now-"));
     createdDirs.push(sandboxRoot);
     setDataBaseDir(sandboxRoot);
+    // 封根必须走优先级更高的 setDataRootDir：宿主 shell 自带 ZCODE_DATA_ROOT，
+    // 只设 base dir 会让用例写进真实用户数据根（实测会占满 automations 的 20 条上限）。
+    setDataRootDir(sandboxRoot);
     const workspacePath = "/workspace/run-now";
     const serviceWithoutDispatcher = createZCodeAgentService();
     const automation = await serviceWithoutDispatcher.createAutomation({
@@ -1511,12 +1517,19 @@ describe("createZCodeAgentService", () => {
       }),
     ).resolves.toEqual({ status: "queued" });
     expect(dispatch).toHaveBeenCalledTimes(1);
+    // 封根后 tasks-index 就落在 sandboxRoot 里，服务不释放会一直持有 sqlite 句柄，
+    // afterEach 删目录时每个文件都要重试到上限（实测把 10s 的 hook 超时打满）。
+    await serviceWithoutDispatcher.disposeAllAndWait();
+    await serviceWithDispatcher.disposeAllAndWait();
   });
 
   it("automation/checkTaskBinding 不依赖完整列表字段，历史空 mode 仍可完成归属判断", async () => {
     const sandboxRoot = mkdtempSync(join(tmpdir(), "zcode-agent-binding-check-"));
     createdDirs.push(sandboxRoot);
     setDataBaseDir(sandboxRoot);
+    // 封根必须走优先级更高的 setDataRootDir：宿主 shell 自带 ZCODE_DATA_ROOT，
+    // 只设 base dir 会让用例写进真实用户数据根（实测会占满 automations 的 20 条上限）。
+    setDataRootDir(sandboxRoot);
     const workspacePath = sandboxRoot;
     const scriptPath = join(sandboxRoot, "binding-check-agent.cjs");
     const logPath = join(sandboxRoot, "binding-check-response.json");
@@ -2603,6 +2616,9 @@ describe("createZCodeAgentService", () => {
     const sandboxRoot = mkdtempSync(join(tmpdir(), "zcode-agent-service-plugin-cwd-"));
     createdDirs.push(sandboxRoot);
     setDataBaseDir(sandboxRoot);
+    // 封根必须走优先级更高的 setDataRootDir：宿主 shell 自带 ZCODE_DATA_ROOT，
+    // 只设 base dir 会让用例写进真实用户数据根（实测会占满 automations 的 20 条上限）。
+    setDataRootDir(sandboxRoot);
     const scriptPath = join(sandboxRoot, "plugin-cwd-agent.cjs");
     writeFileSync(scriptPath, PLUGIN_LIST_ECHO_CWD_FAKE_AGENT);
     const missingWorkspacePath = join(sandboxRoot, "deleted-workspace");
@@ -2703,6 +2719,9 @@ describe("createZCodeAgentService", () => {
     const sandboxRoot = mkdtempSync(join(tmpdir(), "zcode-agent-service-mcp-cwd-"));
     createdDirs.push(sandboxRoot);
     setDataBaseDir(sandboxRoot);
+    // 封根必须走优先级更高的 setDataRootDir：宿主 shell 自带 ZCODE_DATA_ROOT，
+    // 只设 base dir 会让用例写进真实用户数据根（实测会占满 automations 的 20 条上限）。
+    setDataRootDir(sandboxRoot);
     const scriptPath = join(sandboxRoot, "mcp-cwd-agent.cjs");
     writeFileSync(scriptPath, MCP_LIST_ECHO_CWD_FAKE_AGENT);
     const missingWorkspacePath = join(sandboxRoot, "deleted-workspace");
@@ -2732,6 +2751,9 @@ describe("createZCodeAgentService", () => {
     const sandboxRoot = mkdtempSync(join(tmpdir(), "zcode-agent-service-mcp-lane-"));
     createdDirs.push(sandboxRoot);
     setDataBaseDir(sandboxRoot);
+    // 封根必须走优先级更高的 setDataRootDir：宿主 shell 自带 ZCODE_DATA_ROOT，
+    // 只设 base dir 会让用例写进真实用户数据根（实测会占满 automations 的 20 条上限）。
+    setDataRootDir(sandboxRoot);
     const scriptPath = join(sandboxRoot, "serial-queue-agent.cjs");
     const markerPath = join(sandboxRoot, "mcp-list-received");
     writeFileSync(scriptPath, SERIAL_QUEUE_HANG_ON_MCP_LIST_FAKE_AGENT);
@@ -2766,6 +2788,9 @@ describe("createZCodeAgentService", () => {
     const sandboxRoot = mkdtempSync(join(tmpdir(), "zcode-agent-service-mcp-lane-report-"));
     createdDirs.push(sandboxRoot);
     setDataBaseDir(sandboxRoot);
+    // 封根必须走优先级更高的 setDataRootDir：宿主 shell 自带 ZCODE_DATA_ROOT，
+    // 只设 base dir 会让用例写进真实用户数据根（实测会占满 automations 的 20 条上限）。
+    setDataRootDir(sandboxRoot);
     const scriptPath = join(sandboxRoot, "serial-queue-agent.cjs");
     const markerPath = join(sandboxRoot, "mcp-list-received");
     writeFileSync(scriptPath, SERIAL_QUEUE_HANG_ON_MCP_LIST_FAKE_AGENT);
@@ -2805,6 +2830,9 @@ describe("createZCodeAgentService", () => {
     const sandboxRoot = mkdtempSync(join(tmpdir(), "zcode-agent-service-mcp-lane-idle-"));
     createdDirs.push(sandboxRoot);
     setDataBaseDir(sandboxRoot);
+    // 封根必须走优先级更高的 setDataRootDir：宿主 shell 自带 ZCODE_DATA_ROOT，
+    // 只设 base dir 会让用例写进真实用户数据根（实测会占满 automations 的 20 条上限）。
+    setDataRootDir(sandboxRoot);
     const scriptPath = join(sandboxRoot, "mcp-echo-agent.cjs");
     writeFileSync(scriptPath, MCP_LIST_ECHO_MODE_FAKE_AGENT);
     const commandResolver = vi.fn(() => ({ command: process.execPath, args: [scriptPath] }));
@@ -2846,6 +2874,9 @@ describe("createZCodeAgentService", () => {
     const sandboxRoot = mkdtempSync(join(tmpdir(), "zcode-agent-service-mcp-lane-timeout-"));
     createdDirs.push(sandboxRoot);
     setDataBaseDir(sandboxRoot);
+    // 封根必须走优先级更高的 setDataRootDir：宿主 shell 自带 ZCODE_DATA_ROOT，
+    // 只设 base dir 会让用例写进真实用户数据根（实测会占满 automations 的 20 条上限）。
+    setDataRootDir(sandboxRoot);
     const scriptPath = join(sandboxRoot, "serial-queue-agent.cjs");
     const markerPath = join(sandboxRoot, "mcp-list-received");
     writeFileSync(scriptPath, SERIAL_QUEUE_HANG_ON_MCP_LIST_FAKE_AGENT);

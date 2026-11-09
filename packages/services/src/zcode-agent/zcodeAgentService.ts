@@ -1247,6 +1247,11 @@ function toProtocolAutomation(automation: ZCodeAutomation) {
     title: automation.title,
     cronExpr: automation.cronExpr,
     prompt: automation.prompt,
+    // 协议 schema 已声明这三个字段，但投影历史上一并漏掉了：写入成功、回读却查不到，
+    // 协议/手机端编辑页会显示成「未设置」，用户只能反复重试同一个开关。
+    objective: automation.objective,
+    deadlineMs: automation.deadlineMs,
+    catchUpMissed: automation.catchUpMissed,
     modelSelection: automation.modelSelection,
     mode: automation.mode,
     targetTaskId: automation.targetTaskId,
@@ -3428,6 +3433,9 @@ export function createZCodeAgentService(
                 workspaceIdentity: workspace.workspaceIdentity,
                 recurring: parsed.data.recurring ?? true,
                 maxRuns: parsed.data.maxRuns,
+                // 协议面曾整段丢掉 catchUpMissed：手机/协议侧勾选「错过也补跑」后落库恒为 0，
+                // 与直接通道 createAutomation 的行为不一致，只能等关掉再开才"看起来生效"。
+                catchUpMissed: parsed.data.catchUpMissed,
               });
               if (automation.targetTaskId) {
                 const taskMeta = await automationTaskIndexRepo
@@ -3684,6 +3692,9 @@ export function createZCodeAgentService(
                   targetTaskId: parsed.data.targetTaskId,
                   recurring: parsed.data.recurring,
                   maxRuns: parsed.data.maxRuns,
+                  // 同 create 侧：协议 update 曾丢弃 catchUpMissed，导致协议/手机端改不动这个开关
+                  // （undefined 在 repo 里表示"不修改"，于是请求被静默当成未提交该字段）。
+                  catchUpMissed: parsed.data.catchUpMissed,
                   // 会话侧长间隔 carrier（intervalUnit+interval）透传给 service 归一化为权威 scheduleRule。
                   intervalUnit: parsed.data.intervalUnit,
                   interval: parsed.data.interval,
