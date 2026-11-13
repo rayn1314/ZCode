@@ -179,10 +179,14 @@ export function useSettings(options: { cacheKey?: string; services?: IServiceAcc
         typeof patch.askUserQuestionAutoResolutionEnabled === "boolean" ||
         typeof patch.permissionRequestAutoDenyEnabled === "boolean" ||
         typeof patch.modelIoFullRetentionEnabled === "boolean" ||
+        typeof patch.pluginAutoRecommendationEnabled === "boolean" ||
         COMPACTION_SETTING_KEYS.some((key) => patch[key] !== undefined)
       ) {
         const currentSettings = getSettingsSnapshot(cacheKey).settings;
         const preferences = {
+          pluginAutoRecommendationEnabled:
+            patch.pluginAutoRecommendationEnabled ??
+            currentSettings?.pluginAutoRecommendationEnabled === true,
           askUserQuestionAutoResolutionEnabled:
             patch.askUserQuestionAutoResolutionEnabled ??
             currentSettings?.askUserQuestionAutoResolutionEnabled !== false,

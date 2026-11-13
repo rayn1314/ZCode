@@ -1,15 +1,16 @@
+import { renderFileSummaryName } from "@/ToolCallBlocks/renderers.js";
 import { SearchIcon } from "lucide-react";
 import { useCallback, useMemo, type ReactNode } from "react";
 import {
   FileDisplayIcon,
   FOLDER_FILE_ICON_SRC,
+  getFileDisplayPath,
   resolveFileDisplayDescriptor,
 } from "@/lib/fileDisplay.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { ToolLayout } from "../ToolLayout.js";
 import { ToolSnapshotFieldNotice } from "@/ToolCallBlocks/ToolSnapshotFieldNotice.js";
 import type { ToolCallBlockRenderContext } from "../shared.js";
-import { renderFilePath } from "../shared.js";
 import { TruncationNoticeChip } from "@/ToolCallBlocks/TruncationNoticeChip.js";
 import {
   detectTruncationNotice,
@@ -228,6 +229,23 @@ export function buildReadSummary(
 }
 
 /**
+ * 次行路径。上游 v3.18 删除了 `ToolCallBlocks/renderers` 里的 `renderFilePath`（Edit 卡改用
+ * title 承载完整路径），但 Read 卡的「路径 + 读取范围」次行是 fork 的展示契约，这里保留
+ * 同款实现：窄会话流里父目录会与文件名争抢空间，小容器隐藏次要路径。
+ */
+function renderReadFilePath(path: string | null | undefined): ReactNode {
+  if (!path) {
+    return null;
+  }
+
+  return (
+    <span className="min-w-0 truncate text-foreground-subtlest @max-[360px]/conversation:hidden">
+      {getFileDisplayPath(path)}
+    </span>
+  );
+}
+
+/**
  * Read 摘要行的 secondary：路径 + 读取范围并列（宿主容器 inline-flex gap-2 提供分隔）。
  * 独立导出供 Explore 组的子行摘要复用，避免父子两处各拼一份。
  */
@@ -242,7 +260,7 @@ export function renderReadSecondaryText(
   const rangeLabel = summary.range ? formatReadRangeLabel(summary.range, format) : undefined;
   return (
     <>
-      {renderFilePath(summary.filePath)}
+      {renderReadFilePath(summary.filePath)}
       {rangeLabel ? <span className="shrink-0 text-foreground-subtlest">{rangeLabel}</span> : null}
     </>
   );
@@ -261,8 +279,7 @@ export function ReadFileChip({
     return (
       <button
         type="button"
-        className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 text-foreground-subtle hover:underline"
-        title={summary.path}
+        className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 text-foreground hover:underline"
         onMouseDown={(event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -273,18 +290,15 @@ export function ReadFileChip({
         }}
       >
         <FileDisplayIcon src={summary.fileIconSrc} size={16} className="size-4 shrink-0" />
-        <span className="min-w-0 truncate">{summary.fileName}</span>
+        {renderFileSummaryName(summary.fileName, summary.path)}
       </button>
     );
   }
 
   return (
-    <span
-      className="inline-flex min-w-0 text-foreground-subtle max-w-full items-center gap-1.5"
-      title={summary.path}
-    >
+    <span className="inline-flex min-w-0 text-foreground max-w-full items-center gap-1.5">
       <FileDisplayIcon src={summary.fileIconSrc} size={16} className="size-4 shrink-0" />
-      <span className="min-w-0 truncate">{summary.fileName}</span>
+      {renderFileSummaryName(summary.fileName, summary.path)}
     </span>
   );
 }
@@ -325,7 +339,7 @@ export function ReadToolCallBlock(context: ToolCallBlockRenderContext) {
         showIcon={context.showIcon !== false}
         canToggle={false}
         kindLabel={intl.formatMessage({
-          id: isRunning ? "chat.toolCall.read.reading" : "chat.toolCall.kind.read",
+          id: isRunning ? "chat.toolCall.read.reading" : "chat.toolCall.read.read",
         })}
         sourceLabel={context.sourceLabel}
         primaryText={primaryText}

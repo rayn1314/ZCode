@@ -4,6 +4,13 @@
 import { z } from "zod";
 import { localTtftClockSchema } from "../local-ttft/contract.js";
 import { commandAckSchema } from "./command.js";
+import { turnHeaderRowSchema } from "./rows.js";
+
+/**
+ * commands/query 读取命令记录失败时的 reasonCode（status 为 failed）。它表示"无法确认命令是否执行"，
+ * 不表示命令执行失败；调用方不能据此做破坏性清理（docs/git/worktree.md §3.5）。
+ */
+export const COMMAND_QUERY_UNAVAILABLE_REASON = "fault.command.queryUnavailable" as const;
 
 export const commandKeySchema = z
   .object({
@@ -26,12 +33,25 @@ export const commandsQueryParamsSchema = z
   );
 export type CommandsQueryParams = z.infer<typeof commandsQueryParamsSchema>;
 
+// 命令对应回合的当前状态：owner 全量投影中 sourceCommandId 匹配的第一个 turnHeader。
+// 修复原因：快照只下发 60 行尾窗，长回合的 header 会滚出窗口，客户端据此判定 wait 结果会得到
+// unknown，审批也匹配不到回合。由 owner 直接给出，不受尾窗限制；只出现在 session bucket。
+export const commandQueryTurnSchema = z
+  .object({
+    turnId: turnHeaderRowSchema.shape.turnId,
+    state: turnHeaderRowSchema.shape.state,
+  })
+  .strict();
+export type CommandQueryTurn = z.infer<typeof commandQueryTurnSchema>;
+
 export const commandQueryItemSchema = z
   .object({
     key: commandKeySchema,
     result: z.union([commandAckSchema, z.literal("unknown")]),
+    turn: commandQueryTurnSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine((item) => !item.turn || item.key.sessionId !== null, "global commands carry no turn");
 export type CommandQueryItem = z.infer<typeof commandQueryItemSchema>;
 
 export const commandsQueryResultSchema = z

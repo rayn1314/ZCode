@@ -87,6 +87,22 @@ async function readLinuxPidStartTime(pid: number): Promise<string | undefined> {
   return startTime && /^\d+$/.test(startTime) ? startTime : undefined;
 }
 
+/**
+ * 进程状态字母（/proc/<pid>/stat 第 3 列）。只用于识别僵尸：`process.kill(pid, 0)` 对已退出
+ * 未回收的僵尸同样成功，PID 1 不回收子进程的容器里，旧格式的锁会被僵尸永远“持有”。
+ */
+async function readLinuxPidState(pid: number): Promise<string | undefined> {
+  if (process.platform !== "linux") return undefined;
+  const stat = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => undefined);
+  if (stat === undefined) return undefined;
+  const closing = stat.lastIndexOf(")");
+  if (closing < 0) return undefined;
+  return stat
+    .slice(closing + 1)
+    .trim()
+    .split(/\s+/)[0];
+}
+
 async function createOwnerRecord(ownerToken: string): Promise<string> {
   const bootId = await currentBootId();
   const pidStartTime = await readLinuxPidStartTime(process.pid);
@@ -253,6 +269,9 @@ export class DataRootLock {
   private async isHolderAlive(record: LockOwnerRecord): Promise<boolean> {
     if (record.pid === undefined) return false;
     if (await this.isHolderReplacedByReusedPid(record)) return false;
+    // 上游刻意变更（v3.18）：kill(pid, 0) 对僵尸进程同样成功，容器里 PID 1 不回收时旧格式锁
+    // 会被僵尸永远“持有”。Linux 上先按进程状态排除僵尸，再按 PID 判定。
+    if (process.platform === "linux" && (await readLinuxPidState(record.pid)) === "Z") return false;
     return this.isProcessAlive(record.pid);
   }
 
@@ -382,7 +401,13 @@ async function readProcessIdentity(pid: number): Promise<string | null | undefin
         : undefined;
     }
     // comm 字段可能含空格和括号；从最后一个 ")" 之后数，state 是第 3 个字段，starttime 是第 22 个。
-    const startTime = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    // Bug 原因（ZCT-2117275161536565248）：Docker 容器的 PID 1 常是 `sleep infinity` 这类不回收子进程的程序，
+    // Supervisor 非正常死亡后成为僵尸，/proc/<pid>/stat 仍在、starttime 不变，身份判定把它当成存活的持锁者，
+    // 新 Supervisor 每次 exit 1，容器重启前设备一直连不上。僵尸（Z）与已死（X）已释放全部 fd、端口与内存，
+    // 不可能再持有锁，按进程不存在处理。Node 主线程退出即进程结束，存活的 Supervisor 不会处于这两种状态。
+    if (fields[0] === "Z" || fields[0] === "X") return null;
+    const startTime = fields[19];
     if (!startTime) return undefined;
     const bootId = await readFile("/proc/sys/kernel/random/boot_id", "utf8").catch(() => "");
     return `${bootId.trim()}:${startTime}`;

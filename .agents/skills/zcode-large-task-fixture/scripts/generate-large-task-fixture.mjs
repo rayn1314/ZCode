@@ -250,12 +250,13 @@ function generateTask({ workspacePath, turnCount, title, backup }) {
 }
 
 function insertSession(db, input) {
+  // 本地会话按目录归属；把目录哈希写成显式身份会使冷恢复报 session-lineage-invalid。
   db.prepare(
     `insert into session (id, project_id, workspace_id, parent_id, trace_id, task_type, slug, directory, path, title, title_source, title_message_id, version, share_url, summary_additions, summary_deletions, summary_files, summary_diffs, revert, permission, time_created, time_updated, time_title_updated, time_compacting, time_archived) values (?, ?, ?, null, ?, 'interactive', ?, ?, ?, ?, 'custom', null, 'perf-fixture', null, ?, ?, ?, ?, null, ?, ?, ?, ?, null, null)`,
   ).run(
     input.sessionId,
     `perf-${input.workspaceHash}`,
-    input.workspaceHash,
+    null,
     input.traceId,
     slug(input.title),
     input.workspacePath,

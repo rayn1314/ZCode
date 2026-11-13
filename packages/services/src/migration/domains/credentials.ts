@@ -114,7 +114,8 @@ async function migrate(ctx: MigrationDomainContext): Promise<MigrationDomainResu
       continue;
     }
     try {
-      const plaintext = ctx.deps.cipher.decrypt(value);
+      // cipher 的 decrypt 在上游改成可能是异步实现，显式 await 两种形态都能落成明文。
+      const plaintext = await ctx.deps.cipher.decrypt(value);
       await ctx.deps.credentialService.save(key, plaintext);
       imported += 1;
     } catch (error) {

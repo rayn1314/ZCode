@@ -69,6 +69,12 @@ export const ZCODE_DATA_ROOT_SUFFIX =
 export const ZCODE_APP_VERSION_ENV = "ZCODE_APP_VERSION" as const;
 export const ZCODE_BUILD_COMMIT_ID_ENV = "ZCODE_BUILD_COMMIT_ID" as const;
 /**
+ * Desktop 启动 Agent 子进程时写入的当前界面语言（BCP-47），供 Agent 模型请求的 X-Client-Language。
+ * Agent 进程 Intl 只代表系统语言（Dock 启动无 LANG 时回退 en-US），所以由 Host 在 spawn 时显式下发；
+ * 规则见 apps/zcode-cli/docs/design/v2/model/README.md。
+ */
+export const ZCODE_CLIENT_LANGUAGE_ENV = "ZCODE_CLIENT_LANGUAGE" as const;
+/**
  * 数据根本身的覆盖 env key（完整路径，不再拼 `.zcode`）。
  *
  * 宿主进程与远端部署命令都用它把产品身份定向到各自的数据根；解析规则单源在

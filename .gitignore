@@ -92,3 +92,6 @@ packages/desktop/src/scheduler/schedulerProtocol.js
 packages/desktop/src/scheduler/schedulerProtocol.js.map
 packages/desktop/src/scheduler/schedulerProtocol.d.ts
 packages/desktop/src/scheduler/schedulerProtocol.d.ts.map
+
+# CR-01：afterPack 生成的 NSIS helper define，按架构命名，不得入库
+packages/desktop/build/generated/

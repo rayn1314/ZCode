@@ -1,7 +1,7 @@
 {
   "version": 1,
   "caseName": "conversation-session-unregistered-tool-cold-snapshot",
-  "spec": "./test/e2e/conversation-session/conversation-session-unregistered-tool-cold-snapshot.test.ts",
+  "spec": "./test/e2e/conversation-session/tools/conversation-session-unregistered-tool-cold-snapshot.test.ts",
   "fixtures": [
     {
       "id": "unregistered-tool-cold-snapshot-title",
@@ -45,7 +45,7 @@
         "method": "POST",
         "pathIncludes": "/messages",
         "lastUserMessageIncludes": ["E2E_UNREGISTERED_TOOL_COLD_SNAPSHOT"],
-        "bodyExcludes": ["Generate a concise title", "Tool not found: Grep"]
+        "bodyExcludes": ["Generate a concise title", "No such tool available: Grep"]
       },
       "response": {
         "statusCode": 200,

@@ -6,8 +6,9 @@ import {
   type ModelSelection,
 } from "@zcode/contracts";
 import type { AgentRuntime } from "@zcode/core";
-
 import { createSessionFacade } from "../src/app/session-facade.js";
+
+import { deferred } from "./session-facade-fixture.js";
 
 describe("session facade shutdown", () => {
   it("keeps group mode changes in the session rather than the project", async () => {
@@ -235,6 +236,7 @@ describe("session facade model selection", () => {
       ],
     };
     const saveSessionEntry = vi.fn(async () => {});
+    const markContextCompositionChanged = vi.fn();
     const validateSelection = vi.fn((selection: ModelSelection) =>
       selection.options?.reasoningLevel === "invalid"
         ? {
@@ -277,6 +279,7 @@ describe("session facade model selection", () => {
         setSessionModelSelection: (selection: typeof modelSelection) => {
           modelSelection = selection;
         },
+        markContextCompositionChanged,
         updateConfig: vi.fn(),
         recordPendingModelChange: vi.fn(),
       } as unknown as AgentRuntime,
@@ -326,16 +329,169 @@ describe("session facade model selection", () => {
     ).rejects.toThrow("not supported");
     expect(modelSelection.options?.reasoningLevel).toBe("high");
     expect(saveSessionEntry).not.toHaveBeenCalled();
+    // 每次成功换模型都让 context 组成作废并通知；校验失败的那次不算（context-composition.md §3.4）。
+    expect(markContextCompositionChanged).toHaveBeenCalledTimes(2);
+  });
+
+  // ZCT-2109847556412547072：App 在 deferred 会话首条消息前设置档位，entry 写入因 session 行未创建
+  // 而报 FOREIGN KEY；首次持久化会以当时选择补写，因此该时序只记 debug，已持久化会话仍须 warn。
+  it.each([
+    [false, "debug", "session.model_selection.persist_deferred"],
+    [true, "warn", "session.model_selection.persist_failed"],
+  ] as const)("sessionPersisted=%s 时选型写入失败记 %s", async (persisted, level, event) => {
+    let modelSelection: ModelSelection = {
+      providerId: "temporary-provider",
+      modelId: "temporary-model",
+      options: { reasoningLevel: "high" },
+    };
+    const provider = {
+      providerId: "temporary-provider",
+      config: { label: "Temporary", enabled: true },
+      models: [
+        {
+          modelId: "temporary-model",
+          config: { optionSpecs: { reasoningLevel: { values: ["low", "high"] } } },
+        },
+      ],
+    };
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
+    const saveSessionEntry = vi.fn(async () => {
+      throw new Error("FOREIGN KEY constraint failed");
+    });
+    const facade = createSessionFacade({
+      configResult: { config: DefaultRuntimeConfig, configPort: {} as never, sources: {} as never },
+      configuredMcpServers: {},
+      executionPort: {} as never,
+      logger: logger as never,
+      loggerFactory: {} as never,
+      localSettingStore: {
+        getProjectPermissionMode: () => null,
+        saveProjectPermissionMode: vi.fn(),
+      },
+      ownsExecutionPort: false,
+      ownsMcpPort: false,
+      ownsSessionStore: false,
+      prepareResume: async () => {},
+      prepareUserExecutionBoundary: async () => {},
+      projectID: createProjectId("session-facade-deferred-selection"),
+      providerRegistry: {
+        getProvider: () => provider,
+        getModel: () => provider.models[0],
+        getView: () => ({ providers: [provider] }),
+        validateSelection: () => ({ ok: true }),
+      } as never,
+      resolveUiLocale: () => "en-US",
+      runtime: {
+        getSessionModelSelection: () => modelSelection,
+        setSessionModelSelection: (selection: ModelSelection) => {
+          modelSelection = selection;
+        },
+        isSessionPersisted: () => persisted,
+        updateConfig: vi.fn(),
+        recordPendingModelChange: vi.fn(),
+      } as unknown as AgentRuntime,
+      sessionId: createSessionId("session-facade-deferred-selection"),
+      sessionStore: { saveSessionEntry } as never,
+      traceContext: { traceId: "trace-deferred-selection" } as never,
+      untrustedProjectMcpServers: new Set(),
+      workingDirectory: "/workspace",
+    });
+
+    // 选型仍在当前 runtime 生效，失败不反向伪装成切换失败。
+    await expect(facade.setThoughtLevel("low")).resolves.toMatchObject({ thoughtLevel: "low" });
+    expect(modelSelection.options?.reasoningLevel).toBe("low");
+    expect(saveSessionEntry).toHaveBeenCalledTimes(1);
+    const other = level === "debug" ? logger.warn : logger.debug;
+    expect(logger[level]).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ event, error: "FOREIGN KEY constraint failed" }),
+    );
+    expect(other).not.toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ event: expect.stringMatching(/^session\.model_selection\./) }),
+    );
+  });
+
+  // ZCT-2109847556412547072：App 在 deferred 会话首条消息前设置档位，entry 写入因 session 行未创建
+  // 而报 FOREIGN KEY；首次持久化会以当时选择补写，因此该时序只记 debug，已持久化会话仍须 warn。
+  it.each([
+    [false, "debug", "session.model_selection.persist_deferred"],
+    [true, "warn", "session.model_selection.persist_failed"],
+  ] as const)("sessionPersisted=%s 时选型写入失败记 %s", async (persisted, level, event) => {
+    let modelSelection: ModelSelection = {
+      providerId: "temporary-provider",
+      modelId: "temporary-model",
+      options: { reasoningLevel: "high" },
+    };
+    const provider = {
+      providerId: "temporary-provider",
+      config: { label: "Temporary", enabled: true },
+      models: [
+        {
+          modelId: "temporary-model",
+          config: { optionSpecs: { reasoningLevel: { values: ["low", "high"] } } },
+        },
+      ],
+    };
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
+    const saveSessionEntry = vi.fn(async () => {
+      throw new Error("FOREIGN KEY constraint failed");
+    });
+    const facade = createSessionFacade({
+      configResult: { config: DefaultRuntimeConfig, configPort: {} as never, sources: {} as never },
+      configuredMcpServers: {},
+      executionPort: {} as never,
+      logger: logger as never,
+      loggerFactory: {} as never,
+      localSettingStore: {
+        getProjectPermissionMode: () => null,
+        saveProjectPermissionMode: vi.fn(),
+      },
+      ownsExecutionPort: false,
+      ownsMcpPort: false,
+      ownsSessionStore: false,
+      prepareResume: async () => {},
+      prepareUserExecutionBoundary: async () => {},
+      projectID: createProjectId("session-facade-deferred-selection"),
+      providerRegistry: {
+        getProvider: () => provider,
+        getModel: () => provider.models[0],
+        getView: () => ({ providers: [provider] }),
+        validateSelection: () => ({ ok: true }),
+      } as never,
+      resolveUiLocale: () => "en-US",
+      runtime: {
+        getSessionModelSelection: () => modelSelection,
+        setSessionModelSelection: (selection: ModelSelection) => {
+          modelSelection = selection;
+        },
+        isSessionPersisted: () => persisted,
+        markContextCompositionChanged: vi.fn(),
+        updateConfig: vi.fn(),
+        recordPendingModelChange: vi.fn(),
+      } as unknown as AgentRuntime,
+      sessionId: createSessionId("session-facade-deferred-selection"),
+      sessionStore: { saveSessionEntry } as never,
+      traceContext: { traceId: "trace-deferred-selection" } as never,
+      untrustedProjectMcpServers: new Set(),
+      workingDirectory: "/workspace",
+    });
+
+    // 选型仍在当前 runtime 生效，失败不反向伪装成切换失败。
+    await expect(facade.setThoughtLevel("low")).resolves.toMatchObject({ thoughtLevel: "low" });
+    expect(modelSelection.options?.reasoningLevel).toBe("low");
+    expect(saveSessionEntry).toHaveBeenCalledTimes(1);
+    const other = level === "debug" ? logger.warn : logger.debug;
+    expect(logger[level]).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ event, error: "FOREIGN KEY constraint failed" }),
+    );
+    expect(other).not.toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ event: expect.stringMatching(/^session\.model_selection\./) }),
+    );
   });
 });
-
-function deferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
-}
 
 async function nextTask(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));

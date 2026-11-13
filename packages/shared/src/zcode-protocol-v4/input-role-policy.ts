@@ -52,6 +52,9 @@ export const INPUT_COMMAND_ROLE_POLICY = {
     conversationInput: true,
   },
   stop: {},
+  // 停止指定子代理任务：目标 id 由 UI 的胶囊/面板给出，角色维度与 stop 同口径；
+  // 找不到目标由 runtime 拒绝，不在这里按角色预判。
+  stopSubagent: {},
   compact: { conversationInput: true },
   forkAssistant: {
     deniedFor: {
@@ -78,6 +81,11 @@ export const INPUT_COMMAND_ROLE_POLICY = {
   setHighspeedMetrics: {},
   sendQueuedNow: {},
   guideQueueItem: {},
+  // 冻结编辑三件套（lock / release / 批量应用）与 editQueueItem、reorderQueueItem 同属队列管理，
+  // 角色维度不额外设限：受限子会话的队列必然为空，放行等于没有风险（见 resolveInputCommandAdmission）。
+  lockQueueItemEdit: {},
+  releaseQueueItemEdit: {},
+  applyQueueItemsConfig: {},
   editQueueItem: {},
   reorderQueueItem: {},
   deleteQueueItem: {},

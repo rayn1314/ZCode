@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { appendFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -7,10 +7,8 @@ import { createInterface } from "node:readline";
 if (process.argv.includes("app-server") && process.argv.includes("--stdio")) {
   // 仅由本组 WDIO 预加载的透明 stdio 代理。真实 Host/CLI 完成保存、解析和执行；
   // 故障位于传输边界，不修改业务对象，也不记录其他 RPC 的鉴权或模型凭据。
-  // 与注入方（subagentConfigProxy.test.ts / wdio.conf.ts）同用 file URL 格式：
-  // Windows 上 `--import=E:\...` 会被当 URL 解析出 e: 协议而拒绝启动，且下方 replace
-  // 依赖字符串逐字节匹配——三处格式不一致会导致移除失败、代理递归自举。
-  const preload = `--import=${import.meta.url}`;
+  // WDIO 以 file:// URL 注入预加载（Windows 不接受裸绝对路径），这里按同一形式剥离。
+  const preload = `--import=${JSON.stringify(import.meta.url)}`;
   const child = spawn(process.execPath, process.argv.slice(1), {
     stdio: ["pipe", "pipe", "inherit"],
     // 只移除当前代理预加载，保留覆盖采集等其他 Node 参数，防止递归启动代理。
@@ -22,16 +20,41 @@ if (process.argv.includes("app-server") && process.argv.includes("--stdio")) {
   const root = process.env.ZCODE_E2E_ARTIFACT_DIR;
   const control = join(root, "subagent-config-control.json");
   const log = join(root, `subagent-config-rpc-${child.pid}.jsonl`);
+  // 修复原因：Windows 上 CLI 由每个 CLI 独占的原生 helper（zcode-runtime-host.exe）在 Job 中创建，
+  // process.ppid 是 helper 而不是 Host，"两个 CLI 属于同一 Host" 的断言会误报。父进程是该 helper 时
+  // 再上取一级（helper 由 Host 直接启动）；其他平台与非 helper 父进程保持 process.ppid。
+  const hostPid =
+    process.platform === "win32"
+      ? new Promise((resolveHostPid) =>
+          execFile(
+            "powershell.exe",
+            [
+              "-NoProfile",
+              "-Command",
+              `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${process.ppid}"; "$($p.Name)|$($p.ParentProcessId)"`,
+            ],
+            { windowsHide: true },
+            (error, stdout) => {
+              const [name, parentPid] = String(stdout).trim().split("|");
+              resolveHostPid(
+                !error && name?.toLowerCase() === "zcode-runtime-host.exe" && Number(parentPid) > 0
+                  ? Number(parentPid)
+                  : process.ppid,
+              );
+            },
+          ),
+        )
+      : Promise.resolve(process.ppid);
   const pending = new Map();
   let outbound = Promise.resolve(),
     inbound = Promise.resolve();
-  const writeLog = (event) =>
+  const writeLog = async (event) =>
     appendFile(
       log,
       JSON.stringify({
         time: Date.now(),
         pid: child.pid,
-        hostPid: process.ppid,
+        hostPid: await hostPid,
         cwd: process.cwd(),
         ...event,
       }) + "\n",

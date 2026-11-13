@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AgentInputSchema, BashInputJsonSchema, BashOutputJsonSchema } from "@zcode/contracts";
 import { agentToolEntry } from "../src/tool/handlers/agent.js";
 import { bashToolEntry } from "../src/tool/handlers/bash.js";
@@ -55,8 +55,9 @@ const DIRECT_BRANCH_EXPECTED_PROVIDER_TOOL_ORDER = [
   // 本 fork 新增 ListAgents（src/tool/handlers/list-agents.ts）：不进 SORTED_PROVIDER_TOOL_NAMES，
   // 在 handlers/index.ts 里紧随 sendMessageToolEntry 注册，因此按注册序排在 SendMessage 之后。
   "ListAgents",
-  "ReadSessionContext",
-  "ReplyToChannel",
+  // 上游把 ReadSessionContext 并入 ReadTopicResource（同一附件读取面，注册序不变）；
+  // ReplyToChannel 仍未默认注册，故不在期望序列里。
+  "ReadTopicResource",
   "CreateWorkflow",
   // 修订入口紧随 CreateWorkflow 注册（docs/dynamic-workflow/launch.md「The `AmendWorkflow` tool」）。
   "AmendWorkflow",
@@ -183,6 +184,7 @@ describe("tool contract declarations", () => {
       includeAgent: true,
       includeSendMessage: true,
       includeSkill: true,
+      includeTopicResource: true,
     });
     expect(directRegistry.list().slice(0, 4)).toEqual([
       "ToolSearch",
@@ -200,6 +202,7 @@ describe("tool contract declarations", () => {
       includeAgent: true,
       includeSendMessage: true,
       includeSkill: true,
+      includeTopicResource: true,
     });
     expect(
       orderProviderVisibleToolContracts(embeddedRegistry.toContracts()).map((tool) => tool.name),
@@ -214,9 +217,51 @@ describe("tool contract declarations", () => {
         { name: "TodoRead" },
         { name: "Task" },
         { name: "Read" },
-        { name: "ReadSessionContext" },
+        { name: "ReadTopicResource" },
       ]).map((tool) => tool.name),
-    ).toEqual(["Bash", "Read", "TodoRead", "TodoWrite", "Task", "ReadSessionContext"]);
+    ).toEqual(["Bash", "Read", "TodoRead", "TodoWrite", "Task", "ReadTopicResource"]);
+  });
+
+  it("sorts MCP tools by name after the local-only tools", () => {
+    expect(
+      orderProviderVisibleToolContracts([
+        { name: "mcp__beta__search" },
+        { name: "Bash" },
+        { name: "mcp__alpha__write" },
+        { name: "ReadTopicResource" },
+        { name: "mcp__alpha__read" },
+        { name: "Read" },
+      ]).map((tool) => tool.name),
+    ).toEqual([
+      "Bash",
+      "Read",
+      "ReadTopicResource",
+      "mcp__alpha__read",
+      "mcp__alpha__write",
+      "mcp__beta__search",
+    ]);
+  });
+
+  it("sorts MCP tools by the same rule whatever the process locale is", () => {
+    // 模拟默认语言为 da-DK 的进程：不带 locale 的比较按 da-DK，丹麦语把 "aa" 排在 "z" 之后。
+    const localeCompare = vi.spyOn(String.prototype, "localeCompare").mockImplementation(function (
+      this: string,
+      other: string,
+      locales?: Intl.LocalesArgument,
+    ) {
+      return new Intl.Collator(locales ?? "da-DK").compare(this, other);
+    });
+    try {
+      expect(new Intl.Collator("da-DK").compare("mcp__x__aa_tool", "mcp__x__b_tool")).toBe(1);
+      expect(
+        orderProviderVisibleToolContracts([
+          { name: "mcp__x__b_tool" },
+          { name: "mcp__x__aa_tool" },
+        ]).map((tool) => tool.name),
+      ).toEqual(["mcp__x__aa_tool", "mcp__x__b_tool"]);
+    } finally {
+      localeCompare.mockRestore();
+    }
   });
 
   it("orders optional Workflow with the shared provider tool partition when it is present", () => {
@@ -224,10 +269,10 @@ describe("tool contract declarations", () => {
       orderProviderVisibleToolContracts([
         { name: "Write" },
         { name: "Workflow" },
-        { name: "ReadSessionContext" },
+        { name: "ReadTopicResource" },
         { name: "WebSearch" },
       ]).map((tool) => tool.name),
-    ).toEqual(["WebSearch", "Workflow", "Write", "ReadSessionContext"]);
+    ).toEqual(["WebSearch", "Workflow", "Write", "ReadTopicResource"]);
   });
 
   it("matches source-derived provider-visible schema facts for supported tools", () => {

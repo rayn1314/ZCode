@@ -55,6 +55,7 @@ export type SubagentChildRuntimeConfigOverrides = Pick<
   // 3.17.2：Bash 的 `cd` 只改执行 cwd，不绑定 workspace 身份；漏掉这两项子会话会落到
   // 另一个 workspace，重启后无法按身份打开（见上游 subagent-workspace 用例）。
   | "workspaceIdentity"
+  | "workspaceKey"
   | "workspacePath"
   | "workingDirectory"
 >;

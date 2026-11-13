@@ -48,6 +48,7 @@ export type RuntimeBackgroundStopResult =
 export type RuntimeBackgroundStopInitiator = SubagentStopInitiator;
 
 export interface RuntimeBackgroundStopOptions {
+  expectedExecutionId?: string;
   initiator?: RuntimeBackgroundStopInitiator;
   strict?: boolean;
   traceContext?: TraceContext;

@@ -108,12 +108,6 @@ vi.mock("@/i18n/IntlProvider.js", () => ({
           "settings.messageStreamShowReasoningDescription": "desc",
           "settings.messageStreamShowTodos": "显示流式待办",
           "settings.messageStreamShowTodosDescription": "desc",
-          "settings.toolGroupingExplore": "分组探索工具",
-          "settings.toolGroupingExploreDescription": "desc",
-          "settings.toolGroupingTerminal": "分组终端命令",
-          "settings.toolGroupingTerminalDescription": "desc",
-          "settings.toolGroupingChanges": "分组文件更改",
-          "settings.toolGroupingChangesDescription": "desc",
           "settings.zcodeInteractionBehavior": "交互行为",
           "settings.zcodeInteractionBehaviorDescription": "desc",
           "settings.zcodeInteractionBehavior.option.queue": "队列",
@@ -180,9 +174,6 @@ async function renderGeneralSection(
       setNotificationSoundEnabled: vi.fn(),
       messageStreamShowReasoning: true,
       messageStreamShowTodos: false,
-      toolGroupingExploreEnabled: true,
-      toolGroupingTerminalEnabled: true,
-      toolGroupingChangesEnabled: false,
       zcodeInteractionBehavior: "queue",
       askUserQuestionAutoResolutionEnabled: true,
       modelIoFullRetentionEnabled: false,
@@ -199,9 +190,6 @@ async function renderGeneralSection(
       onAutoDownloadAndInstallUpdatesChange: vi.fn(async () => {}),
       onMessageStreamShowReasoningChange: vi.fn(async () => {}),
       onMessageStreamShowTodosChange: vi.fn(async () => {}),
-      onToolGroupingExploreEnabledChange: vi.fn(async () => {}),
-      onToolGroupingTerminalEnabledChange: vi.fn(async () => {}),
-      onToolGroupingChangesEnabledChange: vi.fn(async () => {}),
       onZCodeInteractionBehaviorChange: vi.fn(async () => {}),
       onAskUserQuestionAutoResolutionEnabledChange: vi.fn(async () => {}),
       onModelIoFullRetentionEnabledChange: vi.fn(async () => {}),
@@ -336,34 +324,6 @@ describe("GeneralSectionContent data directory control", () => {
 
     expect(onMessageStreamShowReasoningChange).toHaveBeenCalledWith(false);
     expect(onMessageStreamShowTodosChange).toHaveBeenCalledWith(true);
-  });
-
-  it("工具分组开关读取持久值，并把用户操作写回设置回调", async () => {
-    const onToolGroupingExploreEnabledChange = vi.fn(async () => {});
-    const onToolGroupingTerminalEnabledChange = vi.fn(async () => {});
-    const onToolGroupingChangesEnabledChange = vi.fn(async () => {});
-
-    await renderGeneralSection({
-      onToolGroupingExploreEnabledChange,
-      onToolGroupingTerminalEnabledChange,
-      onToolGroupingChangesEnabledChange,
-    });
-
-    const exploreSwitch = capturedSwitches.find((item) => item["aria-label"] === "分组探索工具");
-    const terminalSwitch = capturedSwitches.find((item) => item["aria-label"] === "分组终端命令");
-    const changesSwitch = capturedSwitches.find((item) => item["aria-label"] === "分组文件更改");
-
-    expect(exploreSwitch?.checked).toBe(true);
-    expect(terminalSwitch?.checked).toBe(true);
-    expect(changesSwitch?.checked).toBe(false);
-
-    (exploreSwitch?.onCheckedChange as ((checked: boolean) => void) | undefined)?.(false);
-    (terminalSwitch?.onCheckedChange as ((checked: boolean) => void) | undefined)?.(false);
-    (changesSwitch?.onCheckedChange as ((checked: boolean) => void) | undefined)?.(true);
-
-    expect(onToolGroupingExploreEnabledChange).toHaveBeenCalledWith(false);
-    expect(onToolGroupingTerminalEnabledChange).toHaveBeenCalledWith(false);
-    expect(onToolGroupingChangesEnabledChange).toHaveBeenCalledWith(true);
   });
 
   it("提问自动继续开关读取持久值并写回选择", async () => {

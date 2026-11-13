@@ -26,6 +26,8 @@ function createDeps(input: { homeDir: string; dataRootDir: string }): MigrationS
       saveUserInstructions: unused("saveUserInstructions"),
     },
     credentialService: {
+      inspectStore: async () => ({ status: "healthy" as const }),
+      recoverStore: async () => ({ status: "changed" as const }),
       load: async () => null,
       save: async () => {},
       delete: async () => {},

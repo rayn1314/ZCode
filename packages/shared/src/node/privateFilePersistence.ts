@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -9,13 +10,78 @@ const DEFAULT_LOCK_OWNERLESS_GRACE_MS = 100;
 const DEFAULT_LOCK_MAX_WAIT_MS = 8_000;
 // Windows 无法把文件 rename 覆盖到任何被打开（未带 FILE_SHARE_DELETE）的目标上：并发 reader、
 // 索引器或杀毒扫描都会让 rename 返回 EPERM/EACCES。这不是瞬时抖动，而是必须等对方释放句柄，
-// 所以用「时间预算 + 指数退避 + 抖动」代替固定几次重试：早期密集抢短窗口，后期拉开间隔等慢扫描。
-// 预算刻意小于跨进程文件锁的 8s 上限，避免单次写入把对端顶到锁超时。
-const DEFAULT_RENAME_RETRY_BUDGET_MS = 3_000;
-const RENAME_RETRY_BASE_DELAY_MS = 25;
-const RENAME_RETRY_MAX_DELAY_MS = 500;
-const RENAME_RETRY_JITTER_RATIO = 0.25;
+// 所以用显式延迟序列代替固定次数重试。默认累计约 3.1s，刻意小于跨进程文件锁的 8s 上限，
+// 避免单次写入把对端顶到锁超时（与 services/fs/atomicFileUtils 的口径一致）。
+const DEFAULT_RENAME_RETRY_DELAYS_MS = [50, 100, 200, 400, 800, 1600] as const;
 const processFileLockTails = new Map<string, Promise<void>>();
+const credentialOperationScope = new AsyncLocalStorage<ReadonlyMap<string, string>>();
+export type CredentialFileGuard = <T>(operation: () => Promise<T>) => Promise<T>;
+
+/** 登录等跨请求流程保留最初代次，不能在迟到响应写入时重新领取新代次。 */
+export async function captureCredentialFileGuard(filePath: string): Promise<CredentialFileGuard> {
+  const generation =
+    credentialOperationScope.getStore()?.get(filePath) ?? (await credentialGeneration(filePath));
+  const scope = new Map(credentialOperationScope.getStore());
+  scope.set(filePath, generation);
+  return (operation) =>
+    credentialOperationScope.run(scope, async () => {
+      await assertCredentialGeneration(filePath, generation);
+      const result = await operation();
+      await assertCredentialGeneration(filePath, generation);
+      return result;
+    });
+}
+
+async function credentialGeneration(filePath: string): Promise<string> {
+  try {
+    return await readFile(`${filePath}.recovery-generation`, "utf8");
+  } catch (error) {
+    if (getErrorCode(error) === "ENOENT") return "";
+    throw error;
+  }
+}
+
+async function assertCredentialGeneration(filePath: string, expected: string): Promise<void> {
+  if ((await credentialGeneration(filePath)) !== expected) {
+    throw Object.assign(new Error("Credential store changed; retry with the current store"), {
+      code: "ZCODE_CREDENTIAL_STORE_CHANGED",
+    });
+  }
+}
+
+/** 恢复会使已接收的旧读写失效；代次与凭据分离，不能用进程内计数代替跨进程检查。 */
+export async function withCredentialFileRead<T>(
+  filePath: string,
+  read: () => Promise<T>,
+): Promise<T> {
+  // 普通读取不能争用写锁：慢写入曾使正常登录读取等待 8 秒后超时。
+  // 前后代次检查拒绝跨恢复的旧结果；恢复替换前的损坏原件仍由读取方严格解析并拒绝。
+  const expected = credentialOperationScope.getStore()?.get(filePath);
+  const current = await credentialGeneration(filePath);
+  if (expected !== undefined) await assertCredentialGeneration(filePath, expected);
+  const generation = expected ?? current;
+  let result: T;
+  try {
+    result = await read();
+  } catch (error) {
+    await assertCredentialGeneration(filePath, generation);
+    throw error;
+  }
+  await assertCredentialGeneration(filePath, generation);
+  return result;
+}
+
+export async function withCredentialFileMutation<T>(
+  filePath: string,
+  mutate: () => Promise<T>,
+): Promise<T> {
+  const generation =
+    credentialOperationScope.getStore()?.get(filePath) ?? (await credentialGeneration(filePath));
+  return withFileLock(filePath, async () => {
+    await assertCredentialGeneration(filePath, generation);
+    return mutate();
+  });
+}
 
 export interface SharedFileLockOptions {
   lockRetryDelaysMs?: readonly number[];
@@ -39,24 +105,15 @@ function isRetryableRenameError(error: unknown): boolean {
 async function renameWithRetry(
   tempFile: string,
   filePath: string,
-  retryBudgetMs: number,
+  retryDelaysMs: readonly number[],
 ): Promise<void> {
-  const deadlineMs = Date.now() + Math.max(retryBudgetMs, 0);
   for (let attempt = 0; ; attempt += 1) {
     try {
       await rename(tempFile, filePath);
       return;
     } catch (error) {
-      // 早期密集重试抢短窗口，触顶后按 500ms 间隔等慢扫描；抖动按 pid + 次数派生，
-      // 让同机多个进程的重试错开节拍、不会同时撞同一个句柄（这里只是调度抖动，不引入随机源）。
-      const backoffMs = Math.min(
-        RENAME_RETRY_BASE_DELAY_MS * 2 ** Math.min(attempt, 10),
-        RENAME_RETRY_MAX_DELAY_MS,
-      );
-      const jitterMs =
-        backoffMs * (((process.pid + attempt * 17) % 100) / 100) * RENAME_RETRY_JITTER_RATIO;
-      const delayMs = backoffMs + jitterMs;
-      if (!isRetryableRenameError(error) || Date.now() + delayMs > deadlineMs) {
+      const delayMs = retryDelaysMs[attempt];
+      if (delayMs === undefined || !isRetryableRenameError(error)) {
         throw error;
       }
       await sleep(delayMs);
@@ -104,7 +161,7 @@ export async function withFileLock<T>(
 export async function atomicWritePrivateTextFile(
   filePath: string,
   content: string,
-  renameRetryBudgetMs: number = DEFAULT_RENAME_RETRY_BUDGET_MS,
+  renameRetryDelaysMs: readonly number[] = DEFAULT_RENAME_RETRY_DELAYS_MS,
 ): Promise<void> {
   const directory = dirname(filePath);
   const tempPath = join(
@@ -114,7 +171,7 @@ export async function atomicWritePrivateTextFile(
   await mkdir(directory, { recursive: true });
   try {
     await writeFile(tempPath, content, { encoding: "utf-8", mode: 0o600 });
-    await renameWithRetry(tempPath, filePath, renameRetryBudgetMs);
+    await renameWithRetry(tempPath, filePath, renameRetryDelaysMs);
   } catch (error) {
     await rm(tempPath, { force: true }).catch(() => undefined);
     throw error;

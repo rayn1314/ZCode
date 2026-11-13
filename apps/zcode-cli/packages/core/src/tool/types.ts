@@ -1,4 +1,5 @@
 import type { ToolSearchExecutionContext, ModelCallWrapper } from "@zcode/contracts";
+import type { SessionControlBinding } from "./session-control/contract.js";
 import type { McpToolUiDescriptor } from "@zcode/shared/mcp-apps";
 // ============================================================
 // Tool Types - Core tool types for registry and executor
@@ -11,6 +12,7 @@ import type {
   CoordinatorResponsePort,
   DynamicWorkflowRunPort,
   DynamicWorkflowSnippetPort,
+  PluginDiscoveryPort,
   EmbeddedSearchBackend,
   ExecutionPort,
   ExecutionShellSelection,
@@ -58,6 +60,7 @@ import type {
   TraceId,
   TurnId,
   WorkflowEscalatePort,
+  WorkflowWebSearchBudgetPort,
   WorkflowPort,
   WorkflowSubmitPort,
 } from "@zcode/contracts";
@@ -150,9 +153,11 @@ export interface ToolExecutionContext {
    */
   telemetry?: ToolExecutionSpanWriter;
   /**
-   * 本会话 runtime 的 logger（executor 的 deps.logger）。handler 需要为「可恢复但必须留痕」
-   * 的失败（如 ListAgents 的历史投影读取失败）记一行 warn：这类事实只在这里可见，
-   * 不能只靠返回值把它降级成一个布尔位。
+   * Runtime 日志（executor 的 deps.logger），只给需要记录工具内部事实的 handler 用：
+   * 工具调用开始/结束的通用日志仍由 executor 写。
+   *
+   * handler 用它为「可恢复但必须留痕」的失败（如 ListAgents 的历史投影读取失败）记一行 warn：
+   * 这类事实只在这里可见，不能只靠返回值把它降级成一个布尔位。
    */
   logger?: Logger;
   /** 当前工具调用是否属于 automation 派发轮；写工具 handler 用它做最终权限校验。 */
@@ -199,10 +204,15 @@ export interface ToolExecutionContext {
   workflowSubmitPort?: WorkflowSubmitPort;
   /** 工作流 actor 升级阻塞问题并等待主代理作答的端口；仅在 workflow actor 会话注入。 */
   workflowEscalatePort?: WorkflowEscalatePort;
+  /** 工作流 actor 每个 ask 的 WebSearch 预算；仅在 workflow actor 会话注入，缺席即无上限。 */
+  webSearchBudget?: WorkflowWebSearchBudgetPort;
   artifactStore?: ToolArtifactStorePort;
+  /** 仅可信根会话装配；子代理不继承此控制权。 */
+  sessionControl?: SessionControlBinding;
   automationPort?: AutomationPort;
   offPeakPort?: OffPeakPort;
   topicResourcePort?: TopicResourcePort;
+  pluginDiscoveryPort?: PluginDiscoveryPort;
   sessionStore?: SessionStorePort;
   sessionModePort?: SessionModePort;
   workflowPort?: WorkflowPort;
@@ -232,6 +242,8 @@ export interface ToolExecutionContext {
   workingDirectory: string;
   workspaceRoot: string;
   workspaceIdentity?: string;
+  /** 会话所属 workspace 的 key；受管 worktree 会话 = 项目，不等于 workingDirectory。 */
+  workspaceKey?: string;
   remoteSessionId?: string;
   clientMode?: "desktop-continuous" | "web-remote-replayable";
   deliveryKind?: "desktop-continuous" | "web-remote-replayable";
@@ -378,6 +390,18 @@ export interface ToolEntry extends ToolContractDeclaration {
   executionMode?: ToolExecutionMode;
   providerNative?: ProviderNativeToolSpec;
   handler: ToolHandler;
+  /**
+   * 调用在 handler 返回之前超时或取消时，追加给模型的对账说明（规格 0.15）；返回 undefined 不追加。
+   *
+   * 只服务「请求可能已被受理、但回执没能送回」的写操作：它们靠回执把请求身份交给模型，回执送不回来，
+   * 模型就拿不到身份，只能另起新请求，于是重复执行。执行器只在超时与执行中取消这两种错误上调用它。
+   */
+  describeUnsettledCall?: (input: unknown, toolCallId: string) => string | undefined;
+  /**
+   * handler 抛错后追加给模型的补充文本，接在错误原文之后；返回 undefined 不追加。
+   * 只进入 `ToolExecutionResult.modelContent`，不改 `error.message`、工具错误事件和日志。
+   */
+  formatErrorModelContent?: (error: unknown) => string | undefined;
   /** 当前 turn 模型能力对 provider descriptor 与 executor schema 的同源投影。 */
   resolveModelContract?: (context: ToolExecutionModelContext) => {
     description?: string;

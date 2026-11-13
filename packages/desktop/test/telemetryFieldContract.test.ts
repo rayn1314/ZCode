@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, test } from "vitest";
@@ -22,7 +22,10 @@ async function fixture() {
       env: {
         ...process.env,
         GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: devNull,
+        // os.devNull 在 Windows 上是 `\\.\nul`，git 不认这种设备路径，会直接报
+        // "unable to access" 让所有用例在 fixture 阶段就失败。改指一个不存在的路径：
+        // git 对缺失的配置文件静默忽略，同样能隔离全局配置。
+        GIT_CONFIG_GLOBAL: join(root, "no-global-gitconfig"),
         GIT_AUTHOR_NAME: "Test",
         GIT_AUTHOR_EMAIL: "test@example.com",
         GIT_COMMITTER_NAME: "Test",

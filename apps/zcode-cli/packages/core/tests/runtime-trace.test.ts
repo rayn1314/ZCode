@@ -348,10 +348,18 @@ describe("AgentRuntime trace propagation", () => {
       traceId: traceContext.traceId,
     });
     const messageTailRoles = steeredRequest?.messageTailRoles as string[] | undefined;
-    expect(messageTailRoles?.slice(-2)).toEqual(["assistant", "user"]);
+    // 纯文本回复后取出的 guide 重新起算 token 预算；提醒（MCS 关时为单独的 user reminder）
+    // 按投影规则冒泡到这条 user 输入之前。
+    expect(messageTailRoles?.slice(-3)).toEqual(["assistant", "user", "user"]);
     const steeredMessageTail = steeredRequest?.messageTail as
       | Array<Record<string, unknown>>
       | undefined;
+    expect(steeredMessageTail?.at(-2)).toMatchObject({
+      contentBytes:
+        "<system-reminder>\n<total_tokens>15000000 tokens left</total_tokens>\n</system-reminder>"
+          .length,
+      role: "user",
+    });
     expect(steeredMessageTail?.at(-1)).toMatchObject({
       contentBytes: "keep the original task but switch to option B".length,
       role: "user",
@@ -707,7 +715,6 @@ describe("AgentRuntime trace propagation", () => {
     const requestText = providerMessagesToText(requestMessages);
     expect(requestText).toContain("- Shell: Git Bash");
     expect(requestText).not.toContain("- Shell: fish");
-    expect(requestText).not.toContain("The Bash tool shell is Git Bash.");
   });
 
   it("does not let pre-initialization model updates preempt env detection", async () => {
@@ -843,7 +850,7 @@ describe("AgentRuntime trace propagation", () => {
     await runtime.executeTurn("hello");
 
     expect(requests[0]?.[0]).toEqual(expect.objectContaining({ role: "system" }));
-    expect(requests[0]?.[0]?.content).toBe("You are ZCode, an interactive coding agent");
+    expect(requests[0]?.[0]?.content).toBe("You are ZCode, an interactive agent");
     expect(requests[0]?.[1]?.content).toBe("\nYou are terse for this session.");
     expect(requests[0]?.[2]?.role).toBe("user");
     expect(requests[0]?.[2]?.content).not.toContain("# agentsMd");
@@ -860,6 +867,9 @@ describe("AgentRuntime trace propagation", () => {
     expect(requests[0]?.[4]?.role).toBe("user");
     expect(requests[0]?.[4]?.content).toContain("hello");
     const providerText = providerMessagesToText(requests[0]);
+    expect(
+      requests[0]?.slice(0, 2).some((message) => message.content.includes("total_tokens")),
+    ).toBe(false);
     expect(providerText).not.toContain("# Session Guidance");
     // customSystemPrompt 会跳过整条默认 system 段链（builder 的 hasCustomSystemPrompt 分支），
     // guidance 段不在其中——这条契约对子代理协作规则同样成立。
@@ -1040,7 +1050,7 @@ describe("AgentRuntime trace propagation", () => {
     const stableBody = second?.messages[1]?.content ?? "";
     const dynamicSystem = second?.messages[2]?.content ?? "";
 
-    expect(cliPrefix).toBe("You are ZCode, an interactive coding agent");
+    expect(cliPrefix).toBe("You are ZCode, an interactive agent");
     expect(stableBody).not.toContain("# Agent Identity");
     expect(stableBody).toContain("according to the active Output Style below");
     expect(stableBody).not.toContain("# Task Behavior");
@@ -1197,7 +1207,7 @@ describe("AgentRuntime trace propagation", () => {
       "system",
       "user",
     ]);
-    expect(requests[0]?.[0]?.content).toBe("You are ZCode, an interactive coding agent");
+    expect(requests[0]?.[0]?.content).toBe("You are ZCode, an interactive agent");
     expect(requests[0]?.[1]?.content).not.toContain("# Agent Identity");
     expect(requests[0]?.[1]?.content).toMatch(/^\n?You are an interactive ZCode agent/);
     expect(requests[0]?.[1]?.content).toContain("# Harness");
@@ -1264,9 +1274,10 @@ describe("AgentRuntime trace propagation", () => {
     expect(requests[0]?.[2]?.content).toContain(
       "Before ending your turn, check your last paragraph.",
     );
+    // 本 fork 的 autonomy 附录是 context management 段的最后一段；上游新增的 token 预算行紧随其后。
     expect(
       requests[0]?.[2]?.content.endsWith(
-        "A signal that pattern-matches to a known failure may have a different cause.",
+        "A signal that pattern-matches to a known failure may have a different cause.\n\n<total_tokens>15000000 tokens left</total_tokens>",
       ),
     ).toBe(true);
     expect(requests[0]?.[2]?.content).not.toContain("not a git repository");

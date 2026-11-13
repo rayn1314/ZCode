@@ -88,7 +88,7 @@ export async function resolveStartupInputs(
     cliStorageRoot,
     resolveZCodeRuntimeEnv(options.env ?? process.env) === "development",
   );
-  const pluginOutcome = resolveStartupPlugins({
+  const pluginOutcome = await resolveStartupPlugins({
     cliStorageRoot,
     configResult,
     env: options.env,

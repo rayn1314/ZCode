@@ -58,6 +58,8 @@ export async function attachRemoteProjectWorkspace(input: {
   remoteService: IRemoteProjectService;
   isCurrent?(): boolean;
   findSession(identity: string): { sessionId: string } | undefined;
+  /** 等该目录在途的项目重连或 Source 可恢复断连结束；不在途时立即返回。 */
+  waitForPendingConnection?(workspaceKey: string): Promise<void>;
   connect: ProjectSidebarProps["onConnectRemote"];
   /** 返回 Host bind 之后的权威 scope；调用方传入的 workspaceIdentity 只是绑定输入，不是校验依据。 */
   bind(
@@ -70,7 +72,14 @@ export async function attachRemoteProjectWorkspace(input: {
   const assertCurrent = () => {
     if (input.isCurrent?.() === false) throw new Error("project.navigation-cancelled");
   };
-  assertCurrent();
+  // Bug 原因：项目重连或 Source 恢复在途时 tab 还没有可用 owner，导航曾立即连接设备并另建连接，
+  // 与重连争写 tab（ZCT-2117174788253970432），恢复期间还会抢先扩大恢复 flight。现在先等在途连接
+  // 结束，再按当时的 owner 复用或自建；connectHost 可能让设备上线并触发项目重连，自建前再等一次。
+  const settle = async () => {
+    await input.waitForPendingConnection?.(input.workspaceIdentity);
+    assertCurrent();
+  };
+  await settle();
   const host = await input.remoteService.connectHost(input.hostId);
   assertCurrent();
   const target = host.target;
@@ -104,22 +113,47 @@ export async function attachRemoteProjectWorkspace(input: {
     assertCurrent();
     return true;
   };
+  // 目录已有 session 时只复用；失败也不能取消其他项目复用的连接。
+  await settle();
   const existing = input.findSession(input.workspaceIdentity);
-  const sessionId = existing?.sessionId ?? (await input.connect(target));
-  const bindWorkspace = async (targetSessionId: string) => {
-    if (input.expectedMembershipId || input.projectService) {
-      // Host 在连接等待中被移除再添加时，原请求不能借新成员的身份提交导航。
-      await validateMembership();
-      return input.bind(targetSessionId, input.workspacePath, validateMembership);
-    }
-    if (input.isCurrent) return input.bind(targetSessionId, input.workspacePath, input.isCurrent);
+  // 连接和绑定都会等待远端；只回收本次创建的 attachment，不能取消其他项目复用的连接。
+  const bindWorkspace = async (targetSessionId: string, claim?: () => void) => {
+    assertCurrent();
+    // Host 在连接等待中被移除再添加时，原请求不能借新成员的身份提交导航。
+    const guard =
+      input.expectedMembershipId || input.projectService ? validateMembership : input.isCurrent;
+    if (guard === validateMembership) await validateMembership();
+    claim?.();
+    if (guard) return input.bind(targetSessionId, input.workspacePath, guard);
     return input.bind(targetSessionId, input.workspacePath);
   };
+
+  let sessionId: string;
+  let flight: HostConnectionFlight | null = null;
+  if (existing) {
+    sessionId = existing.sessionId;
+  } else {
+    // Bug 原因：首连 Provisioning 可达十几秒，期间再次点击会再发一次 connect，Host 把它 join 到同一
+    // session。旧逻辑把每次 connect 结果都当作“本次创建”，被替代的旧点击在连接迟到成功后立即释放，
+    // 最新点击随之失败。现在按设备合并在途连接：被替代的等待者只退出，由接管者或最后一个等待者释放。
+    flight = joinHostConnectionFlight(input.hostId, () => input.connect(target));
+    try {
+      sessionId = await flight.sessionId;
+    } catch (error) {
+      leaveHostConnectionFlight(input.hostId, flight);
+      throw error;
+    }
+  }
+
   let ownSessionReclaimed = false;
+  let claimed = false;
   try {
-    // 连接和绑定都会等待远端；只回收本次创建的 attachment，不能取消其他项目复用的连接。
     assertCurrent();
-    const boundScope: RemoteWorkspaceBoundScope = await bindWorkspace(sessionId);
+    const boundScope: RemoteWorkspaceBoundScope = await bindWorkspace(sessionId, () => {
+      if (!flight) return;
+      claimHostConnectionFlight(input.hostId, flight);
+      claimed = true;
+    });
     // 修复原因：bind 是身份换代点——Host 会把 Source Server 侧身份统一登记为
     // `remote:server:<sourceServerId>:<path>`，而调用方传入的 identity 可能是 transport
     // 命名空间（`remote:wsl:<distro>[:<user>]:<path>`，见 Root.tsx 的连接目录选择与
@@ -144,7 +178,13 @@ export async function attachRemoteProjectWorkspace(input: {
     // 过去在这里回收，等于让每次点击都销毁自己刚建立好的连接，后到的点击永远从头再来。
     // 只有真正的导航失败（设备/成员/项目/bind 失败）才回收本次创建的 attachment。
     const superseded = error instanceof Error && error.message === "project.navigation-cancelled";
-    if (!existing && !ownSessionReclaimed && !superseded) await input.cancel(sessionId);
+    // flight 存在时按设备级接管状态判定回收责任：接管者或最后一个等待者才释放。
+    const ownsOrLastWaiter = flight
+      ? claimed || leaveHostConnectionFlight(input.hostId, flight)
+      : true;
+    if (!existing && !ownSessionReclaimed && !superseded && ownsOrLastWaiter) {
+      await input.cancel(sessionId);
+    }
     throw error;
   }
 }

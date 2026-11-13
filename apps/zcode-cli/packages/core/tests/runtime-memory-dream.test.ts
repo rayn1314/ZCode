@@ -275,12 +275,14 @@ describe("AgentRuntime Dream handler", () => {
     )
       .replaceAll("<MEMORY_ROOT>/MEMORY.md", indexPath)
       .replaceAll("<MEMORY_ROOT>", memoryRoot);
+    // 同一条 MCS system 里，轮首的 token 预算提醒排在 memory_update 之前。
+    const expectedSystem = `<total_tokens>15000000 tokens left</total_tokens>\n\n${expectedUpdate}`;
     const nextRequest = mainRequests[1] ?? [];
     const updateIndex = nextRequest.findIndex(
-      (message) => message.role === "system" && message.content === expectedUpdate,
+      (message) => message.role === "system" && message.content === expectedSystem,
     );
     expect(updateIndex).toBe(nextRequest.length - 1);
-    expect(nextRequest[updateIndex]).toEqual({ role: "system", content: expectedUpdate });
+    expect(nextRequest[updateIndex]).toEqual({ role: "system", content: expectedSystem });
     expect((runtime as any).pendingMemoryUpdate).toBeUndefined();
 
     await runtime.executeTurn("again");

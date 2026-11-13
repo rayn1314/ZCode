@@ -40,6 +40,7 @@ UI 规格与 A1–A19 验收场景都在那里，不在此复制）。
 - **到点提醒与预警**：文案与阈值常量在 CLI contracts，core 在「读到 active 且结算为 deadline_reached」
   的那次跃迁发出一次提醒；UI 只消费标志位。
 - **自动化定义侧**：`packages/services/src/session/automationTaskShape.ts` 的形态判定与互斥校验、
-  `automationErrors.ts` 的可展示错误类、`tasksDatabase/task-goal-merge-v4.ts` 的 0004 补列，
-  是同一「任务定义」语义在 services 侧的实现（由 automationService 内联调用）；
+  `automationErrors.ts` 的可展示错误类，是同一「任务定义」语义在 services 侧的实现（由
+  automationService 内联调用）；`tasksDatabase/task-goal-merge-v4.ts` 的 0004 补列属
+  project-storage 模块的库迁移（v3.18 起该目录归 project-storage），不再是本模块的可导入面。
   UI 侧只对应 `taskShapeFilter.ts` 的同口径筛选。

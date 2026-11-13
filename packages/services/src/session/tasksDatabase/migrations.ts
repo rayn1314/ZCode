@@ -26,6 +26,28 @@ import {
   SOURCE_SERVER_SCHEMA_CHECKSUM_INPUT,
 } from "#src/session/tasksDatabase/source-server-schema-v5.js";
 
+// 冻结的建表/触发器 SQL：迁移一旦发布就不能再变，写法与 TASK_GROUP_ADMISSIONS_SQL 一致。
+// 逐条 prepare 执行（等价于整段 exec，但避免把多语句模板当成可拼接命令的形态）。
+const TASK_PERMANENT_DELETION_STATEMENTS = [
+  `
+      CREATE TABLE task_purge (
+        workspace_key TEXT NOT NULL, task_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','deleted')),
+        PRIMARY KEY(workspace_key,task_id)
+      );
+    `,
+  `
+      CREATE TRIGGER task_purge_restore_guard BEFORE UPDATE OF archived ON tasks
+      WHEN new.archived=0 AND EXISTS(SELECT 1 FROM task_purge WHERE workspace_key=new.workspace_key AND task_id=new.task_id)
+      BEGIN SELECT RAISE(ABORT, 'task.permanent-deletion-pending'); END;
+    `,
+  `
+      CREATE TRIGGER task_purge_insert_guard BEFORE INSERT ON tasks
+      WHEN EXISTS(SELECT 1 FROM task_purge WHERE workspace_key=new.workspace_key AND task_id=new.task_id AND state='deleted')
+      BEGIN SELECT RAISE(ABORT, 'task.permanently-deleted'); END;
+    `,
+];
+
 // 冻结历史列声明，不能以实时 Repo/schema 代替，否则新版构建会改变已应用 checksum。
 const columns = [
   ["tasks", "title_overridden", "INTEGER NOT NULL DEFAULT 0"],
@@ -128,10 +150,21 @@ const definitions = [
     apply: (db: DatabaseSync) => db.exec(TASK_GROUP_ADMISSIONS_SQL),
   },
   {
+    id: "0007_task_permanent_deletion",
+    touchedTables: ["task_purge"],
+    checksumInput: ["task-permanent-deletion-v1"],
+    apply: (db: DatabaseSync) => {
+      for (const statement of TASK_PERMANENT_DELETION_STATEMENTS) {
+        db.prepare(statement).run();
+      }
+    },
+  },
+  {
     // fork 的 goal 任务列（objective / deadline_ms）。上游 0004 号段已被
-    // 0004_project_execution_scopes 占用，保留原 id 会与它在共享账本里撞主键；
-    // 迁移本身按列存在性幂等，改到 0007 只会让老库重跑一次空操作。
-    id: "0007_task_goal_merge",
+    // 0004_project_execution_scopes 占用；v3.18.2 上游又新增了 0007_task_permanent_deletion，
+    // 保留原 id 会与它在共享账本里撞主键，故再顺延到 0009。迁移本身按列存在性幂等，
+    // 改号只会让老库重跑一次空操作。
+    id: "0009_task_goal_merge",
     touchedTables: ["automations"],
     checksumInput: [TASK_GOAL_MERGE_MIGRATION_SQL],
     apply: applyTaskGoalMergeMigration,
@@ -139,7 +172,7 @@ const definitions = [
   {
     // fork 的任务级「错过也补跑」开关。AUTOMATION_SCHEMA 与 columns 参与 0001 的 checksum，
     // 只能冻结不改；新列沿用 0004 的幂等 ADD COLUMN 做法，新库同样在初始化后跑一次。
-    id: "0008_automation_catch_up_missed",
+    id: "0010_automation_catch_up_missed",
     touchedTables: ["automations"],
     checksumInput: ["automations.catch_up_missed", "integer-not-null-default-0"],
     apply: (db: DatabaseSync) => {
@@ -148,7 +181,9 @@ const definitions = [
         .all()
         .some((entry) => entry.name === "catch_up_missed");
       if (!exists) {
-        db.exec("ALTER TABLE automations ADD COLUMN catch_up_missed INTEGER NOT NULL DEFAULT 0");
+        db.prepare(
+          "ALTER TABLE automations ADD COLUMN catch_up_missed INTEGER NOT NULL DEFAULT 0",
+        ).run();
       }
     },
   },

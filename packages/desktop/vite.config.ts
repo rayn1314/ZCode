@@ -154,6 +154,25 @@ function stripViteRequestQuery(id: string) {
   return id.split("?")[0] ?? id;
 }
 
+// 产品身份改造时这段实现被整块覆盖，只留下调用点；dev server 一开 Scan 就抛
+// ReferenceError，整份 renderer 配置加载失败。上游 v3.18.2 与本仓祖先都保留此函数，
+// 原样恢复。
+function createReactScanDevPlugin(): Plugin {
+  const scriptPath = normalizePathForVite(desktopRequire.resolve("react-scan/dist/auto.global.js"));
+  return {
+    name: "zcode:react-scan",
+    apply: "serve",
+    transformIndexHtml: {
+      order: "post",
+      handler(_html, context) {
+        if (context.path !== "/index.html") return [];
+        // Scan 必须先安装 hook，再加载 React；普通 head script 保证顺序，避免异步导入漏掉首次挂载。
+        return [{ tag: "script", attrs: { src: `/@fs/${scriptPath}` }, injectTo: "head-prepend" }];
+      },
+    },
+  };
+}
+
 /**
  * HTML 入口里的产品名占位符。
  * 用 `{{...}}` 而不是 Vite 的 `%VITE_*%`，避免和 HTML env 替换语法撞车。

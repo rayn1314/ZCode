@@ -58,7 +58,6 @@
 `computerUseComposerEntryHidden`、`taskAutoArchiveEnabled`、`taskAutoArchiveOlderThanDays`、
 `closeToTrayOnWindows`、`keepAwakeWhileRunning`、`desktopZoomLevel`、`desktopWindowSize`、
 `desktopChromiumHardwareAccelerationEnabled`、`messageStreamShowReasoning`、`messageStreamShowTodos`、
-`toolGroupingExploreEnabled`、`toolGroupingTerminalEnabled`、`toolGroupingChangesEnabled`、
 `zcodeInteractionBehavior`、`askUserQuestionAutoResolutionEnabled`、
 `permissionRequestAutoDenyEnabled`、`modelIoFullRetentionEnabled`、`nativeSearchEnhancementsEnabled`、
 `proactiveSuggestionsEnabled`、`memoryEnabled`、`receivePreviewUpdates`、

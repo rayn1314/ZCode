@@ -46,6 +46,26 @@ async function runCli(args: string[]) {
   await import(cliModulePath);
 }
 
+// runCommand 在 Windows 上走 shell：Node 24 对 `shell: true` + args 数组会报 DEP0190，
+// 因此它把命令行拼成一个字符串再 spawn（options 落到第 2 个参数）。其他平台仍是
+// spawn(command, args, options)。断言按同一口径取值，避免测试只对一种平台成立。
+function spawnArgs(call: unknown[], platform = process.platform): string[] {
+  const [command, argsOrOptions] = call as [string, string[]];
+  // Windows 上首段是命令名本身，与数组口径对齐时要去掉。
+  return platform === "win32" ? command.split(" ").slice(1) : argsOrOptions;
+}
+
+function spawnOptions(
+  call: unknown[],
+  platform = process.platform,
+): { env?: NodeJS.ProcessEnv; shell?: boolean } {
+  const [, argsOrOptions, options] = call as [unknown, unknown, Record<string, unknown>];
+  return (platform === "win32" ? argsOrOptions : options) as {
+    env?: NodeJS.ProcessEnv;
+    shell?: boolean;
+  };
+}
+
 describe("remote asset staging CLI", () => {
   it("wires the root Linux command to the existing staging entry", async () => {
     const rootPackage = JSON.parse(
@@ -64,7 +84,7 @@ describe("remote asset staging CLI", () => {
   ])("stages only Linux targets with ZCODE_ENV=%s", async (input, expected) => {
     vi.stubEnv("ZCODE_ENV", input);
     await runCli(["--linux"]);
-    expect(spawn.mock.calls.map((call) => call[1])).toEqual([
+    expect(spawn.mock.calls.map((call) => spawnArgs(call))).toEqual([
       ["--filter", "@zcode/server-cli", "build"],
       [
         "--filter",
@@ -89,7 +109,7 @@ describe("remote asset staging CLI", () => {
       ],
     ]);
     for (const call of spawn.mock.calls) {
-      expect(call[2].env.ZCODE_ENV).toBe(expected);
+      expect(spawnOptions(call).env?.ZCODE_ENV).toBe(expected);
     }
     expect(collect).toHaveBeenCalledWith(
       expect.objectContaining({ targets: ["linux-x64", "linux-arm64"] }),
@@ -104,11 +124,11 @@ describe("remote asset staging CLI", () => {
     vi.stubEnv("ZCODE_ENV", undefined);
     await runCli([]);
     expect(spawn).toHaveBeenCalledTimes(5);
-    expect(spawn.mock.calls.slice(1).map((call) => call[1][6])).toEqual(allTargets);
+    expect(spawn.mock.calls.slice(1).map((call) => spawnArgs(call)[6])).toEqual(allTargets);
     for (const call of spawn.mock.calls) {
-      expect(call[1]).not.toContain("--skip-component-archives");
+      expect(spawnArgs(call)).not.toContain("--skip-component-archives");
     }
-    expect(spawn.mock.calls[0]![2].env?.ZCODE_ENV).toBeUndefined();
+    expect(spawnOptions(spawn.mock.calls[0]!).env?.ZCODE_ENV).toBeUndefined();
     expect(collect).toHaveBeenCalledWith(expect.objectContaining({ targets: allTargets }));
   });
 
@@ -134,14 +154,23 @@ describe("remote asset staging CLI", () => {
     }
     expect(spawn).toHaveBeenCalledTimes(3);
     for (const call of spawn.mock.calls) {
-      expect(call[0]).toBe("pnpm");
-      expect(call[2].shell).toBe(shell);
+      const options = spawnOptions(call, platform);
+      if (platform === "win32") {
+        // shell 路径下命令行已拼好，args 不再是独立参数。
+        expect((call[0] as string).startsWith("pnpm ")).toBe(true);
+        expect(options.shell).toBe(shell);
+      } else {
+        expect(call[0]).toBe("pnpm");
+        // 非 shell 路径不传 shell 字段，Node 视同 false。
+        expect(options.shell ?? false).toBe(shell);
+      }
     }
   });
 
   it("does not publish when the second Linux target fails", async () => {
-    spawn.mockImplementation((_command, args: string[]) => {
+    spawn.mockImplementation((command: string, argsOrOptions: string[]) => {
       const child = new EventEmitter();
+      const args = spawnArgs([command, argsOrOptions]);
       queueMicrotask(() => child.emit("exit", args.includes("linux-arm64") ? 1 : 0));
       return child;
     });

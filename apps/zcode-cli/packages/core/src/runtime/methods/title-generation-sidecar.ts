@@ -189,6 +189,7 @@ async function runTitleAttempt(
   events.push(modelRequestEvent);
   const networkEventStartIndex = events.length;
   const modelStartedAt = Date.now();
+  using statusSink = this.createModelStatusSink(modelTraceContext, events);
   const invocationContext = {
     metadata: traceContextToLogContext(modelTraceContext),
     modelCall: {
@@ -198,7 +199,7 @@ async function runTitleAttempt(
           : ("session_title_generation" as const),
       reasoning: { requestedLevel: model.options.reasoningLevel },
     },
-    statusSink: this.createModelStatusSink(modelTraceContext, events),
+    statusSink,
     traceContext: modelTraceContext,
     refreshRuntimeHeadersBeforeAttempt: createRefreshRuntimeHeadersBeforeModelAttempt(this, {
       abortSignal: input.abortSignal,

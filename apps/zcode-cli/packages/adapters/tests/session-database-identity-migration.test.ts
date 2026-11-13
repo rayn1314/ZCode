@@ -33,8 +33,8 @@ it.each(["source-first", "agent-first"])(
       // 同一份 SQL 必须得到同一 checksum；两端重复接管不改写 identity 代际。
       expect(agentRow!.checksum).toBe(sourceRow!.checksum);
       expect(db.prepare("SELECT * FROM zcode_database_identity").all()).toEqual([]);
-      // Agent 清单 26 条 + Source 的 0024 共 27 行；两种顺序结果一致。
-      expect(db.prepare("SELECT COUNT(*) AS n FROM schema_migration").get()?.n).toBe(27);
+      // Agent 清单 27 条（含上游 0027 永久删除）+ Source 的 0024 共 28 行；两种顺序结果一致。
+      expect(db.prepare("SELECT COUNT(*) AS n FROM schema_migration").get()?.n).toBe(28);
       // 重复打开两端都不得改写账本。
       const ledger = db.prepare("SELECT * FROM schema_migration ORDER BY id").all();
       await agent();
@@ -121,7 +121,8 @@ it("Agent/Source 共用应用原语，identity SQL 成功但记账失败时保�
     ).rejects.toMatchObject({ kind: "sql_failed", migrationId: AGENT_IDENTITY_MIGRATION_ID });
     expect(states.at(-1)).toMatchObject({
       phase: "failed",
-      // identity 是 Agent 清单的最后一条：26 条 SQL 全部执行，账本提交回滚。
+      // identity 是 Agent 清单第 26 条：前 26 条 SQL 全部执行后记账失败，账本提交回滚
+      // （后续 0027 永久删除因事务回滚不留下任何痕迹）。
       migration: { kind: "initialize", executedCount: 26, committedCount: 0 },
     });
     expect(db.isTransaction).toBe(false);

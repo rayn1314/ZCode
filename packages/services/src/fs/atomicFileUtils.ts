@@ -295,6 +295,6 @@ export async function updateJsonObjectFile(
   update: (current: Record<string, unknown>) => Record<string, unknown>,
 ): Promise<void> {
   const next = update(await readJsonObjectFileForUpdate(filePath));
-  // 本函数刻意不做 rename 重试：预算 0 让 renameWithRetry 只尝试一次就抛给调用方。
-  await atomicWritePrivateTextFile(filePath, `${JSON.stringify(next, null, 2)}\n`, 0);
+  // 本函数刻意不做 rename 重试：传空延迟序列让 renameWithRetry 只尝试一次就抛给调用方。
+  await atomicWritePrivateTextFile(filePath, `${JSON.stringify(next, null, 2)}\n`, []);
 }
