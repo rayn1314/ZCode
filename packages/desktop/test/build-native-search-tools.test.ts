@@ -840,7 +840,12 @@ describe("native search build", () => {
       writeFileSync(validArm64Path, createPeFixture(0xaa64, "KERNEL32.dll"));
       writeFileSync(
         mingwUcrtPath,
-        createPeFixture(0x8664, "KERNEL32.dll", "api-ms-win-crt-convert-l1-1-0.dll", "ucrtbase.dll"),
+        createPeFixture(
+          0x8664,
+          "KERNEL32.dll",
+          "api-ms-win-crt-convert-l1-1-0.dll",
+          "ucrtbase.dll",
+        ),
       );
       writeFileSync(invalidPath, createPeFixture(0x8664, "vcruntime140.dll"));
       writeFileSync(invalidThirdPartyPath, createPeFixture(0x8664, "libpcre2-8-0.dll"));

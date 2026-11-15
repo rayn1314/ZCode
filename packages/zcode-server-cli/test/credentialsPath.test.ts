@@ -23,9 +23,8 @@ vi.mock("@zcode/shared/identity-paths-node", async (importOriginal) => ({
 const layoutBase = await mkdtemp(join(tmpdir(), "zcode-fork-cred-"));
 process.env.ZCODE_DATA_BASE_DIR = layoutBase;
 const { getAppConfigDir } = await import("@zcode/services/node");
-const { resolveCredentialsFilePathForDataBaseDir, resolveServerLayout } = await import(
-  "../src/runtime/paths.js"
-);
+const { resolveCredentialsFilePathForDataBaseDir, resolveServerLayout } =
+  await import("../src/runtime/paths.js");
 
 describe("credential path identity suffix", () => {
   it("prepare/rollback credential path matches the core getAppConfigDir derivation under the fork layout", () => {
