@@ -23,6 +23,7 @@ import { requestControl } from "./ipc/controlClient.js";
 import type { ServiceDescriptor } from "./platform/serviceManager.js";
 import {
   resolveCanonicalServerLayout,
+  resolveCredentialsFilePathForDataBaseDir,
   resolveServerLayout,
   validateUninstallTarget,
 } from "./runtime/paths.js";
@@ -145,8 +146,9 @@ export async function runServerCli(
         : parsed.layout;
     if (["serve", "update"].includes(command) && parsed.argv.includes("--prepare-credentials")) {
       // Desktop 的在线更新先于 ensureDaemon；候选 Core 启动前也必须准备同一持久密钥。
+      // 路径必须与 core 的 getAppConfigDir() 同源（含身份后缀），单源派生见 resolveCredentialsFilePathForDataBaseDir。
       await prepareServerCredentialStorage({
-        filePath: join(layout.dataBaseDir, ".zcode", "v2", "credentials.json"),
+        filePath: resolveCredentialsFilePathForDataBaseDir(layout.dataBaseDir),
       });
     }
     if (proxyStdioRequested) {

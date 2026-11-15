@@ -8,7 +8,7 @@ import {
   SERVER_CREDENTIAL_FORMAT,
   type ReleaseManifest,
 } from "../contracts.js";
-import type { ServerLayout } from "./paths.js";
+import { resolveCredentialsFilePathForDataBaseDir, type ServerLayout } from "./paths.js";
 import { ensureServerInstallOwnership } from "./installationOwnership.js";
 
 const PRUNING_PREFIX = ".pruning-";
@@ -171,7 +171,9 @@ export class ReleaseManager {
   }
 
   private async assertCredentialCompatibility(manifest: ReleaseManifest): Promise<void> {
-    const filePath = join(this.layout.dataBaseDir, ".zcode", "v2", "credentials.json");
+    // 与 core 的 getAppConfigDir() 同源（含身份后缀）；过去手拼 ".zcode" 漏后缀，
+    // 自建 fork 的回滚兼容检查会读到官方根的凭据文件。
+    const filePath = resolveCredentialsFilePathForDataBaseDir(this.layout.dataBaseDir);
     await withFileLock(filePath, async () => {
       const raw = await readFile(filePath, "utf8").catch((error) => {
         if ((error as { code?: string }).code === "ENOENT") return "";

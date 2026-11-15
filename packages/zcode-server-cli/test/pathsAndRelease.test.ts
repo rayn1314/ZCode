@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { createDaemonServiceDescriptor } from "../src/platform/serviceManager.js";
 import {
   resolveCanonicalServerLayout,
+  resolveCredentialsFilePathForDataBaseDir,
   resolveServerLayout,
   validateUninstallTarget,
 } from "../src/runtime/paths.js";
@@ -115,5 +116,14 @@ describe("server runtime layout", () => {
       schemaVersion: 1,
       canonicalServerRoot: await realpath(layout.serverRoot),
     });
+  });
+});
+
+describe("server credential path", () => {
+  it("keeps the legacy path when the build has no identity suffix", () => {
+    // 官方构建后缀为空串：路径必须与历史手拼逐字节一致，不允许任何漂移。
+    expect(resolveCredentialsFilePathForDataBaseDir("/base")).toBe(
+      join("/base", ".zcode", "v2", "credentials.json"),
+    );
   });
 });

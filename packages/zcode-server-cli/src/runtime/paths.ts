@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { ZCODE_DATA_ROOT_SUFFIX } from "@zcode/shared";
+import { getIdentityDataRootForBaseDir } from "@zcode/shared/identity-paths-node";
 
 export interface ServerLayout {
   readonly dataBaseDir: string;
@@ -159,6 +160,17 @@ export function assertServerDataRoot(serverRoot: string): string {
   return resolved;
 }
 
-export function serverDataRootFromBase(baseDir: string): string {
-  return join(resolve(baseDir), ".zcode", "server");
+/**
+ * 服务端凭据文件路径：`{dataBaseDir}/.zcode{suffix}/v2/credentials.json`。
+ *
+ * 单源规则与 core 的 `getAppConfigDir()`（`{dataBaseDir}/.zcode{suffix}/v2`）一致，后缀拼接
+ * 委托给 `@zcode/shared/identity-paths-node`，不在调用方各自手拼。
+ * Bug 原因：prepare 与回滚兼容检查过去各自写死 `join(dataBaseDir, ".zcode", "v2", ...)`，
+ * 漏掉编译期身份后缀——自建 fork 的远端 headless 服务器上 prepare 在官方根创建 credential-secret，
+ * core 却在身份根读取，缺失时新 core 启动即抛 CREDENTIAL_SECURE_STORAGE_UNAVAILABLE 退出，
+ * 远端更新永远失败回滚（2026-11 实测 3.17.2→3.18.2 在 Linux SSH 云机复现）。
+ * 官方构建后缀为空串，两条路径碰巧一致，上游因此未暴露。
+ */
+export function resolveCredentialsFilePathForDataBaseDir(dataBaseDir: string): string {
+  return join(getIdentityDataRootForBaseDir(dataBaseDir), "v2", "credentials.json");
 }
