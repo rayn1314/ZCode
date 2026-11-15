@@ -97,6 +97,9 @@ export const NATIVE_SEARCH_SOURCE_ARCHIVES = Object.freeze([
     version: "1.5.6",
     url: "https://codeload.github.com/facebook/zstd/tar.gz/794ea1b0afca0f020f4e57b6732332231fb23c70",
     sha256: "33eaa5611d330dbc037e32554521d4e4a8edf2358df7d9b74d586c510a4bcec6",
+    // tests/ 内含符号链接（cli-tests/bin/*），Windows 无特权进程解包必失败；两个平台的
+    // 构建都不碰该目录（zstd 走 build/cmake 或 make lib，上游 unit-tests 只跑 bfs）。
+    tarExcludes: ["*/tests/*"],
   },
   {
     id: "brotli",

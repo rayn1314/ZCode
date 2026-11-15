@@ -199,8 +199,8 @@ TODO：全部平台的 native build 与 E2E 接入完成后，将上述锁定源
 - `bfs`、`ugrep`、`rg` 的版本号只能在共享 manifest 中声明一次；各平台 builder、Microsoft 归档映射、产物 verifier 和各平台 source plan 必须复用该版本源，不能维护互相漂移的版本常量。
 - macOS/Linux 的静态依赖、`bfs` 和 `ugrep` 构建属于 Unix 共享层；平台只提供 compiler toolchain、预处理 flags 和原生依赖校验。
 - Microsoft `rg` 不参与任何 producer，也不复用 ugrep 的 PCRE2 build。Linux 继续使用固定 SHA-256 的 musl 归档。
-- Windows `ugrep.exe` 使用独立 MSVC/CMake builder，并通过 `-A x64` / `-A ARM64` 选择目标；固定的 ugrep 源码是无 BOM UTF-8，MSVC 必须显式使用 `/utf-8`，不能依赖 runner 当前用户代码页解释源码。`rg.exe` 直接来自固定 SHA-256 的 Microsoft 对应架构 MSVC 归档。两者复用下载 plan 与 PE 静态 verifier；x64 目标保留独立行为 E2E，arm64 目标沿用既有 x64 Windows 交叉构建链。
-- Windows 构建固定使用静态 MSVC runtime，并静态链接 PCRE2、zlib、bzip2、zstd、Brotli 和 ugrep 自带的 7zip decoder。最终 PE 必须拒绝 `VCRUNTIME*.dll`、`MSVCP*.dll` 和 `ucrtbase.dll` 等动态 CRT，以及上述本应静态链接的构建依赖。
+- Windows `ugrep.exe` 使用独立 MSVC/CMake builder，并通过 `-A x64` / `-A ARM64` 选择目标；本机 CMake 缺少对应 VS generator 时可设 `ZCODE_WINDOWS_CXX`（如 MinGW g++）改走 Ninja + 指定编译器的本地构建，未设置时保持 MSVC 默认。固定的 ugrep 源码是无 BOM UTF-8，MSVC 必须显式使用 `/utf-8`，不能依赖 runner 当前用户代码页解释源码。`rg.exe` 直接来自固定 SHA-256 的 Microsoft 对应架构 MSVC 归档。两者复用下载 plan 与 PE 静态 verifier；x64 目标保留独立行为 E2E，arm64 目标沿用既有 x64 Windows 交叉构建链。
+- Windows 构建静态链接 PCRE2、zlib、bzip2、zstd、Brotli 和 ugrep 自带的 7zip decoder（MSVC 走静态 CRT；MinGW 走 `-static`）。最终 PE 必须拒绝 `VCRUNTIME*.dll`、`MSVCP*.dll` 等需要 VC Redist 的可再发行 CRT，以及上述本应静态链接的构建依赖；UCRT（`ucrtbase.dll` / `api-ms-win-crt-*`）自 Windows 10 起为系统自带组件、Electron 最低要求 Win10+，MinGW ucrt 工具链合法导入，不在拒绝之列。
 - Linux producer 的放行依据是实际工具链能力，不是具体镜像身份：构建脚本必须在下载源码前检查 Node major 为 24、builder glibc 为 2.28、`CC` 的 GCC major 与 `CXX` 的 G++ major 都为 12，最终产物再通过 GLIBC symbol gate。macOS 的 Apple Silicon runner 允许使用系统 clang 的 `-arch x86_64` 构建 x64 sidecar，并通过 Rosetta 执行 configure probe；独立 E2E 入口同样可通过 Rosetta 验证 x64 产物，但不嵌入正式打包 job。ugrep configure 必须显式使用 `x86_64-apple-darwin` host，避免把 arm64 runner 身份写入 x64 产物。x64 继续由上游 compiler probe 启用 baseline SSE2 并禁用 AVX2。其他未经验证的 Unix 交叉编译继续拒绝。
 - Linux seed/rebuild 由开发机本地 Docker 分别以 `--platform linux/arm64` / `--platform linux/amd64` 启动目标架构容器，并在容器内使用统一入口 `pnpm pack:native-search -- --platform linux --arch <arm64|x64>`；当前可复现基线是 Rocky Linux 8 的 glibc 2.28、Node 24 与 GCC Toolset 12。macOS 与 Windows 仍由各自平台打包机产出。`ci:ensure-native-search-deps` 在当前 runner 满足 Node 24 / glibc 2.28 / GCC 12 / G++ 12 门禁时复用同一打包实现补产，不要求仓库提供额外 Dockerfile 或平台专用 wrapper；镜像名称本身不替代上述运行时门禁与固定归档 SHA-256。
 - macOS 自产 `bfs` / `ugrep` sidecar 的 deployment target 固定为 `12.0`；Microsoft `rg` 的 deployment target 可以更低但不得高于 `12.0`。构建校验必须同时读取 Mach-O `LC_BUILD_VERSION.minos` 与旧式 `LC_VERSION_MIN_MACOSX.version`，禁止任何工具提高 Electron 41 的最低 macOS 版本。
@@ -209,7 +209,7 @@ TODO：全部平台的 native build 与 E2E 接入完成后，将上述锁定源
   `libstdc++.so`、`libgcc_s.so`、`libc++.so` 或 `libc++abi.so`，避免构建参数回归后仍通过
   verifier，并把 GLIBCXX/CXXABI 兼容性风险带入发行包。
 - x64 `ugrep` 使用 baseline CPU 配置，禁用 AVX2/AVX512；arm64 使用目标编译器的 NEON 路径。
-- macOS 构建依赖 Xcode Command Line Tools、系统 `make`、`curl` 和 `tar`，不要求 Cargo/Rust 或 Homebrew library。Linux 构建依赖 binutils、`make`、`curl`、`file` 和 `tar`，同样不要求 Cargo/Rust；`CC` / `CXX` 可显式覆盖，但脚本必须分别执行实际 compiler 的版本探测，两个 major 都必须是 12。Windows producer 只构建 `ugrep.exe`，依赖 VS 2022 Build Tools、CMake、`curl` 和 `tar`；arm64 target 还要求对应的 MSVC ARM64 toolset。
+- macOS 构建依赖 Xcode Command Line Tools、系统 `make`、`curl` 和 `tar`，不要求 Cargo/Rust 或 Homebrew library。Linux 构建依赖 binutils、`make`、`curl`、`file` 和 `tar`，同样不要求 Cargo/Rust；`CC` / `CXX` 可显式覆盖，但脚本必须分别执行实际 compiler 的版本探测，两个 major 都必须是 12。Windows producer 只构建 `ugrep.exe`，默认依赖 VS 2022 Build Tools、CMake、`curl` 和 `tar`；arm64 target 还要求对应的 MSVC ARM64 toolset。源码归档解包优先使用 Windows 自带 bsdtar（Git Bash 的 GNU tar 会把盘符冒号当远程主机、MSYS 路径转换会破坏 `-C` 参数）。
 - 默认输出位置沿用 desktop runtime asset 结构：
   - `packages/desktop/bundled-tools/darwin-<arch>/{bfs,ugrep,ripgrep}` 由 native search 预编译下载链路准备。
   - `packages/desktop/bundled-tools/linux-<arch>/{bfs,ugrep,ripgrep}` 由 native search 预编译下载链路准备。

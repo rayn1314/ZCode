@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { resolveTarCommand, toTarPosixPath } from "./prebuilt-binary-extract.mjs";
 
 function formatCommand(command, args) {
   return [command, ...args].join(" ");
@@ -76,10 +77,23 @@ export function downloadAndExtractSources({ sources, workDir, env, quiet }) {
 
     const sourcePath = join(sourcesDir, source.id);
     mkdirSync(sourcePath, { recursive: true });
-    run("tar", ["-xzf", archivePath, "-C", sourcePath, "--strip-components=1"], {
-      env,
-      quiet,
-    });
+    // tar 解析复用 prebuilt-binary-extract 的既定方案：Windows 优先 System32 bsdtar，
+    // 规避 Git Bash GNU tar 的盘符远程主机误判与 MSYS 路径转换破坏。
+    run(
+      resolveTarCommand(),
+      [
+        "-xzf",
+        toTarPosixPath(archivePath),
+        ...(source.tarExcludes ?? []).map((exclude) => `--exclude=${exclude}`),
+        "-C",
+        toTarPosixPath(sourcePath),
+        "--strip-components=1",
+      ],
+      {
+        env,
+        quiet,
+      },
+    );
     sourcePaths[source.id] = sourcePath;
   }
 

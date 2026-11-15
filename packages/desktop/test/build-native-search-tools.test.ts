@@ -799,6 +799,22 @@ describe("native search build", () => {
     });
     expect(x64Config).not.toHaveProperty("cargo");
     expect(arm64Config).not.toHaveProperty("cargo");
+    // 本机 CMake 缺新版 VS generator 时，ZCODE_WINDOWS_CXX 走 Ninja + 指定编译器
+    const ninjaConfig = resolveNativeWindowsBuildConfig({
+      platform: "win32",
+      arch: "x64",
+      hostPlatform: "win32",
+      hostArch: "x64",
+      env: { ZCODE_WINDOWS_CXX: "g++" },
+    });
+    expect(ninjaConfig).toMatchObject({
+      cmake: "cmake",
+      compiler: "g++",
+      cCompiler: "gcc",
+      generator: "Ninja",
+      platform: "win32",
+    });
+    expect(ninjaConfig).not.toHaveProperty("generatorArchitecture");
     expect(windowsNativeSearchCmake).toMatch(
       /target_compile_options\(zcode_ugrep_contract INTERFACE[\s\S]*?\/utf-8[\s\S]*?\n\)/,
     );
@@ -812,16 +828,21 @@ describe("native search build", () => {
     ).toThrow("must run on Windows");
   });
 
-  it("Windows verifier 读取 PE machine/import table 并拒绝动态 CRT", () => {
+  it("Windows verifier 读取 PE machine/import table 并拒绝可再发行 CRT（UCRT 系统组件放行）", () => {
     const root = mkdtempSync(join(tmpdir(), "zcode-native-search-pe-test-"));
     try {
       const validPath = join(root, "valid-ugrep.exe");
       const validArm64Path = join(root, "valid-arm64-ugrep.exe");
+      const mingwUcrtPath = join(root, "mingw-ucrt-ugrep.exe");
       const invalidPath = join(root, "invalid-ugrep.exe");
       const invalidThirdPartyPath = join(root, "invalid-third-party-ugrep.exe");
       writeFileSync(validPath, createPeFixture(0x8664, "KERNEL32.dll"));
       writeFileSync(validArm64Path, createPeFixture(0xaa64, "KERNEL32.dll"));
-      writeFileSync(invalidPath, createPeFixture(0x8664, "api-ms-win-crt-runtime-l1-1-0.dll"));
+      writeFileSync(
+        mingwUcrtPath,
+        createPeFixture(0x8664, "KERNEL32.dll", "api-ms-win-crt-convert-l1-1-0.dll", "ucrtbase.dll"),
+      );
+      writeFileSync(invalidPath, createPeFixture(0x8664, "vcruntime140.dll"));
       writeFileSync(invalidThirdPartyPath, createPeFixture(0x8664, "libpcre2-8-0.dll"));
 
       expect(readWindowsPeMetadata(validPath)).toEqual({
@@ -853,6 +874,16 @@ describe("native search build", () => {
         }),
       ).not.toThrow();
       expect(() =>
+        verifyBuiltNativeSearchProducerOutputs({
+          ugrepPath: mingwUcrtPath,
+          platform: "win32",
+          arch: "x64",
+          hostArch: "x64",
+          hostPlatform: "linux",
+          producerOutputIds: ["ugrep"],
+        }),
+      ).not.toThrow();
+      expect(() =>
         verifyBuiltNativeSearchTools({
           ugrepPath: validPath,
           rgPath: validPath,
@@ -871,7 +902,7 @@ describe("native search build", () => {
           hostArch: "x64",
           hostPlatform: "linux",
         }),
-      ).toThrow("non-static runtime dependencies: api-ms-win-crt-runtime-l1-1-0.dll");
+      ).toThrow("non-static runtime dependencies: vcruntime140.dll");
       expect(() =>
         verifyBuiltNativeSearchTools({
           ugrepPath: invalidThirdPartyPath,
@@ -964,7 +995,7 @@ function createElfFixture(machine: number): Buffer {
   return buffer;
 }
 
-function createPeFixture(machine: number, dependency: string): Buffer {
+function createPeFixture(machine: number, ...dependencies: string[]): Buffer {
   const buffer = Buffer.alloc(1024);
   const peOffset = 0x80;
   const optionalHeaderOffset = peOffset + 24;
@@ -986,8 +1017,13 @@ function createPeFixture(machine: number, dependency: string): Buffer {
   buffer.writeUInt32LE(sectionRva, sectionTableOffset + 12);
   buffer.writeUInt32LE(0x200, sectionTableOffset + 16);
   buffer.writeUInt32LE(sectionRawOffset, sectionTableOffset + 20);
-  buffer.writeUInt32LE(sectionRva + 0x40, sectionRawOffset + 12);
-  buffer.writeUInt32LE(sectionRva + 0x60, sectionRawOffset + 16);
-  buffer.write(`${dependency}\0`, sectionRawOffset + 0x40, "ascii");
+  dependencies.forEach((dependency, index) => {
+    // 每个依赖一个 import descriptor（20 字节），name/firstThunk 各自指向独立 RVA；
+    // 缓冲区零填充，后续 descriptor 名为空即终止扫描。
+    const descriptorOffset = sectionRawOffset + index * 20;
+    buffer.writeUInt32LE(sectionRva + 0x40 + index * 0x20, descriptorOffset + 12);
+    buffer.writeUInt32LE(sectionRva + 0x60 + index * 0x10, descriptorOffset + 16);
+    buffer.write(`${dependency}\0`, sectionRawOffset + 0x40 + index * 0x20, "ascii");
+  });
   return buffer;
 }

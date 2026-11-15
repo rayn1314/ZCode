@@ -18,5 +18,10 @@ export function applyForkBuildEnvDefaults(env = process.env) {
   // 本机没有代码签名证书，关掉自动探测，避免 electron-builder 去找证书；
   env.CSC_IDENTITY_AUTO_DISCOVERY ||= "false";
   env.ELECTRON_MIRROR ||= "https://npmmirror.com/mirrors/electron/";
+  // 本机 CMake 3.29 最高只认 "Visual Studio 17 2022" generator，而 VS 2022 未装
+  // C++ 工具集（只有 Build Tools 2026，CMake 3.29 不认识 VS 18）。runtime host
+  // 改走 Ninja + MinGW g++（PATH 上的 Strawberry Perl 自带 13.2.0，CMakeLists
+  // 已有非 MSVC 分支，上游交叉编译同为 MinGW 路线）；未设置时脚本回落 VS 17 2022。
+  env.ZCODE_WINDOWS_CXX ||= "g++";
   return env;
 }

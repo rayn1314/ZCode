@@ -17,6 +17,13 @@ test("Windows builds both supported architectures with the matching MSVC target"
   ]);
   assert.throws(() => resolveRuntimeHostBuild("ia32", "win32"), /architecture/);
 });
+test("win32 falls back to Ninja + explicit compiler when ZCODE_WINDOWS_CXX is set", () => {
+  const plan = resolveRuntimeHostBuild("x64", "win32", "g++");
+  assert.deepEqual(plan.configureArgs, ["-G", "Ninja", "-DCMAKE_CXX_COMPILER=g++"]);
+  assert.equal(plan.singleConfig, true);
+  // 未设置时保持 VS 多配置布局不变
+  assert.equal(resolveRuntimeHostBuild("x64", "win32").singleConfig, false);
+});
 test("cross builds explicitly select a Windows compiler", () => {
   assert.ok(
     resolveRuntimeHostBuild("x64", "linux").configureArgs.includes("-DCMAKE_SYSTEM_NAME=Windows"),

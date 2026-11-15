@@ -15,14 +15,25 @@ export function resolveRuntimeHostBuild(
 ) {
   if (arch !== "x64" && arch !== "arm64")
     throw new Error(`Unsupported runtime host architecture: ${arch}`);
+  // singleConfig: 单配置生成器（Ninja/Make）产物在工作目录根；VS 这类多配置生成器产物在 <config>/ 子目录
+  if (hostPlatform === "win32") {
+    // 本机 CMake 可能缺新版 VS generator；设置 ZCODE_WINDOWS_CXX 时改走 Ninja + 指定编译器（如 MinGW g++）本地编译
+    if (compiler)
+      return {
+        configureArgs: ["-G", "Ninja", `-DCMAKE_CXX_COMPILER=${compiler}`],
+        singleConfig: true,
+      };
+    return {
+      configureArgs: ["-G", "Visual Studio 17 2022", "-A", arch === "arm64" ? "ARM64" : "x64"],
+      singleConfig: false,
+    };
+  }
   return {
-    configureArgs:
-      hostPlatform === "win32"
-        ? ["-G", "Visual Studio 17 2022", "-A", arch === "arm64" ? "ARM64" : "x64"]
-        : [
-            "-DCMAKE_SYSTEM_NAME=Windows",
-            `-DCMAKE_CXX_COMPILER=${compiler || (arch === "arm64" ? "aarch64-w64-mingw32-clang++" : "x86_64-w64-mingw32-g++")}`,
-          ],
+    configureArgs: [
+      "-DCMAKE_SYSTEM_NAME=Windows",
+      `-DCMAKE_CXX_COMPILER=${compiler || (arch === "arm64" ? "aarch64-w64-mingw32-clang++" : "x86_64-w64-mingw32-g++")}`,
+    ],
+    singleConfig: true,
   };
 }
 
@@ -88,7 +99,7 @@ export async function buildRuntimeHost({ arch, outputDir }) {
       "zcode-runtime-host",
       "zcode-installer-process-helper",
     ]);
-    const releaseDir = join(work, ...(process.platform === "win32" ? ["Release"] : []));
+    const releaseDir = plan.singleConfig ? work : join(work, "Release");
     const hostBytes = await readFile(join(releaseDir, "zcode-runtime-host.exe"));
     const helperBytes = await readFile(join(releaseDir, "zcode-installer-process-helper.exe"));
     verifyRuntimeHostPe(hostBytes, arch);

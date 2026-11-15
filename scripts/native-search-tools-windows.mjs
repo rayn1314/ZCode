@@ -17,6 +17,17 @@ function toCmakePath(path) {
   return path.replaceAll("\\", "/");
 }
 
+// MinGW 工具链要求 C/C++ 同源；从 ZCODE_WINDOWS_CXX 推导同目录同名 gcc，推导不出时交由 CMake 自行探测
+function resolveWindowsCCompiler(cxxCompiler) {
+  for (const [suffix, replacement] of [
+    ["g++.exe", "gcc.exe"],
+    ["g++", "gcc"],
+  ]) {
+    if (cxxCompiler.endsWith(suffix)) return cxxCompiler.slice(0, -suffix.length) + replacement;
+  }
+  return undefined;
+}
+
 export function resolveNativeWindowsBuildConfig({
   platform = process.platform,
   arch = process.arch,
@@ -36,6 +47,19 @@ export function resolveNativeWindowsBuildConfig({
     throw new Error(
       `native Windows search build must run on Windows; host is ${normalizedHostPlatform}-${normalizedHostArch}`,
     );
+  }
+  // 本机 CMake 可能缺新版 VS generator；设置 ZCODE_WINDOWS_CXX 时改走 Ninja + 指定编译器（如 MinGW g++）本地编译
+  const compiler = env.ZCODE_WINDOWS_CXX?.trim();
+  if (compiler) {
+    return {
+      arch: normalizedArch,
+      cmake: env.CMAKE?.trim() || "cmake",
+      compiler,
+      cCompiler: resolveWindowsCCompiler(compiler),
+      generator: "Ninja",
+      hostArch: normalizedHostArch,
+      platform: normalizedPlatform,
+    };
   }
   return {
     arch: normalizedArch,
@@ -97,7 +121,18 @@ export function buildNativeSearchToolsWindows({
     mkdirSync(cmakeBuildDir, { recursive: true });
     mkdirSync(cmakeOutputDir, { recursive: true });
 
-    console.log("==> Configure ugrep with MSVC/CMake");
+    console.log(
+      `==> Configure ugrep with ${config.generator === "Ninja" ? `Ninja/CMake (${config.compiler})` : "MSVC/CMake"}`,
+    );
+    const compilerArgs =
+      config.generator === "Ninja"
+        ? [
+            `-DCMAKE_CXX_COMPILER=${config.compiler}`,
+            ...(config.cCompiler ? [`-DCMAKE_C_COMPILER=${config.cCompiler}`] : []),
+            // Ninja 没有 CMAKE_GENERATOR_PLATFORM，SSE2/NEON 契约由显式架构变量决定
+            `-DZCODE_TARGET_ARCH=${config.arch}`,
+          ]
+        : ["-A", config.generatorArchitecture];
     run(
       config.cmake,
       [
@@ -107,8 +142,7 @@ export function buildNativeSearchToolsWindows({
         cmakeBuildDir,
         "-G",
         config.generator,
-        "-A",
-        config.generatorArchitecture,
+        ...compilerArgs,
         `-DZCODE_BUILD_PATH=${toCmakePath(workDir)}`,
         `-DZCODE_UGREP_OUTPUT_DIR=${toCmakePath(cmakeOutputDir)}`,
         `-DZCODE_UGREP_SOURCE_DIR=${toCmakePath(sources.ugrep)}`,

@@ -83,8 +83,11 @@ export function readWindowsPeMetadata(binaryPath) {
   return { imports, machine };
 }
 
+// 拒绝需要 VC Redist 的可再发行 CRT（VCRUNTIME/MSVCP）与本应静态链接的第三方构建依赖。
+// UCRT（ucrtbase.dll / api-ms-win-crt-*）自 Windows 10 起是系统自带组件，Electron 最低要求
+// Win10+，MinGW ucrt 工具链构建（ZCODE_WINDOWS_CXX 路线）合法导入，不再禁止。
 function isForbiddenRuntimeDependency(dependency) {
-  return /^(?:api-ms-win-crt-|vcruntime|msvcp|ucrtbase|(?:lib)?pcre2|zlib|libz|(?:lib)?bz2|libbzip2|(?:lib)?zstd|(?:lib)?brotli).*\.dll$/iu.test(
+  return /^(?:vcruntime|msvcp|(?:lib)?pcre2|zlib|libz|(?:lib)?bz2|libbzip2|(?:lib)?zstd|(?:lib)?brotli).*\.dll$/iu.test(
     dependency,
   );
 }

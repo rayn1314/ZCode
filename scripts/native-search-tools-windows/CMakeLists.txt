@@ -3,8 +3,17 @@ cmake_minimum_required(VERSION 3.21)
 cmake_policy(SET CMP0091 NEW)
 project(zcode_native_ugrep LANGUAGES C CXX)
 
+# MSVC 是上游默认路线；GNU 分支服务本机无 MSVC generator 的场景（Ninja + MinGW，见
+# build-native-search-tools.mjs 的 ZCODE_WINDOWS_CXX）。两种编译器之外直接拒绝。
+if(NOT MSVC AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  message(FATAL_ERROR "ZCode Windows ugrep must be built with MSVC or GNU (MinGW)")
+endif()
+
 if(NOT MSVC)
-  message(FATAL_ERROR "ZCode Windows ugrep must be built with MSVC")
+  # ugrep.hpp 在 Windows 分支无条件内联定义 strcasecmp/strncasecmp，与 mingw-w64
+  # string.h 的 __CRT_INLINE 版本冲突（redefinition）。__CRT__NO_INLINE 让 mingw CRT
+  # 头文件改用宏别名/纯声明，函数体落到 msvcrt 导出符号，冲突消失。
+  add_compile_definitions(__CRT__NO_INLINE)
 endif()
 
 foreach(source_name UGREP PCRE2 ZLIB BZIP2 ZSTD BROTLI)
@@ -23,7 +32,11 @@ set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 
 # 随机构建目录不能进入最终 PE，否则同版本工具无法跨 CLI 复用同一份 runtime cache。
 if(DEFINED ZCODE_BUILD_PATH)
-  add_compile_options("/pathmap:${ZCODE_BUILD_PATH}=zcode-native-search")
+  if(MSVC)
+    add_compile_options("/pathmap:${ZCODE_BUILD_PATH}=zcode-native-search")
+  else()
+    add_compile_options("-ffile-prefix-map=${ZCODE_BUILD_PATH}=zcode-native-search")
+  endif()
 endif()
 
 set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
@@ -142,17 +155,21 @@ target_compile_definitions(zcode_ugrep_contract INTERFACE
   _CRT_NONSTDC_NO_WARNINGS
   _CRT_SECURE_NO_WARNINGS
 )
-if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64")
+# Ninja 没有 CMAKE_GENERATOR_PLATFORM，由 build-native-search-tools.mjs 显式传 ZCODE_TARGET_ARCH
+if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64" OR ZCODE_TARGET_ARCH STREQUAL "arm64")
   target_compile_definitions(zcode_ugrep_contract INTERFACE HAVE_NEON)
 else()
   target_compile_definitions(zcode_ugrep_contract INTERFACE HAVE_SSE2)
 endif()
 target_compile_features(zcode_ugrep_contract INTERFACE cxx_std_17)
 # ugrep 固定源码是无 BOM UTF-8；中文 Windows 按 CP936 解析时会触发 C4819/C1070，并改写 UTF-8 字符串字面量。
-target_compile_options(zcode_ugrep_contract INTERFACE
-  /utf-8
-  $<$<COMPILE_LANGUAGE:CXX>:/EHsc>
-)
+# GNU 输入字符集与异常处理默认即符合契约（UTF-8、异常开启），无需额外选项。
+if(MSVC)
+  target_compile_options(zcode_ugrep_contract INTERFACE
+    /utf-8
+    $<$<COMPILE_LANGUAGE:CXX>:/EHsc>
+  )
+endif()
 target_include_directories(zcode_ugrep_contract INTERFACE
   "${ZCODE_UGREP_SOURCE_DIR}/include"
   "${ZCODE_UGREP_SOURCE_DIR}/src"
@@ -172,7 +189,16 @@ target_link_libraries(ugrep PRIVATE
   brotlidec
   brotlicommon
 )
-target_link_options(ugrep PRIVATE /Brepro)
+# /Brepro 与 -static/-Wl 组合是同一契约的两条编译器路线：可复现链接、无动态 CRT
+# （MinGW ucrt 工具链的 ucrtbase.dll 由系统自带，verifier 放行，见 native-search-tools-windows-pe.mjs）。
+if(MSVC)
+  target_link_options(ugrep PRIVATE /Brepro)
+else()
+  target_link_options(ugrep PRIVATE -static -Wl,--build-id=none -Wl,--no-insert-timestamp)
+  # ugrep.cpp 的 WSAStartup/gethostname 分支由 OS_WIN_MINGW 守卫（上游 configure.ac 同样
+  # 只在 MinGW 下 AC_CHECK_LIB ws2_32），MSVC 路径不触达。
+  target_link_libraries(ugrep PRIVATE ws2_32)
+endif()
 set_target_properties(ugrep PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${ZCODE_UGREP_OUTPUT_DIR}"
   RUNTIME_OUTPUT_DIRECTORY_RELEASE "${ZCODE_UGREP_OUTPUT_DIR}"
