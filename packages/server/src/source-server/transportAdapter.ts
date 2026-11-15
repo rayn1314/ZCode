@@ -192,7 +192,29 @@ export interface CreateSourceServerTransportAdapterOptions {
 const SERVER_ROOT_READ_PATH = `~/.zcode/server${ZCODE_DATA_ROOT_SUFFIX}`;
 const SERVER_ROOT_SHELL = `"$HOME/.zcode/server${ZCODE_DATA_ROOT_SUFFIX}"`;
 const SERVER_BIN_SHELL = `"$HOME/.zcode/server${ZCODE_DATA_ROOT_SUFFIX}/bin/zcode"`;
+/**
+ * 本地上传分支的 archive 稳定缓存目录：位于 EXIT trap 清理的私有 staging 之外，
+ * 远端安装失败后保留，重试可按 SHA 复用，避免重复全量上传 90MB。
+ */
+const UPDATE_ARCHIVE_DIR_READ = `${SERVER_ROOT_READ_PATH}/.update-archive`;
+const UPDATE_ARCHIVE_DIR_SHELL = `${SERVER_ROOT_SHELL}/.update-archive`;
+// 按 mtime 保留最近 N 个 archive，避免远端磁盘随版本线性增长；文件名为内容寻址
+// （sha 前 16 位 hex，不含空白），`ls -1t` 逐行读取安全。
+const UPDATE_ARCHIVE_CACHE_KEEP = 3;
+const CACHED_ARCHIVE_SHA_PREFIX = "cached-archive-sha=";
 const STALE_BOOTSTRAP_AGE_MS = 30 * 60 * 1_000;
+
+// 幂等 prune：按 mtime 保留最近 UPDATE_ARCHIVE_CACHE_KEEP 个 archive。调用方必须用
+// `{ ...; } || true` 包裹（`set -eu` 下 rm 失败不能阻断安装），且在 touch/上传之后执行，
+// 否则可能先删掉本轮要复用的 archive。
+const pruneUpdateArchiveCacheCommand =
+  `dir=${UPDATE_ARCHIVE_DIR_SHELL}; ` +
+  'if [ -d "$dir" ]; then ' +
+  `ls -1t "$dir" 2>/dev/null | tail -n +${UPDATE_ARCHIVE_CACHE_KEEP + 1} | ` +
+  "while IFS= read -r stale; do " +
+  '[ -n "$stale" ] || continue; ' +
+  'rm -rf -- "$dir/$stale"; ' +
+  "done; fi";
 const INSTALL_PROGRESS_MESSAGES: Record<SourceServerInstallProgress["phase"], string> = {
   "verify-archive": "Verifying Source Server archive",
   extract: "Extracting Source Server files",
@@ -281,8 +303,12 @@ class BackendSourceServerTransportAdapter implements SourceServerTransportAdapte
     const operationId = `${process.pid}-${Date.now()}`;
     const bootstrapRootShell = `${SERVER_ROOT_SHELL}/.bootstrap-${operationId}`;
     const bootstrapDirShell = `${bootstrapRootShell}/extract`;
+    // remote-download 分支仍把 archive 落在私有 staging 内（行为不变）；
+    // 本地上传分支用 .update-archive 的稳定缓存路径（sha 前 16 位内容寻址命名）。
     const remoteArchive = `${SERVER_ROOT_READ_PATH}/.bootstrap-${operationId}/zcode-server.tar.gz`;
     const remoteArchiveShell = `${bootstrapRootShell}/zcode-server.tar.gz`;
+    const cachedArchiveRead = `${UPDATE_ARCHIVE_DIR_READ}/zcode-server-${release.sha256.slice(0, 16)}.tar.gz`;
+    const cachedArchiveShell = `${UPDATE_ARCHIVE_DIR_SHELL}/zcode-server-${release.sha256.slice(0, 16)}.tar.gz`;
     const cleanupCommand = `rm -rf ${bootstrapRootShell}`;
     const cleanupStaleBootstrapRootsCommand =
       "now_ms=$(($(date +%s) * 1000)); " +
@@ -294,18 +320,33 @@ class BackendSourceServerTransportAdapter implements SourceServerTransportAdapte
       "age_ms=$((now_ms - created_ms)); " +
       `[ "$age_ms" -le ${STALE_BOOTSTRAP_AGE_MS} ] || rm -rf -- "$candidate"; ` +
       "done";
-    const prepareBootstrapRoot = async (): Promise<void> => {
+    // Bug 原因：Controller 在 SFTP/upload 中被强制退出时，JS catch 和远端 EXIT trap
+    // 都没有机会运行，Server root 会永久积累数十 MiB 的半包。下次安装只回收带合法
+    // epoch 后缀且超过 30 分钟的私有 staging；新鲜并发操作和未知目录一律保留。
+    // 本地上传分支顺带创建稳定缓存目录并探测已缓存 archive 的 sha256（复用上传的判定输入）；
+    // 探测只追加 stdout 行，任何失败语义（目录创建失败除外）都退化为照常上传。
+    const prepareBootstrapRoot = async (
+      probeCachedArchiveShell?: string,
+    ): Promise<string | undefined> => {
+      const cachedArchiveProbe = probeCachedArchiveShell
+        ? ` && mkdir -p ${UPDATE_ARCHIVE_DIR_SHELL} && ` +
+          `if [ -f ${probeCachedArchiveShell} ]; then ` +
+          "if command -v sha256sum >/dev/null 2>&1; then " +
+          `printf '${CACHED_ARCHIVE_SHA_PREFIX}%s\\n' "$(sha256sum ${probeCachedArchiveShell} 2>/dev/null | cut -d' ' -f1)"; ` +
+          `else printf '${CACHED_ARCHIVE_SHA_PREFIX}\\n'; fi; fi`
+        : "";
       const result = await collectCommand(
         await backend.exec(
-          // Bug 原因：Controller 在 SFTP/upload 中被强制退出时，JS catch 和远端 EXIT trap
-          // 都没有机会运行，Server root 会永久积累数十 MiB 的半包。下次安装只回收带合法
-          // epoch 后缀且超过 30 分钟的私有 staging；新鲜并发操作和未知目录一律保留。
-          `${cleanupStaleBootstrapRootsCommand} && rm -rf ${bootstrapRootShell} && mkdir -p ${bootstrapRootShell}`,
+          `${cleanupStaleBootstrapRootsCommand} && rm -rf ${bootstrapRootShell} && mkdir -p ${bootstrapRootShell}${cachedArchiveProbe}`,
         ),
       );
       if (result.exitCode !== 0) {
         throw new Error(result.stderr.trim() || "Source Server bootstrap staging failed");
       }
+      const cachedLine = result.stdout
+        .split(/\r?\n/u)
+        .find((line) => line.startsWith(CACHED_ARCHIVE_SHA_PREFIX));
+      return cachedLine?.slice(CACHED_ARCHIVE_SHA_PREFIX.length).trim();
     };
     // Bug 原因：R3 切换完整 archive 后曾无条件走 Desktop upload，SSH 表单保存的
     // remote-download 变成无效选项。这里只分流 archive 获取位置，后续仍汇合到同一 installer。
@@ -350,46 +391,71 @@ class BackendSourceServerTransportAdapter implements SourceServerTransportAdapte
       await detectRemoteTarTool(backend, {
         log: (message) => context.onLog?.({ phase: "preflight", message: String(message) }),
       });
-      await prepareBootstrapRoot();
-      context.onLog?.({
-        phase: "upload",
-        message: `Uploading Source Server ${release.version}`,
-      });
-      const uploadStartedAt = Date.now();
-      try {
-        await backend.upload(release.localArchivePath, remoteArchive, {
-          signal: context.signal,
-          onProgress: ({ uploadedBytes, totalBytes }) =>
-            context.onLog?.({
-              phase: "upload",
-              message: `upload progress: ${(totalBytes > 0 ? (uploadedBytes / totalBytes) * 100 : 0).toFixed(1)}% (${(uploadedBytes / 1048576).toFixed(1)}/${(totalBytes / 1048576).toFixed(1)} MB, ${(uploadedBytes / 1048576 / Math.max(0.001, (Date.now() - uploadStartedAt) / 1000)).toFixed(2)} MB/s)`,
-              progress: totalBytes > 0 ? uploadedBytes / totalBytes : 0,
-            }),
+      // 探测远端已缓存的同内容 archive：sha256sum 缺失、文件不存在或读取失败时返回
+      // undefined/空值，一律退化为照常上传，工具缺失绝不阻断更新。
+      const cachedSha = await prepareBootstrapRoot(cachedArchiveShell);
+      // release.sha256 契约上非空；cachedSha 为 undefined/空（无文件/无工具/读取失败）时不等。
+      const reuseCachedArchive = cachedSha === release.sha256;
+      if (reuseCachedArchive) {
+        // 失败重试的主收益路径：90MB archive 已在远端且内容一致，直接进入解压/安装。
+        context.onLog?.({
+          phase: "upload",
+          message: `Remote archive with matching sha256 (${release.sha256.slice(0, 16)}) already cached, skipping upload: ${cachedArchiveRead}`,
         });
-      } catch (error) {
-        await collectCommand(await backend.exec(cleanupCommand)).catch(() => undefined);
-        throw error;
+      } else {
+        context.onLog?.({
+          phase: "upload",
+          message: `Uploading Source Server ${release.version}`,
+        });
+        const uploadStartedAt = Date.now();
+        try {
+          await backend.upload(release.localArchivePath, cachedArchiveRead, {
+            signal: context.signal,
+            onProgress: ({ uploadedBytes, totalBytes }) =>
+              context.onLog?.({
+                phase: "upload",
+                message: `upload progress: ${(totalBytes > 0 ? (uploadedBytes / totalBytes) * 100 : 0).toFixed(1)}% (${(uploadedBytes / 1048576).toFixed(1)}/${(totalBytes / 1048576).toFixed(1)} MB, ${(uploadedBytes / 1048576 / Math.max(0.001, (Date.now() - uploadStartedAt) / 1000)).toFixed(2)} MB/s)`,
+                progress: totalBytes > 0 ? uploadedBytes / totalBytes : 0,
+              }),
+          });
+        } catch (error) {
+          // 只清理本次私有 staging；稳定缓存目录（.update-archive）保留，失败重试免重传。
+          await collectCommand(await backend.exec(cleanupCommand)).catch(() => undefined);
+          throw error;
+        }
       }
     }
     context.onLog?.({ phase: "extract", message: INSTALL_PROGRESS_MESSAGES.extract });
+    // 本地上传分支的 archive 在稳定缓存路径上：touch 刷新 mtime（「最近使用」语义）并
+    // prune 收敛缓存数量。两个动作都在 update 之前执行，成功与失败路径都会收敛；
+    // `|| true` 包裹保证缓存维护失败不阻断安装。trap 只清理私有 staging，缓存保留。
+    const cachedArchiveMaintenance = remoteDownload
+      ? []
+      : [
+          `{ touch ${cachedArchiveShell} 2>/dev/null || true; }`,
+          `{ ${pruneUpdateArchiveCacheCommand} 2>/dev/null || true; }`,
+        ];
     const command = [
       "set -eu",
       // Bug 原因：running-task guard 让 update 非零退出后，`&& rm` 永远不会执行，远端
       // archive 与 bootstrap staging 会持续残留。EXIT trap 覆盖成功、guard、解压失败和中断。
+      // Bug 原因（缓存路径）：稳定缓存目录绝不能进 trap——失败重试依赖它免重传。
       `trap ${quoteShellArg(cleanupCommand)} EXIT`,
       // Bug 原因：安全加固/最小服务器常把 /tmp 设为 noexec 或很小的 tmpfs。过去虽把
       // 解压目录移到 Server root，75MB archive 仍先写 /tmp，容量不足时上传到 90% 才
-      // EPIPE。archive 与可执行 bootstrap 必须一起位于同一私有 Server staging root。
+      // EPIPE。archive（本地上传分支在 .update-archive、远端下载分支在私有 staging）与
+      // 可执行 bootstrap 都必须位于 Server root 之下，不能落 /tmp。
       `rm -rf ${bootstrapDirShell}`,
       `mkdir -p ${bootstrapDirShell}`,
-      `tar -xzf ${remoteArchiveShell} -C ${bootstrapDirShell} --strip-components=1`,
+      ...cachedArchiveMaintenance,
+      `tar -xzf ${remoteDownload ? remoteArchiveShell : cachedArchiveShell} -C ${bootstrapDirShell} --strip-components=1`,
       // Windows 宿主上 bsdtar（NTFS 无 POSIX 执行位）打出的归档不保留执行位，解压产物
       // bin/zcode 与 runtime/node 均为 0666，bootstrap 下一步 exec 会直接 Permission denied；
       // Linux CI 归档自带执行位，此 chmod 幂等无害。
       `chmod +x ${bootstrapDirShell}/bin/zcode ${bootstrapDirShell}/runtime/node`,
       // Bug 原因：update 现在会重启完整 daemon；若不把既有 transport 能力边界传给目标
       // bootstrap CLI，WSL/Docker 会在 handoff 时误尝试注册不可用的 systemd user service。
-      `${this.kind === "ssh" ? "" : "ZCODE_SERVER_SKIP_SERVICE_REGISTRATION=1 "}${bootstrapDirShell}/bin/zcode update --from-archive ${remoteArchiveShell}${options.force ? " --force" : ""}${options.allowDowngrade ? " --allow-downgrade" : ""} --server-root ${SERVER_ROOT_SHELL} --json --progress --prepare-credentials`,
+      `${this.kind === "ssh" ? "" : "ZCODE_SERVER_SKIP_SERVICE_REGISTRATION=1 "}${bootstrapDirShell}/bin/zcode update --from-archive ${remoteDownload ? remoteArchiveShell : cachedArchiveShell}${options.force ? " --force" : ""}${options.allowDowngrade ? " --allow-downgrade" : ""} --server-root ${SERVER_ROOT_SHELL} --json --progress --prepare-credentials`,
     ].join(" && ");
     // 上传完成后命令仍需解压、整树校验和 daemon 换代；必须实时消费阶段，不能等退出才显示。
     const result = await collectCommand(await backend.exec(command), (line) => {

@@ -60,6 +60,8 @@ class FakeBackend implements IRemoteBackend {
         `__ZCODE_PROBE_PLATFORM__\nLinux\n` +
           `__ZCODE_PROBE_ARCH__\nx86_64\n` +
           `__ZCODE_PROBE_KERNEL__\nLinux\n` +
+          // 当前 probeSourceServer 把 ROOT 列为必填字段（installPath 来源），缺失即判 preflight 失败。
+          `__ZCODE_PROBE_ROOT__\n/home/alice/.zcode/server\n` +
           `__ZCODE_PROBE_INSTALLED__\n1\n` +
           releaseSection +
           `__ZCODE_PROBE_VERSION__\n${this.versionOutput}` +
@@ -227,20 +229,17 @@ describe("probe failure classification", () => {
 
   const linuxProbeOutput = (libc: string) =>
     "__ZCODE_PROBE_PLATFORM__\nLinux\n__ZCODE_PROBE_ARCH__\nx86_64\n__ZCODE_PROBE_KERNEL__\nLinux\n" +
+    `__ZCODE_PROBE_ROOT__\n/home/alice/.zcode/server\n` +
     `__ZCODE_PROBE_LIBC__\n${libc}\n__ZCODE_PROBE_INSTALLED__\n0\n__ZCODE_PROBE_END__\n`;
 
   it.each(["2.17", "2.27"])(
-    "rejects Linux glibc %s before install because the bundled Node runtime needs glibc 2.28",
+    "keeps probing for Linux glibc %s older than the bundled Node minimum",
     async (version) => {
-      // ZCT-2112008575366098944：CentOS 7 先上传 87MB archive，解压后执行 bin/zcode 才报 7 行 not found。
+      // ZCT-2112008575366098944 的旧实现把系统 glibc 当拒连依据，连已有服务也无法尝试连接；
+      // 现契约：低版本只发 warning（随包 runtime 兼容风险），探测继续。
       await expect(
         probeWith(async () => completedStream(linuxProbeOutput(`glibc ${version}`))),
-      ).rejects.toMatchObject({
-        code: "remote-preflight-failed",
-        message: expect.stringMatching(
-          new RegExp(`glibc ${version.replace(".", "\\.")}\\b.*glibc 2\\.28`, "u"),
-        ),
-      });
+      ).resolves.toMatchObject({ platform: "linux", installed: false });
     },
   );
 
@@ -284,7 +283,11 @@ it("reuses a just-probed ready daemon status instead of running serve --daemon a
 
   await expect(
     adapter.ensureDaemon(targets[0]!, {}, { observedStatus: probe.daemonStatus }),
-  ).resolves.toEqual({ port: 43123, ingressToken: "ingress-token-value" });
+  ).resolves.toEqual({
+    port: 43123,
+    ingressToken: "ingress-token-value",
+    reusedProbeStatus: true,
+  });
 
   expect(backend.commands.slice(commandCountBeforeEnsure)).not.toEqual(
     expect.arrayContaining([expect.stringContaining("'serve' '--daemon'")]),
@@ -371,8 +374,9 @@ function contract(name: string, target: RemoteTarget): void {
         { force: true },
       );
       expect(backend.uploads).toHaveLength(1);
+      // 本地上传分支落在稳定缓存目录（内容寻址命名），失败重试可按 SHA 复用。
       expect(backend.uploads[0]?.remotePath).toMatch(
-        /^~\/\.zcode\/server\/\.bootstrap-[^/]+\/zcode-server\.tar\.gz$/u,
+        /^~\/\.zcode\/server\/\.update-archive\/zcode-server-[0-9a-f]{16}\.tar\.gz$/u,
       );
       expect(backend.uploads[0]?.remotePath).not.toContain("/tmp/");
       const prepareCommand = backend.commands.find(
@@ -381,10 +385,14 @@ function contract(name: string, target: RemoteTarget): void {
       expect(prepareCommand).toContain('"$HOME/.zcode/server"/.bootstrap-*');
       expect(prepareCommand).toContain("1800000");
       expect(prepareCommand).toContain("date +%s");
+      expect(prepareCommand).toContain(".update-archive");
       const updateCommand = backend.commands.find((command) =>
         command.includes("update --from-archive"),
       );
       expect(updateCommand).toContain("--force");
+      expect(updateCommand).toContain(".update-archive");
+      expect(updateCommand).toContain("touch");
+      expect(updateCommand).toContain("tail -n +4");
       if (target.kind === "ssh") {
         expect(updateCommand).not.toContain("ZCODE_SERVER_SKIP_SERVICE_REGISTRATION=1");
       } else {
@@ -554,9 +562,13 @@ it("preserves a public archive update guard from CLI JSON", async () => {
   );
   expect(updateCommand).toMatch(/trap .* EXIT/u);
   expect(updateCommand).toContain(".bootstrap-");
-  expect(updateCommand).toContain("zcode-server.tar.gz");
+  expect(updateCommand).toContain(".update-archive");
   expect(updateCommand).not.toContain("/tmp/zcode-server-bootstrap-");
   expect(updateCommand).toContain('"$HOME/.zcode/server"/.bootstrap-');
+  // 失败路径的 EXIT trap 只清理私有 staging；稳定缓存目录必须保留供重试复用。
+  const trapArgument = /trap '([^']*)' EXIT/u.exec(updateCommand)?.[1] ?? "";
+  expect(trapArgument).toContain(".bootstrap-");
+  expect(trapArgument).not.toContain(".update-archive");
 });
 
 it.each(targets)(
@@ -758,13 +770,95 @@ it("uploads an explicitly resolved local development archive despite the SSH dow
     {
       localPath: "/tmp/current-development-source-server.tar.gz",
       remotePath: expect.stringMatching(
-        /^~\/\.zcode\/server\/\.bootstrap-[^/]+\/zcode-server\.tar\.gz$/u,
+        /^~\/\.zcode\/server\/\.update-archive\/zcode-server-dddddddddddddddd\.tar\.gz$/u,
       ),
     },
   ]);
   expect(backend.commands).not.toEqual(
     expect.arrayContaining([expect.stringContaining("curl -fL")]),
   );
+});
+
+describe("cached archive reuse on the local upload branch", () => {
+  const target: RemoteTarget = { kind: "ssh", host: "example.com", username: "alice" };
+  const release = {
+    localArchivePath: "/tmp/zcode-server-linux-x64.tar.gz",
+    target: "linux-x64",
+    version: "3.9.0",
+    sha256: "a".repeat(64),
+    sizeBytes: 2048,
+    urls: [] as string[],
+  };
+  const cachedPath = "~/.zcode/server/.update-archive/zcode-server-aaaaaaaaaaaaaaaa.tar.gz";
+  // prepare 命令自带 cached-archive-sha= 探测片段，按该标记回注远端 sha256sum 结果。
+  const backendWithCachedSha = (cachedSha: string): FakeBackend => {
+    const backend = new FakeBackend();
+    const originalExec = backend.exec.bind(backend);
+    backend.exec = async (command) =>
+      command.includes("cached-archive-sha=")
+        ? completedStream(`cached-archive-sha=${cachedSha}\n`)
+        : await originalExec(command);
+    return backend;
+  };
+
+  it("skips upload when the remote already caches an archive with the same sha256", async () => {
+    const backend = backendWithCachedSha(release.sha256);
+    const adapter = createSourceServerTransportAdapter("ssh", {
+      createBackend: async () => backend,
+    });
+    const onLog = vi.fn();
+
+    await adapter.installOrUpdate(target, release, { onLog });
+
+    expect(backend.uploads).toEqual([]);
+    expect(onLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        phase: "upload",
+        message: expect.stringContaining("skipping upload"),
+      }),
+    );
+    const skipMessage = onLog.mock.calls.find(([event]) =>
+      (event as { message: string }).message.includes("skipping upload"),
+    )?.[0] as { message: string };
+    expect(skipMessage.message).toContain(cachedPath);
+    const updateCommand = backend.commands.find((command) =>
+      command.includes("update --from-archive"),
+    );
+    expect(updateCommand).toContain(
+      `--from-archive "$HOME/.zcode/server"/.update-archive/zcode-server-aaaaaaaaaaaaaaaa.tar.gz`,
+    );
+  });
+
+  it("re-uploads onto the stable path when the cached archive sha256 does not match", async () => {
+    const backend = backendWithCachedSha("b".repeat(64));
+    const adapter = createSourceServerTransportAdapter("ssh", {
+      createBackend: async () => backend,
+    });
+
+    await adapter.installOrUpdate(target, release, {});
+
+    expect(backend.uploads).toEqual([
+      { localPath: release.localArchivePath, remotePath: cachedPath },
+    ]);
+  });
+
+  it("keeps the stable archive cache when the upload fails", async () => {
+    const backend = new FakeBackend();
+    backend.upload = async () => {
+      throw new Error("upload interrupted");
+    };
+    const adapter = createSourceServerTransportAdapter("ssh", {
+      createBackend: async () => backend,
+    });
+
+    await expect(adapter.installOrUpdate(target, release, {})).rejects.toThrow(
+      "upload interrupted",
+    );
+    // 失败只清理本次私有 staging；稳定缓存目录必须保留，重试才能免重传。
+    const removals = backend.commands.filter((command) => command.startsWith("rm -rf"));
+    expect(removals.length).toBeGreaterThan(0);
+    expect(removals.every((command) => !command.includes(".update-archive"))).toBe(true);
+  });
 });
 
 it.each(targets)("附件文件传输复用 $kind 已有 backend 且保留取消/进度参数", async (target) => {
