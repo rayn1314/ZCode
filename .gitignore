@@ -37,6 +37,8 @@ coverage/
 z-work/
 openclaw/
 .run-logs/
+# 本地构建/打包的临时日志输出（native-search、package-desktop 等），排障用、可再生。
+.build-logs/
 # 旧开发目录：开发版运行时已改名为 .zcode-runtime，老机器上残留的目录仍需忽略，避免误提交 Electron.app 副本。
 .codex-runtime/
 .worktrees/
