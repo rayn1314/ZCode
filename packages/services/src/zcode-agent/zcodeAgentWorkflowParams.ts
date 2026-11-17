@@ -50,16 +50,27 @@ export type ZCodeAgentMoveSavedWorkflowParams = ZCodeAgentWorkspaceTarget & {
 // 完成卡的「直接保存」与「已保存」判定（docs/dynamic-workflow/transcript-and-notifications.md
 // 「Saving the run, and running it again」）。两者都**必带 workspace**，全局档也不例外：要存的
 // 脚本在那个 agent 的 journal 里，载体不能由 services 另选一个本机运行时。
+// `script` 变体是跨环境复制：正文由 GUI 从源环境的 `workflows/get` 逐字节搬来，目标 agent 的
+// journal 里没有这次 run；名字/覆盖/类型检查仍复用同一套落盘实现。
 export type ZCodeAgentSaveSavedWorkflowFromRunParams = ZCodeAgentWorkspaceTarget & {
-  /** 要保存的那次 run；脚本取它实际执行的那一份。 */
-  runId: string;
   name: string;
   meta: ZCodeSavedWorkflowMeta;
   /** 缺省 `project`。 */
   scope?: ZCodeSavedWorkflowScope;
   /** 只有在已经把覆盖警告摆给用户看过之后才传 true。 */
   overwrite?: boolean;
-};
+} & (
+    | {
+        /** 要保存的那次 run；脚本取它实际执行的那一份。 */
+        runId: string;
+        script?: never;
+      }
+    | {
+        /** 显式正文（跨环境复制的逐字节副本）。 */
+        script: string;
+        runId?: never;
+      }
+  );
 
 export type ZCodeAgentFindSavedWorkflowForRunParams = ZCodeAgentWorkspaceTarget & {
   runId: string;

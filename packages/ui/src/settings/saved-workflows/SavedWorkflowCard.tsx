@@ -4,6 +4,7 @@ import {
   TID_WORKFLOW_CARD,
   TID_WORKFLOW_CARD_MENU,
   TID_WORKFLOW_CARD_RUN,
+  TID_WORKFLOW_ACTION_COPY,
   TID_WORKFLOW_ACTION_DELETE,
   TID_WORKFLOW_ACTION_MOVE,
   type ZCodeSavedWorkflowEntry,
@@ -96,6 +97,8 @@ interface SavedWorkflowCardProps {
   onCopyPath: (entry: ZCodeSavedWorkflowEntry) => void;
   /** 作用域动作：项目档「提升为全局」（AI 概括）/ 全局档「移到项目…」；仅在传入时出现。 */
   onMove?: (entry: ZCodeSavedWorkflowEntry) => void;
+  /** 全局档「复制到环境…」；候选里没有别的环境时缺席（不画一个点不动的项）。 */
+  onCopy?: (entry: ZCodeSavedWorkflowEntry) => void;
   onDelete: (entry: ZCodeSavedWorkflowEntry) => void;
 }
 
@@ -113,6 +116,7 @@ export const SavedWorkflowCard = memo(function SavedWorkflowCard({
   onRevise,
   onCopyPath,
   onMove,
+  onCopy,
   onDelete,
 }: SavedWorkflowCardProps) {
   const { intl } = useZCodeIntl();
@@ -223,6 +227,14 @@ export const SavedWorkflowCard = memo(function SavedWorkflowCard({
                       ? "workflows.hub.card.moveToProject"
                       : "workflows.hub.card.promoteToGlobal",
                 })}
+              </DropdownMenuItem>
+            ) : null}
+            {onCopy ? (
+              <DropdownMenuItem
+                data-testid={testId(TID_WORKFLOW_ACTION_COPY, entry.name)}
+                onSelect={() => onCopy(entry)}
+              >
+                {intl.formatMessage({ id: "workflows.hub.card.copyToEnv" })}
               </DropdownMenuItem>
             ) : null}
             <DropdownMenuSeparator />

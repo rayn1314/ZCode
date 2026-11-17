@@ -9,6 +9,8 @@ export interface AutomationWorkspaceOption {
   remoteTarget?: RemoteTarget;
   label: string;
   workspacePurpose?: WorkspacePurpose;
+  /** 目录 availability 投影：true/false 明确在线态；缺席视为可用（与目录「缺失即可用」同口径）。 */
+  online?: boolean;
 }
 
 export function resolveAutomationWorkspaceSelectionKey(
@@ -27,6 +29,13 @@ export function findAutomationWorkspaceOptionByKey(
   workspaceKey: string | null,
 ): AutomationWorkspaceOption | undefined {
   return options.find((option) => resolveAutomationWorkspaceSelectionKey(option) === workspaceKey);
+}
+
+/** 在线候选：`online === false` 的项剔除。选择器里离线项仍渲染但置灰不可选（可见但不可选）。 */
+export function selectOnlineAutomationWorkspaceOptions(
+  options: readonly AutomationWorkspaceOption[],
+): AutomationWorkspaceOption[] {
+  return options.filter((option) => option.online !== false);
 }
 
 /**

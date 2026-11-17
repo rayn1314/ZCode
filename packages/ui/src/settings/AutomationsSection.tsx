@@ -87,7 +87,10 @@ import {
 } from "@/settings/automationFormat.js";
 import { describeAutomationCardSchedule } from "@/settings/automationCardSchedule.js";
 import { AutomationEditView, type AutomationEditSubmit } from "@/settings/AutomationEditView.js";
-import { useAutomationProjectDisplayResolver } from "@/settings/automationProjectDisplay.js";
+import {
+  resolveAutomationProjectHostId,
+  useAutomationProjectDisplayResolver,
+} from "@/settings/automationProjectDisplay.js";
 import { AutomationScheduleBadge } from "@/settings/AutomationScheduleBadge.js";
 import {
   AutomationClockIcon,
@@ -1934,9 +1937,12 @@ export function AutomationsSection({
                         const canRestart = canRestartAutomation(automation);
                         const canToggle = canToggleAutomation(automation);
                         // 所属项目：按 (hostId, projectId) 在目录里解析；解析不到时退化为 workspace 路径。
-                        const projectDisplay = showProjectBadge
-                          ? resolveProjectDisplay(automation)
-                          : null;
+                        // 「全部项目」必须标；「当前项目」里本机行同属一个项目、标了没有信息量，
+                        // 但远端行要标——同一台设备上的几个项目在「当前」视图下看起来一模一样。
+                        const projectDisplay =
+                          showProjectBadge || resolveAutomationProjectHostId(automation) !== "local"
+                            ? resolveProjectDisplay(automation)
+                            : null;
                         return (
                           <div
                             key={automation.automationId}

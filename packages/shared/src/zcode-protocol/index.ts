@@ -3731,29 +3731,48 @@ export type ZCodeWorkflowsMoveResult = z.infer<typeof zcodeWorkflowsMoveResultSc
 
 // ── 从一次 run 保存工作流（docs/dynamic-workflow/transcript-and-notifications.md「Saving the
 // run, and running it again」）──
-// 完成卡的「直接保存」走这条：**不收脚本，只收 runId**——要写的那份正文是这次 run 实际执行的
-// 脚本，agent 从 journal 记录（`scriptText`）里读。脚本不经 GUI 走一圈有两个后果值得写下来：
+// 完成卡的「直接保存」走 `runId` 变体：**不收脚本，只收 runId**——要写的那份正文是这次 run 实际
+// 执行的脚本，agent 从 journal 记录（`scriptText`）里读。脚本不经 GUI 走一圈有两个后果值得写下来：
 // 修订过的 run 存下的是**结算它的**那一份，而工具行入参被快照裁成预览的老对话也照样存得出
-// 同样的字节。名字合法性、覆盖、遮��与类型检查全部复用 SaveWorkflow 的同一套实现（不变式 3）。
+// 同样的字节。跨环境复制走 `script` 变体：正文就是源环境的逐字节副本，由 GUI 搬运。
+// 名字合法性、覆盖、遮蔽与类型检查全部复用 SaveWorkflow 的同一套实现（不变式 3）。
 /** 另一档已有同名定义（遮蔽事实）；与 contracts 的 SavedWorkflowShadowing 逐字对齐。 */
 export const zcodeSavedWorkflowShadowingSchema = z.enum(["hides_global", "hidden_by_project"]);
 export type ZCodeSavedWorkflowShadowing = z.infer<typeof zcodeSavedWorkflowShadowingSchema>;
 
-export const zcodeWorkflowsSaveParamsSchema = z
-  .object({
-    // 两用：既是载体运行时，也是这次 run 的项目——journal 在它那里，项目根也在它那里。
-    // 全局档同样带它（与 list/get 的「全局只当载体」不同）：脚本必须从这个 agent 的 journal 读。
-    workspace: zcodeWorkspaceRefSchema,
-    runId: nonEmptyString,
-    name: nonEmptyString,
-    meta: zcodeSavedWorkflowMetaSchema,
-    // 缺省 `project`。
-    scope: zcodeSavedWorkflowScopeSchema.optional(),
-    // 只有 GUI 已经把覆盖警告摆给用户看过时才为 true；缺省即「目标已存在就拒绝」——
-    // 覆盖是用户的决定，不是一次保存的副作用（与 `workflows/move` 不覆盖同一条纪律）。
-    overwrite: z.boolean().optional(),
-  })
-  .strict();
+const zcodeWorkflowsSaveBaseShape = {
+  // 两用：既是载体运行时，也是内容归属——`runId` 变体从它那里读 journal，`script` 变体把它
+  // 自己数据根的全局归档当落点（跨环境复制时源 / 目标各走一次调用、各带自己的载体）。
+  workspace: zcodeWorkspaceRefSchema,
+  name: nonEmptyString,
+  meta: zcodeSavedWorkflowMetaSchema,
+  // 缺省 `project`。
+  scope: zcodeSavedWorkflowScopeSchema.optional(),
+  // 只有 GUI 已经把覆盖警告摆给用户看过时才为 true；缺省即「目标已存在就拒绝」——
+  // 覆盖是用户的决定，不是一次保存的副作用（与 `workflows/move` 不覆盖同一条纪律）。
+  overwrite: z.boolean().optional(),
+};
+
+/**
+ * 保存的两个来源（严格二选一、互斥）：
+ * - `runId`：完成卡「直接保存」——正文取这次 run 实际执行的那一份（journal 的 `scriptText`）。
+ * - `script`：跨环境复制 / 显式内容——正文由调用方给出（已有定义的逐字节副本），
+ *   名字合法性、覆盖、遮蔽与类型检查复用 SaveWorkflow 的同一套实现（不变式 3）。
+ */
+export const zcodeWorkflowsSaveParamsSchema = z.union([
+  z
+    .object({
+      ...zcodeWorkflowsSaveBaseShape,
+      runId: nonEmptyString,
+    })
+    .strict(),
+  z
+    .object({
+      ...zcodeWorkflowsSaveBaseShape,
+      script: z.string(),
+    })
+    .strict(),
+]);
 export type ZCodeWorkflowsSaveParams = z.infer<typeof zcodeWorkflowsSaveParamsSchema>;
 export const zcodeWorkflowsSaveResultSchema = z.union([
   z

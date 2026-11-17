@@ -5,9 +5,11 @@
 // 与 saved-workflows.ts 同一条纪律（解析器、序列化器、名字规则与类型检查器都只从 @zcode/core 取，
 // 不变式 3），分文件只为守住 400 行的门。
 //
-// 为什么保存**不收脚本**只收 runId：要写下去的正文是这次 run 实际执行的那一份，而它在 journal
-// 里（`scriptText`）。经由调用方转一圈有两处会坏：修订过的 run 该存**结算它的**那一份，而工具行
-// 入参被快照裁成预览的老对话里，调用方手上根本没有完整脚本。
+// 为什么默认保存**不收脚本**只收 runId：要写下去的正文是这次 run 实际执行的那一份，而它在
+// journal 里（`scriptText`）。经由调用方转一圈有两处会坏：修订过的 run 该存**结算它的**那一份，
+// 而工具行入参被快照裁成预览的老对话里，调用方手上根本没有完整脚本。
+// 例外是 `script` 变体：跨环境复制时源环境的正文已在源 agent 手里，目标 agent 的 journal 里
+// 没有这次 run——此时正文只能由调用方逐字节搬运（名字/覆盖/类型检查仍走同一套）。
 import {
   SavedWorkflowMetaSchema,
   isValidSavedWorkflowName,
@@ -91,7 +93,7 @@ function runRecordOf(
  * 顺序有意与工具一致：名字合法性 → 脚本可得 → 覆盖判定 → 类型检查 → 写。覆盖排在类型检查
  * 之前，是因为「已经有同名的了」是调用方要先回答的问题，而编译失败时本来就一个字节都不会写。
  */
-export async function saveSavedWorkflowFromRunOp(
+export async function saveSavedWorkflowOp(
   context: ZCodeProtocolAgentServerContext,
   rawParams: unknown,
 ): Promise<ZCodeWorkflowsSaveResult> {
@@ -104,11 +106,19 @@ export async function saveSavedWorkflowFromRunOp(
   // 让「两边漂移」炸在这里，而不是写出一个自己读不回来的文件（updateMeta 的同一条）。
   const meta = SavedWorkflowMetaSchema.parse(params.meta);
 
-  const record = runRecordOf(context, params.runId);
-  if (record === undefined) return { ok: false, reason: "run_not_found" };
-  const script = record.scriptText;
-  // scriptText 落库始于 workflow-live-run；更早的记录没有可保存的脚本原文。
-  if (script === undefined) return { ok: false, reason: "script_missing" };
+  // 正文来源二选一：`runId` 从本次 agent 的 journal 取（完成卡直接保存）；
+  // `script` 是显式内容（跨环境复制：源环境 `workflows/get` 拿到的逐字节副本）。
+  let script: string;
+  if ("script" in params) {
+    script = params.script;
+  } else {
+    const record = runRecordOf(context, params.runId);
+    if (record === undefined) return { ok: false, reason: "run_not_found" };
+    const scriptText = record.scriptText;
+    // scriptText 落库始于 workflow-live-run；更早的记录没有可保存的脚本原文。
+    if (scriptText === undefined) return { ok: false, reason: "script_missing" };
+    script = scriptText;
+  }
 
   const path = savedWorkflowPath(savedWorkflowRoot(cwd, scope), params.name);
   // 覆盖是用户的决定，不是一次保存的副作用：没说要覆盖就拒绝，由调用方把警告摆出来再来一次。

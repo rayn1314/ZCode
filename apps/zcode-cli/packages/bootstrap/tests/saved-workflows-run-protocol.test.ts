@@ -10,7 +10,7 @@ import { zcodeWorkflowsForRunResultSchema, zcodeWorkflowsSaveResultSchema } from
 import { parseSavedWorkflow, serializeSavedWorkflow } from "@zcode/core";
 import {
   findSavedWorkflowForRunOp,
-  saveSavedWorkflowFromRunOp,
+  saveSavedWorkflowOp,
 } from "../src/zcode-protocol/saved-workflows-run.js";
 import type { ZCodeProtocolAgentServerContext } from "../src/zcode-protocol/server-types.js";
 
@@ -93,7 +93,7 @@ afterEach(async () => {
 describe("workflows/save", () => {
   it("按 runId 取 journal 里的脚本原文逐字节写下去；元数据按 SaveWorkflow 同一套规则落 frontmatter", async () => {
     const context = contextWithRuns([{ runId: "run-1", scriptText: SCRIPT }]);
-    const result = await saveSavedWorkflowFromRunOp(context, {
+    const result = await saveSavedWorkflowOp(context, {
       workspace: workspace(),
       runId: "run-1",
       name: "pr-review",
@@ -120,7 +120,7 @@ describe("workflows/save", () => {
   it("全局档落在 agent 机器的家目录；另一档同名时回遮蔽方向", async () => {
     await seed(projectDir(), "pr-review", OTHER_SCRIPT);
     const context = contextWithRuns([{ runId: "run-1", scriptText: SCRIPT }]);
-    const result = await saveSavedWorkflowFromRunOp(context, {
+    const result = await saveSavedWorkflowOp(context, {
       workspace: workspace(),
       runId: "run-1",
       name: "pr-review",
@@ -145,16 +145,63 @@ describe("workflows/save", () => {
       name: "pr-review",
       meta: { description: "新的" },
     };
-    expect(await saveSavedWorkflowFromRunOp(context, params)).toEqual({
+    expect(await saveSavedWorkflowOp(context, params)).toEqual({
       ok: false,
       reason: "target_exists",
       path,
     });
     expect(await readFile(path, "utf8")).toBe(before);
 
-    const result = await saveSavedWorkflowFromRunOp(context, { ...params, overwrite: true });
+    const result = await saveSavedWorkflowOp(context, { ...params, overwrite: true });
     expect(result).toMatchObject({ ok: true, overwritten: true });
     expect(await readFile(path, "utf8")).toContain("reviewer.ask");
+  });
+
+  it("script 变体（跨环境复制）：正文直接来自入参，不查 journal；同名同样拒绝覆盖", async () => {
+    // 目标 agent 的 journal 里没有这次 run：正文只能由入参给。
+    const context = contextWithRuns([]);
+    const result = await saveSavedWorkflowOp(context, {
+      workspace: workspace(),
+      script: OTHER_SCRIPT,
+      name: "copied",
+      meta: { description: "从别的环境复制" },
+      scope: "global",
+    });
+    expect(() => zcodeWorkflowsSaveResultSchema.parse(result)).not.toThrow();
+    expect(result).toMatchObject({
+      ok: true,
+      scope: "global",
+      path: join(globalDir(), "copied.dwf.ts"),
+    });
+    const parsed = parseSavedWorkflow(await readFile(join(globalDir(), "copied.dwf.ts"), "utf8"));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    // 逐字节：复制的语义是同一份脚本，不是重建一份等价的。
+    expect(parsed.script).toBe(OTHER_SCRIPT);
+    expect(parsed.meta.description).toBe("从别的环境复制");
+
+    expect(
+      await saveSavedWorkflowOp(context, {
+        workspace: workspace(),
+        script: OTHER_SCRIPT,
+        name: "copied",
+        meta: { description: "再来一次" },
+        scope: "global",
+      }),
+    ).toEqual({ ok: false, reason: "target_exists", path: join(globalDir(), "copied.dwf.ts") });
+  });
+
+  it("两个正文来源互斥：同时给 runId 与 script 会被协议参数校验拒绝", async () => {
+    const context = contextWithRuns([{ runId: "run-1", scriptText: SCRIPT }]);
+    await expect(
+      saveSavedWorkflowOp(context, {
+        workspace: workspace(),
+        runId: "run-1",
+        script: SCRIPT,
+        name: "both",
+        meta: { description: "d" },
+      }),
+    ).rejects.toThrow();
   });
 
   it("失败分支都是业务结果而不是协议错误：非法名字、查无此 run、老记录没存脚本、类型检查不过", async () => {
@@ -164,18 +211,18 @@ describe("workflows/save", () => {
     ]);
     const base = { workspace: workspace(), meta: { description: "d" } };
     expect(
-      await saveSavedWorkflowFromRunOp(context, { ...base, runId: "old", name: "../escape" }),
+      await saveSavedWorkflowOp(context, { ...base, runId: "old", name: "../escape" }),
     ).toEqual({ ok: false, reason: "invalid_name" });
     expect(
-      await saveSavedWorkflowFromRunOp(context, { ...base, runId: "missing", name: "a" }),
+      await saveSavedWorkflowOp(context, { ...base, runId: "missing", name: "a" }),
     ).toEqual({ ok: false, reason: "run_not_found" });
-    expect(await saveSavedWorkflowFromRunOp(context, { ...base, runId: "old", name: "a" })).toEqual(
+    expect(await saveSavedWorkflowOp(context, { ...base, runId: "old", name: "a" })).toEqual(
       {
         ok: false,
         reason: "script_missing",
       },
     );
-    const failed = await saveSavedWorkflowFromRunOp(context, {
+    const failed = await saveSavedWorkflowOp(context, {
       ...base,
       runId: "broken",
       name: "broken",

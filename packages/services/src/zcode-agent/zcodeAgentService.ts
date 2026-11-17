@@ -5841,13 +5841,17 @@ export function createZCodeAgentService(
     // 完成卡的「直接保存」（docs/dynamic-workflow/transcript-and-notifications.md）：必须打到
     // **这次 run 所属 workspace** 的 agent client——脚本从那个进程的 journal 里读，全局档也一样
     // （落点由 agent 按 scope 算，与载体无关）。因此走 getReadOnlyClient 直通，不经全局载体选择。
+    //
+    // `script` 变体（跨环境复制）打的是**目标环境**的 client，同一条直通路径：workspace 既决定
+    // 路由又决定落盘根，与 runId 变体按 scope 算落点完全一致。
     async saveSavedWorkflowFromRun(params: ZCodeAgentSaveSavedWorkflowFromRunParams) {
       const client = await getReadOnlyClient(params);
+      const source = "script" in params ? { script: params.script } : { runId: params.runId };
       return client.request(
         zcodeProtocolMethods.workflowsSave,
         {
           workspace: buildWorkspaceRef(params),
-          runId: params.runId,
+          ...source,
           name: params.name,
           meta: params.meta,
           ...(params.scope === undefined ? {} : { scope: params.scope }),

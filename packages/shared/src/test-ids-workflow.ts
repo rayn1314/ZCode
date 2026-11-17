@@ -32,6 +32,12 @@ export const TID_WORKFLOW_ACTION_MOVE = "workflow-action-move";
 export const TID_WORKFLOW_MOVE_DIALOG = "workflow-move-dialog";
 export const TID_WORKFLOW_MOVE_DIALOG_TARGET = "workflow-move-dialog-target";
 export const TID_WORKFLOW_MOVE_DIALOG_SUBMIT = "workflow-move-dialog-submit";
+// 「复制到环境…」：全局档按环境各存一份，跨环境复用只能显式复制（不是搬移）。
+export const TID_WORKFLOW_ACTION_COPY = "workflow-action-copy";
+export const TID_WORKFLOW_COPY_DIALOG = "workflow-copy-dialog";
+export const TID_WORKFLOW_COPY_DIALOG_TARGET = "workflow-copy-dialog-target";
+export const TID_WORKFLOW_COPY_DIALOG_SUBMIT = "workflow-copy-dialog-submit";
+export const TID_WORKFLOW_COPY_DIALOG_ERROR = "workflow-copy-dialog-error";
 export const TID_WORKFLOW_DETAIL = "workflow-detail";
 export const TID_WORKFLOW_DETAIL_RUN = "workflow-detail-run";
 export const TID_WORKFLOW_DETAIL_MENU = "workflow-detail-menu";

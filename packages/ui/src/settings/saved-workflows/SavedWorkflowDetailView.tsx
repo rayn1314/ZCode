@@ -74,6 +74,8 @@ interface SavedWorkflowDetailViewProps {
   onCopyPath: () => void;
   /** 作用域动作：项目档「提升为全局」（AI 概括）/ 全局档「移到项目…」；仅在传入时出现。 */
   onMove?: () => void;
+  /** 全局档「复制到环境…」；候选里没有别的环境时缺席。 */
+  onCopy?: () => void;
   onDelete: () => void;
   onOpenRun: (run: ZCodeSavedWorkflowRun) => void;
   /** 产物 chip → `workflow-artifact` tab；缺席即 chips 只读。 */
@@ -104,6 +106,7 @@ export function SavedWorkflowDetailView({
   onRevise,
   onCopyPath,
   onMove,
+  onCopy,
   onDelete,
   onOpenRun,
   onOpenArtifact,
@@ -280,6 +283,7 @@ export function SavedWorkflowDetailView({
         onCopyPath={onCopyPath}
         onMove={onMove}
         onDelete={onDelete}
+        {...(onCopy === undefined ? {} : { onCopy })}
       />
 
       {/* ⚠ 术语：这里的「产物」是脚本经 `artifact.*` 交付给用户的产出，不是脚本的顶层返回值。 */}

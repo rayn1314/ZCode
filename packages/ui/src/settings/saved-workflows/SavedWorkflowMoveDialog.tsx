@@ -25,6 +25,7 @@ import {
   findAutomationWorkspaceOptionByKey,
   reconcileAutomationWorkspaceSelectionKey,
   resolveAutomationWorkspaceSelectionKey,
+  selectOnlineAutomationWorkspaceOptions,
   type AutomationWorkspaceOption,
 } from "@/settings/automationWorkspaceOptions.js";
 
@@ -57,21 +58,23 @@ export function SavedWorkflowMoveDialog({
   const [targetKey, setTargetKey] = useState<string | null>(null);
 
   // 候选变化时保留仍有效的选择，否则回落到默认项目、首个候选或 null。
+  // reconcile 只在「在线候选」上进行：离线项保留可见（置灰），但永不被选中。
+  const selectableTargets = selectOnlineAutomationWorkspaceOptions(targets);
   useEffect(() => {
     const defaultOption = defaultTargetKey
-      ? findAutomationWorkspaceOptionByKey(targets, defaultTargetKey)
+      ? findAutomationWorkspaceOptionByKey(selectableTargets, defaultTargetKey)
       : undefined;
     setTargetKey((current) =>
-      reconcileAutomationWorkspaceSelectionKey(targets, current, defaultOption),
+      reconcileAutomationWorkspaceSelectionKey(selectableTargets, current, defaultOption),
     );
-  }, [targets, defaultTargetKey]);
+  }, [selectableTargets, defaultTargetKey]);
 
-  const noTargets = targets.length === 0;
+  const noTargets = selectableTargets.length === 0;
 
   const handleSubmit = () => {
     if (noTargets || busy) return;
     const target = findAutomationWorkspaceOptionByKey(targets, targetKey);
-    if (!target) return;
+    if (!target || target.online === false) return;
     onSubmit(target);
   };
 
@@ -99,7 +102,7 @@ export function SavedWorkflowMoveDialog({
             </span>
             {noTargets ? (
               <p className="text-ui-sm text-foreground-subtle">
-                {intl.formatMessage({ id: "workflows.hub.moveDialog.noLocalProject" })}
+                {intl.formatMessage({ id: "workflows.hub.launch.noAvailableProject" })}
               </p>
             ) : (
               <Select value={targetKey ?? undefined} onValueChange={setTargetKey}>
@@ -109,9 +112,12 @@ export function SavedWorkflowMoveDialog({
                 <SelectContent>
                   {targets.map((option) => {
                     const key = resolveAutomationWorkspaceSelectionKey(option);
+                    const offline = option.online === false;
                     return (
-                      <SelectItem key={key} value={key}>
-                        {option.label}
+                      <SelectItem key={key} value={key} disabled={offline}>
+                        {offline
+                          ? `${option.label} · ${intl.formatMessage({ id: "workflows.hub.launch.targetOffline" })}`
+                          : option.label}
                       </SelectItem>
                     );
                   })}

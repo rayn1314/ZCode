@@ -21,6 +21,7 @@ import { cn } from "@/components/lib/utils.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useWorkflowRunSave } from "@/project-workflow/useWorkflowRunSave.js";
+import { resolveHostIdFromWorkspace } from "@/settings/saved-workflows/savedWorkflowEnvironments.js";
 import { useSavedWorkflowHub } from "@/v4/savedWorkflowHubContext.js";
 import { useOptionalServices } from "@/hooks/useServices.js";
 import { SavedWorkflowLaunchDialog } from "@/settings/saved-workflows/SavedWorkflowLaunchDialog.js";
@@ -82,12 +83,22 @@ export function useWorkflowRunSaveSlots(host: WorkflowRunSaveSlotsHost): Workflo
   });
   const entry = controller.entry;
 
-  // 全局档的「运行于」候选：与中枢全局组同一张表（本机项目，不含远程）。默认落在这次 run
-  // 自己的项目上——从一张卡上按「再次运行」，最自然的落点就是它跑过的那个项目。
+  // 全局档的「运行于」候选：**这次 run 自己的环境**（run 卡挂在哪个 host 的会话上，就只列
+  // 那台 host 的项目）。默认落在这次 run 自己的项目上——从一张卡上按「再次运行」，最自然的
+  // 落点就是它跑过的那个项目；远端 run 不再因候选只有本机而被静默改投。
   const projects = useSavedWorkflowProjectOptions();
-  const localProjects = useMemo(
-    () => projects.filter((project) => !project.workspaceIdentity),
-    [projects],
+  const runHostId = resolveHostIdFromWorkspace({ workspaceIdentity: host.workspaceIdentity });
+  const runEnvProjects = useMemo(
+    () =>
+      projects
+        .filter((project) => (project.hostId ?? "local") === runHostId)
+        .map((project) => ({
+          ...project,
+          ...(runHostId !== "local" && host.remoteSessionId
+            ? { remoteSessionId: host.remoteSessionId }
+            : {}),
+        })),
+    [host.remoteSessionId, projects, runHostId],
   );
   const runProjectKey = useMemo(
     () =>
@@ -231,7 +242,7 @@ export function useWorkflowRunSaveSlots(host: WorkflowRunSaveSlotsHost): Workflo
         entry={launchEntry}
         scope={launchEntry?.scope ?? "project"}
         projectLabel={
-          localProjects.find(
+          projects.find(
             (project) =>
               resolveWorkspaceKey({
                 workspacePath: project.workspacePath,
@@ -244,7 +255,7 @@ export function useWorkflowRunSaveSlots(host: WorkflowRunSaveSlotsHost): Workflo
         // 这次 run 跑过的实参就是下一次最可能要跑的那一份（journal 给的）。
         {...(controller.runArgs === undefined ? {} : { initialArgs: controller.runArgs })}
         {...(launchEntry?.scope === "global"
-          ? { targets: localProjects, defaultTargetKey: runProjectKey }
+          ? { targets: runEnvProjects, defaultTargetKey: runProjectKey }
           : {})}
         pending={controller.launching}
         error={controller.launchError}

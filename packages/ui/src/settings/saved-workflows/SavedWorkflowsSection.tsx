@@ -17,6 +17,11 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useTabStore } from "@/store/TabStoreProvider.js";
 import { useDynamicWorkflowAvailability } from "@/hooks/useDynamicWorkflowAvailability.js";
 import { setPendingSettingsSectionIntent } from "@/lib/settingsNavigation.js";
+import {
+  resolveHostIdFromWorkspace,
+  selectSavedWorkflowCopyTargets,
+} from "@/settings/saved-workflows/savedWorkflowEnvironments.js";
+import { useSavedWorkflowEnvironments } from "@/settings/saved-workflows/useSavedWorkflowEnvironments.js";
 import { type AutomationWorkspaceOption } from "@/settings/automationWorkspaceOptions.js";
 import { AutomationRefreshIcon } from "@/settings/AutomationDesignPrimitives.js";
 import { SETTINGS_FRAME_CONTENT_CLASSNAME } from "@/settings/SettingsPageParts.js";
@@ -35,18 +40,18 @@ export type {
   SavedWorkflowProjectTarget,
   SavedWorkflowsOpenArtifactParams,
   SavedWorkflowsOpenRunParams,
-  SavedWorkflowLaunchTarget,
-};
+} from "@/settings/saved-workflows/savedWorkflowContract.js";
+export type { SavedWorkflowLaunchTarget } from "@/settings/saved-workflows/useSavedWorkflowLauncher.js";
 
-/** 深链目标：默认 project（缺 scope 兼容旧调用），或 global（无 workspaceKey）。 */
+/** 深链目标：默认 project（缺 scope 兼容旧调用），或 global（按 hostId 落到对应环境组）。 */
 export type SavedWorkflowsOpenTarget =
   | { scope?: "project"; workspaceKey: string; name: string }
-  | { scope: "global"; name: string };
+  | { scope: "global"; hostId?: string; name: string };
 
 interface SavedWorkflowsSectionProps {
   /** 页头（标题切换 + 副标题）；只在列表态渲染，详情页与定时任务编辑页一样独占整页。 */
   header?: ReactNode;
-  /** 活动 workspace：只用来打「当前」标记和作全局空态的创建目标。 */
+  /** 活动 workspace：只用来打「当前」标记和作全局组的默认落点（不作为数据来源）。 */
   workspacePath?: string | null;
   workspaceIdentity?: string;
   /** 「运行」= GUI 直接启动：accepted 后切到新会话。 */
@@ -65,10 +70,7 @@ interface SavedWorkflowsSectionProps {
 type SavedWorkflowsView =
   | { mode: "list" }
   | { mode: "detail"; scope: "project"; workspaceKey: string; name: string }
-  | { mode: "detail"; scope: "global"; name: string };
-
-/** 全局组的 readiness 用固定键 `"global"`，与项目组的 workspaceKey 同存一张表。 */
-const GLOBAL_READINESS_KEY = "global";
+  | { mode: "detail"; scope: "global"; hostId: string; name: string };
 
 function resolveOptionKey(option: AutomationWorkspaceOption): string {
   return resolveWorkspaceKey({
@@ -78,8 +80,9 @@ function resolveOptionKey(option: AutomationWorkspaceOption): string {
 }
 
 /**
- * 已保存工作流中枢：顶部固定「全局」组，
- * 其下按已打开项目分组。页只持有刷新计数器、每组的加载态、详情态；「项目」= `buildAutomationWorkspaceOptions`。
+ * 已保存工作流中枢：顶部按环境分列「全局」组（每台 host 一份全局档案，见
+ * packages/ui/spec/saved-workflow-global-environments.md），其下按已打开项目分组。
+ * 页只持有刷新计数器、每组的加载态、详情态；活动 workspace 只作默认落点与「当前」标记。
  */
 export function SavedWorkflowsSection({
   header,
@@ -108,17 +111,14 @@ export function SavedWorkflowsSection({
     openSettingsTab();
   }, [openSettingsTab]);
   const projects = useSavedWorkflowProjectOptions();
-  // 全局组的运行 / 移动落点只能是本机项目：过滤掉远程 workspace。
-  const localProjects = useMemo(
-    () => projects.filter((project) => !project.workspaceIdentity),
-    [projects],
-  );
+  const environments = useSavedWorkflowEnvironments();
 
   const [view, setView] = useState<SavedWorkflowsView>({ mode: "list" });
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [readiness, setReadiness] = useState<Record<string, SavedWorkflowGroupState>>({});
 
-  // 活动 workspace（由调用方以 prop 传入）：打「当前」标记、全局组默认落点与全局空态的创建目标。
+  // 活动 workspace（由调用方以 prop 传入）：打「当前」标记、同 host 环境组的默认落点。
+  // 身份 key 与 hostId 分开算：全局组只在与活动项目同 host 时才把它当默认值。
   const activeKey = useMemo(
     () =>
       workspacePath
@@ -128,6 +128,10 @@ export function SavedWorkflowsSection({
           })
         : null,
     [workspaceIdentity, workspacePath],
+  );
+  const activeHostId = useMemo(
+    () => resolveHostIdFromWorkspace({ workspaceIdentity }),
+    [workspaceIdentity],
   );
 
   const handleStateChange = useCallback((key: string, next: SavedWorkflowGroupState) => {
@@ -145,11 +149,12 @@ export function SavedWorkflowsSection({
     });
   }, []);
 
-  // 全局组「移到项目…」搬走一份文件后两组都要重拉。项目组没有会改动两组内容的动作（「提升为全局」
-  // 只是开会话，全局档由模型另存，靠全局组的目录监听自然出现），所以只有全局组回调它。
-  const handleMoved = useCallback(() => setRefreshSeq((seq) => seq + 1), []);
+  // 全局组的「移到项目…」与「复制到环境…」都会改动其它组的档案，所以两组都要重拉。项目组没有
+  // 会改动两组内容的动作（「提升为全局」只是开会话，全局档由模型另存，靠全局组的目录监听自然出现）。
+  const handleArchivesChanged = useCallback(() => setRefreshSeq((seq) => seq + 1), []);
 
-  // 深链：把 openWorkflow 落到对应详情页，然后消费。project 不在候选里就只消费不跳转。
+  // 深链：把 openWorkflow 落到对应详情页，然后消费。project 不在候选里就只消费不跳转；
+  // global 缺 hostId 时落到本机环境组。
   const consumedRef = useRef<SavedWorkflowsOpenTarget | null>(null);
   useEffect(() => {
     if (!openWorkflow) {
@@ -159,7 +164,12 @@ export function SavedWorkflowsSection({
     if (consumedRef.current === openWorkflow) return;
     consumedRef.current = openWorkflow;
     if (openWorkflow.scope === "global") {
-      setView({ mode: "detail", scope: "global", name: openWorkflow.name });
+      setView({
+        mode: "detail",
+        scope: "global",
+        hostId: openWorkflow.hostId ?? "local",
+        name: openWorkflow.name,
+      });
     } else if (
       projects.some((project) => resolveOptionKey(project) === openWorkflow.workspaceKey)
     ) {
@@ -173,16 +183,19 @@ export function SavedWorkflowsSection({
     onOpenWorkflowConsumed?.();
   }, [onOpenWorkflowConsumed, openWorkflow, projects]);
 
-  // 项目详情打开后项目被关闭：回退到列表（用 effect，不在渲染里 setState）。
+  // 详情页对应的项目/环境被移除后回退到列表（用 effect，不在渲染里 setState）。
   useEffect(() => {
-    if (
-      view.mode === "detail" &&
-      view.scope === "project" &&
-      !projects.some((project) => resolveOptionKey(project) === view.workspaceKey)
-    ) {
+    if (view.mode !== "detail") return;
+    if (view.scope === "project") {
+      if (!projects.some((project) => resolveOptionKey(project) === view.workspaceKey)) {
+        setView({ mode: "list" });
+      }
+      return;
+    }
+    if (!environments.some((environment) => environment.hostId === view.hostId)) {
       setView({ mode: "list" });
     }
-  }, [projects, view]);
+  }, [environments, projects, view]);
 
   // 全局空态卡的创建目标：活动项目，活动项目不在候选里则第一个候选（项目档创建）。
   const emptyCardTarget = useMemo<SavedWorkflowProjectTarget | null>(() => {
@@ -202,30 +215,34 @@ export function SavedWorkflowsSection({
     onCreateViaChat?.(buildSavedWorkflowCreatePrompt(locale), emptyCardTarget);
   }, [emptyCardTarget, locale, onCreateViaChat]);
 
-  const globalGroupCommonProps = {
-    refreshSeq,
-    onStateChange: handleStateChange,
-    onNavigateToLaunchedRun,
-    onCreateViaChat,
-    onOpenWorkflowRun,
-    onOpenWorkflowArtifact,
-    localProjects,
-    activeProjectKey: activeKey,
-    onMoved: handleMoved,
-  };
-
   // 详情态：只渲染选中的那一组（它内部渲染整页详情），不带页头 / 工具行。
   if (view.mode === "detail" && view.scope === "global") {
-    return (
-      <SavedWorkflowGlobalGroup
-        {...globalGroupCommonProps}
-        mode={{ kind: "detail", name: view.name }}
-        onOpenDetail={(name) => setView({ mode: "detail", scope: "global", name })}
-        onBack={() => setView({ mode: "list" })}
-      />
-    );
+    const environment = environments.find((candidate) => candidate.hostId === view.hostId);
+    if (environment) {
+      return (
+        <SavedWorkflowGlobalGroup
+          env={environment}
+          allProjects={projects}
+          refreshSeq={refreshSeq}
+          mode={{ kind: "detail", name: view.name }}
+          onStateChange={handleStateChange}
+          onOpenDetail={(name) =>
+            setView({ mode: "detail", scope: "global", hostId: view.hostId, name })
+          }
+          onBack={() => setView({ mode: "list" })}
+          onNavigateToLaunchedRun={onNavigateToLaunchedRun}
+          onCreateViaChat={onCreateViaChat}
+          onOpenWorkflowRun={onOpenWorkflowRun}
+          onOpenWorkflowArtifact={onOpenWorkflowArtifact}
+          activeProjectKey={environment.hostId === activeHostId ? activeKey : null}
+          copyTargets={selectSavedWorkflowCopyTargets(environments, environment.hostId)}
+          onArchivesChanged={handleArchivesChanged}
+        />
+      );
+    }
+    // 环境已不在目录（host 被移除）：上面的 effect 会把 view 复位为列表，这里先落回列表渲染。
   }
-  if (view.mode === "detail") {
+  if (view.mode === "detail" && view.scope === "project") {
     const project = projects.find((candidate) => resolveOptionKey(candidate) === view.workspaceKey);
     if (project) {
       return (
@@ -250,9 +267,8 @@ export function SavedWorkflowsSection({
     // 项目在详情打开后被关闭：上面的 effect 会把 view 复位为列表，这里先落回列表渲染。
   }
 
-  const globalReady = readiness[GLOBAL_READINESS_KEY];
   const anyLoaded =
-    Boolean(globalReady?.loaded) ||
+    environments.some((environment) => readiness[environment.hostId]?.loaded) ||
     projects.some((project) => readiness[resolveOptionKey(project)]?.loaded);
   // 全局空态卡只看项目组：所有项目组都加载且空时出现，忽略全局组的空/满。
   const allProjectsLoaded =
@@ -260,14 +276,16 @@ export function SavedWorkflowsSection({
     projects.every((project) => readiness[resolveOptionKey(project)]?.loaded);
   const allProjectsEmpty =
     allProjectsLoaded && projects.every((project) => readiness[resolveOptionKey(project)]?.empty);
-  // 标题旁的总数 = 各已加载组（含全局组）的合法工作流条数之和。
-  const totalCount = projects.reduce(
-    (sum, project) => {
+  // 标题旁的总数 = 各已加载组（环境全局组 + 项目组）的合法工作流条数之和。
+  const totalCount =
+    environments.reduce((sum, environment) => {
+      const entry = readiness[environment.hostId];
+      return sum + (entry?.loaded ? entry.count : 0);
+    }, 0) +
+    projects.reduce((sum, project) => {
       const entry = readiness[resolveOptionKey(project)];
       return sum + (entry?.loaded ? entry.count : 0);
-    },
-    globalReady?.loaded ? globalReady.count : 0,
-  );
+    }, 0);
 
   return (
     <div data-automations-content className={cn(SETTINGS_FRAME_CONTENT_CLASSNAME, "flex flex-col")}>
@@ -323,14 +341,34 @@ export function SavedWorkflowsSection({
       ) : null}
 
       {/* 组始终挂载才能各自加载并回报状态（未就绪 / 空项目组内部渲染 null；全局组空也显示）；
-         首屏 spinner 只是覆盖在上，不阻断加载。全局组恒置顶，项目组在其下。 */}
+         首屏 spinner 只是覆盖在上，不阻断加载。环境全局组置顶，项目组在其下。 */}
       <div className={cn("flex flex-col", anyLoaded ? "mt-5" : "hidden")}>
-        <SavedWorkflowGlobalGroup
-          {...globalGroupCommonProps}
-          mode={{ kind: "list" }}
-          onOpenDetail={(name) => setView({ mode: "detail", scope: "global", name })}
-          onBack={() => setView({ mode: "list" })}
-        />
+        {environments.map((environment) => (
+          <SavedWorkflowGlobalGroup
+            key={environment.hostId}
+            env={environment}
+            allProjects={projects}
+            refreshSeq={refreshSeq}
+            mode={{ kind: "list" }}
+            onStateChange={handleStateChange}
+            onOpenDetail={(name) =>
+              setView({
+                mode: "detail",
+                scope: "global",
+                hostId: environment.hostId,
+                name,
+              })
+            }
+            onBack={() => setView({ mode: "list" })}
+            onNavigateToLaunchedRun={onNavigateToLaunchedRun}
+            onCreateViaChat={onCreateViaChat}
+            onOpenWorkflowRun={onOpenWorkflowRun}
+            onOpenWorkflowArtifact={onOpenWorkflowArtifact}
+            activeProjectKey={environment.hostId === activeHostId ? activeKey : null}
+            copyTargets={selectSavedWorkflowCopyTargets(environments, environment.hostId)}
+            onArchivesChanged={handleArchivesChanged}
+          />
+        ))}
 
         {projects.length === 0 ? (
           <p className="mt-8 text-ui-base text-foreground-subtlest">

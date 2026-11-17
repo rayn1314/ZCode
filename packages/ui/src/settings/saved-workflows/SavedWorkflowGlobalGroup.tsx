@@ -8,29 +8,34 @@ import { testId } from "@zcode/shared/test-ids";
 import { Button } from "@/components/ui/button.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import type { AutomationWorkspaceOption } from "@/settings/automationWorkspaceOptions.js";
+import type { SavedWorkflowProjectTarget } from "@/settings/saved-workflows/savedWorkflowContract.js";
 import { SavedWorkflowCard } from "@/settings/saved-workflows/SavedWorkflowCard.js";
+import { SavedWorkflowCopyDialog } from "@/settings/saved-workflows/SavedWorkflowCopyDialog.js";
 import { SavedWorkflowDetailView } from "@/settings/saved-workflows/SavedWorkflowDetailView.js";
 import { SavedWorkflowLaunchDialog } from "@/settings/saved-workflows/SavedWorkflowLaunchDialog.js";
 import { SavedWorkflowMoveDialog } from "@/settings/saved-workflows/SavedWorkflowMoveDialog.js";
-import { GLOBAL_SAVED_WORKFLOW_TARGET } from "@/settings/saved-workflows/globalWorkflowGroupHelpers.js";
 import { useSavedWorkflowGlobalGroup } from "@/settings/saved-workflows/useSavedWorkflowGlobalGroup.js";
+import type { SavedWorkflowEnvironment } from "@/settings/saved-workflows/savedWorkflowEnvironments.js";
+import type { AutomationWorkspaceOption } from "@/settings/automationWorkspaceOptions.js";
 import type { SavedWorkflowLaunchTarget } from "@/settings/saved-workflows/useSavedWorkflowLauncher.js";
 import type {
   SavedWorkflowGroupMode,
   SavedWorkflowGroupState,
 } from "@/settings/saved-workflows/SavedWorkflowProjectGroup.js";
 import type {
-  SavedWorkflowProjectTarget,
   SavedWorkflowsOpenArtifactParams,
   SavedWorkflowsOpenRunParams,
 } from "@/settings/saved-workflows/savedWorkflowContract.js";
 
 interface SavedWorkflowGlobalGroupProps {
+  /** 本组的环境（host 全局档案 + 该 host 的项目候选）。 */
+  env: SavedWorkflowEnvironment;
+  /** 跨环境的全部项目候选：运行历史行按 cwd 反查项目（全局档 run 跨项目）。 */
+  allProjects: readonly AutomationWorkspaceOption[];
   /** 页级刷新计数器；变化（非首挂）时绕过缓存重拉。 */
   refreshSeq: number;
   mode: SavedWorkflowGroupMode;
-  onStateChange: (key: "global", state: SavedWorkflowGroupState) => void;
+  onStateChange: (key: string, state: SavedWorkflowGroupState) => void;
   onOpenDetail: (name: string) => void;
   onBack: () => void;
   /** 「运行」= GUI 直接启动：accepted 后切到新会话。 */
@@ -39,33 +44,29 @@ interface SavedWorkflowGlobalGroupProps {
   onOpenWorkflowRun?: (params: SavedWorkflowsOpenRunParams) => void;
   /** 产物 chip → `workflow-artifact` tab。 */
   onOpenWorkflowArtifact?: (params: SavedWorkflowsOpenArtifactParams) => void;
-  /** 本机项目候选（已过滤远程 remoteSessionId）：运行落点、修订落点、移到项目的目标。 */
-  localProjects: readonly AutomationWorkspaceOption[];
-  /** 活动项目 key：实参窗默认「运行于」、修订 / 创建默认落点。 */
+  /** 活动 workspace 与本环境同 host 时的身份 key：实参窗默认「运行于」、修订 / 创建默认落点。 */
   activeProjectKey: string | null;
-  /** 移动成功后回调页刷新两组。 */
-  onMoved: () => void;
+  /** 「复制到环境…」的候选（其它环境）；为空即不出现这个动作。 */
+  copyTargets?: readonly SavedWorkflowEnvironment[];
+  /** 本组文件集合被改动（移动 / 复制）后回调页刷新各组。 */
+  onArchivesChanged: () => void;
 }
 
 /**
- * 全局工作流组：顶部固定的「全局」组，空也显示。载体不用
- * `useWorkspaceServicesResolution`——直接用 `useServices().zcodeAgentService`，RPC 带 `{ scope: "global" }`，
- * services 层自选本机运行时。运行走带「运行于」的实参窗；卡片 / 详情可「移到项目…」搬回本地项目。
- * 状态与动作全在 `useSavedWorkflowGlobalGroup`，本文件只负责渲染。
+ * 一个环境的工作流全局组。设计见 packages/ui/spec/saved-workflow-global-environments.md：
+ * 「全局」= 每环境一份档案（CLI 对 `global` 只碰自己数据根），组标题带设备名；运行落点 =
+ * 本环境的项目；离线环境整组置灰不消失。状态与动作全在 `useSavedWorkflowGlobalGroup`。
  */
 export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
-  const {
-    mode,
-    onBack,
-    onOpenWorkflowRun,
-    onOpenWorkflowArtifact,
-    localProjects,
-    activeProjectKey,
-  } = props;
   const { intl } = useZCodeIntl();
+  const { env, mode, onBack, onOpenWorkflowRun, onOpenWorkflowArtifact, copyTargets } = props;
+  const copyTargetList = copyTargets ?? [];
   const group = useSavedWorkflowGlobalGroup(props);
   const {
     agentService,
+    target,
+    ready,
+    envTargets,
     state,
     now,
     busyName,
@@ -73,10 +74,14 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
     launchPending,
     launchError,
     moveEntry,
+    copyEntry,
     actionTarget,
     resolveRunProject,
+    lastRuns,
+    refresh,
     setLaunchEntry,
     setMoveEntry,
+    setCopyEntry,
     launch,
     handleRun,
     handleRevise,
@@ -85,33 +90,43 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
     handleDelete,
     handleCardDelete,
     handleCardMove,
+    handleCardCopy,
+    handleCopied,
     handleOpen,
     handleOpenRun,
     handleOpenArtifact,
     handleMoveSubmit,
-    lastRuns,
-    refresh,
   } = group;
 
   const launchDialog = (
     <SavedWorkflowLaunchDialog
       entry={launchEntry}
       scope="global"
-      projectLabel={intl.formatMessage({ id: "workflows.hub.global.title" })}
-      targets={localProjects}
-      defaultTargetKey={activeProjectKey}
+      projectLabel={env.label}
+      targets={envTargets}
+      defaultTargetKey={props.activeProjectKey}
       pending={launchPending}
       error={launchError}
       onOpenChange={(open) => (open ? undefined : setLaunchEntry(null))}
       onSubmit={(entry, args, target, models) => void launch(entry, args, target, models)}
     />
   );
+  const copyDialog = (
+    <SavedWorkflowCopyDialog
+      open={copyEntry !== null && copyTargetList.length > 0}
+      entryName={copyEntry?.name ?? null}
+      source={target ? { agentService, target } : null}
+      environments={copyTargetList}
+      onOpenChange={(open) => (open ? undefined : setCopyEntry(null))}
+      onCopied={handleCopied}
+    />
+  );
   const moveDialog = (
     <SavedWorkflowMoveDialog
       open={moveEntry !== null}
       entryName={moveEntry?.name ?? null}
-      targets={localProjects}
-      defaultTargetKey={activeProjectKey}
+      targets={envTargets}
+      defaultTargetKey={props.activeProjectKey}
       busy={busyName !== null}
       onOpenChange={(open) => (open ? undefined : setMoveEntry(null))}
       onSubmit={(target) => void handleMoveSubmit(target)}
@@ -119,14 +134,25 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
   );
 
   if (mode.kind === "detail") {
+    // 环境未就绪（离线 / 远端等待连接）时详情不可达：卡片入口已隐藏，深链兜底也拦在这里。
+    if (!target || !ready) {
+      return (
+        <div data-testid={testId(TID_WORKFLOW_GLOBAL_GROUP, env.hostId)}>
+          <p className="mt-5 text-ui-base text-foreground-subtlest">
+            {intl.formatMessage({ id: "workflows.hub.global.env.offlineHint" })}
+          </p>
+          {launchDialog}
+        </div>
+      );
+    }
     const entry = state.entries.find((candidate) => candidate.name === mode.name);
     return (
       <>
         <SavedWorkflowDetailView
-          target={GLOBAL_SAVED_WORKFLOW_TARGET}
+          target={target}
           agentService={agentService}
           name={mode.name}
-          projectLabel={intl.formatMessage({ id: "workflows.hub.global.title" })}
+          projectLabel={env.label}
           entry={entry}
           runs={state.runs.filter((run) => run.name === mode.name)}
           now={now}
@@ -138,6 +164,9 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
           onRevise={() => (entry ? handleRevise(entry) : undefined)}
           onCopyPath={() => (entry ? handleCopyPath(entry) : undefined)}
           onMove={() => (entry ? setMoveEntry(entry) : undefined)}
+          {...(copyTargetList.length === 0
+            ? {}
+            : { onCopy: () => (entry ? handleCardCopy(entry) : undefined) })}
           onDelete={() => (entry ? void handleDelete(entry) : undefined)}
           onOpenRun={(run) => handleOpenRun(run, mode.name)}
           {...(onOpenWorkflowArtifact === undefined ? {} : { onOpenArtifact: handleOpenArtifact })}
@@ -145,17 +174,18 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
           launchDialog={launchDialog}
         />
         {moveDialog}
+        {copyDialog}
       </>
     );
   }
 
-  const noActionTarget = actionTarget === null;
+  const noActionTarget = !ready || actionTarget === null;
   const createButton = (
     <Button
       type="button"
       size="lg"
       data-icon="inline-start"
-      data-testid={testId(TID_WORKFLOWS_CREATE_VIA_CHAT, "global")}
+      data-testid={testId(TID_WORKFLOWS_CREATE_VIA_CHAT, env.hostId)}
       disabled={noActionTarget}
       onClick={handleCreateViaChat}
     >
@@ -165,22 +195,27 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
   );
 
   return (
-    <div data-testid={TID_WORKFLOW_GLOBAL_GROUP} className="mt-8 first:mt-0">
+    <div data-testid={testId(TID_WORKFLOW_GLOBAL_GROUP, env.hostId)} className="mt-8 first:mt-0">
       <div className="flex items-center justify-between gap-3">
         <h3 className="flex items-center gap-2 text-ui-base font-medium leading-5 text-foreground">
           <span className="truncate">
             {intl.formatMessage({ id: "workflows.hub.global.title" })}
           </span>
-          <span className="rounded-sm border border-border px-1.5 py-0.5 text-ui-xs leading-none text-foreground-subtlest">
-            {intl.formatMessage({ id: "workflows.hub.global.hint" })}
+          <span className="shrink-0 rounded-sm border border-border px-1.5 py-0.5 text-ui-xs leading-none text-foreground-subtlest">
+            {env.label}
           </span>
+          {!env.online ? (
+            <span className="shrink-0 text-ui-xs font-normal text-foreground-subtlest">
+              {intl.formatMessage({ id: "workflows.hub.global.env.offline" })}
+            </span>
+          ) : null}
           {state.entries.length > 0 ? (
             <span className="font-normal text-foreground-subtlest">{state.entries.length}</span>
           ) : null}
         </h3>
         {noActionTarget ? (
           <ControlHintTooltip
-            title={intl.formatMessage({ id: "workflows.hub.launch.noLocalProject" })}
+            title={intl.formatMessage({ id: "workflows.hub.launch.noAvailableProject" })}
           >
             <span className="inline-flex">{createButton}</span>
           </ControlHintTooltip>
@@ -189,9 +224,13 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
         )}
       </div>
 
-      {state.entries.length > 0 ? (
+      {!ready ? (
+        <p className="mt-5 text-ui-base text-foreground-subtlest">
+          {intl.formatMessage({ id: "workflows.hub.global.env.offlineHint" })}
+        </p>
+      ) : state.entries.length > 0 ? (
         <div
-          data-testid={testId(TID_WORKFLOWS_LIST, "global")}
+          data-testid={testId(TID_WORKFLOWS_LIST, env.hostId)}
           className="mt-5 grid grid-cols-1 auto-rows-[132px] gap-x-4 gap-y-4 lg:grid-cols-2"
         >
           {state.entries.map((entry) => (
@@ -206,6 +245,7 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
               onRevise={handleRevise}
               onCopyPath={handleCopyPath}
               onMove={handleCardMove}
+              {...(copyTargetList.length === 0 ? {} : { onCopy: handleCardCopy })}
               onDelete={handleCardDelete}
             />
           ))}
@@ -224,7 +264,7 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
         </p>
       )}
 
-      {state.invalid.length > 0 ? (
+      {ready && state.invalid.length > 0 ? (
         <div
           data-workflows-invalid="true"
           className="mt-4 space-y-0.5 rounded-lg border border-warning/40 px-2.5 py-2"
@@ -252,6 +292,7 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
 
       {launchDialog}
       {moveDialog}
+      {copyDialog}
     </div>
   );
 }

@@ -57,12 +57,19 @@ interface SavedWorkflowStoreState {
 const inFlight = new Map<string, Promise<void>>();
 
 /**
- * 读缓存的分片键：全局档（`scope:"global"` 且不带 workspace）
- * 用固定键 `"global"`——它跨项目、由 services 自选载体，不该与任何项目的 workspaceKey 混淆；
- * 项目档仍按 `resolveWorkspaceKey` 分片。
+ * 读缓存的分片键：全局档分两种——纯 `{scope:"global"}`（本机载体，services 自选）用固定键
+ * `"global"`；远端环境组（`scope:"global"` + workspace 载体坐标）用 `global <workspaceKey>`
+ * 前缀键。带 workspace 的 global 与该项目档的 `resolveWorkspaceKey` 只差前缀，绝不混片：
+ * 全局档案读的是 carrier 数据根的 `workflows/`，项目档读的是 `<ws>/.zcode/workflows`。
  */
 function savedWorkflowStoreKey(target: ZCodeAgentSavedWorkflowTarget): string {
-  if (target.scope === "global" && !target.workspacePath) return "global";
+  if (target.scope === "global") {
+    if (!target.workspacePath) return "global";
+    return `global ${resolveWorkspaceKey({
+      workspacePath: target.workspacePath,
+      ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
+    })}`;
+  }
   return resolveWorkspaceKey({
     workspacePath: target.workspacePath ?? "",
     ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),

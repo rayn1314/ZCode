@@ -218,10 +218,33 @@ describe("SavedWorkflowLaunchDialog", () => {
   it("候选为空时提示并禁用提交", () => {
     mount(GLOBAL_ENTRY, { targets: [] });
     expect(screen.queryByTestId(TID_WORKFLOW_LAUNCH_TARGET)).toBeNull();
-    expect(screen.getByText("打开一个本地项目以运行")).toBeTruthy();
+    expect(screen.getByText("该环境没有已打开的项目")).toBeTruthy();
     expect((screen.getByTestId(TID_WORKFLOW_LAUNCH_SUBMIT) as HTMLButtonElement).disabled).toBe(
       true,
     );
+  });
+
+  it("离线候选保留但置灰，默认值只落在在线候选上", () => {
+    const offline: AutomationWorkspaceOption = {
+      workspacePath: "/repo/gamma",
+      label: "Gamma",
+      online: false,
+    };
+    mount(GLOBAL_ENTRY, {
+      targets: [offline, ALPHA],
+      scope: "global",
+      // 默认指向离线项：候选里看得见，但绝不作为落点。
+      defaultTargetKey: resolveAutomationWorkspaceSelectionKey(offline),
+    });
+    const trigger = screen.getByTestId(TID_WORKFLOW_LAUNCH_TARGET);
+    expect(trigger.textContent).toContain("Alpha");
+    // 离线项在 DOM 里可见（原生 option），但被禁用：看得见、选不中。
+    // 离线项渲染在 Select 自己的候选列表里（不一定在 trigger 子树内）。
+    const offlineItem = Array.from(document.querySelectorAll("option")).find((option) =>
+      option.textContent?.includes("Gamma"),
+    ) as HTMLOptionElement | undefined;
+    expect(offlineItem?.disabled).toBe(true);
+    expect(offlineItem?.textContent).toContain("离线");
   });
 
   it("无实参的全局工作流也弹窗，提交回带选中的项目", () => {

@@ -111,7 +111,7 @@ import {
   moveSavedWorkflowOp,
   updateSavedWorkflowMetaOp,
 } from "./saved-workflows.js";
-import { findSavedWorkflowForRunOp, saveSavedWorkflowFromRunOp } from "./saved-workflows-run.js";
+import { findSavedWorkflowForRunOp, saveSavedWorkflowOp } from "./saved-workflows-run.js";
 import { listMcpServers, setWorkspaceMcpTrust } from "./mcp.js";
 import {
   callMcpUiTool,
@@ -990,7 +990,7 @@ export class ZCodeProtocolAgentServer {
       case zcodeProtocolMethods.workflowsMove:
         return await moveSavedWorkflowOp(this.context, request.params);
       case zcodeProtocolMethods.workflowsSave:
-        return await saveSavedWorkflowFromRunOp(this.context, request.params);
+        return await saveSavedWorkflowOp(this.context, request.params);
       case zcodeProtocolMethods.workflowsForRun:
         return await findSavedWorkflowForRunOp(this.context, request.params);
       case zcodeProtocolMethods.pluginsResolveSuggestedReference:

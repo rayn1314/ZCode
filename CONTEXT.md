@@ -42,6 +42,10 @@ _Avoid_: 把「在远端执行」当成「在远端点火」；用「是不是�
 UI 取服务只有两条通道：`useBaseWorkspaceServices()` = **本机权威**（automation CRUD、off-peak、跨 workspace 查询、管理面），`useWorkspaceServices(target)` = **目标 workspace 的执行服务**（任务/会话/goal/文件/终端/模型目录）。提交路径禁止「用当前 tab 的服务 + 参数里塞别的 workspace 路径」。
 _Avoid_: 新造第三套解析器；用 `useServices()` 写跨环境数据
 
+**环境（Host Environment）**:
+一台承载执行的主机及其身份数据根，以 `hostId` 标识：`"local"` = 本机（数据根 `~/.zcode-rayn`），远端 = `remote:ssh:…` / `remote:wsl:…` / `remote:server:…`（数据根 `<serverRoot>/.zcode`）。**「全局」是每环境一份档案**，不是跨环境共享：全局工作流的文件落在各自环境的数据根 `workflows/` 下，`scope: "global"` 的协议请求由**接收方**解析它自己的根，`workspace` 只当路由载体。跨环境复用只能显式「复制到环境」（逐字节副本），不做隐式同步或迁移。GUI 的统揽式页面（工作流中枢、自动化页）按环境分列，内容不随外层当前打开的项目变化。
+_Avoid_: 把「全局」理解成跨机器共享；用 `workspacePath` 判断环境（同一路径在本地与远端是两个项目）；把跨环境复制写成移动
+
 **Session（会话）**:
 一次可恢复的对话与执行上下文，归属于某个 workspace；一个 workspace 下可有多个 session。
 _Avoid_: 与 Task 混用

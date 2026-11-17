@@ -2,6 +2,7 @@ import {
   TID_WORKFLOW_DETAIL_MENU,
   TID_WORKFLOW_DETAIL_PROJECT,
   TID_WORKFLOW_DETAIL_RUN,
+  TID_WORKFLOW_ACTION_COPY,
   TID_WORKFLOW_ACTION_DELETE,
   TID_WORKFLOW_ACTION_MOVE,
   type ZCodeSavedWorkflowEntry,
@@ -34,6 +35,8 @@ interface SavedWorkflowDetailHeaderProps {
   onCopyPath: () => void;
   /** 作用域动作：项目档「提升为全局」（AI 概括）/ 全局档「移到项目…」；仅在传入时出现。 */
   onMove?: () => void;
+  /** 全局档「复制到环境…」；候选里没有别的环境时缺席。 */
+  onCopy?: () => void;
   onDelete: () => void;
 }
 
@@ -50,6 +53,7 @@ export function SavedWorkflowDetailHeader({
   onRevise,
   onCopyPath,
   onMove,
+  onCopy,
   onDelete,
 }: SavedWorkflowDetailHeaderProps) {
   const { intl } = useZCodeIntl();
@@ -114,6 +118,14 @@ export function SavedWorkflowDetailHeader({
                       ? "workflows.hub.card.moveToProject"
                       : "workflows.hub.card.promoteToGlobal",
                 })}
+              </DropdownMenuItem>
+            ) : null}
+            {onCopy ? (
+              <DropdownMenuItem
+                data-testid={testId(TID_WORKFLOW_ACTION_COPY, name)}
+                onSelect={onCopy}
+              >
+                {intl.formatMessage({ id: "workflows.hub.card.copyToEnv" })}
               </DropdownMenuItem>
             ) : null}
             <DropdownMenuSeparator />

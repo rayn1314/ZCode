@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Info, Workflow } from "lucide-react";
 import {
   TID_WORKFLOW_LAUNCH_ARG,
@@ -36,6 +36,7 @@ import {
   findAutomationWorkspaceOptionByKey,
   reconcileAutomationWorkspaceSelectionKey,
   resolveAutomationWorkspaceSelectionKey,
+  selectOnlineAutomationWorkspaceOptions,
   type AutomationWorkspaceOption,
 } from "@/settings/automationWorkspaceOptions.js";
 import {
@@ -147,24 +148,32 @@ export function SavedWorkflowLaunchDialog({
   }, [entry, initialArgs]);
 
   // 候选变化时保留仍有效的选择，否则回落到默认项目、首个候选或 null（reconcile 同一套规则）。
+  // reconcile 只在「在线候选」上进行：离线项在列表里保留可见（置灰），但永不被选中。
+  const selectableTargets = useMemo(
+    () => (targets ? selectOnlineAutomationWorkspaceOptions(targets) : undefined),
+    [targets],
+  );
   useEffect(() => {
-    if (!targets) {
+    if (!selectableTargets) {
       setTargetKey(null);
       return;
     }
     const defaultOption = defaultTargetKey
-      ? findAutomationWorkspaceOptionByKey(targets, defaultTargetKey)
+      ? findAutomationWorkspaceOptionByKey(selectableTargets, defaultTargetKey)
       : undefined;
     setTargetKey((current) =>
-      reconcileAutomationWorkspaceSelectionKey(targets, current, defaultOption),
+      reconcileAutomationWorkspaceSelectionKey(selectableTargets, current, defaultOption),
     );
-  }, [targets, defaultTargetKey]);
+  }, [selectableTargets, defaultTargetKey]);
 
   const hasTargets = targets !== undefined;
-  const noLocalProject = hasTargets && targets.length === 0;
+  const noAvailableProject = hasTargets && (selectableTargets?.length ?? 0) === 0;
   const selectedTarget = targets
     ? findAutomationWorkspaceOptionByKey(targets, targetKey)
     : undefined;
+  // 没有「运行于」（项目档）时不存在「选中项不可用」这回事：落点由所属项目决定。
+  const selectedTargetUsable =
+    !hasTargets || (selectedTarget !== undefined && selectedTarget.online !== false);
   // 「将立即在 {project} 的新会话中运行」：全局档用选中的「运行于」项目名，项目档用所属项目名。
   const noteProject = selectedTarget?.label ?? projectLabel;
   // 中段的行数（「运行于」算一行，模型段算一行）。三行起内容必然高过 6rem 的下限，才给下限、
@@ -200,7 +209,7 @@ export function SavedWorkflowLaunchDialog({
 
   const handleSubmit = () => {
     if (!entry) return;
-    if (noLocalProject || pending) return;
+    if (noAvailableProject || !selectedTargetUsable || pending) return;
     const collected = collectSavedWorkflowArgs(fields);
     if (!collected.ok) {
       setErrors(collected.errors);
@@ -264,9 +273,9 @@ export function SavedWorkflowLaunchDialog({
                   <span className="text-ui-base font-medium text-foreground">
                     {intl.formatMessage({ id: "workflows.hub.launch.target" })}
                   </span>
-                  {noLocalProject ? (
+                  {noAvailableProject ? (
                     <p className="text-ui-sm text-foreground-subtle">
-                      {intl.formatMessage({ id: "workflows.hub.launch.noLocalProject" })}
+                      {intl.formatMessage({ id: "workflows.hub.launch.noAvailableProject" })}
                     </p>
                   ) : (
                     <Select value={targetKey ?? undefined} onValueChange={setTargetKey}>
@@ -274,11 +283,20 @@ export function SavedWorkflowLaunchDialog({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
+                        {/* 离线项目保留可见但置灰不可选：用户知道它存在、也知道为什么点不了。 */}
                         {targets.map((option) => {
                           const key = resolveAutomationWorkspaceSelectionKey(option);
+                          const offline = option.online === false;
                           return (
-                            <SelectItem key={key} value={key}>
-                              {option.label}
+                            <SelectItem
+                              key={key}
+                              value={key}
+                              disabled={offline}
+                              className={cn(offline && "text-foreground-subtlest")}
+                            >
+                              {offline
+                                ? `${option.label} · ${intl.formatMessage({ id: "workflows.hub.launch.targetOffline" })}`
+                                : option.label}
                             </SelectItem>
                           );
                         })}
@@ -396,7 +414,7 @@ export function SavedWorkflowLaunchDialog({
                 size="lg"
                 data-icon="inline-start"
                 data-testid={TID_WORKFLOW_LAUNCH_SUBMIT}
-                disabled={noLocalProject || pending}
+                disabled={noAvailableProject || !selectedTargetUsable || pending}
               >
                 {pending ? (
                   <Spinner className="size-4" />
