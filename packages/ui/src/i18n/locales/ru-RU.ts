@@ -6770,6 +6770,8 @@ const ruRU: Record<string, string> = {
   "workflows.hub.global.env.offline": "Не в сети",
   "workflows.hub.global.env.offlineHint":
     "Подключитесь к этой среде, чтобы читать и записывать её глобальные рабочие процессы.",
+  "workflows.hub.global.env.connect": "Подключить",
+  "workflows.hub.global.env.connecting": "Подключение…",
   "workflows.hub.global.empty":
     "Глобальных рабочих процессов пока нет. Подходят для процессов, не привязанных к конкретному проекту, например для глубокого исследования.",
   "workflows.hub.global.unsupported": "Текущий агент не поддерживает глобальные рабочие процессы.",

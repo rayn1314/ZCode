@@ -7537,6 +7537,8 @@ const enUS: Record<string, string> = {
   "workflows.hub.global.env.offline": "Offline",
   "workflows.hub.global.env.offlineHint":
     "Connect to this environment to read or write its global workflows.",
+  "workflows.hub.global.env.connect": "Connect",
+  "workflows.hub.global.env.connecting": "Connecting…",
   "workflows.hub.global.empty":
     "No global workflows yet. Good for flows that depend on no particular project, such as deep research.",
   "workflows.hub.global.unsupported": "The current agent does not support global workflows.",

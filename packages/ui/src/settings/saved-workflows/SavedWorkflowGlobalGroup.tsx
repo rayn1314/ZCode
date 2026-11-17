@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import {
   TID_WORKFLOWS_CREATE_VIA_CHAT,
   TID_WORKFLOWS_LIST,
+  TID_WORKFLOW_GLOBAL_ENV_CONNECT,
   TID_WORKFLOW_GLOBAL_GROUP,
 } from "@zcode/shared";
 import { testId } from "@zcode/shared/test-ids";
@@ -15,7 +16,14 @@ import { SavedWorkflowDetailView } from "@/settings/saved-workflows/SavedWorkflo
 import { SavedWorkflowLaunchDialog } from "@/settings/saved-workflows/SavedWorkflowLaunchDialog.js";
 import { SavedWorkflowMoveDialog } from "@/settings/saved-workflows/SavedWorkflowMoveDialog.js";
 import { useSavedWorkflowGlobalGroup } from "@/settings/saved-workflows/useSavedWorkflowGlobalGroup.js";
-import type { SavedWorkflowEnvironment } from "@/settings/saved-workflows/savedWorkflowEnvironments.js";
+import {
+  useSavedWorkflowEnvReconnect,
+  type SavedWorkflowEnvReconnect,
+} from "@/settings/saved-workflows/useSavedWorkflowEnvReconnect.js";
+import {
+  LOCAL_HOST_ID,
+  type SavedWorkflowEnvironment,
+} from "@/settings/saved-workflows/savedWorkflowEnvironments.js";
 import type { AutomationWorkspaceOption } from "@/settings/automationWorkspaceOptions.js";
 import type { SavedWorkflowLaunchTarget } from "@/settings/saved-workflows/useSavedWorkflowLauncher.js";
 import type {
@@ -61,6 +69,7 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
   const { intl } = useZCodeIntl();
   const { env, mode, onBack, onOpenWorkflowRun, onOpenWorkflowArtifact, copyTargets } = props;
   const copyTargetList = copyTargets ?? [];
+  const reconnect = useSavedWorkflowEnvReconnect();
   const group = useSavedWorkflowGlobalGroup(props);
   const {
     agentService,
@@ -138,9 +147,7 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
     if (!target || !ready) {
       return (
         <div data-testid={testId(TID_WORKFLOW_GLOBAL_GROUP, env.hostId)}>
-          <p className="mt-5 text-ui-base text-foreground-subtlest">
-            {intl.formatMessage({ id: "workflows.hub.global.env.offlineHint" })}
-          </p>
+          <SavedWorkflowEnvOfflineNotice env={env} reconnect={reconnect} />
           {launchDialog}
         </div>
       );
@@ -225,9 +232,7 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
       </div>
 
       {!ready ? (
-        <p className="mt-5 text-ui-base text-foreground-subtlest">
-          {intl.formatMessage({ id: "workflows.hub.global.env.offlineHint" })}
-        </p>
+        <SavedWorkflowEnvOfflineNotice env={env} reconnect={reconnect} />
       ) : state.entries.length > 0 ? (
         <div
           data-testid={testId(TID_WORKFLOWS_LIST, env.hostId)}
@@ -293,6 +298,46 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
       {launchDialog}
       {moveDialog}
       {copyDialog}
+    </div>
+  );
+}
+
+/**
+ * 离线环境的内联提示 + 「连接」。动作只有一次握手：交给目录服务的设备连接原语，
+ * 在线态由目录广播推回来，组自己恢复（本组件不缓存连接结果）。
+ */
+function SavedWorkflowEnvOfflineNotice({
+  env,
+  reconnect,
+}: {
+  env: SavedWorkflowEnvironment;
+  reconnect: SavedWorkflowEnvReconnect;
+}) {
+  const { intl } = useZCodeIntl();
+  const connecting = reconnect.connectingHostId === env.hostId;
+  // 本机不会「离线」：本机未就绪是 RPC 未就绪，给连接按钮只会误导。
+  const canConnect = reconnect.available && !env.online && env.hostId !== LOCAL_HOST_ID;
+  return (
+    <div className="mt-5 flex flex-wrap items-center gap-3">
+      <p className="text-ui-base text-foreground-subtlest">
+        {intl.formatMessage({ id: "workflows.hub.global.env.offlineHint" })}
+      </p>
+      {canConnect ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          data-testid={testId(TID_WORKFLOW_GLOBAL_ENV_CONNECT, env.hostId)}
+          disabled={connecting}
+          onClick={() => void reconnect.connect(env.hostId)}
+        >
+          {intl.formatMessage({
+            id: connecting
+              ? "workflows.hub.global.env.connecting"
+              : "workflows.hub.global.env.connect",
+          })}
+        </Button>
+      ) : null}
     </div>
   );
 }

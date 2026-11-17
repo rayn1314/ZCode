@@ -32,7 +32,28 @@ const h = vi.hoisted(() => {
     services: {} as unknown,
   };
   resolution.services = { instructionsService: { readInstructionFile, writeInstructionFile } };
-  return { state, readInstructionFile, writeInstructionFile, toast, resolution };
+  // Scope 状态由分区选择器决定；这里按测试需要直接喂给 useSettingsScope。
+  const scope = {
+    groups: [] as unknown[],
+    selectedScopeKey: "/repo",
+    setSelectedScopeKey: vi.fn(),
+    device: { kind: "local" } as Record<string, unknown>,
+    resolution: {
+      status: "ready",
+      kind: "workspace",
+      key: "/repo",
+      device: { kind: "local" },
+      target: { workspacePath: "/repo", label: "repo" },
+    } as Record<string, unknown>,
+    user: { status: "unavailable" } as Record<string, unknown>,
+    deviceTargets: [] as unknown[],
+  };
+  return { state, readInstructionFile, writeInstructionFile, toast, resolution, scope };
+});
+
+vi.mock("@/settings-scope/index.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/settings-scope/index.js")>();
+  return { ...actual, useSettingsScope: () => h.scope };
 });
 
 vi.mock("@/hooks/useWorkspaceServices.js", () => ({
@@ -147,6 +168,16 @@ beforeEach(() => {
       writeInstructionFile: h.writeInstructionFile,
     },
   };
+  h.scope.device = { kind: "local" };
+  h.scope.selectedScopeKey = "/repo";
+  h.scope.resolution = {
+    status: "ready",
+    kind: "workspace",
+    key: "/repo",
+    device: { kind: "local" },
+    target: { workspacePath: "/repo", label: "repo" },
+  };
+  h.scope.user = { status: "unavailable" };
 });
 
 afterEach(() => {
@@ -162,11 +193,25 @@ describe("指令文件设置页边界", () => {
     expect(h.readInstructionFile).not.toHaveBeenCalled();
   });
 
-  it("没有打开工作区时给出空态且零服务调用", () => {
+  it("没有打开工作区时仍可编辑设备用户级文件（编辑对象不依赖外层对话）", async () => {
+    h.scope.selectedScopeKey = "user";
+    h.scope.resolution = {
+      status: "ready",
+      kind: "user",
+      key: "user",
+      device: { kind: "local" },
+    };
+    h.scope.user = {
+      status: "ready",
+      target: { workspacePath: "/home/user", label: "home" },
+    };
+
     renderSection({ workspacePath: null });
 
-    expect(screen.getByText(msg("settings.instructions.noWorkspace"))).toBeTruthy();
-    expect(h.readInstructionFile).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("instructions-user-effective-path")).toBeTruthy();
+    // 只选「用户」时没有仓库级文件卡；也不是「先打开项目才能编辑」的空态。
+    expect(screen.queryByTestId("instructions-workspace-section")).toBeNull();
+    expect(screen.queryByText(msg("settings.instructions.noWorkspace"))).toBeNull();
   });
 
   it("服务未注入时按加载失败态渲染，不伪造未创建", async () => {
@@ -191,12 +236,29 @@ describe("指令文件设置页边界", () => {
     expect(isDisabled("instructions-workspace-edit")).toBe(true);
     expect(h.readInstructionFile).not.toHaveBeenCalled();
   });
+
+  it("选中设备离线：分区级阻断提示，不渲染文件卡也不发 RPC", () => {
+    h.scope.device = { kind: "remote", id: "dev-1", sourceServerId: "src-1", name: "Ubuntu" };
+    h.scope.resolution = {
+      status: "offline",
+      key: "source-user:src-1",
+      device: h.scope.device,
+    };
+
+    renderSection();
+
+    expect(screen.getByTestId("settings-scope-blocked")).toBeTruthy();
+    expect(screen.queryByTestId("instructions-user-section")).toBeNull();
+    expect(h.readInstructionFile).not.toHaveBeenCalled();
+  });
 });
 
 describe("指令文件设置页两级卡片", () => {
   it("按生效顺序展示用户级与仓库级，并显示实际读取路径与状态行", async () => {
     renderSection();
 
+    // 编辑对象由分区自己的选择器决定，不跟随外层活动项目。
+    expect(screen.getByTestId("instructions-settings-scope-trigger")).toBeTruthy();
     expect(await screen.findByTestId("instructions-user-effective-path")).toBeTruthy();
     expect(screen.getByTestId("instructions-user-effective-path").textContent).toBe(USER_PATH);
     expect(screen.getByTestId("instructions-workspace-effective-path").textContent).toBe(
@@ -481,6 +543,15 @@ describe("指令文件设置页保存语义", () => {
     await waitFor(() => expect(h.writeInstructionFile).toHaveBeenCalledTimes(1));
 
     h.state.user = cardSnapshot({ content: "other workspace content" });
+    // 选择器切到另一个项目：目标身份换代，旧卡的写入续体必须作废。
+    h.scope.resolution = {
+      status: "ready",
+      kind: "workspace",
+      key: "/repo2",
+      device: { kind: "local" },
+      target: { workspacePath: "/repo2", label: "repo2" },
+    };
+    h.scope.selectedScopeKey = "/repo2";
     rerender(
       createElement(InstructionFilesSection, {
         workspacePath: "/repo2",
@@ -516,6 +587,7 @@ describe("指令文件设置页工作区形态", () => {
 
   it("远端工作区隐藏外部编辑器入口，并在用户级卡加边注", async () => {
     h.resolution.isRemoteTarget = true;
+    h.scope.device = { kind: "remote", id: "dev-1", sourceServerId: "src-1", name: "Ubuntu" };
 
     renderSection();
 

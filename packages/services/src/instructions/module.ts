@@ -4,7 +4,7 @@
  */
 export const instructionsModule = {
   id: "instructions",
-  requires: ["services", "shared", "ui"],
+  requires: ["services", "shared", "ui", "settings-scope"],
   provides: ["instructions"],
   publicEntrypoints: ["index.ts", "contract.ts"],
 } as const;

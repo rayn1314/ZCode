@@ -255,9 +255,8 @@ export function SavedWorkflowProjectGroup({
     [handleDelete],
   );
   // 「提升为全局」：不搬文件——在本项目开新会话、
-  // 自动发送概括提示，模型经 SaveWorkflow 另存全局档，源文件不动。远程项目不提供（远端
-  // home 不进中枢，提升出来的东西看不见）。
-  const isLocalProject = !project.remoteSessionId;
+  // 自动发送概括提示，模型经 SaveWorkflow 另存全局档，源文件不动。远端项目同样提供：
+  // 提升出来的是**该环境**（远端 host 自己的数据根）的全局档，中枢按环境分列后可见。
   const promoter = useSavedWorkflowPromote({ agentService, onNavigate: onNavigateToLaunchedRun });
   const handlePromote = useCallback(
     async (entry: ZCodeSavedWorkflowEntry) => {
@@ -334,7 +333,7 @@ export function SavedWorkflowProjectGroup({
         onRun={() => (entry ? handleRun(entry) : undefined)}
         onRevise={() => (entry ? handleRevise(entry) : undefined)}
         onCopyPath={() => (entry ? handleCopyPath(entry) : undefined)}
-        onMove={isLocalProject ? () => (entry ? void handlePromote(entry) : undefined) : undefined}
+        onMove={() => (entry ? void handlePromote(entry) : undefined)}
         onDelete={() => (entry ? void handleDelete(entry) : undefined)}
         onOpenRun={(run) => handleOpenRun(run, mode.name)}
         {...(onOpenWorkflowArtifact === undefined ? {} : { onOpenArtifact: handleOpenArtifact })}
@@ -396,7 +395,7 @@ export function SavedWorkflowProjectGroup({
               onRun={handleRun}
               onRevise={handleRevise}
               onCopyPath={handleCopyPath}
-              onMove={isLocalProject ? handleCardPromote : undefined}
+              onMove={handleCardPromote}
               onDelete={handleCardDelete}
             />
           ))}

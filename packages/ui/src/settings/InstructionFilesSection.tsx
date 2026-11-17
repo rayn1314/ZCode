@@ -1,10 +1,20 @@
+// 指令文件（AGENTS.md）设置分区：编辑对象由分区自己的设备/项目选择器决定，不跟随外层
+// 活动项目——「统揽全局」的设置页不该因为换个对话就换了编辑对象（设计见
+// packages/ui/spec/settings-scope-target.md）。选择器与插件/子智能体/钩子同源（settings-scope）。
 import { useMemo } from "react";
 import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { InstructionScopeCard } from "@/settings/InstructionScopeCard.js";
 import { resolveInstructionsService } from "@/settings/instructionFiles.js";
+import { PluginScopeMenu } from "@/settings/PluginScopeMenu.js";
+import {
+  SettingsScopeBlockedNotice,
+  resolveSettingsScopeBlock,
+  useSettingsScope,
+} from "@/settings-scope/index.js";
 
 interface InstructionFilesSectionProps {
+  /** 初始选择只作默认值：当前 workspace 对应的设备 / 项目。 */
   workspacePath?: string | null;
   workspaceIdentity?: string;
   /**
@@ -28,13 +38,8 @@ export function InstructionFilesSection({
   if (!fileManagementAvailable) {
     return <InstructionFilesPlaceholder messageId="settings.instructions.desktopOnly" boxed />;
   }
-  if (!workspacePath) {
-    // 冻结契约里读取与写入都需要 workspacePath（用于解析 host 侧路径），
-    // 因此没有工作区时用户级文件也无法管理，这里统一给空态而不是半张卡。
-    return <InstructionFilesPlaceholder messageId="settings.instructions.noWorkspace" />;
-  }
   return (
-    <ActiveInstructionFilesEditor
+    <ScopedInstructionFilesEditor
       workspacePath={workspacePath}
       workspaceIdentity={workspaceIdentity}
     />
@@ -63,42 +68,84 @@ function InstructionFilesPlaceholder({
   );
 }
 
-function ActiveInstructionFilesEditor({
+function ScopedInstructionFilesEditor({
   workspacePath,
   workspaceIdentity,
 }: {
-  workspacePath: string;
+  workspacePath?: string | null;
   workspaceIdentity?: string;
 }) {
   const { intl } = useZCodeIntl();
-  const resolution = useWorkspaceServicesResolution(workspacePath, undefined, workspaceIdentity);
-  // 服务解析只做一次：两张卡共享同一份 host 侧服务与连接态，避免同一 workspace 出现两种读到结果。
+  const scope = useSettingsScope({ workspacePath, workspaceIdentity });
+  const selectedWorkspace =
+    scope.resolution.status === "ready" && scope.resolution.kind === "workspace"
+      ? scope.resolution.target
+      : undefined;
+  const userScope = scope.user.status === "ready" ? scope.user : null;
+  const blocked = resolveSettingsScopeBlock(scope, !selectedWorkspace);
+  // 选中项目 → 该项目的目标；选中「用户」→ 该设备的 home 锚点（host 侧据此解析用户文件）。
+  const target = selectedWorkspace ?? userScope?.target;
+  const resolution = useWorkspaceServicesResolution(
+    target?.workspacePath ?? null,
+    selectedWorkspace?.remoteSessionId ?? null,
+    target?.workspaceIdentity,
+    selectedWorkspace?.remoteTarget,
+    {
+      unscopedServices: selectedWorkspace ? undefined : userScope?.unscopedServices,
+      forceUnscoped: !selectedWorkspace,
+    },
+  );
+  // 服务解析只做一次：两张卡共享同一份 host 侧服务与连接态，避免同一目标出现两种读到结果。
   const instructionsService = useMemo(
     () => resolveInstructionsService(resolution.services),
     [resolution.services],
   );
+  const rpcReady = !blocked && resolution.rpcReady;
+  // 远端设备的用户级文件也在那台机器上：本地编辑器入口必须关掉（与项目是否选中无关）。
+  const isRemoteDevice = scope.device.kind === "remote";
 
   return (
     <div className="space-y-6" data-testid="instructions-settings-section">
+      <div className="flex min-w-0 flex-wrap items-center gap-3">
+        <PluginScopeMenu
+          align="start"
+          groups={scope.groups}
+          selectedScopeKey={scope.selectedScopeKey}
+          selectedDevice={scope.device}
+          triggerTestId="instructions-settings-scope-trigger"
+          onScopeKeyChange={scope.setSelectedScopeKey}
+        />
+      </div>
       <p className="text-ui-base leading-6 text-foreground-subtle">
         {intl.formatMessage({ id: "settings.instructions.description" })}
       </p>
-      <InstructionScopeCard
-        scope="user"
-        workspacePath={workspacePath}
-        workspaceIdentity={workspaceIdentity}
-        instructionsService={instructionsService}
-        rpcReady={resolution.rpcReady}
-        isRemoteWorkspace={resolution.isRemoteTarget}
-      />
-      <InstructionScopeCard
-        scope="workspace"
-        workspacePath={workspacePath}
-        workspaceIdentity={workspaceIdentity}
-        instructionsService={instructionsService}
-        rpcReady={resolution.rpcReady}
-        isRemoteWorkspace={resolution.isRemoteTarget}
-      />
+      {blocked ? (
+        <SettingsScopeBlockedNotice state={blocked} device={scope.device} />
+      ) : !target ? (
+        <InstructionFilesPlaceholder messageId="settings.instructions.noWorkspace" />
+      ) : (
+        <>
+          <InstructionScopeCard
+            scope="user"
+            workspacePath={target.workspacePath}
+            workspaceIdentity={target.workspaceIdentity}
+            instructionsService={instructionsService}
+            rpcReady={rpcReady}
+            isRemoteWorkspace={isRemoteDevice}
+          />
+          {selectedWorkspace ? (
+            // 选中「用户」时没有仓库级文件：只显示用户卡，选择器就在上方，不需要额外说明。
+            <InstructionScopeCard
+              scope="workspace"
+              workspacePath={target.workspacePath}
+              workspaceIdentity={target.workspaceIdentity}
+              instructionsService={instructionsService}
+              rpcReady={rpcReady}
+              isRemoteWorkspace={isRemoteDevice}
+            />
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

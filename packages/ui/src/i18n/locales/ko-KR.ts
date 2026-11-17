@@ -6637,6 +6637,8 @@ const koKR: Record<string, string> = {
   "workflows.hub.global.env.local": "이 컴퓨터",
   "workflows.hub.global.env.offline": "오프라인",
   "workflows.hub.global.env.offlineHint": "연결해야 이 환경의 전역 워크플로를 읽고 쓸 수 있습니다.",
+  "workflows.hub.global.env.connect": "연결",
+  "workflows.hub.global.env.connecting": "연결 중…",
   "workflows.hub.global.empty":
     "아직 전역 워크플로가 없습니다. 딥 리서치처럼 특정 프로젝트에 의존하지 않는 흐름에 적합합니다.",
   "workflows.hub.global.unsupported": "현재 에이전트는 전역 워크플로를 지원하지 않습니다.",

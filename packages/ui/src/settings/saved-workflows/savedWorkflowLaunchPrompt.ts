@@ -53,7 +53,7 @@ export function buildSavedWorkflowPromotePrompt(input: {
 }): string {
   if (isZh(input.locale)) {
     return [
-      `请把已保存的项目工作流「${input.name}」（${input.path}）提升为全局工作流。全局工作流对所有项目可见、在任何项目里都能运行，所以它不能依赖本仓库的任何东西。请按下面的步骤做：`,
+      `请把已保存的项目工作流「${input.name}」（${input.path}）提升为全局工作流。全局工作流属于当前环境（这台机器），对该环境下的所有项目可见、在任何项目里都能运行，所以它不能依赖本仓库的任何东西。请按下面的步骤做：`,
       "1. 读取这个文件，理解它的因果结构（哪些子代理、什么顺序、什么交接）。",
       "2. 找出所有引用本仓库的地方：具体路径、命令、目录结构、命名约定、分支名等。",
       "3. 把它们抽成 `args` 声明（带说明与合理默认值），或改成不依赖项目的中性表述；保持因果结构不变。",
@@ -63,7 +63,7 @@ export function buildSavedWorkflowPromotePrompt(input: {
     ].join("\n");
   }
   return [
-    `Promote the saved project workflow "${input.name}" (${input.path}) to a global workflow. Global workflows are visible to every project and can run from any of them, so it must not depend on anything in this repository. Follow these steps:`,
+    `Promote the saved project workflow "${input.name}" (${input.path}) to a global workflow. Global workflows belong to the current environment (this machine): they are visible to every project in that environment and can run from any of them, so it must not depend on anything in this repository. Follow these steps:`,
     "1. Read the file and understand its causal structure (which subagents, in what order, with what hand-offs).",
     "2. Find everything that refers to this repository: concrete paths, commands, directory layout, naming conventions, branch names, and so on.",
     "3. Lift those into `args` declarations (with descriptions and sensible defaults) or rewrite them in project-neutral terms, keeping the causal structure intact.",

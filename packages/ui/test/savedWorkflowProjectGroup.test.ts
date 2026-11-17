@@ -59,15 +59,18 @@ function makeAgent() {
 }
 const agentBeta = makeAgent();
 const agentRepo = makeAgent();
+const agentRemote = makeAgent();
 const agentByPath: Record<string, ReturnType<typeof makeAgent>> = {
   "/beta": agentBeta,
   "/repo": agentRepo,
+  "/remote": agentRemote,
 };
 
 vi.mock("@/hooks/useWorkspaceServices.js", () => ({
   useWorkspaceServicesResolution: (workspacePath: string) => ({
     services: { zcodeAgentService: agentByPath[workspacePath] ?? agentRepo, fileWatcherService },
-    remoteSessionId: null,
+    // 远端项目在自己的 host 上解析出 session 租约；本机项目没有。
+    remoteSessionId: workspacePath === "/remote" ? "remote-1" : null,
     isRemoteTarget: false,
     connectionKind: "local-ready" as const,
     rpcReady: true,
@@ -452,15 +455,32 @@ describe("SavedWorkflowProjectGroup", () => {
     await waitFor(() => expect(toastMock).toHaveBeenCalledWith("提升失败：workspace is read-only"));
   });
 
-  it("远程项目不提供「提升为全局」（不变式 4：远端 home 不进中枢）", async () => {
-    agentBeta.listResult.current = {
+  it("远程项目同样提供「提升为全局」：target 带该项目的远端连接坐标", async () => {
+    agentRemote.listResult.current = {
       workflows: [entry("x")],
       invalid: [],
-      dir: "/beta/.zcode/workflows",
+      dir: "/remote/.zcode/workflows",
     };
-    mount({ project: { ...BETA, remoteSessionId: "remote-1" } });
+    mount({
+      project: {
+        projectId: "p-remote",
+        hostId: "remote:wsl:ubuntu:dev",
+        workspacePath: "/remote",
+        workspaceIdentity: "remote:wsl:ubuntu:dev:/remote",
+        label: "Remote",
+      },
+    });
     await screen.findByTestId(testId(TID_WORKFLOW_CARD, "x"));
-    expect(screen.queryByTestId(testId(TID_WORKFLOW_ACTION_MOVE, "x"))).toBeNull();
+    fireEvent.click(screen.getByTestId(testId(TID_WORKFLOW_ACTION_MOVE, "x")));
+    await waitFor(() => expect(promoteMock).toHaveBeenCalledTimes(1));
+    // 提升出来的是该环境的全局档：新会话必须建在这个远端项目里，不能落到本机。
+    expect(promoteMock.mock.calls[0]?.[0]).toEqual({
+      projectId: "p-remote",
+      hostId: "remote:wsl:ubuntu:dev",
+      workspacePath: "/remote",
+      workspaceIdentity: "remote:wsl:ubuntu:dev:/remote",
+      remoteSessionId: "remote-1",
+    });
   });
 
   it("点卡片进详情由页决定：onOpenDetail 带工作流名", async () => {

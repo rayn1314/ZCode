@@ -6796,6 +6796,8 @@ const jaJP: Record<string, string> = {
   "workflows.hub.global.env.offline": "オフライン",
   "workflows.hub.global.env.offlineHint":
     "接続すると、この環境のグローバルワークフローを読み書きできます。",
+  "workflows.hub.global.env.connect": "接続",
+  "workflows.hub.global.env.connecting": "接続中…",
   "workflows.hub.global.empty":
     "グローバルワークフローはまだありません。ディープリサーチなど、特定のプロジェクトに依存しないフローに適しています。",
   "workflows.hub.global.unsupported":

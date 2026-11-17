@@ -7111,6 +7111,8 @@ const zhCN: Record<string, string> = {
   "workflows.hub.global.env.local": "本机",
   "workflows.hub.global.env.offline": "离线",
   "workflows.hub.global.env.offlineHint": "连接该环境后才能读写它的全局工作流。",
+  "workflows.hub.global.env.connect": "连接",
+  "workflows.hub.global.env.connecting": "连接中…",
   "workflows.hub.global.empty": "还没有全局工作流。适合放不依赖某个项目的流程，例如深度调研。",
   "workflows.hub.global.unsupported": "当前 agent 不支持全局工作流。",
   "workflows.hub.global.noLocalRuntime": "无法连接本地 agent，全局工作流暂不可用。",

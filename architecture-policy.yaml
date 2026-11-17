@@ -1518,6 +1518,7 @@ modules:
       - services
       - shared
       - ui
+      - settings-scope
     publicEntrypoints:
       - packages/services/src/instructions/contract.ts
     layers:
