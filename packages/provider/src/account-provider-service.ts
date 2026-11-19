@@ -36,6 +36,37 @@ interface RefreshWaiter {
   readonly reject: (error: unknown) => void;
 }
 
+/** setTimeout 在 Node 与浏览器的统一上限（2^31 - 1 ms，约 24.8 天）。 */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+/** 到点刷新失败后的重试间隔与上限：一次网络抖动不应让自动刷新永久失效。 */
+const PENDING_EFFECTIVE_RETRY_DELAY_MS = 60_000;
+const PENDING_EFFECTIVE_MAX_ATTEMPTS = 3;
+
+type UnrefableTimer = ReturnType<typeof setTimeout> & { unref?: () => void };
+
+/**
+ * 取快照里最早的未来生效时刻（Unix 秒）。
+ *
+ * Start Plan 在 effective_at 之前只返回 pending，服务端到点才建额度桶；这段时间没有任何
+ * 外部事件会来，必须由账号事实的所有者自己排一次到点重查。
+ */
+function resolvePendingEffectiveAtSeconds(
+  states: AccountProviderConfigSnapshot["states"],
+): number | null {
+  if (!states) return null;
+  let earliest: number | null = null;
+  for (const state of Object.values(states)) {
+    if (state.availability !== "pending") continue;
+    const effectiveAt = state.effectiveAt;
+    if (typeof effectiveAt !== "number" || !Number.isFinite(effectiveAt) || effectiveAt <= 0) {
+      continue;
+    }
+    if (earliest === null || effectiveAt < earliest) earliest = effectiveAt;
+  }
+  return earliest;
+}
+
 /**
  * 维护当前账号状态投影出的第三层 Provider Config Overlay。
  *
@@ -53,6 +84,8 @@ export class AccountProviderService implements ProviderSource<AccountProviderCon
   #refreshInFlight: Promise<AccountProviderConfigSnapshot> | null = null;
   #requestedGeneration = 0;
   readonly #refreshWaiters: RefreshWaiter[] = [];
+  #pendingEffectiveTimer: UnrefableTimer | null = null;
+  #pendingEffectiveAttempt = 0;
   #started = false;
   #disposed = false;
 
@@ -93,6 +126,7 @@ export class AccountProviderService implements ProviderSource<AccountProviderCon
     this.#disposed = true;
     this.#configDispose?.();
     this.#configDispose = null;
+    this.#clearPendingEffectiveTimer();
     const error = new Error("AccountProviderService 已 dispose");
     for (const waiter of this.#refreshWaiters.splice(0)) waiter.reject(error);
     this.#changeListeners.clear();
@@ -191,6 +225,9 @@ export class AccountProviderService implements ProviderSource<AccountProviderCon
         const hadSnapshot = latest !== null;
         latest = next;
         this.#snapshot = latest;
+        // 排期权益到点没有任何外部事件；由账号事实的所有者自己排一次重查，
+        // 本机 Host 与远端 server 因此在各自进程内自动跟上，无需跨环境路由。
+        this.#schedulePendingEffectiveRefresh();
         this.#resolveRefreshWaiters(generation, latest);
         if (hadSnapshot) {
           const changeReason = reasons.join(",");
@@ -204,6 +241,7 @@ export class AccountProviderService implements ProviderSource<AccountProviderCon
           // 连不依赖账号的 API/Personal Provider 也无法启动。账号未知只应显式 fail-closed。
           latest = createFailClosedAccountProviderConfigSnapshot(config);
           this.#snapshot = latest;
+          this.#schedulePendingEffectiveRefresh();
           this.#resolveRefreshWaiters(generation, latest);
           continue;
         }
@@ -232,6 +270,59 @@ export class AccountProviderService implements ProviderSource<AccountProviderCon
       else remaining.push(waiter);
     }
     this.#refreshWaiters.splice(0, this.#refreshWaiters.length, ...remaining);
+  }
+
+  #clearPendingEffectiveTimer(): void {
+    if (this.#pendingEffectiveTimer === null) return;
+    clearTimeout(this.#pendingEffectiveTimer);
+    this.#pendingEffectiveTimer = null;
+  }
+
+  #schedulePendingEffectiveRefresh(): void {
+    this.#clearPendingEffectiveTimer();
+    this.#pendingEffectiveAttempt = 0;
+    const effectiveAt = resolvePendingEffectiveAtSeconds(this.#snapshot?.states);
+    if (effectiveAt === null) return;
+    // effective_at 精度到秒，加一秒缓冲，避免早于服务端生效边界触发后又落回 pending。
+    const remainingMs = effectiveAt * 1000 - Date.now() + 1_000;
+    if (remainingMs > MAX_TIMER_DELAY_MS) {
+      this.#pendingEffectiveTimer = this.#armTimer(MAX_TIMER_DELAY_MS, () => {
+        this.#schedulePendingEffectiveRefresh();
+      });
+      return;
+    }
+    this.#pendingEffectiveTimer = this.#armTimer(Math.max(0, remainingMs), () => {
+      this.#refreshAtEffectiveTime();
+    });
+  }
+
+  #refreshAtEffectiveTime(): void {
+    this.#pendingEffectiveAttempt += 1;
+    void this.#requestRefresh("scheduled-effective").then(
+      () => {
+        // 成功时新快照会重新排期或清除定时器；pending 仍在则拿到新的 effectiveAt。
+      },
+      () => {
+        // 失败已通过 onDidRefreshError 发布并保留 last-known-good（仍是 pending）。
+        // 刷新失败不发布新快照，排期不会自动重来，必须在这里做有界重试；
+        // 超过上限后留给下一次外部事件或进程重启重新判定。
+        if (this.#pendingEffectiveAttempt >= PENDING_EFFECTIVE_MAX_ATTEMPTS) return;
+        this.#pendingEffectiveTimer = this.#armTimer(PENDING_EFFECTIVE_RETRY_DELAY_MS, () => {
+          this.#refreshAtEffectiveTime();
+        });
+      },
+    );
+  }
+
+  #armTimer(delayMs: number, onFire: () => void): UnrefableTimer {
+    const timer = setTimeout(() => {
+      this.#pendingEffectiveTimer = null;
+      onFire();
+    }, delayMs) as UnrefableTimer;
+    // 纯排期不应影响进程生命周期（daemon/窗口 Host 由各自 supervisor 管理），
+    // 也避免测试进程被到点定时器挂住。
+    timer.unref?.();
+    return timer;
   }
 
   #assertNotDisposed(): void {

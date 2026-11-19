@@ -1,6 +1,6 @@
 import type { UsageEntitlementSubscriptionDetail } from "@zcode/shared";
 import { LoaderCircle, RefreshCwIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
@@ -98,6 +98,12 @@ export function StartPlanStatusMeta({
 }) {
   const { intl, locale } = useZCodeIntl();
   const [currentTime, setCurrentTime] = useState(() => Date.now());
+  // 到点自动刷新要复用同一个回调实例：StatusCards 每次渲染都会重建 onRefresh，
+  // 直接进 effect 依赖会让定时器反复重排，也会让「已自动刷过」的判断失效。
+  const onRefreshRef = useRef(onRefresh);
+  useEffect(() => {
+    onRefreshRef.current = onRefresh;
+  }, [onRefresh]);
   useEffect(() => {
     setCurrentTime(Date.now());
   }, [entitlements]);
@@ -109,7 +115,12 @@ export function StartPlanStatusMeta({
     if (!Number.isFinite(effectiveAt) || remainingMs < 0) return;
     // setTimeout 存在约 24.8 天上限；长排期分段唤醒，到点后再切换刷新按钮。
     const timeout = window.setTimeout(
-      () => setCurrentTime(Date.now()),
+      () => {
+        setCurrentTime(Date.now());
+        // 产品语义：待生效到点不是纯展示事件。排期权益在服务端到点才建额度桶，
+        // 必须把 UI 状态切换变成一次真实刷新，否则模型列表会一直停在旧快照。
+        onRefreshRef.current?.();
+      },
       Math.min(remainingMs + 1, 2_147_483_647),
     );
     return () => window.clearTimeout(timeout);
