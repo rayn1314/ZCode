@@ -64,6 +64,7 @@ import {
   createRemoteProviderProvisioningExecutorFromWorkspace,
   registerRemoteProviderProvisioningExecutor,
 } from "./remoteProviderProvisioningService.js";
+import { createRedactedModelSelectionService } from "./redactedModelSelectionService.js";
 
 export const REMOTE_WORKSPACE_RPC_REGISTRATIONS = [
   ["fileService", IFileService],
@@ -270,7 +271,11 @@ export function createServerRemoteWorkspaceServiceCollection(params: {
     .register(IFileWatcherService, params.connectionServices.fileWatcherService)
     .register(IOAuthService, params.connectionServices.oauthService)
     .register(IProviderSettingsService, params.connectionServices.providerSettingsService)
-    .register(IModelSelectionService, params.connectionServices.modelSelectionService)
+    // 远端的 Provider 视图含明文凭据；跨环境只允许读脱敏后的候选目录。
+    .register(
+      IModelSelectionService,
+      createRedactedModelSelectionService(params.connectionServices.modelSelectionService),
+    )
     .register(ISourceServerWorkspaceService, params.connectionServices.sourceServerWorkspaceService)
     .register(IUsageStatsService, params.connectionServices.usageStatsService)
     .register(

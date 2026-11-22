@@ -26,6 +26,7 @@ export function GroupedTaskContextMenuContent({
   onStartRenameTask,
   onArchiveTask,
   onMarkTaskAsUnread,
+  onConfigureSubagents,
   onOpenTaskPathInFileManager,
   onCopyText,
   onOpenProviderConfig,
@@ -48,6 +49,8 @@ export function GroupedTaskContextMenuContent({
   onStartRenameTask: (task: ZCodeTaskMeta) => void;
   onArchiveTask: (task: ZCodeTaskMeta) => void;
   onMarkTaskAsUnread: (task: ZCodeTaskMeta) => void;
+  /** 会话级「子智能体配置」弹窗；不跳转会话。 */
+  onConfigureSubagents?: () => void;
   onOpenTaskPathInFileManager: () => void;
   onCopyText: (label: string, text: string | null) => void;
   onOpenProviderConfig: () => void;
@@ -156,6 +159,20 @@ export function GroupedTaskContextMenuContent({
           {intl.formatMessage({ id: "taskList.markAsUnread" })}
         </ContextMenuItem>
       </SidebarNativeTooltip>
+      {onConfigureSubagents ? (
+        <SidebarNativeTooltip>
+          <ContextMenuItem
+            data-testid="task-subagent-config"
+            disabled={Boolean(disabledReason)}
+            title={disabledReason}
+            onSelect={() => {
+              if (!disabledReason) onConfigureSubagents();
+            }}
+          >
+            {intl.formatMessage({ id: "taskList.subagentConfig" })}
+          </ContextMenuItem>
+        </SidebarNativeTooltip>
+      ) : null}
       <ContextMenuSeparator />
       <SidebarNativeTooltip>
         <ContextMenuItem

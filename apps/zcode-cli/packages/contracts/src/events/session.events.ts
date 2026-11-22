@@ -90,6 +90,8 @@ export const SessionEventType = {
   SessionCompacted: "session_compacted",
   SessionTitleUpdated: "session_title_updated",
   SessionModeChanged: "session_mode_changed",
+  // 会话级子智能体模型覆盖（spec: session-subagent-model-overrides.md）。
+  SubagentModelOverrideChanged: "subagent_model_override_changed",
   SessionEnded: "session_ended",
   TurnStarted: "turn_started",
   TurnInputReceived: "turn_input_received",
@@ -756,6 +758,18 @@ export interface SessionModeChangedPayload {
   toolCallId?: ToolCallId;
 }
 
+/**
+ * 会话级子智能体模型覆盖变更。三态：`selection` 缺席 = 清除覆盖（回到环境级 profile）；
+ * `null` = 本会话显式继承父模型、忽略 profile；具体选择 = 固定模型。
+ * 事件是投影的可见事实，跨进程持久事实是 session entry `runtime/subagent_model_overrides`。
+ */
+export interface SubagentModelOverrideChangedPayload {
+  agentName: string;
+  selection?: ModelSelection | null;
+  previousSelection?: ModelSelection | null;
+  source: "command";
+}
+
 export type TargetCompletionVerificationStatus =
   | "started"
   | "completed"
@@ -1365,6 +1379,7 @@ export type SessionEventPayload =
   | SessionCompactedPayload
   | SessionTitleUpdatedPayload
   | SessionModeChangedPayload
+  | SubagentModelOverrideChangedPayload
   | TurnStartedPayload
   | TurnInputReceivedPayload
   | TurnSteerQueuedPayload

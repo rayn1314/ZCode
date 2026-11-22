@@ -988,6 +988,16 @@ export const SESSION_ENTRY_DYNAMIC_WORKFLOW_ACTIVATION =
 export const SESSION_ENTRY_SESSION_FEATURES = "runtime/session_features" as const;
 /** 主会话发出的 system 与它对应的模型；不含工具定义（docs/design/v2/loop/prompt-snapshot.md）。 */
 export const SESSION_ENTRY_PROMPT_SNAPSHOT = "runtime/prompt_snapshot" as const;
+/**
+ * 会话级子智能体模型覆盖（packages/shared/spec/session-subagent-model-overrides.md）。
+ *
+ * id 稳定为 `${sessionId}:runtime-subagent-model-overrides`，data 是整张
+ * `{ [agentName]: ModelSelection | null }` 表，每次写入覆写同一行。
+ * 为什么需要 entry 而不只靠 `SubagentModelOverrideChanged` 事件：事件存储是进程内内存，
+ * 真重启后读不回来（与 `runtime/model_selection` 同一理由）。
+ */
+export const SESSION_ENTRY_SUBAGENT_MODEL_OVERRIDES =
+  "runtime/subagent_model_overrides" as const;
 
 export const SESSION_ENTRY_TYPES = [
   SESSION_ENTRY_TARGET_COMPLETION_VERIFICATION,
@@ -996,7 +1006,8 @@ export const SESSION_ENTRY_TYPES = [
   SESSION_ENTRY_USER_INPUT_AUTO_RESOLUTION,
   SESSION_ENTRY_WORKSPACE_CHECKPOINT,
   SESSION_ENTRY_WORKSPACE_FILE_REWIND,
-SESSION_ENTRY_SUBAGENT_LIFECYCLE,
+  SESSION_ENTRY_SUBAGENT_LIFECYCLE,
+  SESSION_ENTRY_SUBAGENT_MODEL_OVERRIDES,
   SESSION_ENTRY_SUBAGENT_LAUNCH_SPEC,
   SESSION_ENTRY_DYNAMIC_WORKFLOW_ACTIVATION,
   SESSION_ENTRY_SESSION_FEATURES,

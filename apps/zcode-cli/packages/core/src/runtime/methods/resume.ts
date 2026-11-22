@@ -35,7 +35,8 @@ import { restoreDynamicWorkflowActivationOnResume } from "./dynamic-workflow-act
 import { reconcileOrphanedSubagentLifecycles } from "./subagent-lifecycle-reconciliation.js";
 import { registerPersistedInputRevivalBinding } from "../../subagent/runner.js";
 import { readLifecycleData } from "./subagent-lifecycle-persistence.js";
-import { SESSION_ENTRY_SUBAGENT_LIFECYCLE } from "../deps.js";
+import { SESSION_ENTRY_SUBAGENT_LIFECYCLE, SESSION_ENTRY_SUBAGENT_MODEL_OVERRIDES } from "../deps.js";
+import { readSubagentModelSelectionOverridesEntry } from "./steering.js";
 import { restoreSessionFeaturesOnResume } from "../session-features/contract.js";
 import { repairPersistedRemoteSessionPaths } from "../helpers/persisted-remote-session-path-repair.js";
 import {
@@ -248,6 +249,27 @@ export async function resumeFromStore(
   );
   const restoredMode =
     restoredModeEvents.length > 0 ? this.eventReducer.reduce(restoredModeEvents).mode : undefined;
+  // 会话级子智能体覆盖：没有持久事实时保持空 Map，不继承任何默认值。
+  // 权威顺序 = 落档 entry（真重启后仍存在）> 内存事件（同进程重开，事件可能还在）。
+  const persistedOverrideEntries = await this.sessionStore?.sessionEntries?.({
+    sessionID: this.sessionId,
+    type: SESSION_ENTRY_SUBAGENT_MODEL_OVERRIDES,
+  });
+  let restoredOverrides = readSubagentModelSelectionOverridesEntry(
+    persistedOverrideEntries?.at(-1)?.data,
+  );
+  if (!restoredOverrides) {
+    const restoredOverrideEvents = restoredEvents.filter(
+      (event) => event.type === SessionEventType.SubagentModelOverrideChanged,
+    );
+    if (restoredOverrideEvents.length > 0) {
+      const overrides = this.eventReducer.reduce(
+        restoredOverrideEvents,
+      ).subagentModelSelectionOverrides;
+      if (overrides) restoredOverrides = new Map(Object.entries(overrides));
+    }
+  }
+  if (restoredOverrides) this.subagentModelSelectionOverrides = restoredOverrides;
   const resolvedMode = options?.modeOverride ?? restoredMode ?? session.permission?.mode;
   if (resolvedMode !== undefined) {
     // cold resume 会先把 checkpoint/rewind 等局部事件恢复到新的内存 eventStore。

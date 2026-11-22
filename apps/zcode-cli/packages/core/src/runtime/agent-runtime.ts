@@ -200,6 +200,8 @@ export class AgentRuntime {
   /** 模型请求准入端口；随每次模型请求进调用上下文。 */
   private modelRequestAdmission?: AgentRuntimeDeps["modelRequestAdmission"];
   private sessionModelSelection: ModelSelection | undefined;
+  /** 会话级子智能体模型覆盖；null = 显式继承父模型（spec: session-subagent-model-overrides.md）。 */
+  private subagentModelSelectionOverrides = new Map<string, ModelSelection | null>();
   private messageHistory: MessageHistory;
   private readFileState: ReadFileStateMap;
   private cachedTools: ModelToolContract[] | null = null;
@@ -745,6 +747,20 @@ export interface AgentRuntime {
     previousMode: CollaborationMode;
     traceContext: TraceContext;
   }): Promise<void>;
+  /**
+   * v4 setSubagentModelOverride：写入会话级子智能体模型覆盖并发布事件。
+   * 返回是否发生实际变更（同值复用为 false，命令层据此抛 noop ACK）。
+   * `selection` 省略 = 清除覆盖（回到环境级 profile）；`null` = 显式继承父模型。
+   */
+  setSubagentModelSelectionOverride(options: {
+    agentName: string;
+    selection?: ModelSelection | null;
+    traceContext?: TraceContext;
+  }): Promise<boolean>;
+  /** 读会话级覆盖：undefined = 无覆盖，null = 显式继承父模型。 */
+  getSubagentModelSelectionOverride(agentName: string): ModelSelection | null | undefined;
+  /** 覆盖表快照（config 种子 / 冷开首帧）；空表返回 undefined。 */
+  listSubagentModelSelectionOverrides(): Record<string, ModelSelection | null> | undefined;
   getToolRegistry(): ToolRegistry;
   /**
    * 注册表被外部改写后让 getTools 重算。公开它的唯一使用者是 dwf driver 的 submit profile 运行时

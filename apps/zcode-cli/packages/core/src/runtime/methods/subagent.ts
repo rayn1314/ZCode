@@ -164,8 +164,13 @@ export function createDefaultSubagentPort(
           request.profile.injectAgentsMd !== false
             ? this.contextSourceSnapshot?.userInstructions
             : undefined;
+        // 会话级覆盖（spec `session-subagent-model-overrides.md`）：命中时替换环境级 profile，
+        // 从而落在「调用级之后、环境 profile 之前」；null 表示本会话显式继承父模型。
+        const sessionOverride = this.getSubagentModelSelectionOverride(request.profile.name);
+        const effectiveProfileSelection =
+          sessionOverride === undefined ? request.profile.modelSelection : sessionOverride;
         const { selection: profileChildSelection, hasConcreteModel } = resolveSubagentSelection({
-          profileSelection: request.profile.modelSelection,
+          profileSelection: effectiveProfileSelection ?? undefined,
           parentSelection: this.getSessionModelSelection(),
           overrideSelection: options?.modelOverride?.selection,
           // 调用级 `Agent.model`：只在本次 spawn 有效，已在 resolveInput 解析成规范形。

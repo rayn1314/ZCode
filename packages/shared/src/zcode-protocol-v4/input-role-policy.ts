@@ -101,6 +101,9 @@ export const INPUT_COMMAND_ROLE_POLICY = {
     deniedFor: { subagent_child: "guard.subagentCannotEscalatePermission" },
   },
   setFollowupMode: {},
+  // 会话级子智能体覆盖只影响该会话后续 spawn；子会话没有自己的子代理，
+  // 放行不构成越权（与 setFollowupMode 同组）。
+  setSubagentModelOverride: {},
   pauseGoal: {
     deniedFor: {
       selection_side_chat: "guard.selectionSideChatRestrictedCommand",

@@ -33,6 +33,7 @@ export function TaskActionMenuContent({
   onMarkTaskAsUnread,
   onRestartTask,
   restartPending = false,
+  onConfigureSubagents,
   onOpenTaskFeedback,
   onOpenTaskPathInFileManager,
   onCopyWorkspacePath,
@@ -72,6 +73,8 @@ export function TaskActionMenuContent({
   onMarkTaskAsUnread: () => void;
   onRestartTask?: () => void;
   restartPending?: boolean;
+  /** 打开该会话的「子智能体配置」弹窗（会话级模型覆盖，不跳转会话）。 */
+  onConfigureSubagents?: () => void;
   onOpenTaskFeedback?: () => void;
   onOpenTaskPathInFileManager: () => void;
   onCopyWorkspacePath: () => void;
@@ -138,6 +141,18 @@ export function TaskActionMenuContent({
           onSelect={onRestartTask}
         >
           {intl.formatMessage({ id: restartPending ? "taskList.restarting" : "taskList.restart" })}
+        </Item>
+      ) : null}
+      {onConfigureSubagents ? (
+        <Item
+          data-testid="task-subagent-config"
+          disabled={taskTargetActionsDisabled || !activeSessionId}
+          title={disabledReason}
+          onSelect={() => {
+            if (!taskTargetActionsDisabled && activeSessionId) onConfigureSubagents();
+          }}
+        >
+          {intl.formatMessage({ id: "taskList.subagentConfig" })}
         </Item>
       ) : null}
       <Separator />

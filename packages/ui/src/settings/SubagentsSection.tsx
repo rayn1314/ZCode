@@ -15,17 +15,10 @@ import {
   ZCODE_AGENT_PROVIDER,
   type AgentColor,
   type AgentsCapability,
-  type AgentsListResult,
   type AgentSummary,
-  type BuiltInSubagentName,
-  type ModelSelection,
   type SubAgentConfig,
 } from "@zcode/shared";
-import {
-  TID_SUBAGENT_BUILT_IN_MODEL_TRIGGER,
-  TID_SUBAGENT_ROW,
-  testId,
-} from "@zcode/shared/test-ids";
+import { TID_SUBAGENT_ROW, testId } from "@zcode/shared/test-ids";
 import type { ModelSelectionView } from "@zcode/services";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
@@ -53,23 +46,34 @@ import { useModelSelectionServiceView } from "@/hooks/useModelSelectionView.js";
 import { useConfigWorkspaceServicesResolution as useWorkspaceServicesResolution } from "@/workspace-config-catalog/index.js";
 import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { buildRegistryModelSelectGroups } from "@/lib/modelSelectionGroups.js";
 import {
-  buildRegistryModelSelectGroups,
-  resolveModelDisplayName,
-} from "@/lib/modelSelectionGroups.js";
-import { resolveModelThoughtOption } from "@/lib/modelThoughtOption.js";
+  getBuiltInSubagentName,
+  isBuiltInAgent,
+  projectSettingsSubagents,
+  supportsModelOverride,
+} from "@/lib/subagentProfileAvailability.js";
 import { parseModelPickerValue } from "@/lib/zcodeSessionProjection.js";
-import { encodeCustomModelValue } from "@/lib/zcodeCustomModelValue.js";
+import {
+  INHERIT_MODEL_VALUE,
+  MODEL_ITEM_NEVER_LOCKED,
+  SubagentModelOverrideControl,
+  isSubagentModelAvailable,
+  isSubagentThoughtLevelAvailable,
+  resolveSubagentModelLabel,
+  resolveSubagentThoughtOptionState,
+  toPersistedModel,
+  toSubagentModelSelection,
+  toSubagentModelValue,
+  type SubagentModelCatalogStatus,
+} from "@/settings/SubagentModelOverrideControl.js";
 import { WorkflowAgentFace } from "@/components/workflow-timeline/WorkflowAgentFace.js";
 import { SUBAGENT_COLORS, SUBAGENT_WORKFLOW_COLOR } from "@/lib/subagentColors.js";
 import { SettingsResourceGroupHeader } from "@/settings/SettingsResourceGroupHeader.js";
 import { SettingsResourceHeaderActions } from "@/settings/SettingsResourceHeaderActions.js";
 import { SettingsBreadcrumbReporter } from "@/settings/SettingsHeaderBreadcrumb.js";
 import { SettingsFormTextarea } from "@/settings/SettingsFormTextarea.js";
-import {
-  SubagentReasoningField,
-  type SubagentReasoningFieldState,
-} from "@/settings/SubagentReasoningField.js";
+import { SubagentReasoningField } from "@/settings/SubagentReasoningField.js";
 import {
   refreshLoadedSubagentsStoreForWorkspace,
   refreshSubagentsStoreForRemoteWorkspaces,
@@ -91,8 +95,6 @@ import type { StorePluginItem } from "@/settings/pluginStoreListing.js";
 import { usePluginManagementStore } from "@/store/pluginManagementStore.js";
 
 const AGENT_COLORS: AgentColor[] = [...SUBAGENT_COLORS];
-const MODEL_ITEM_NEVER_LOCKED = () => false;
-const INHERIT_MODEL_VALUE = "inherit";
 const TOOL_OPTIONS = [
   "Read",
   "Grep",
@@ -111,12 +113,6 @@ interface AgentGroups {
   builtIn: AgentSummary[];
   plugin: AgentSummary[];
   user: AgentSummary[];
-}
-
-export function projectSettingsSubagents(result: AgentsListResult): AgentSummary[] {
-  // Bugfix：result.agents 是运行时调用投影，插件 agent 可能同时有规范名称与裸名称别名；
-  // 设置页按已安装资源展示，插件部分必须改用一文件一条的 pluginAgents 投影。
-  return [...result.agents.filter((agent) => agent.source !== "plugin"), ...result.pluginAgents];
 }
 
 export interface SubagentFormInitialState {
@@ -154,25 +150,6 @@ function supportsEnabledToggle(agent: AgentSummary): boolean {
   return isEditableUserAgent(agent) && agent.scope === "user";
 }
 
-function isBuiltInAgent(agent: AgentSummary): boolean {
-  return agent.scope === "built-in" || agent.source === "built-in";
-}
-
-/**
- * 内置 general-purpose / Explore 与插件 agent 都是只读 profile，配置入口统一为行内
- * model / effort 覆盖控件；插件 md 属于插件安装目录，升级会覆写，所以不能像 user agent 那样改文件。
- */
-function supportsModelOverride(agent: AgentSummary): boolean {
-  return getBuiltInSubagentName(agent) !== null || agent.source === "plugin";
-}
-
-function getBuiltInSubagentName(agent: AgentSummary): BuiltInSubagentName | null {
-  if (!isBuiltInAgent(agent)) {
-    return null;
-  }
-  return agent.name === "general-purpose" || agent.name === "Explore" ? agent.name : null;
-}
-
 function getKnownTools(values: readonly string[] | undefined): string[] {
   return values?.filter((tool) => TOOL_OPTION_SET.has(tool)) ?? [];
 }
@@ -194,120 +171,6 @@ function mergeTools(
 function allowsAllTools(tools: readonly string[] | undefined): boolean {
   // 通配符 * 表示全部工具，不能按数组长度显示成 1 个工具。
   return !tools || tools.length === 0 || tools.some((tool) => tool.trim() === "*");
-}
-
-function toPersistedModel(model: string): string | undefined {
-  const trimmedModel = model.trim();
-  return trimmedModel && trimmedModel !== INHERIT_MODEL_VALUE ? trimmedModel : undefined;
-}
-
-function toSubagentModelValue(selection: ModelSelection | undefined): string {
-  return selection
-    ? encodeCustomModelValue(selection.providerId, selection.modelId)
-    : INHERIT_MODEL_VALUE;
-}
-
-function toSubagentModelSelection(
-  model: string | undefined,
-  thoughtLevel?: string,
-): ModelSelection | undefined {
-  const persistedModel = model ? toPersistedModel(model) : undefined;
-  if (!persistedModel) return undefined;
-  const selection = parseModelPickerValue(persistedModel);
-  const reasoningLevel = thoughtLevel?.trim();
-  return {
-    providerId: selection.providerId,
-    modelId: selection.modelId,
-    ...(reasoningLevel ? { options: { reasoningLevel } } : {}),
-  };
-}
-
-export type SubagentThoughtOptionState = SubagentReasoningFieldState;
-
-/**
- * 模型目录对子智能体页的含义：ready 有目录；loading 目录仍会到达；
- * unavailable 读取失败或目标没有目录（远端设备「用户」），不会自行变成 ready。
- */
-export type SubagentModelCatalogStatus = "ready" | "loading" | "unavailable";
-
-export function resolveSubagentThoughtOptionState(params: {
-  model: string;
-  modelAvailable: boolean;
-  modelSelectionView?: ModelSelectionView | null;
-  modelCatalogStatus: SubagentModelCatalogStatus;
-  thoughtLevel?: string;
-}): SubagentThoughtOptionState {
-  const persistedModel = toPersistedModel(params.model);
-  if (!persistedModel || !params.modelAvailable) {
-    return { kind: "not-applicable" };
-  }
-  const modelSelection = parseModelPickerValue(persistedModel);
-  const explicitThoughtLevel = params.thoughtLevel?.trim();
-
-  // Settings 只管理 Local Environment，模型能力与候选统一来自 Local Host View。
-  // Workspace presentation 的 configOptions 不是第二份模型目录，也不参与 reasoning 判断。
-  const metadataOption = params.modelSelectionView
-    ? resolveModelThoughtOption({
-        modelSelectionView: params.modelSelectionView,
-        providerId: modelSelection.providerId,
-        modelId: modelSelection.modelId,
-        currentValue: explicitThoughtLevel,
-      })
-    : null;
-  if (metadataOption) {
-    return {
-      kind: "supported",
-      option: metadataOption,
-    };
-  }
-  // Bug 原因：旧实现只有"是否 ready"一个布尔值，读取失败与远端「用户」没有目录也显示加载中，
-  // 而这两种状态不会自行变成 ready，控件一直转圈。能力未知时按目录状态区分加载中与不可用。
-  if (params.modelCatalogStatus !== "ready") {
-    return { kind: "unknown", status: params.modelCatalogStatus };
-  }
-  return { kind: "unsupported" };
-}
-
-export function isSubagentThoughtLevelAvailable(
-  state: SubagentThoughtOptionState,
-  thoughtLevel: string | undefined,
-): boolean {
-  const normalizedThoughtLevel = thoughtLevel?.trim();
-  if (!normalizedThoughtLevel) {
-    return true;
-  }
-  if (state.kind === "unknown" || state.kind === "not-applicable") {
-    return true;
-  }
-  if (state.kind === "unsupported") {
-    return false;
-  }
-  return Boolean(
-    state.option.type === "select" &&
-    state.option.options?.some((entry) => entry.value === normalizedThoughtLevel),
-  );
-}
-
-function resolvedSubagentThoughtLevel(state: SubagentThoughtOptionState): string | undefined {
-  return state.kind === "supported" && typeof state.option.currentValue === "string"
-    ? state.option.currentValue
-    : undefined;
-}
-
-export function isSubagentModelAvailable(
-  modelGroups: readonly ModelSelectGroup[],
-  model: string | undefined,
-  modelCatalogStatus: SubagentModelCatalogStatus = "ready",
-): boolean {
-  const trimmedModel = model?.trim();
-  if (!trimmedModel || trimmedModel === INHERIT_MODEL_VALUE) {
-    return true;
-  }
-  // 没有可用目录时无法判断模型是否失效，保留原意图。
-  if (modelCatalogStatus !== "ready") {
-    return true;
-  }
-  return modelGroups.some((group) => group.items.some((item) => item.value === trimmedModel));
 }
 
 export function createSubagentFormInitialState(
@@ -341,20 +204,6 @@ function createSubagentFormInitialStateKey(initial?: AgentSummary): string {
     id: initial?.id ?? null,
     ...createSubagentFormInitialState(initial),
   });
-}
-
-function resolveSubagentModelLabel(params: {
-  inheritLabel: string;
-  modelGroups: readonly ModelSelectGroup[];
-  model: string | undefined;
-}): string {
-  const trimmedModel = params.model?.trim();
-  if (!trimmedModel || trimmedModel === INHERIT_MODEL_VALUE) {
-    return params.inheritLabel;
-  }
-  // Registry 只包含当前可选模型，但历史 Subagent 配置仍需展示原模型身份，
-  // 方便用户理解并修复失效配置。候选列表与保存校验继续以 Registry 为准。
-  return resolveModelDisplayName(params.modelGroups, trimmedModel) ?? trimmedModel;
 }
 
 function FormFieldLabel({ children }: { children: string }) {
@@ -578,12 +427,13 @@ function AgentListRow({
       >
         {hasModelOverrideControl ? (
           <SubagentModelOverrideControl
-            agent={agent}
+            selection={agent.modelSelectionOverride}
+            agentName={agent.name}
             disabled={isOperating}
             modelGroups={modelGroups}
             modelSelectionView={modelSelectionView}
             modelCatalogStatus={modelCatalogStatus}
-            onModelOverrideChange={onModelOverrideChange}
+            onChange={(config) => onModelOverrideChange(agent, config)}
           />
         ) : null}
         {showEnabledToggle ? (
@@ -612,206 +462,6 @@ function AgentListRow({
           ) : null}
         </div>
       </div>
-    </div>
-  );
-}
-
-/** 内置与插件 subagent 共用的行内 model / effort 覆盖控件，即改即存。 */
-function SubagentModelOverrideControl({
-  agent,
-  disabled,
-  modelGroups,
-  modelSelectionView,
-  modelCatalogStatus,
-  onModelOverrideChange,
-}: {
-  agent: AgentSummary;
-  disabled: boolean;
-  modelGroups: readonly ModelSelectGroup[];
-  modelSelectionView?: ModelSelectionView | null;
-  modelCatalogStatus: SubagentModelCatalogStatus;
-  onModelOverrideChange: (
-    agent: AgentSummary,
-    config: { model?: string; thoughtLevel?: string },
-  ) => Promise<void>;
-}) {
-  const recommendStartPlan = useStartPlanRecommendation(modelSelectionView, "subagent");
-  const { intl } = useZCodeIntl();
-  const [pending, setPending] = useState(false);
-  const [config, setConfig] = useState<{
-    model?: string;
-    thoughtLevel?: string;
-  }>(() => ({
-    model: agent.modelSelectionOverride
-      ? toSubagentModelValue(agent.modelSelectionOverride)
-      : undefined,
-    thoughtLevel: agent.modelSelectionOverride?.options?.reasoningLevel,
-  }));
-  const defaultLabel = intl.formatMessage({
-    id: "settings.subagents.model.defaultMain",
-  });
-  const selectModelLabel = intl.formatMessage({
-    id: "settings.subagents.model.select",
-  });
-  const value = config.model ?? INHERIT_MODEL_VALUE;
-  const modelAvailable = isSubagentModelAvailable(modelGroups, value, modelCatalogStatus);
-  const thoughtLevelState = resolveSubagentThoughtOptionState({
-    model: value,
-    modelAvailable,
-    modelSelectionView,
-    modelCatalogStatus,
-    thoughtLevel: config.thoughtLevel,
-  });
-  const thoughtLevelInvalid = Boolean(
-    config.thoughtLevel &&
-    modelAvailable &&
-    !isSubagentThoughtLevelAvailable(thoughtLevelState, config.thoughtLevel),
-  );
-  // Coding Plan 连接切换后，Builtin 的旧模型可能不再属于当前候选；仅隐藏 reasoning
-  // 会让用户误以为模型仍有效，因此触发器改用“选择模型”提示，候选列表仍只展示当前连接。
-  const triggerLabel =
-    value === INHERIT_MODEL_VALUE
-      ? defaultLabel
-      : !modelAvailable
-        ? selectModelLabel
-        : resolveSubagentModelLabel({
-            inheritLabel: defaultLabel,
-            modelGroups,
-            model: value,
-          });
-  useEffect(() => {
-    setConfig({
-      model: agent.modelSelectionOverride
-        ? toSubagentModelValue(agent.modelSelectionOverride)
-        : undefined,
-      thoughtLevel: agent.modelSelectionOverride?.options?.reasoningLevel,
-    });
-  }, [agent.modelSelectionOverride]);
-
-  const persistConfig = useCallback(
-    async (nextConfig: { model?: string; thoughtLevel?: string }) => {
-      if (pending) {
-        return;
-      }
-      const previousConfig = config;
-      setConfig(nextConfig);
-      setPending(true);
-      try {
-        let selectedConfig = nextConfig;
-        if (nextConfig.model && nextConfig.model !== config.model) {
-          const selection = toSubagentModelSelection(nextConfig.model, nextConfig.thoughtLevel);
-          const chosen = selection ? await recommendStartPlan(selection) : null;
-          if (!chosen) {
-            setConfig(previousConfig);
-            return;
-          }
-          selectedConfig = {
-            model: toSubagentModelValue(chosen),
-            thoughtLevel: chosen.options?.reasoningLevel,
-          };
-        }
-        await onModelOverrideChange(agent, selectedConfig);
-        setConfig(selectedConfig);
-      } catch {
-        setConfig(previousConfig);
-      } finally {
-        setPending(false);
-      }
-    },
-    [agent, config, onModelOverrideChange, pending, recommendStartPlan],
-  );
-  const handleValueChange = useCallback(
-    (nextValue: string) => {
-      const nextModel = nextValue === INHERIT_MODEL_VALUE ? undefined : nextValue;
-      if (nextModel === config.model) {
-        return;
-      }
-      const nextModelAvailable = isSubagentModelAvailable(
-        modelGroups,
-        nextValue,
-        modelCatalogStatus,
-      );
-      const nextThoughtState = resolveSubagentThoughtOptionState({
-        model: nextValue,
-        modelAvailable: nextModelAvailable,
-        modelSelectionView,
-        modelCatalogStatus,
-        thoughtLevel:
-          nextModel && modelSelectionView
-            ? completeNewModelSelection(modelSelectionView, parseModelPickerValue(nextModel))
-                ?.options?.reasoningLevel
-            : undefined,
-      });
-      // 控件会展示 Registry 的正常默认档位，持久化必须保存同一个值，
-      // 不能让界面有值而执行 Selection 缺少 reasoningLevel。
-      void persistConfig({
-        model: nextModel,
-        thoughtLevel: resolvedSubagentThoughtLevel(nextThoughtState),
-      });
-    },
-    [config.model, modelGroups, modelCatalogStatus, modelSelectionView, persistConfig],
-  );
-  const footerActions = useMemo<ModelSelectFooterAction[]>(
-    () => [
-      {
-        key: "subagent-model:built-in-default",
-        label: defaultLabel,
-        onSelect: () => handleValueChange(INHERIT_MODEL_VALUE),
-        selected: value === INHERIT_MODEL_VALUE,
-      },
-    ],
-    [defaultLabel, handleValueChange, value],
-  );
-
-  return (
-    <div className="flex min-w-0 max-w-full flex-col items-end gap-1">
-      <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
-        <span
-          data-testid={testId(TID_SUBAGENT_BUILT_IN_MODEL_TRIGGER, agent.name)}
-          data-model-current-value={value}
-          className="inline-flex min-w-0"
-        >
-          <ModelConfigSelect
-            modelGroups={modelGroups}
-            normalizedValue={value}
-            triggerLabel={triggerLabel}
-            showManageModelsAction={false}
-            lockReasonMessage=""
-            isItemLocked={MODEL_ITEM_NEVER_LOCKED}
-            onValueChange={handleValueChange}
-            footerActions={footerActions}
-            manageModelsLabel={intl.formatMessage({
-              id: "chat.toolbar.model.manageModels",
-            })}
-            contentSide="top"
-            contentAlign="end"
-            focusSelectorOnClose={null}
-            labelVisibilityClassName="inline-flex min-w-0"
-            triggerClassName="h-8 w-fit max-w-52 min-w-0 justify-between rounded-lg border border-input-border bg-input px-3 py-1.5 text-foreground hover:border-input-border-hover hover:bg-input focus-visible:border-input-border-focused focus-visible:bg-input-focused"
-            triggerLabelClassName="inline-flex min-w-0 truncate text-left"
-            disabled={disabled || pending}
-          />
-        </span>
-        <SubagentReasoningField
-          intl={intl}
-          state={thoughtLevelState}
-          disabled={disabled || pending}
-          labelVisibilityClassName="hidden sm:inline-flex"
-          onValueCommit={(thoughtLevel) => {
-            if (thoughtLevel === config.thoughtLevel) {
-              return;
-            }
-            void persistConfig({ model: config.model, thoughtLevel });
-          }}
-        />
-      </div>
-      {thoughtLevelInvalid ? (
-        <span className="text-ui-sm text-destructive">
-          {intl.formatMessage({
-            id: "settings.subagents.form.validation.thoughtLevelUnavailable",
-          })}
-        </span>
-      ) : null}
     </div>
   );
 }
@@ -1386,28 +1036,36 @@ export function SubagentsSection({
   const activeScope = selectedWorkspace ? "workspace" : "user";
   // Provider/Model 事实属于目标 Environment：内置模型覆盖必须读 Scope target 自己的
   // Registry 视图，等待远端连接期间不能回退到 Base Host 的模型列表。
-  // Bug 原因：远端「用户」的服务来自该设备的 source-settings attachment，Host 按 R3 §8.2 不注册
-  // model-selection；旧实现照常读取，Host 1s 后回 Unknown channel，页面显示"模型列表加载失败"且重试必败。
-  // 这类目标没有模型目录：不读取（状态为 unavailable，不报错），表单只能选「继承默认」。
-  const modelCatalogUnavailable = !selectedWorkspace && scope.device.kind === "remote";
+  // 远端「用户」scope 经 source-settings attachment 拿同一个只读目录（Host 边界已脱敏，
+  // 见 packages/desktop/spec/remote-model-catalog-read.md）；设备离线时不再伪装成「没有目录」。
   const modelSelectionRead = useModelSelectionServiceView(
-    modelCatalogUnavailable ? null : targetServiceResolution.services.modelSelectionService,
+    targetServiceResolution.services.modelSelectionService,
     targetServiceResolution.rpcReady,
-    modelCatalogUnavailable ? "missing-target" : "remote-waiting",
+    "remote-waiting",
   );
   const modelSelectionState = modelSelectionRead.state;
   const modelSelectionView =
     modelSelectionState.status === "ready" ? modelSelectionState.view : null;
   // 非 Ready 生命周期均保留表单中的模型意图；error/unavailable 不能被误判成模型已失效。
-  // 只有首读中与等待远端连接的目录仍会到达；读取失败与没有目录（missing-target）算不可用。
+  // 只有首读中与等待远端连接的目录仍会到达；读取失败与设备离线算不可用。
   const modelCatalogStatus: SubagentModelCatalogStatus =
     modelSelectionState.status === "ready"
       ? "ready"
       : modelSelectionState.status === "loading" ||
           (modelSelectionState.status === "unavailable" &&
-            modelSelectionState.reason === "remote-waiting")
+            modelSelectionState.reason === "remote-waiting" &&
+            scopeBlocked !== "offline")
         ? "loading"
         : "unavailable";
+  const modelCatalogNotice =
+    modelCatalogStatus === "unavailable"
+      ? intl.formatMessage({
+          id:
+            scopeBlocked === "offline"
+              ? "settings.subagents.model.offline"
+              : "settings.subagents.model.unavailable",
+        })
+      : null;
   const latestRequestIdRef = useRef(0);
   const pluginInventoryWorkspacePath = targetWorkspacePath;
   const chatModelSelectGroups = useMemo(() => {
@@ -1860,38 +1518,46 @@ export function SubagentsSection({
     );
   }
 
-  const renderAgentList = (items: AgentSummary[]) => (
-    <div className="overflow-hidden rounded-xl bg-surface">
-      {items.map((agent, index) => (
-        <div key={agent.id}>
-          {index > 0 ? <div className="h-px bg-border/50" aria-hidden="true" /> : null}
-          <AgentListRow
-            agent={agent}
-            pluginIconItem={
-              agent.pluginId
-                ? pluginIconItemById.get(agent.pluginId)
-                : agent.pluginName
-                  ? {
-                      name: agent.pluginName,
-                      listing: resolveUniquePluginListingByName(availablePlugins, agent.pluginName),
-                    }
-                  : undefined
-            }
-            // Bug 根因：插件资源初始化完成后会在任意时刻触发只读 loadAgents，旧写法让 refreshing
-            // 禁用所有行，Radix Select 被禁用即关闭用户已打开的档位菜单。只读刷新不改动行数据提交，
-            // 行控件只随该行自身的写操作禁用；refreshing 仍由 Refresh 按钮展示。
-            isOperating={operatingAgentIds.has(agent.id)}
-            modelGroups={chatModelSelectGroups}
-            modelSelectionView={modelSelectionView}
-            modelCatalogStatus={modelCatalogStatus}
-            modelSelectGroups={subagentModelSelectGroups}
-            onModelOverrideChange={handleModelOverrideChange}
-            onDelete={handleDelete}
-            onEdit={handleEdit}
-            onToggle={handleToggle}
-          />
-        </div>
-      ))}
+  const renderAgentList = (items: AgentSummary[], notice?: string | null) => (
+    <div className="space-y-2">
+      {notice && items.length > 0 ? (
+        <p className="px-1 text-ui-sm text-foreground-subtle">{notice}</p>
+      ) : null}
+      <div className="overflow-hidden rounded-xl bg-surface">
+        {items.map((agent, index) => (
+          <div key={agent.id}>
+            {index > 0 ? <div className="h-px bg-border/50" aria-hidden="true" /> : null}
+            <AgentListRow
+              agent={agent}
+              pluginIconItem={
+                agent.pluginId
+                  ? pluginIconItemById.get(agent.pluginId)
+                  : agent.pluginName
+                    ? {
+                        name: agent.pluginName,
+                        listing: resolveUniquePluginListingByName(
+                          availablePlugins,
+                          agent.pluginName,
+                        ),
+                      }
+                    : undefined
+              }
+              // Bug 根因：插件资源初始化完成后会在任意时刻触发只读 loadAgents，旧写法让 refreshing
+              // 禁用所有行，Radix Select 被禁用即关闭用户已打开的档位菜单。只读刷新不改动行数据提交，
+              // 行控件只随该行自身的写操作禁用；refreshing 仍由 Refresh 按钮展示。
+              isOperating={operatingAgentIds.has(agent.id)}
+              modelGroups={chatModelSelectGroups}
+              modelSelectionView={modelSelectionView}
+              modelCatalogStatus={modelCatalogStatus}
+              modelSelectGroups={subagentModelSelectGroups}
+              onModelOverrideChange={handleModelOverrideChange}
+              onDelete={handleDelete}
+              onEdit={handleEdit}
+              onToggle={handleToggle}
+            />
+          </div>
+        ))}
+      </div>
     </div>
   );
 
@@ -2021,7 +1687,7 @@ export function SubagentsSection({
                   id: "settings.subagents.group.builtIn",
                 })}
               />
-              {renderAgentList(groupedAgents.builtIn)}
+              {renderAgentList(groupedAgents.builtIn, modelCatalogNotice)}
             </section>
           ) : null}
         </div>

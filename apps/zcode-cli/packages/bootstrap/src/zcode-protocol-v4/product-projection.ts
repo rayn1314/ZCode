@@ -260,6 +260,8 @@ export interface SessionConfigSeed {
   thought?: string;
   thoughtLevels?: readonly string[];
   mode?: string;
+  /** 会话级子智能体模型覆盖；整表种子（`null` = 显式继承父模型），空表不传。 */
+  subagentModelSelectionOverrides?: Record<string, ModelSelectedPayload["modelSelection"] | null>;
 }
 
 export interface SessionUsageSeed {
@@ -307,6 +309,22 @@ function sameSparseModelSelection(
     left.providerId === right.providerId &&
     left.modelId === right.modelId &&
     left.options?.reasoningLevel === right.options?.reasoningLevel
+  );
+}
+
+/** 会话级子智能体覆盖表的相等判定（整表；null 表示「继承父模型」也是一条记录）。 */
+function sameSubagentModelOverrides(
+  left: Record<string, ModelSelectedPayload["modelSelection"] | null> | undefined,
+  right: Record<string, ModelSelectedPayload["modelSelection"] | null>,
+): boolean {
+  const leftEntries = left ? Object.entries(left) : [];
+  const rightEntries = Object.entries(right);
+  if (leftEntries.length !== rightEntries.length) return false;
+  return rightEntries.every(([agentName, selection]) =>
+    Object.hasOwn(left ?? {}, agentName)
+      ? sameSparseModelSelection(left?.[agentName] ?? undefined, selection ?? undefined) &&
+        (left?.[agentName] === null) === (selection === null)
+      : false,
   );
 }
 
@@ -930,6 +948,23 @@ export class ProductProjection {
       config.planEnabled !== seed.planEnabled
     ) {
       config.planEnabled = seed.planEnabled;
+      changed = true;
+    }
+    // 覆盖表整表种子：runtime 的 Map 已是冷恢复后的权威（entry > 事件），
+    // 这里补的是「没有覆盖事件可重放」的会话（重启后事件存储为空）。
+    if (
+      seed.subagentModelSelectionOverrides !== undefined &&
+      !sameSubagentModelOverrides(
+        config.subagentModelSelectionOverrides,
+        seed.subagentModelSelectionOverrides,
+      )
+    ) {
+      config.subagentModelSelectionOverrides = Object.fromEntries(
+        Object.entries(seed.subagentModelSelectionOverrides).map(([agentName, selection]) => [
+          agentName,
+          selection ? cloneSparseModelSelection(selection) : null,
+        ]),
+      );
       changed = true;
     }
     if (changed) {
@@ -1946,6 +1981,8 @@ export class ProductProjection {
         return this.onFollowupModeChanged(event);
       case SessionEventType.SessionModeChanged:
         return this.onSessionModeChanged(event);
+      case SessionEventType.SubagentModelOverrideChanged:
+        return this.onSubagentModelOverrideChanged(event);
       case SessionEventType.TurnComplete:
         return this.onTurnComplete(event);
       case SessionEventType.TurnError:
@@ -4710,6 +4747,46 @@ export class ProductProjection {
         },
       },
     ];
+  }
+
+  /**
+   * setSubagentModelOverride：SubagentModelOverrideChanged → config.subagentModelSelectionOverrides。
+   * 覆盖属于会话状态，投影按事件写入；UI 不再缓存第二份。
+   */
+  private onSubagentModelOverrideChanged(event: SessionEvent): ConversationDelta[] {
+    const payload = event.payload as {
+      agentName?: string;
+      selection?: import("@zcode/contracts").ModelSelection | null;
+    };
+    const agentName = typeof payload.agentName === "string" ? payload.agentName.trim() : "";
+    if (!agentName) return [];
+    // 字段缺席 = 清除覆盖；null 是「显式继承父模型」的真实记录，必须留在表里。
+    const clearing = !Object.prototype.hasOwnProperty.call(payload, "selection");
+    const selection = payload.selection ?? null;
+    const previous = this.snapshot.config.subagentModelSelectionOverrides ?? {};
+    const had = Object.prototype.hasOwnProperty.call(previous, agentName);
+    if (had) {
+      const current = previous[agentName] ?? null;
+      const unchanged =
+        clearing ||
+        current === selection ||
+        (current !== null &&
+          selection !== null &&
+          current.providerId === selection.providerId &&
+          current.modelId === selection.modelId &&
+          current.options?.reasoningLevel === selection.options?.reasoningLevel);
+      if (unchanged) return [];
+    } else if (clearing) {
+      return [];
+    }
+    const next: Record<string, ModelSelectedPayload["modelSelection"] | null> = { ...previous };
+    if (clearing) delete next[agentName];
+    else next[agentName] = selection;
+    // patch.config 在客户端是整块替换；空表用 delete 让字段在 JSON 里真正缺席。
+    const nextConfig = { ...this.snapshot.config };
+    if (Object.keys(next).length > 0) nextConfig.subagentModelSelectionOverrides = next;
+    else delete nextConfig.subagentModelSelectionOverrides;
+    return [{ op: "state.updated", patch: { config: nextConfig } }];
   }
 
   /**

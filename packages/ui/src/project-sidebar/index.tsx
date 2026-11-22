@@ -50,6 +50,7 @@ import { ProjectCreation } from "@/project-sidebar/ProjectCreation.js";
 import { ProjectEditor } from "@/project-sidebar/ProjectEditor.js";
 import { ManagedWorktreesDialog } from "@/project-sidebar/ManagedWorktreesDialog.js";
 import { useManagedWorktreeService } from "@/project-sidebar/useManagedWorktrees.js";
+import { SessionSubagentConfigDialogHost } from "@/v4/SessionSubagentConfigDialog.js";
 import { RemoteProjectPicker } from "@/project-sidebar/RemoteProjectPicker.js";
 import { ProjectSections } from "@/project-sidebar/ProjectSections.js";
 import { ProjectSidebarListHeader } from "@/project-sidebar/ProjectSidebarListHeader.js";
@@ -429,6 +430,10 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
             />
           ) : null}
           {remoteSync.dialog}
+          {/* 会话级「子智能体配置」：右键菜单经单例 store 发起，这里按侧栏 workspace 键消费。 */}
+          <SessionSubagentConfigDialogHost
+            ownerWorkspaceKey={props.workspaceIdentity?.trim() || props.workspacePath}
+          />
         </aside>
       </SidebarTooltipProvider>
     </ProjectTaskListContext.Provider>

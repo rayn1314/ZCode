@@ -26,6 +26,7 @@ import type {
   PermissionDeniedPayload,
   ModelCompletePayload,
   SessionModeChangedPayload,
+  SubagentModelOverrideChangedPayload,
   TargetChangedPayload,
   TargetCompletionVerificationPayload,
 } from "./session.events.js";
@@ -141,6 +142,22 @@ export class EventReducer {
           : {}),
         mode: payload.mode,
         planEnabled: payload.planEnabled ?? payload.mode === "plan",
+        updatedAt: e.timestamp,
+      };
+    },
+
+    [EventTypes.SubagentModelOverrideChanged]: (p, e) => {
+      const payload = e.payload as SubagentModelOverrideChangedPayload;
+      // 字段缺席 = 清除覆盖；null 是「显式继承父模型」这条真实记录，不能一并删掉。
+      const overrides = { ...p.subagentModelSelectionOverrides };
+      if (payload.selection === undefined) {
+        delete overrides[payload.agentName];
+      } else {
+        overrides[payload.agentName] = payload.selection;
+      }
+      return {
+        ...p,
+        subagentModelSelectionOverrides: Object.keys(overrides).length > 0 ? overrides : undefined,
         updatedAt: e.timestamp,
       };
     },

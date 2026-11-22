@@ -670,6 +670,9 @@ export const MEMORY_ONLY_EVENT_TYPES = new Set<string>([
   SessionEventType.SessionResumed,
   SessionEventType.SessionTitleUpdated,
   SessionEventType.SessionModeChanged,
+  // 会话级子智能体覆盖：事实只存在于事件日志（transcript 不合成），冷恢复按 memory 权威保留。
+  // 进程重启后落档 entry `runtime/subagent_model_overrides` 才是最终权威（见 core resume）。
+  SessionEventType.SubagentModelOverrideChanged,
   SessionEventType.PermissionRequested,
   SessionEventType.PermissionResolved,
   SessionEventType.PermissionDenied,

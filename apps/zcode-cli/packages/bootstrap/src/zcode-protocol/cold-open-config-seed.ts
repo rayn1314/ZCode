@@ -7,11 +7,13 @@
 // 只跳过事件触碰过的字段，种子之间后者获胜），所以这里只要「取值正确、不伪造能力」。
 import {
   SESSION_ENTRY_MODEL_SELECTION,
+  SESSION_ENTRY_SUBAGENT_MODEL_OVERRIDES,
   type MessageWithParts,
   type ModelSelection,
   type SessionId,
 } from "@zcode/contracts";
 import type { SessionConfigSeed } from "../zcode-protocol-v4/product-projection.js";
+import { readSubagentModelSelectionOverridesEntry } from "@zcode/core";
 import { cloneModelSelection } from "./fork-model-selection.js";
 import { derivePersistedSessionMode } from "./server-operations.js";
 import type { ZCodeProtocolAgentServerContext } from "./server-types.js";
@@ -30,8 +32,14 @@ export async function buildPersistedSessionConfigSeed(
     type: SESSION_ENTRY_MODEL_SELECTION,
   });
   const selection = entry?.data as ModelSelection | undefined;
+  const overridesEntry = await store.sessionEntry({
+    sessionID: sessionId as SessionId,
+    id: `${sessionId}:runtime-subagent-model-overrides`,
+    type: SESSION_ENTRY_SUBAGENT_MODEL_OVERRIDES,
+  });
+  const overrides = readSubagentModelSelectionOverridesEntry(overridesEntry?.data);
   const mode = derivePersistedSessionMode(messages);
-  if (!selection && !mode) return null;
+  if (!selection && !mode && !overrides) return null;
   return {
     ...(selection
       ? {
@@ -44,5 +52,7 @@ export async function buildPersistedSessionConfigSeed(
     // thoughtLevels 不在持久化事实里（属于当前 provider registry 的能力面，只有 app 实例
     // 能列举）。留空而不是猜：猜错会让首帧档位与 runtime 真值不一致，跳变更明显。
     ...(mode ? { mode, planEnabled: mode === "plan" } : {}),
+    // 首帧先显示落档覆盖；activation 后用 runtime Map 再种一次（同一份事实，幂等）。
+    ...(overrides ? { subagentModelSelectionOverrides: Object.fromEntries(overrides) } : {}),
   };
 }

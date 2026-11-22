@@ -1969,6 +1969,14 @@ export function createConversationV4Gateway(
           : [],
         mode: record.app.getMode(),
         planEnabled: record.app.runtime.getPlanEnabled(),
+        // 会话级子智能体覆盖：runtime 的 Map 是冷恢复后的权威（entry > 事件），
+        // 空表不传，避免用空对象伪造一次「有覆盖」。
+        ...(record.app.runtime.listSubagentModelSelectionOverrides()
+          ? {
+              subagentModelSelectionOverrides:
+                record.app.runtime.listSubagentModelSelectionOverrides(),
+            }
+          : {}),
         ...(record.app.runtime.lastPermissionGrantId
           ? { permissionGrant: { interactionId: record.app.runtime.lastPermissionGrantId } }
           : {}),

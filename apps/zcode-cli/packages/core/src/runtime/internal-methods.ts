@@ -267,6 +267,17 @@ export interface AgentRuntimeCoreMethods {
     previousMode: CollaborationMode;
     traceContext: TraceContext;
   }): Promise<void>;
+  /** v4 setSubagentModelOverride：写入会话级覆盖并发布事件；false = 同值 noop。
+   *  selection 省略 = 清除覆盖（回到环境级 profile）。 */
+  setSubagentModelSelectionOverride(options: {
+    agentName: string;
+    selection?: ModelSelection | null;
+    traceContext?: TraceContext;
+  }): Promise<boolean>;
+  /** 读会话级覆盖：undefined = 无覆盖，null = 显式继承父模型。 */
+  getSubagentModelSelectionOverride(agentName: string): ModelSelection | null | undefined;
+  /** 覆盖表快照；空表返回 undefined。 */
+  listSubagentModelSelectionOverrides(): Record<string, ModelSelection | null> | undefined;
   discardPersistedPendingSteerInputs(traceContext: TraceContext): Promise<number>;
   /** held 项按 id 丢弃（held 回落）：active turn 结束后经投影定位补 TurnSteerDiscarded。 */
   discardHeldPendingInputById(

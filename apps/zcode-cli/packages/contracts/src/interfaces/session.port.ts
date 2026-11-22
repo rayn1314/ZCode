@@ -121,6 +121,8 @@ export interface SessionProjection {
   updatedAt: Date;
   mode: CollaborationMode;
   planEnabled?: boolean;
+  /** 会话级子智能体模型覆盖：null = 本会话显式继承父模型（忽略环境级 profile）。 */
+  subagentModelSelectionOverrides?: Record<string, ModelSelection | null>;
   status: SessionStatus;
   turnCount: number;
   totalTokenCount: number;

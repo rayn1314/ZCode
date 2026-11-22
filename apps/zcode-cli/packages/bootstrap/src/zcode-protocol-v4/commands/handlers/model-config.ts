@@ -262,4 +262,27 @@ export async function applyRequestedSessionConfig(
   }
 }
 
-export const modelConfigHandlers = { switchModelConfig, switchCollaborationMode };
+/**
+ * setSubagentModelOverride：写入会话级子智能体模型覆盖并发布事件。
+ * 同值（含同为「继承父模型」）→ noop ACK，避免重复写事件与空转 delta。
+ */
+async function setSubagentModelOverride(
+  host: V4CommandCoreHost,
+  envelope: CommandEnvelope,
+): Promise<CommandResult | undefined> {
+  const payload = envelope.payload as CommandPayloadMap["setSubagentModelOverride"];
+  const record = requireRecord(host, envelope.sessionId);
+  const changed = await record.app.runtime.setSubagentModelSelectionOverride({
+    agentName: payload.agentName,
+    selection: payload.selection,
+    traceContext: record.traceContext,
+  });
+  if (!changed) throw new V4CommandNoopError(CONFIG_UNCHANGED);
+  return undefined;
+}
+
+export const modelConfigHandlers = {
+  switchModelConfig,
+  switchCollaborationMode,
+  setSubagentModelOverride,
+};

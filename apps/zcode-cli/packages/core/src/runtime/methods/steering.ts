@@ -10,6 +10,7 @@ import { withConversationQuotes } from "../helpers/conversation-quotes.js";
 import {
   CoreErrorType,
   HookEventName,
+  SESSION_ENTRY_SUBAGENT_MODEL_OVERRIDES,
   SessionEventType,
   createCoreError,
   createMessageId,
@@ -1857,4 +1858,146 @@ function modelSelectionDisplayString(
 ): string | undefined {
   if (!selection) return undefined;
   return `${selection.providerId}/${selection.modelId}`;
+}
+
+/** 会话级覆盖的同值判定：身份 + 档位一致即视为无变化，不重复发布事件。 */
+function sameSubagentModelSelection(
+  left: ModelSelection | null | undefined,
+  right: ModelSelection | null | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.providerId === right.providerId &&
+    left.modelId === right.modelId &&
+    left.options?.reasoningLevel === right.options?.reasoningLevel
+  );
+}
+
+/**
+ * 覆盖表的持久化载体：session entry（`runtime/subagent_model_overrides`，整表覆写一行）。
+ * 事件只活在本进程的内存 event store，真重启后读不回来，不能当冷恢复唯一事实。
+ * 保存失败只告警不回滚：覆盖本身是可撤销的偏好，不该因一次写档失败挡住命令。
+ */
+async function persistSubagentModelSelectionOverrides(
+  runtime: AgentRuntimeInternal,
+): Promise<void> {
+  if (!runtime.sessionStore?.saveSessionEntry) return;
+  const timestamp = Date.now();
+  const data = Object.fromEntries(
+    [...runtime.subagentModelSelectionOverrides].map(([agentName, selection]) => [
+      agentName,
+      selection ? cloneModelSelection(selection) : null,
+    ]),
+  );
+  try {
+    await runtime.sessionStore.saveSessionEntry({
+      id: `${runtime.sessionId}:runtime-subagent-model-overrides`,
+      sessionID: runtime.sessionId,
+      type: SESSION_ENTRY_SUBAGENT_MODEL_OVERRIDES,
+      touchSession: false,
+      time: { created: timestamp, updated: timestamp },
+      data,
+    });
+  } catch (error) {
+    runtime.logger?.warn("Session subagent model overrides persistence failed", {
+      error: error instanceof Error ? error.message : String(error),
+      event: "session.subagent_model_overrides.persist_failed",
+      module: "core.runtime",
+      sessionId: runtime.sessionId,
+      status: "failed",
+    });
+  }
+}
+
+/**
+ * （v4 setSubagentModelOverride）：写入会话级子智能体模型覆盖、落档并发布事件。
+ *
+ * 覆盖只影响该会话后续 spawn，不重新选型已运行中的子代理。两条写入各司其职：
+ * session entry 是冷恢复的持久事实，事件是投影与日志的可见事实。
+ * 三态：`selection` 省略 = 清除覆盖（回到环境级 profile）；`null` = 本会话显式继承父模型；
+ * 具体选择 = 固定模型（见 spec `session-subagent-model-overrides.md`）。
+ */
+export async function setSubagentModelSelectionOverride(
+  this: AgentRuntimeInternal,
+  options: {
+    agentName: string;
+    selection?: ModelSelection | null;
+    traceContext?: TraceContext;
+  },
+): Promise<boolean> {
+  const agentName = options.agentName.trim();
+  if (!agentName) throw new Error("agentName 不能为空");
+  const previous = this.subagentModelSelectionOverrides.get(agentName);
+  const clearing = options.selection === undefined;
+  const next: ModelSelection | null | undefined = clearing
+    ? undefined
+    : options.selection
+      ? cloneModelSelection(options.selection)
+      : null;
+  if (previous === undefined && clearing) return false;
+  if (!clearing && sameSubagentModelSelection(previous, next)) return false;
+
+  if (next === undefined) this.subagentModelSelectionOverrides.delete(agentName);
+  else this.subagentModelSelectionOverrides.set(agentName, next);
+  await persistSubagentModelSelectionOverrides(this);
+  const traceContext = options.traceContext ?? this.rootTraceContext;
+  const event = createSessionEvent(
+    SessionEventType.SubagentModelOverrideChanged,
+    this.sessionId,
+    {
+      agentName,
+      ...(clearing ? {} : { selection: next }),
+      ...(previous === undefined ? {} : { previousSelection: previous }),
+      source: "command" as const,
+    },
+    { traceId: traceContext.traceId },
+  );
+  await this.appendEvent(event, traceContext);
+  return true;
+}
+
+/** 读会话级覆盖：undefined = 无覆盖，null = 显式继承父模型。 */
+export function getSubagentModelSelectionOverride(
+  this: AgentRuntimeInternal,
+  agentName: string,
+): ModelSelection | null | undefined {
+  return this.subagentModelSelectionOverrides.get(agentName.trim());
+}
+
+/**
+ * 解析落档的覆盖表（entry data = `{ [agentName]: ModelSelection | null }`）。
+ * 脏数据逐条跳过而不是整表失败：一条坏记录不该连带清空其它 agent 的偏好。
+ */
+export function readSubagentModelSelectionOverridesEntry(
+  data: unknown,
+): Map<string, ModelSelection | null> | undefined {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return undefined;
+  const map = new Map<string, ModelSelection | null>();
+  for (const [agentName, selection] of Object.entries(data as Record<string, unknown>)) {
+    if (selection === null) {
+      map.set(agentName, null);
+      continue;
+    }
+    if (!selection || typeof selection !== "object") continue;
+    const candidate = selection as Partial<ModelSelection>;
+    if (typeof candidate.providerId !== "string" || typeof candidate.modelId !== "string") {
+      continue;
+    }
+    map.set(agentName, cloneModelSelection(candidate as ModelSelection));
+  }
+  return map.size > 0 ? map : undefined;
+}
+
+/** 覆盖表快照（config 种子 / 冷开首帧用）：空表返回 undefined，不伪造「有覆盖」。 */
+export function listSubagentModelSelectionOverrides(
+  this: AgentRuntimeInternal,
+): Record<string, ModelSelection | null> | undefined {
+  if (this.subagentModelSelectionOverrides.size === 0) return undefined;
+  return Object.fromEntries(
+    [...this.subagentModelSelectionOverrides].map(([agentName, selection]) => [
+      agentName,
+      selection ? cloneModelSelection(selection) : null,
+    ]),
+  );
 }

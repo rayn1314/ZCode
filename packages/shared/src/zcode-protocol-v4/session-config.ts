@@ -16,6 +16,12 @@ export const sessionConfigStateSchema = z.object({
   // 必须带 default 才不破坏旧快照/旧发送端的解析；投影经 SessionModeChanged 事件更新。
   mode: z.string().default("build"),
   planEnabled: z.boolean().optional(),
+  /**
+   * 会话级子智能体模型覆盖：键为 agent 名（内置 general-purpose/Explore、插件或用户 agent）。
+   * 值 `null` 表示本会话显式忽略环境级 profile、直接继承父模型；字段缺省 = 无会话覆盖。
+   * 优先级见 spec `session-subagent-model-overrides.md`。
+   */
+  subagentModelSelectionOverrides: z.record(z.string(), modelSelectionSchema.nullable()).optional(),
   /** 明确审批结果；草稿按 interactionId 消费一次，普通 mode 更新不重置它。 */
   permissionGrant: z.object({ interactionId: z.string().min(1) }).optional(),
   /** 最近工具转换的关联，供草稿定向同步；不新增可见历史事件。 */

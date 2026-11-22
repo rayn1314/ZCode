@@ -75,6 +75,9 @@ import {
   discardPendingInput,
   editPendingInputById,
   emitModeChanged,
+  getSubagentModelSelectionOverride,
+  listSubagentModelSelectionOverrides,
+  setSubagentModelSelectionOverride,
   getPendingInputEditLock,
   lockPendingInputEdit,
   releasePendingInputEdit,
@@ -314,6 +317,9 @@ export function installAgentRuntimeMethods(ctor: AgentRuntimeConstructor): void 
   proto.setFollowupMode = setFollowupMode;
   proto.emitModelSelected = emitModelSelected;
   proto.emitModeChanged = emitModeChanged;
+  proto.setSubagentModelSelectionOverride = setSubagentModelSelectionOverride;
+  proto.getSubagentModelSelectionOverride = getSubagentModelSelectionOverride;
+  proto.listSubagentModelSelectionOverrides = listSubagentModelSelectionOverrides;
   proto.discardPersistedPendingSteerInputs = discardPersistedPendingSteerInputs;
   proto.discardHeldPendingInputById = discardHeldPendingInputById;
   proto.clearAllPendingInputs = clearAllPendingInputs;

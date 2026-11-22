@@ -28,6 +28,7 @@ import {
 } from "@/v4/taskListRowActivity.js";
 import { GroupedTaskContextMenuContent } from "@/project-sidebar/grouped/task-context-menu-content.js";
 import { ProjectTaskListContext } from "@/project-sidebar/ProjectTaskListContext.js";
+import { useSessionSubagentConfigDialogStore } from "@/store/sessionSubagentConfigDialogStore.js";
 import { TaskRowActionButton } from "@/workspace-grouped-tasks/task-row-action-button.js";
 import { TaskInteractionBadge } from "@/TaskInteractionBadge.js";
 import { TaskRowIdentityHoverCard } from "@/task-row-hover/index.js";
@@ -329,6 +330,19 @@ function GroupedTaskRowComponent({
     });
     toast(intl.formatMessage({ id: "taskList.feedbackOpened" }));
   };
+  // 「子智能体配置」走侧栏级单例 store：弹窗宿主挂在 ProjectSidebar，
+  // 与分组行不在同一条子树，按侧栏 workspace 键传请求。
+  const handleConfigureSubagents = () => {
+    useSessionSubagentConfigDialogStore.getState().open({
+      ownerWorkspaceKey:
+        presentation.activeWorkspaceKey ?? task.workspaceIdentity?.trim() ?? task.workspacePath,
+      sessionId: task.taskId,
+      workspacePath: task.workspacePath,
+      ...(task.workspaceIdentity ? { workspaceIdentity: task.workspaceIdentity } : {}),
+      ...(remoteSessionId ? { remoteSessionId } : {}),
+      title: taskTitle,
+    });
+  };
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) {
       return;
@@ -518,6 +532,7 @@ function GroupedTaskRowComponent({
           onStartRenameTask={onStartRenameTask}
           onArchiveTask={onArchiveTask}
           onMarkTaskAsUnread={onMarkTaskAsUnread}
+          onConfigureSubagents={handleConfigureSubagents}
           onOpenTaskPathInFileManager={() => void handleOpenTaskPathInFileManager()}
           onCopyText={(label, text) => void handleCopyText(label, text)}
           onOpenProviderConfig={() => void handleOpenProviderConfig()}

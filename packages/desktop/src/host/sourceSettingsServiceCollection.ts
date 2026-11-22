@@ -17,11 +17,13 @@ import {
   IHooksService,
   ISubagentsService,
   IMemoryService,
+  IModelSelectionService,
   IOutputStyleService,
   ISettingsSyncService,
   type IServiceAccessor,
   type ServiceDescriptor,
 } from "@zcode/services";
+import { createRedactedModelSelectionService } from "./redactedModelSelectionService.js";
 import type { SourceServerConnectionState } from "@zcode/shared";
 
 export function shouldDetachSourceSettingsAttachment(state: SourceServerConnectionState): boolean {
@@ -32,7 +34,10 @@ export function shouldDetachSourceSettingsAttachment(state: SourceServerConnecti
 /**
  * Source settings attachment 只暴露 skills/MCP/plugins/hooks/settings-sync 等远端配置面。
  * 模型 Provider 设置永远绑定本地 Environment，远端 Provider 事实只经 Provisioning 单向下发，
- * 因此这里不注册 provider-settings / model-selection。
+ * 因此这里不注册 provider-settings。
+ *
+ * model-selection 是**只读派生视图**，不构成配置事实；但要经 Host 边界脱敏后转发，
+ * 否则远端凭据会随视图回到桌面。规则依据见 spec `remote-model-catalog-read.md`。
  */
 export function createSourceSettingsServiceCollection(
   services: IServiceAccessor | ServiceCollection,
@@ -107,6 +112,12 @@ export function createSourceSettingsServiceCollection(
     .register(
       IMemoryService,
       read(IMemoryService, (accessor) => accessor.memoryService),
+    )
+    .register(
+      IModelSelectionService,
+      createRedactedModelSelectionService(
+        read(IModelSelectionService, (accessor) => accessor.modelSelectionService),
+      ),
     )
     .register(
       IOutputStyleService,

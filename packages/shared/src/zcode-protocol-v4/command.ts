@@ -375,6 +375,13 @@ export const commandPayloadSchemas = {
     mode: z.enum(["build", "edit", "plan", "yolo", "guarded"]),
   }),
   setFollowupMode: z.object({ mode: z.enum(["queue", "guide"]) }),
+  // 会话级子智能体模型覆盖（spec: session-subagent-model-overrides.md）。三态：
+  // 省略 selection = 清除覆盖（回到环境级 profile）；null = 本会话显式继承父模型；
+  // 具体选择 = 固定模型。省略与 null 必须区分，JSON 里只能靠字段缺席表达「清除」。
+  setSubagentModelOverride: z.object({
+    agentName: z.string().trim().min(1),
+    selection: modelSelectionSchema.nullable().optional(),
+  }),
   pauseGoal: z.object({}),
   resumeGoal: z.object({}),
   cancelBackgroundWork: z.object({ workId: z.string() }),
@@ -450,6 +457,7 @@ export const COMMANDS_REQUIRING_BASE_REVISION: ReadonlySet<CommandType> = new Se
   "switchModelConfig",
   "switchCollaborationMode",
   "setFollowupMode",
+  "setSubagentModelOverride",
   "pauseGoal",
   "resumeGoal",
 ]);

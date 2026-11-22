@@ -1,6 +1,6 @@
 import { RemoteTaskDeviceLabel } from "@/remote-connection/RemoteTaskDeviceLabel.js";
 /* eslint-disable max-lines -- task item 同时承载默认列表和 timeline 两行布局的共享交互，先保持动作链路集中避免归档/置顶回归。 */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   Clock,
@@ -42,6 +42,8 @@ import { TaskInteractionBadge } from "@/TaskInteractionBadge.js";
 import { useTaskListItemContextActions } from "@/useTaskListItemContextActions.js";
 import { useFeedbackStore } from "@/feedback/feedbackStore.js";
 import { useModelTrajectoryStore } from "@/store/modelTrajectoryStore.js";
+import { useSessionSubagentConfigDialogStore } from "@/store/sessionSubagentConfigDialogStore.js";
+import { ProjectTaskListContext } from "@/project-sidebar/ProjectTaskListContext.js";
 import { buildTaskFeedbackDescription } from "@/lib/taskFeedbackDraft.js";
 import { toast } from "@/components/ui/toast.js";
 import { buildTaskWorkspaceKey } from "@/lib/taskQueryCache.js";
@@ -960,6 +962,8 @@ export function TaskListItemContextMenuContent({
   const workspaceActionsDisabledReason = workspaceActionsDisabled
     ? (disabledReason ?? intl.formatMessage({ id: "workspaceSidebar.unavailableLocalDirectory" }))
     : undefined;
+  // 侧栏实例的 workspace 键：弹窗宿主挂在侧栏级，按它消费请求，避免多窗口串开。
+  const sidebarWorkspaceKey = useContext(ProjectTaskListContext).activeWorkspaceKey;
   const openFeedbackSubmit = useFeedbackStore((state) => state.openSubmit);
   const {
     taskSessionFile,
@@ -1078,6 +1082,18 @@ export function TaskListItemContextMenuContent({
         useModelTrajectoryStore.getState().requestOpen({
           taskId: task.taskId,
           workspaceKey: task.workspaceIdentity?.trim() || workspacePath,
+          title: taskTitle,
+        });
+      }}
+      onConfigureSubagents={() => {
+        // 会话级子智能体配置：与「调用轨迹」同一套 store 中转，弹窗由侧栏宿主渲染。
+        // 目标环境取任务自己的 workspace 身份，本地任务与远端任务各自落到对应 Host。
+        useSessionSubagentConfigDialogStore.getState().open({
+          ownerWorkspaceKey: sidebarWorkspaceKey ?? task.workspaceIdentity?.trim() ?? workspacePath,
+          sessionId: task.taskId,
+          workspacePath,
+          ...(task.workspaceIdentity ? { workspaceIdentity: task.workspaceIdentity } : {}),
+          ...(remoteSessionId ? { remoteSessionId } : {}),
           title: taskTitle,
         });
       }}
