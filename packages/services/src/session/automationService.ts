@@ -184,17 +184,28 @@ export class AutomationService {
     const nextRunAt = computeInitialAutomationNextRunAt(createParams, createdAt);
     const endedBeforeFirstRun =
       createParams.endAt !== undefined && (nextRunAt ?? Infinity) > createParams.endAt;
-    let execution: ProjectExecutionSnapshot | undefined;
+    // 未绑定会话时由项目解析给出执行快照；绑定会话时只补 hostId（见下方分支）。
+    let execution: Partial<ProjectExecutionSnapshot> | undefined;
     if (createParams.projectId) {
-      if (createParams.targetTaskId) throw new Error("project.bound-task");
-      if (!this.prepareProjectExecution) throw new Error("project.creation-unavailable");
-      // 目标身份决定 projectId 在哪个 Host 的项目表里解析：远端目标不能当本机项目解析。
-      execution = await this.prepareProjectExecution(
-        createParams.projectId,
-        createParams.workspaceIdentity
-          ? { workspaceIdentity: createParams.workspaceIdentity }
-          : undefined,
-      );
+      if (createParams.targetTaskId) {
+        // 绑定既有会话时执行落点只由 targetTaskId 决定，派发不读取项目主目录 / 不新建会话；
+        // 项目解析（主目录缺失、Host 离线）与本次任务无关，跳过以免阻断本可正常触发/立即运行的任务。
+        // hostId 仍按 workspace 身份归属派生，与未绑定路径共用同一套 Host 解析口径。
+        execution = {
+          hostId: resolveAutomationProjectHostId({
+            workspaceIdentity: createParams.workspaceIdentity,
+          }),
+        };
+      } else {
+        if (!this.prepareProjectExecution) throw new Error("project.creation-unavailable");
+        // 目标身份决定 projectId 在哪个 Host 的项目表里解析：远端目标不能当本机项目解析。
+        execution = await this.prepareProjectExecution(
+          createParams.projectId,
+          createParams.workspaceIdentity
+            ? { workspaceIdentity: createParams.workspaceIdentity }
+            : undefined,
+        );
+      }
     }
     return this.repo.create(
       { ...createParams, ...execution },

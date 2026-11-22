@@ -8294,6 +8294,17 @@ const ruRU: Record<string, string> = {
   "automations.error.delete": "Не удалось удалить задачу. Повторите попытку.",
   "automations.error.targetNotFound":
     "Эта запланированная задача не найдена. Возможно, она была удалена.",
+  "automations.error.projectNotFound":
+    "Целевой проект не существует. Возможно, он удалён на целевом устройстве.",
+  "automations.error.projectHostOffline":
+    "Целевое устройство не в сети. Подключитесь и повторите попытку.",
+  "automations.error.projectRootMissing":
+    "Корневой каталог целевого проекта недоступен. Проверьте его и повторите попытку.",
+  "automations.error.projectUnavailable":
+    "Целевое устройство не поддерживает создание задач по проекту.",
+  "automations.error.projectBoundTask":
+    "Целевое устройство не поддерживает сочетание «проект + сеанс выполнения». Обновите целевое устройство и повторите попытку.",
+  "automations.error.automationMissing": "Задача не существует или была удалена.",
   "automations.edit.newTask": "Новая задача",
   "automations.edit.createSubtitle":
     "Настройте, когда запускается задача, что она делает и как работает.",
@@ -8354,6 +8365,41 @@ const ruRU: Record<string, string> = {
   "automations.schedule.customMonthlyWeekday": "Раз в {interval} мес., в первый {day} в {time}",
   "automations.schedule.customYearly": "Раз в {interval} г., {day}.{month} в {time}",
   "automations.schedule.once": "Однократно",
+  "automations.schedule.timezone.local": "Местный часовой пояс {offset}",
+  "automations.schedule.timezone.hint":
+    "Время повторов трактуется в местном часовом поясе ({offset}); облачные проекты также запускаются с этого компьютера.",
+  "automations.schedule.summary.edit": "Изменить расписание",
+  "automations.schedule.summary.startFrom": "Начало {date}",
+  "automations.schedule.summary.maxRuns": "Не более {count} запусков",
+  "automations.schedule.summary.endAt": "Окончание {date}",
+  "automations.schedule.summary.earliestWins": " (что наступит раньше)",
+  "automations.schedule.summary.catchUp": "Догнать пропущенные запуски",
+  "automations.schedule.summary.separator": ", ",
+  "automations.schedule.options.title": "Параметры расписания",
+  "automations.schedule.options.start.label": "Начало",
+  "automations.schedule.options.start.asap": "Начать как можно скорее",
+  "automations.schedule.options.start.asapHint": "С ближайшего подходящего времени",
+  "automations.schedule.options.start.date": "Указать дату",
+  "automations.schedule.options.start.dateRequired": "Дата начала не может быть раньше сегодняшней",
+  "automations.schedule.options.start.futureRequired": "Разовый запуск должен начинаться в будущем",
+  "automations.schedule.options.end.label": "Окончание",
+  "automations.schedule.options.end.runs": "Количество запусков",
+  "automations.schedule.options.end.runsUnlimited": "Без ограничения",
+  "automations.schedule.options.end.runsAtMost": "Не более",
+  "automations.schedule.options.end.runsSuffix": "раз",
+  "automations.schedule.options.end.runsInvalid":
+    "Количество запусков должно быть целым числом не меньше 1",
+  "automations.schedule.options.end.date": "Дата окончания",
+  "automations.schedule.options.end.noDate": "Без даты окончания",
+  "automations.schedule.options.end.onDate": "Указать дату",
+  "automations.schedule.options.end.dateInvalid": "Дата окончания не может быть раньше сегодняшней",
+  "automations.schedule.options.end.bothHint":
+    "Если заданы оба условия, задача завершится по тому, что наступит раньше.",
+  "automations.schedule.options.catchUp.title": "Пропуски",
+  "automations.schedule.options.catchUp.label": "Догнать пропущенные запуски",
+  "automations.schedule.options.catchUp.hint":
+    "Если компьютер выключен в момент запуска, после включения задача выполнится один раз; снимите флажок, чтобы пропустить.",
+  "automations.schedule.undoRemove": "Отменить удаление",
   "automations.time.soon": "скоро",
   "automations.time.justNow": "только что",
   "automations.time.minutes": "{value} мин",
@@ -8418,6 +8464,19 @@ const ruRU: Record<string, string> = {
   "automations.form.cancel": "Отмена",
   "automations.form.save": "Сохранить",
   "automations.form.saving": "Сохранение…",
+  "automations.form.submit.remoteWaiting":
+    "Подключение к целевому устройству. Сохранить можно будет после загрузки каталога моделей.",
+  "automations.form.submit.modelLoading": "Чтение каталога моделей…",
+  "automations.form.submit.modelUnavailable":
+    "Не удалось прочитать каталог моделей целевой среды. Проверьте подключение и повторите попытку.",
+  "automations.form.submit.selectionInvalid":
+    "Текущая конфигурация модели недоступна. Выберите другую модель.",
+  "automations.form.submit.modelNotInCatalog":
+    "Выбранной модели нет в текущем каталоге моделей. Выберите другую.",
+  "automations.form.submit.reasoningRequired":
+    "У выбранной модели нет доступных уровней рассуждения. Выберите другую модель.",
+  "automations.warning.completedOnSave":
+    "Задача сохранена, но время окончания раньше первого запуска, поэтому задача сразу завершилась. Измените время окончания и включите её снова.",
   "automations.unsaved.title": "Отменить черновик запланированной задачи?",
   "automations.unsaved.description": "Изменения этой запланированной задачи будут потеряны",
   "automations.unsaved.discard": "Отменить",

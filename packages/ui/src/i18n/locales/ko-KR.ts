@@ -8143,6 +8143,16 @@ const koKR: Record<string, string> = {
   "automations.error.restart": "작업을 다시 시작할 수 없습니다. 다시 시도하세요.",
   "automations.error.delete": "작업을 삭제할 수 없습니다. 다시 시도하세요.",
   "automations.error.targetNotFound": "이 예약된 작업을 찾을 수 없습니다. 삭제되었을 수 있습니다.",
+  "automations.error.projectNotFound":
+    "대상 프로젝트가 존재하지 않습니다. 대상 기기에서 삭제되었을 수 있습니다.",
+  "automations.error.projectHostOffline": "대상 기기가 오프라인입니다. 연결한 후 다시 시도하세요.",
+  "automations.error.projectRootMissing":
+    "대상 프로젝트의 루트 디렉터리를 사용할 수 없습니다. 확인한 후 다시 시도하세요.",
+  "automations.error.projectUnavailable":
+    "대상 기기는 프로젝트 단위 작업 생성을 지원하지 않습니다.",
+  "automations.error.projectBoundTask":
+    "대상 기기는 '프로젝트 + 실행 세션' 조합을 지원하지 않습니다. 대상 기기를 업데이트한 후 다시 시도하세요.",
+  "automations.error.automationMissing": "작업이 존재하지 않거나 삭제되었습니다.",
   "automations.edit.newTask": "새 작업",
   "automations.edit.createSubtitle": "이 작업의 실행 시점, 수행 내용, 작동 방식을 구성합니다.",
   "automations.edit.editSubtitle": "이 작업의 실행 시점, 수행 내용, 작동 방식을 조정합니다.",
@@ -8201,6 +8211,40 @@ const koKR: Record<string, string> = {
   "automations.schedule.customMonthlyWeekday": "{interval}개월마다 첫 번째 {day} {time}",
   "automations.schedule.customYearly": "{interval}년마다 {month}/{day} {time}",
   "automations.schedule.once": "1회",
+  "automations.schedule.timezone.local": "로컬 시간대 {offset}",
+  "automations.schedule.timezone.hint":
+    "반복 시간은 로컬 시간대({offset})로 해석됩니다. 클라우드 프로젝트도 이 기기에서 시각에 맞춰 실행됩니다.",
+  "automations.schedule.summary.edit": "일정 수정",
+  "automations.schedule.summary.startFrom": "{date}부터 시작",
+  "automations.schedule.summary.maxRuns": "최대 {count}회",
+  "automations.schedule.summary.endAt": "{date}에 종료",
+  "automations.schedule.summary.earliestWins": " (먼저 도달한 조건 적용)",
+  "automations.schedule.summary.catchUp": "놓친 실행 보충",
+  "automations.schedule.summary.separator": ", ",
+  "automations.schedule.options.title": "일정 옵션",
+  "automations.schedule.options.start.label": "시작",
+  "automations.schedule.options.start.asap": "가능한 한 빨리 시작",
+  "automations.schedule.options.start.asapHint": "다음 일치 시각에 시작",
+  "automations.schedule.options.start.date": "날짜 지정",
+  "automations.schedule.options.start.dateRequired": "시작 날짜는 오늘보다 이를 수 없습니다",
+  "automations.schedule.options.start.futureRequired":
+    "일회성 작업의 시작 시각은 현재보다 이후여야 합니다",
+  "automations.schedule.options.end.label": "종료",
+  "automations.schedule.options.end.runs": "실행 횟수",
+  "automations.schedule.options.end.runsUnlimited": "횟수 제한 없음",
+  "automations.schedule.options.end.runsAtMost": "최대",
+  "automations.schedule.options.end.runsSuffix": "회",
+  "automations.schedule.options.end.runsInvalid": "실행 횟수는 1 이상의 정수여야 합니다",
+  "automations.schedule.options.end.date": "종료 날짜",
+  "automations.schedule.options.end.noDate": "종료 날짜 없음",
+  "automations.schedule.options.end.onDate": "날짜 지정",
+  "automations.schedule.options.end.dateInvalid": "종료 날짜는 오늘보다 이를 수 없습니다",
+  "automations.schedule.options.end.bothHint": "둘 다 설정하면 먼저 도달한 조건으로 종료됩니다.",
+  "automations.schedule.options.catchUp.title": "놓친 실행",
+  "automations.schedule.options.catchUp.label": "놓친 실행 보충",
+  "automations.schedule.options.catchUp.hint":
+    "예정 시각에 기기가 꺼져 있었다면 켜진 뒤 한 번 보충 실행합니다. 선택하지 않으면 해당 회차를 건너뜁니다.",
+  "automations.schedule.undoRemove": "삭제 취소",
   "automations.time.soon": "곧",
   "automations.time.justNow": "방금",
   "automations.time.minutes": "{value}분",
@@ -8264,6 +8308,19 @@ const koKR: Record<string, string> = {
   "automations.form.cancel": "취소",
   "automations.form.save": "저장",
   "automations.form.saving": "저장 중…",
+  "automations.form.submit.remoteWaiting":
+    "대상 기기에 연결하는 중입니다. 모델 카탈로그가 준비되면 저장할 수 있습니다.",
+  "automations.form.submit.modelLoading": "모델 카탈로그를 읽는 중…",
+  "automations.form.submit.modelUnavailable":
+    "대상 환경의 모델 카탈로그를 읽을 수 없습니다. 연결을 확인한 후 다시 시도하세요.",
+  "automations.form.submit.selectionInvalid":
+    "현재 모델 구성은 사용할 수 없습니다. 다시 선택하세요.",
+  "automations.form.submit.modelNotInCatalog":
+    "선택한 모델이 현재 모델 카탈로그에 없습니다. 다시 선택하세요.",
+  "automations.form.submit.reasoningRequired":
+    "선택한 모델에 사용 가능한 사고 단계가 없습니다. 다른 모델을 선택하세요.",
+  "automations.warning.completedOnSave":
+    "작업이 저장되었지만 종료 시간이 첫 실행보다 빨라 작업이 즉시 종료되었습니다. 종료 시간을 조정한 후 다시 활성화하세요.",
   "automations.unsaved.title": "예약된 작업 초안을 삭제하시겠습니까?",
   "automations.unsaved.description": "이 예약된 작업의 변경 사항이 사라집니다",
   "automations.unsaved.discard": "삭제",

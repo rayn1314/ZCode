@@ -8339,6 +8339,17 @@ const jaJP: Record<string, string> = {
   "automations.error.delete": "タスクを削除できませんでした。もう一度お試しください。",
   "automations.error.targetNotFound":
     "このスケジュールタスクが見つかりませんでした。削除された可能性があります。",
+  "automations.error.projectNotFound":
+    "対象プロジェクトが存在しません。対象デバイスで削除された可能性があります。",
+  "automations.error.projectHostOffline":
+    "対象デバイスがオフラインです。接続してから再試行してください。",
+  "automations.error.projectRootMissing":
+    "対象プロジェクトのルートディレクトリを利用できません。確認してから再試行してください。",
+  "automations.error.projectUnavailable":
+    "対象デバイスはプロジェクト単位のタスク作成に対応していません。",
+  "automations.error.projectBoundTask":
+    "対象デバイスは「プロジェクト + 実行セッション」の組み合わせに対応していません。対象デバイスを更新してから再試行してください。",
+  "automations.error.automationMissing": "タスクが存在しないか、削除されています。",
   "automations.edit.newTask": "新しいタスク",
   "automations.edit.createSubtitle":
     "このタスクをいつ実行し、何を行い、どのように動作するかを構成します。",
@@ -8399,6 +8410,40 @@ const jaJP: Record<string, string> = {
   "automations.schedule.customMonthlyWeekday": "{interval} か月ごとの最初の {day}の {time}",
   "automations.schedule.customYearly": "{interval} 年ごとの {month}/{day}の {time}",
   "automations.schedule.once": "1 回のみ",
+  "automations.schedule.timezone.local": "ローカルタイムゾーン {offset}",
+  "automations.schedule.timezone.hint":
+    "繰り返し時刻はローカルタイムゾーン（{offset}）で解釈されます。クラウドプロジェクトもこのマシンが時刻に起動します。",
+  "automations.schedule.summary.edit": "スケジュールを変更",
+  "automations.schedule.summary.startFrom": "{date} から開始",
+  "automations.schedule.summary.maxRuns": "最大 {count} 回",
+  "automations.schedule.summary.endAt": "{date} に終了",
+  "automations.schedule.summary.earliestWins": "（早い方が適用）",
+  "automations.schedule.summary.catchUp": "見逃しを補完実行",
+  "automations.schedule.summary.separator": "、",
+  "automations.schedule.options.title": "スケジュールオプション",
+  "automations.schedule.options.start.label": "開始",
+  "automations.schedule.options.start.asap": "できるだけ早く開始",
+  "automations.schedule.options.start.asapHint": "次に一致する時刻から開始",
+  "automations.schedule.options.start.date": "日付を指定",
+  "automations.schedule.options.start.dateRequired": "開始日は今日より前にできません",
+  "automations.schedule.options.start.futureRequired":
+    "単発タスクの開始時刻は現在より後である必要があります",
+  "automations.schedule.options.end.label": "終了",
+  "automations.schedule.options.end.runs": "実行回数",
+  "automations.schedule.options.end.runsUnlimited": "回数無制限",
+  "automations.schedule.options.end.runsAtMost": "最大",
+  "automations.schedule.options.end.runsSuffix": "回",
+  "automations.schedule.options.end.runsInvalid": "実行回数は 1 以上の整数である必要があります",
+  "automations.schedule.options.end.date": "終了日",
+  "automations.schedule.options.end.noDate": "終了日を設定しない",
+  "automations.schedule.options.end.onDate": "日付を指定",
+  "automations.schedule.options.end.dateInvalid": "終了日は今日より前にできません",
+  "automations.schedule.options.end.bothHint": "両方を設定した場合、先に到達した方で終了します。",
+  "automations.schedule.options.catchUp.title": "見逃し",
+  "automations.schedule.options.catchUp.label": "見逃しを補完実行",
+  "automations.schedule.options.catchUp.hint":
+    "予定時刻に本機が起動していない場合、起動後に 1 回補完実行します。チェックしない場合はその回をスキップします。",
+  "automations.schedule.undoRemove": "削除を取り消す",
   "automations.time.soon": "まもなく",
   "automations.time.justNow": "たった今",
   "automations.time.minutes": "{value}分",
@@ -8462,6 +8507,19 @@ const jaJP: Record<string, string> = {
   "automations.form.cancel": "キャンセル",
   "automations.form.save": "保存",
   "automations.form.saving": "保存中…",
+  "automations.form.submit.remoteWaiting":
+    "対象デバイスに接続中です。モデルカタログの準備ができたら保存できます。",
+  "automations.form.submit.modelLoading": "モデルカタログを読み込み中…",
+  "automations.form.submit.modelUnavailable":
+    "対象環境のモデルカタログを読み込めません。接続を確認してから再試行してください。",
+  "automations.form.submit.selectionInvalid":
+    "現在のモデル設定は利用できません。選択し直してください。",
+  "automations.form.submit.modelNotInCatalog":
+    "選択したモデルは現在のモデルカタログにありません。選択し直してください。",
+  "automations.form.submit.reasoningRequired":
+    "選択したモデルには利用可能な思考レベルがありません。別のモデルを選択してください。",
+  "automations.warning.completedOnSave":
+    "タスクは保存されましたが、終了時刻が初回実行より前のため、タスクはすぐに終了しました。終了時刻を調整してから再度有効にしてください。",
   "automations.unsaved.title": "スケジュールタスクの下書きを破棄しますか？",
   "automations.unsaved.description": "このスケジュールタスクへの変更は失われます",
   "automations.unsaved.discard": "破棄",

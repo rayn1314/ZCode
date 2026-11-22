@@ -7,7 +7,7 @@ const editViewSource = await readFile(
 );
 
 describe("automation schedule input height", () => {
-  it("keeps every schedule state at 36px without wrapping added tags", () => {
+  it("keeps the main row at 36px and moves start/end/catch-up into the summary dialog", () => {
     const readOnlyStart = editViewSource.indexOf("{preserveSessionCreatedSchedule ? (");
     const addScheduleStart = editViewSource.indexOf("{scheduleRemoved ? (", readOnlyStart);
     const selectedScheduleStart = editViewSource.indexOf(
@@ -15,7 +15,7 @@ describe("automation schedule input height", () => {
       addScheduleStart,
     );
     const selectedScheduleEnd = editViewSource.indexOf(
-      "<CustomRepeatDialog",
+      "<AutomationScheduleOptionsDialog",
       selectedScheduleStart,
     );
 
@@ -40,11 +40,14 @@ describe("automation schedule input height", () => {
     expect(selectedScheduleSource).toContain(
       "inline-flex h-auto items-center gap-0.5 rounded-full bg-hover py-px",
     );
-    // 主行仍是单行 36px：开始/结束/补跑这些正交选项放在第二行，不能回塞进主行。
-    const secondRowStart = selectedScheduleSource.indexOf("第二行：把「什么时候开始」");
+
+    // 主行只保留可编辑控件；第二行是一句话摘要按钮，开始/结束/补跑全部移入弹窗。
+    const secondRowStart = selectedScheduleSource.indexOf("第二行：一句话摘要");
+    const secondRowEnd = selectedScheduleSource.indexOf("{oneShotScheduleInvalid", secondRowStart);
     expect(secondRowStart).toBeGreaterThan(0);
+    expect(secondRowEnd).toBeGreaterThan(secondRowStart);
     const scheduleBarSource = selectedScheduleSource.slice(0, secondRowStart);
-    const scheduleOptionsSource = selectedScheduleSource.slice(secondRowStart);
+    const summarySource = selectedScheduleSource.slice(secondRowStart, secondRowEnd);
 
     expect(scheduleBarSource).not.toContain("bg-[#363636]");
     expect(scheduleBarSource).not.toContain("bg-[#404040]");
@@ -53,14 +56,24 @@ describe("automation schedule input height", () => {
     expect(scheduleBarSource).not.toContain("rounded-md");
     expect(scheduleBarSource).not.toContain("rounded-[8px]");
     expect(scheduleBarSource).toContain("overflow-hidden");
-    expect(scheduleBarSource).toContain("min-w-0 flex-1 truncate text-ui-base");
+    expect(scheduleBarSource).toContain("automations.schedule.timezone.local");
     expect(scheduleBarSource).not.toContain("min-h-9");
     expect(scheduleBarSource).not.toContain("flex-wrap");
     expect(scheduleBarSource).not.toContain("basis-full");
-    // 第二行允许换行（窄宽度下三种选项需要折行），但同样不能出现半截输入高度的旧值。
-    expect(scheduleOptionsSource).toContain("automations.form.start.label");
-    expect(scheduleOptionsSource).toContain("automations.form.ends.label");
-    expect(scheduleOptionsSource).toContain("automations.form.catchUp.label");
+    // 主行不再内联预览文本，也不再出现结束/补跑控件。
+    expect(scheduleBarSource).not.toContain("TID_AUTOMATION_SCHEDULE_PREVIEW");
+    expect(scheduleBarSource).not.toContain("automations.form.ends.maxRunsPrefix");
+    expect(scheduleBarSource).not.toContain("catchUpMissed");
+
+    expect(summarySource).toContain("TID_AUTOMATION_SCHEDULE_OPTIONS_OPEN");
+    expect(summarySource).toContain("TID_AUTOMATION_SCHEDULE_PREVIEW");
+    expect(summarySource).toContain("automations.schedule.summary.edit");
+    expect(summarySource).toContain("AutomationChevronDownIcon");
+    expect(summarySource).not.toContain("EndDatePicker");
+    expect(summarySource).not.toContain("automations.form.start.label");
+    expect(summarySource).not.toContain("automations.form.ends.label");
+    expect(summarySource).not.toContain("automations.form.catchUp.label");
+    expect(summarySource).not.toContain("TID_AUTOMATION_START_DATE_PICK");
   });
 
   it("Task title 与所有 Schedule 状态使用全局 Input 描边", () => {

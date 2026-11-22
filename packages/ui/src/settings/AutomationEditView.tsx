@@ -5,14 +5,12 @@ import { completeNewModelSelection } from "@zcode/provider";
 import {
   ArrowLeft,
   ArrowRight,
-  CalendarDays,
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   FolderOpen,
   MessageCircle,
+  Undo2,
   X,
 } from "lucide-react";
 import {
@@ -39,8 +37,9 @@ import {
   TID_AUTOMATION_RUN_NOW,
   TID_AUTOMATION_SCHEDULE_ADD,
   TID_AUTOMATION_SCHEDULE_DELETE,
+  TID_AUTOMATION_SCHEDULE_OPTIONS_OPEN,
   TID_AUTOMATION_SCHEDULE_PREVIEW,
-  TID_AUTOMATION_START_DATE_PICK,
+  TID_AUTOMATION_SCHEDULE_UNDO,
   TID_AUTOMATION_YEAR_DAY_OPTION,
   TID_AUTOMATION_YEAR_MONTH_OPTION,
   TID_AUTOMATION_YEAR_MONTHDAY,
@@ -147,7 +146,7 @@ import { useAutomationProjectDisplayResolver } from "@/settings/automationProjec
 import {
   buildCronExpr,
   canVisualizeCronInAutomationEditor,
-  describeCronBuilder,
+  describeAutomationScheduleSummary,
   formatDateTime,
   formatDuration,
   formatGmtOffset,
@@ -155,12 +154,19 @@ import {
   parseCronToBuilder,
   parseStartDateValue,
   resolveAutomationStatusKind,
+  resolveAutomationSubmitDisabledReason,
   WEEKDAY_ORDER,
   type AutomationStatusKind,
   type CronBuilderState,
   type CronFrequency,
   type CustomRepeatUnit,
 } from "@/settings/automationFormat.js";
+import {
+  EndDatePicker,
+  localDateEndTimestamp,
+  toDateInputValue,
+} from "@/settings/automationScheduleDatePicker.js";
+import { AutomationScheduleOptionsDialog } from "@/settings/AutomationScheduleOptionsDialog.js";
 import type {
   AutomationRunsEntry,
   CreateAutomationInput,
@@ -240,10 +246,6 @@ function CustomRepeatSelectIndicator() {
       <ChevronDown className="size-4" strokeWidth={2} />
     </span>
   );
-}
-
-function CustomRepeatCalendarIcon({ className }: { className?: string }) {
-  return <CalendarDays className={className} strokeWidth={2} />;
 }
 
 /**
@@ -496,149 +498,6 @@ function WeekdayPicker({
             </button>
           );
         })}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function toDateInputValue(timestamp: number | undefined): string {
-  const date = timestamp ? new Date(timestamp) : new Date(Date.now() + 24 * 60 * 60 * 1_000);
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
-}
-
-function localDateEndTimestamp(value: string): number | undefined {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return undefined;
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 23, 59, 59, 999);
-  return Number.isNaN(date.getTime()) ? undefined : date.getTime();
-}
-
-function parseDateInputValue(value: string): Date | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return null;
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function EndDatePicker({
-  disabled,
-  intl,
-  min,
-  onChange,
-  value,
-}: {
-  disabled: boolean;
-  intl: ReturnType<typeof useZCodeIntl>["intl"];
-  min: string;
-  onChange: (value: string) => void;
-  value: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const selectedDate = parseDateInputValue(value);
-  const minDate = parseDateInputValue(min);
-  const [visibleMonth, setVisibleMonth] = useState(() => selectedDate ?? minDate ?? new Date());
-
-  useEffect(() => {
-    if (open && selectedDate) setVisibleMonth(selectedDate);
-  }, [open, selectedDate?.getTime()]);
-
-  const year = visibleMonth.getFullYear();
-  const month = visibleMonth.getMonth();
-  const firstWeekday = new Date(year, month, 1).getDay();
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const todayValue = toDateInputValue(Date.now());
-  const monthLabel = intl.formatMessage(
-    { id: "automations.customRepeat.monthLabel" },
-    { year: String(year), month: String(month + 1) },
-  );
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          disabled={disabled}
-          className="inline-flex h-9 w-[135px] items-center justify-center gap-1.5 rounded-lg border border-input-border bg-input pl-3 pr-3.5 text-ui-base font-normal leading-5 tracking-[-0.18px] text-foreground transition-colors hover:border-input-border-hover hover:bg-input/80 data-[state=open]:border-input-border-hover data-[state=open]:bg-input/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-input-border disabled:hover:bg-input"
-        >
-          <CustomRepeatCalendarIcon className="size-5 shrink-0 text-foreground-subtle" />
-          <span className="tabular-nums">
-            {selectedDate
-              ? `${selectedDate.getFullYear()}/${pad2(selectedDate.getMonth() + 1)}/${pad2(selectedDate.getDate())}`
-              : value}
-          </span>
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" sideOffset={6} className="w-72 p-3">
-        <div className="mb-3 flex h-8 items-center justify-between">
-          <span className="text-ui-sm font-medium text-foreground">{monthLabel}</span>
-          <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => setVisibleMonth(new Date(year, month - 1, 1))}
-              aria-label={intl.formatMessage({
-                id: "automations.customRepeat.previousMonth",
-              })}
-            >
-              <ChevronLeft className="size-4" />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => setVisibleMonth(new Date(year, month + 1, 1))}
-              aria-label={intl.formatMessage({
-                id: "automations.customRepeat.nextMonth",
-              })}
-            >
-              <ChevronRight className="size-4" />
-            </Button>
-          </div>
-        </div>
-        <div className="grid grid-cols-7 gap-1">
-          {[0, 1, 2, 3, 4, 5, 6].map((day) => (
-            <span
-              key={day}
-              className="flex size-8 items-center justify-center text-ui-sm text-foreground-subtlest"
-            >
-              {intl.formatMessage({ id: `automations.weekday.${day}` })}
-            </span>
-          ))}
-          {Array.from({ length: firstWeekday }, (_, index) => (
-            <span key={`blank-${index}`} className="size-8" />
-          ))}
-          {Array.from({ length: daysInMonth }, (_, index) => index + 1).map((day) => {
-            const dateValue = `${year}-${pad2(month + 1)}-${pad2(day)}`;
-            const selected = dateValue === value;
-            const isToday = dateValue === todayValue;
-            const unavailable = dateValue < min;
-            return (
-              <button
-                key={day}
-                type="button"
-                disabled={unavailable}
-                onClick={() => {
-                  onChange(dateValue);
-                  setOpen(false);
-                }}
-                className={cn(
-                  "flex size-8 items-center justify-center rounded-[8px] text-ui-base tabular-nums transition-colors",
-                  selected
-                    ? "bg-primary text-primary-foreground"
-                    : "text-foreground hover:bg-menu-hover",
-                  isToday && !selected && "ring-1 ring-inset ring-border-hover",
-                  unavailable && "cursor-not-allowed text-foreground-subtlest opacity-35",
-                )}
-              >
-                {day}
-              </button>
-            );
-          })}
-          {Array.from({ length: 42 - firstWeekday - daysInMonth }, (_, index) => (
-            <span key={`trailing-blank-${index}`} className="size-8" />
-          ))}
-        </div>
       </PopoverContent>
     </Popover>
   );
@@ -1281,6 +1140,15 @@ export function AutomationEditView({
   // 执行截止单独告警：必填字段走 validationErrors，截止是「可空但必须未来」的字段类。
   const [deadlineError, setDeadlineError] = useState(false);
   const [customRepeatOpen, setCustomRepeatOpen] = useState(false);
+  // 「调度选项」弹窗只编辑开始/结束/补跑；频率与时间仍在主行，避免两处都能改同一份事实。
+  const [scheduleOptionsOpen, setScheduleOptionsOpen] = useState(false);
+  // 删除调度前的完整草稿快照：撤销是纯内存恢复，不写库、不触发确认框。
+  const removedScheduleSnapshotRef = useRef<{
+    builder: CronBuilderState;
+    endAt: number | undefined;
+    maxRunsInput: string;
+    catchUpMissed: boolean;
+  } | null>(null);
   const [touchedFields, setTouchedFields] = useState<ReadonlySet<AutomationEditDirtyField>>(
     () => new Set(),
   );
@@ -1341,9 +1209,13 @@ export function AutomationEditView({
   useEffect(() => {
     setTab("settings");
     setRunsPage(1);
+    // 切换编辑对象时关闭「调度选项」弹窗，避免弹窗里残留上一个任务的开始/结束设置。
+    setScheduleOptionsOpen(false);
     setTouchedFields(new Set());
     setValidationErrors(new Set());
     touchedFieldBaselinesRef.current = {};
+    // 切换编辑对象时清空撤销快照，避免「新建任务」误用上一个任务删除前的调度。
+    removedScheduleSnapshotRef.current = null;
     if (editing) {
       setScheduleRemoved(false);
       titleTouchedRef.current = false;
@@ -1476,6 +1348,7 @@ export function AutomationEditView({
   }, []);
 
   const handleRemoveSchedule = useCallback(() => {
+    removedScheduleSnapshotRef.current = { builder, endAt, maxRunsInput, catchUpMissed };
     markFieldTouched("schedule");
     setScheduleRemoved(true);
     // 删除计划后 cronExpr 为空即纯模板形态，属合法任务定义，不再需要清字段校验。
@@ -1483,7 +1356,20 @@ export function AutomationEditView({
       automationId: editing?.automationId ?? null,
       validationVisible: false,
     });
-  }, [editing?.automationId, markFieldTouched]);
+  }, [builder, catchUpMissed, editing?.automationId, endAt, markFieldTouched, maxRunsInput]);
+
+  // 撤销移除：恢复删除前的调度草稿并重新标记已修改，保存前仍只停留在表单层。
+  const handleUndoScheduleRemoval = useCallback(() => {
+    const snapshot = removedScheduleSnapshotRef.current;
+    if (snapshot) {
+      markFieldTouched("schedule");
+      setBuilder(snapshot.builder);
+      setEndAt(snapshot.endAt);
+      setMaxRunsInput(snapshot.maxRunsInput);
+      setCatchUpMissed(snapshot.catchUpMissed);
+    }
+    setScheduleRemoved(false);
+  }, [markFieldTouched]);
 
   useEffect(() => {
     onLoadRunsRef.current = onLoadRuns;
@@ -1519,9 +1405,10 @@ export function AutomationEditView({
           : buildCronExpr(builder),
     [builder, editing?.cronExpr, preserveSessionCreatedSchedule, scheduleRemoved],
   );
-  const schedulePreview = useMemo(
-    () => (cronExpr ? describeCronBuilder(builder, intl) : ""),
-    [builder, cronExpr, intl],
+  // 第二行摘要：只描述非默认设置（开始日期/最多次数/结束日期/补跑），规则部分复用 cron builder 文案。
+  const scheduleSummary = useMemo(
+    () => describeAutomationScheduleSummary(builder, endAt, maxRunsInput, catchUpMissed, intl),
+    [builder, catchUpMissed, endAt, intl, maxRunsInput],
   );
   const selectedWorkspace: AutomationWorkspaceOption | null =
     findAutomationWorkspaceOptionByKey(workspaceOptions, workspaceKey) ??
@@ -1791,6 +1678,29 @@ export function AutomationEditView({
     requiredFieldErrors.length === 0 &&
     !deadlineInvalid &&
     !oneShotScheduleInvalid;
+  // 按钮置灰时在左侧说明原因；判定逻辑放在纯函数里，视图只传原始事实。
+  const submitDisabledReason = useMemo(() => {
+    if (submissionContextReady || saving) return null;
+    const modelState = modelSelectionRead.state;
+    return resolveAutomationSubmitDisabledReason({
+      workspaceTargetRequired,
+      hasWorkspace: hasValidWorkspace,
+      modelStatus: modelState.status,
+      unavailableReason: modelState.status === "unavailable" ? modelState.reason : undefined,
+      selectionInvalid: Boolean(modelSelectionView?.selectionIssue),
+      modelMissing: selectedModelItem === null,
+      reasoningLevel: effectiveReasoningLevel,
+    });
+  }, [
+    effectiveReasoningLevel,
+    hasValidWorkspace,
+    modelSelectionRead.state,
+    modelSelectionView,
+    saving,
+    selectedModelItem,
+    submissionContextReady,
+    workspaceTargetRequired,
+  ]);
 
   const requestRequiredFieldValidation = useCallback(
     (source: "save" | "run-now") => {
@@ -2176,6 +2086,8 @@ export function AutomationEditView({
   const editStatus = editing ? resolveAutomationStatusKind(editing) : null;
   const showEditingSettingsActions = Boolean(editing && tab === "settings");
   const showCreateSettingsAction = !editing && tab === "settings";
+  // 禁用原因跟随提交按钮出现（历史 tab 没有提交按钮，不单独显示原因）。
+  const showSubmitAction = showEditingSettingsActions || showCreateSettingsAction;
 
   return (
     <>
@@ -2219,6 +2131,11 @@ export function AutomationEditView({
           />
 
           <div className="flex items-center gap-1.5">
+            {showSubmitAction && submitDisabledReason ? (
+              <span className="max-w-64 text-right text-ui-sm leading-4 text-foreground-subtle">
+                {intl.formatMessage({ id: submitDisabledReason.id })}
+              </span>
+            ) : null}
             {editing ? (
               <>
                 {showEditingSettingsActions ? (
@@ -2642,7 +2559,10 @@ export function AutomationEditView({
                             }}
                           />
                           <span className="whitespace-nowrap text-foreground-subtle">
-                            {formatGmtOffset()}
+                            {intl.formatMessage(
+                              { id: "automations.schedule.timezone.local" },
+                              { offset: formatGmtOffset() },
+                            )}
                           </span>
                         </>
                       ) : null}
@@ -2758,18 +2678,15 @@ export function AutomationEditView({
                               setBuilder((prev) => ({ ...prev, hour, minute }));
                             }}
                           />
-                          <span className="text-foreground-subtle">{formatGmtOffset()}</span>
+                          <span className="whitespace-nowrap text-foreground-subtle">
+                            {intl.formatMessage(
+                              { id: "automations.schedule.timezone.local" },
+                              { offset: formatGmtOffset() },
+                            )}
+                          </span>
                         </>
                       ) : null}
 
-                      {schedulePreview ? (
-                        <span
-                          data-testid={TID_AUTOMATION_SCHEDULE_PREVIEW}
-                          className="min-w-0 flex-1 truncate text-ui-base text-foreground-subtle sm:ml-1"
-                        >
-                          {schedulePreview}
-                        </span>
-                      ) : null}
                       <button
                         type="button"
                         data-testid={TID_AUTOMATION_SCHEDULE_DELETE}
@@ -2781,144 +2698,27 @@ export function AutomationEditView({
                       </button>
                     </div>
 
-                    {/* 第二行：把「什么时候开始」「什么时候结束」「错过怎么办」从频率里拆出来。
-                        放在同一字段内而不是塞进主行，避免标签行被撑高（主行是 36px 固定高度）。 */}
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pl-1 pt-1 text-ui-base leading-5 text-foreground-subtle">
-                      {builder.frequency !== "none" ? (
-                        <span className="inline-flex items-center gap-1.5">
-                          <span>{intl.formatMessage({ id: "automations.form.start.label" })}</span>
-                          {builder.startDate ? (
-                            <>
-                              <EndDatePicker
-                                value={builder.startDate}
-                                min={toDateInputValue(Date.now())}
-                                disabled={false}
-                                intl={intl}
-                                onChange={(value) => {
-                                  markFieldTouched("schedule");
-                                  setBuilder((prev) => ({ ...prev, startDate: value }));
-                                }}
-                              />
-                              <button
-                                type="button"
-                                className="text-foreground-subtle underline-offset-2 hover:text-foreground hover:underline"
-                                onClick={() => {
-                                  markFieldTouched("schedule");
-                                  setBuilder((prev) => ({ ...prev, startDate: undefined }));
-                                }}
-                              >
-                                {intl.formatMessage({ id: "automations.form.start.asap" })}
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              data-testid={TID_AUTOMATION_START_DATE_PICK}
-                              className="rounded-full bg-hover px-2 py-px text-foreground hover:bg-selected"
-                              onClick={() => {
-                                markFieldTouched("schedule");
-                                setBuilder((prev) => ({
-                                  ...prev,
-                                  startDate: toDateInputValue(Date.now()),
-                                }));
-                              }}
-                            >
-                              {intl.formatMessage({ id: "automations.form.start.asap" })}
-                            </button>
-                          )}
-                        </span>
-                      ) : null}
-
-                      <span className="inline-flex items-center gap-1.5">
-                        <span>{intl.formatMessage({ id: "automations.form.ends.label" })}</span>
-                        {builder.frequency === "none" ? (
-                          <span>{intl.formatMessage({ id: "automations.form.ends.once" })}</span>
-                        ) : (
-                          <>
-                            <span className="inline-flex items-center gap-1">
-                              <span>
-                                {intl.formatMessage({
-                                  id: "automations.form.ends.maxRunsPrefix",
-                                })}
-                              </span>
-                              <Input
-                                value={maxRunsInput}
-                                inputMode="numeric"
-                                placeholder={intl.formatMessage({
-                                  id: "automations.form.ends.maxRunsPlaceholder",
-                                })}
-                                onChange={(event) => {
-                                  markFieldTouched("schedule");
-                                  // 只接受非负整数文本，避免把 "1e3" / "-2" 写进 maxRuns。
-                                  const next = event.target.value.replace(/\D/g, "");
-                                  setMaxRunsInput(next);
-                                }}
-                                className="h-7 w-14 rounded-lg border-input-border bg-input px-2 text-center tabular-nums text-foreground"
-                              />
-                              <span>
-                                {intl.formatMessage({
-                                  id: "automations.form.ends.maxRunsSuffix",
-                                })}
-                              </span>
-                            </span>
-                            <span className="inline-flex items-center gap-1">
-                              {endAt !== undefined ? (
-                                <>
-                                  <EndDatePicker
-                                    value={toDateInputValue(endAt)}
-                                    min={toDateInputValue(Date.now())}
-                                    disabled={false}
-                                    intl={intl}
-                                    onChange={(value) => {
-                                      markFieldTouched("schedule");
-                                      setEndAt(localDateEndTimestamp(value));
-                                    }}
-                                  />
-                                  <button
-                                    type="button"
-                                    className="text-foreground-subtle underline-offset-2 hover:text-foreground hover:underline"
-                                    onClick={() => {
-                                      markFieldTouched("schedule");
-                                      setEndAt(undefined);
-                                    }}
-                                  >
-                                    {intl.formatMessage({ id: "automations.form.ends.never" })}
-                                  </button>
-                                </>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="rounded-full bg-hover px-2 py-px text-foreground hover:bg-selected"
-                                  onClick={() => {
-                                    markFieldTouched("schedule");
-                                    setEndAt(
-                                      localDateEndTimestamp(
-                                        toDateInputValue(Date.now() + 7 * 24 * 60 * 60_000),
-                                      ),
-                                    );
-                                  }}
-                                >
-                                  {intl.formatMessage({ id: "automations.form.ends.onDate" })}
-                                </button>
-                              )}
-                            </span>
-                          </>
-                        )}
+                    {/* 第二行：一句话摘要。开始/结束/错过全部收进「调度选项」弹窗，
+                        主行保持 36px 单行；摘要整体是弹窗入口，不再重复主行已经展示的频率与时间。 */}
+                    <button
+                      type="button"
+                      data-testid={TID_AUTOMATION_SCHEDULE_OPTIONS_OPEN}
+                      aria-label={intl.formatMessage({
+                        id: "automations.schedule.summary.edit",
+                      })}
+                      onClick={() => setScheduleOptionsOpen(true)}
+                      className="flex min-w-0 items-center gap-1 rounded-full pl-1 pt-1 text-left text-ui-base leading-5 text-foreground-subtle transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-input-border-focused"
+                    >
+                      <span
+                        data-testid={TID_AUTOMATION_SCHEDULE_PREVIEW}
+                        className="min-w-0 truncate"
+                      >
+                        {scheduleSummary}
                       </span>
-
-                      <label className="inline-flex cursor-pointer items-center gap-1.5">
-                        <input
-                          type="checkbox"
-                          checked={catchUpMissed}
-                          className="size-3.5 accent-primary"
-                          onChange={(event) => {
-                            markFieldTouched("schedule");
-                            setCatchUpMissed(event.target.checked);
-                          }}
-                        />
-                        <span>{intl.formatMessage({ id: "automations.form.catchUp.label" })}</span>
-                      </label>
-                    </div>
+                      <span className="shrink-0 text-foreground-subtle" aria-hidden="true">
+                        <AutomationChevronDownIcon />
+                      </span>
+                    </button>
 
                     {oneShotScheduleInvalid ? (
                       <p className="pl-1 pt-1 text-ui-base leading-5 text-danger">
@@ -2927,6 +2727,40 @@ export function AutomationEditView({
                     ) : null}
                   </>
                 )}
+
+                {scheduleRemoved && removedScheduleSnapshotRef.current ? (
+                  <button
+                    type="button"
+                    data-testid={TID_AUTOMATION_SCHEDULE_UNDO}
+                    onClick={handleUndoScheduleRemoval}
+                    className="inline-flex items-center gap-1 self-start rounded-full bg-hover px-2 py-px text-ui-base leading-5 text-foreground-subtle transition-colors hover:bg-selected hover:text-foreground"
+                  >
+                    <Undo2 className="size-3.5" strokeWidth={2} aria-hidden="true" />
+                    {intl.formatMessage({ id: "automations.schedule.undoRemove" })}
+                  </button>
+                ) : null}
+
+                <AutomationScheduleOptionsDialog
+                  builder={builder}
+                  catchUpMissed={catchUpMissed}
+                  endAt={endAt}
+                  maxRunsInput={maxRunsInput}
+                  open={scheduleOptionsOpen}
+                  onOpenChange={setScheduleOptionsOpen}
+                  onConfirm={({
+                    startDate,
+                    endAt: nextEndAt,
+                    maxRunsInput: nextMaxRunsInput,
+                    catchUpMissed: nextCatchUpMissed,
+                  }) => {
+                    // 弹窗只回写父表单草稿，保存仍由页面底部按钮统一提交。
+                    markFieldTouched("schedule");
+                    setBuilder((prev) => ({ ...prev, startDate }));
+                    setEndAt(nextEndAt);
+                    setMaxRunsInput(nextMaxRunsInput);
+                    setCatchUpMissed(nextCatchUpMissed);
+                  }}
+                />
 
                 <CustomRepeatDialog
                   builder={builder}

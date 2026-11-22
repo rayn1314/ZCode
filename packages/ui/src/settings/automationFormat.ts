@@ -407,19 +407,221 @@ export function describeCronBuilder(state: CronBuilderState, intl: IntlLike): st
         );
       }
       // 走到这里只剩 daily（hourly/weekly/monthly/yearly 已在上面各自处理）。
-      const unitId = "automations.customRepeat.unit.day";
+      // interval=1 与「每天」是同一语义，收敛成 daily 模板，避免出现「每 1 天」这种不通顺文案。
+      const interval = Math.max(1, Math.floor(state.customInterval));
+      if (interval === 1) {
+        return intl.formatMessage({ id: "automations.schedule.daily" }, { time });
+      }
       return intl.formatMessage(
-        { id: "automations.schedule.custom" },
-        {
-          interval: String(state.customInterval),
-          unit: intl.formatMessage({ id: unitId }),
-          time,
-        },
+        { id: "automations.schedule.customDaily" },
+        { interval: String(interval), time },
       );
     }
     default:
       return state.rawExpr;
   }
+}
+
+/** 本地日期戳 → YYYY-MM-DD（摘要里只展示日期，不展示时分）。 */
+function formatLocalDateValue(timestamp: number): string {
+  const date = new Date(timestamp);
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+/**
+ * 调度草稿 → 一句话摘要：规则部分复用 describeCronBuilder，只在后面追加非默认设置。
+ * 纯函数，视图不再在 JSX 里拼文案；未识别的频率由 describeCronBuilder 回退成原始 cron。
+ */
+export function describeAutomationScheduleSummary(
+  builder: CronBuilderState,
+  endAt: number | undefined,
+  maxRuns: string | number | undefined,
+  catchUpMissed: boolean,
+  intl: IntlLike,
+): string {
+  const parts = [describeCronBuilder(builder, intl)];
+  // 一次性任务的开始日期与结束条件都无意义：它的日期/时刻已经写进规则本身。
+  const recurring = builder.frequency !== "none";
+  if (recurring) {
+    const startDate = builder.startDate?.trim();
+    if (startDate) {
+      parts.push(
+        intl.formatMessage({ id: "automations.schedule.summary.startFrom" }, { date: startDate }),
+      );
+    }
+
+    const maxRunsText = typeof maxRuns === "number" ? String(maxRuns) : (maxRuns ?? "").trim();
+    const maxRunsCount = /^\d+$/.test(maxRunsText) ? Number(maxRunsText) : undefined;
+    const hasMaxRuns = maxRunsCount !== undefined && maxRunsCount >= 1;
+    const hasEndDate = endAt !== undefined;
+    if (hasMaxRuns) {
+      parts.push(
+        intl.formatMessage(
+          { id: "automations.schedule.summary.maxRuns" },
+          { count: String(maxRunsCount) },
+        ),
+      );
+    }
+    if (hasEndDate) {
+      // 「先到者生效」紧跟结束日期，让人一眼看出两个结束条件会互相收窄。
+      const suffix = hasMaxRuns
+        ? intl.formatMessage({ id: "automations.schedule.summary.earliestWins" })
+        : "";
+      parts.push(
+        intl.formatMessage(
+          { id: "automations.schedule.summary.endAt" },
+          { date: formatLocalDateValue(endAt) },
+        ) + suffix,
+      );
+    }
+  }
+  if (catchUpMissed) {
+    parts.push(intl.formatMessage({ id: "automations.schedule.summary.catchUp" }));
+  }
+  return parts.join(intl.formatMessage({ id: "automations.schedule.summary.separator" }));
+}
+
+export type AutomationScheduleOptionsError =
+  | "startDateRequired"
+  | "startDateNotFuture"
+  | "maxRunsInvalid"
+  | "endDatePast";
+
+/**
+ * 「调度选项」弹窗的就地校验：返回值只包含错误码，文案由视图映射，保持纯函数可单测。
+ * - 最多次数必须是 ≥1 的整数；
+ * - 结束日期不得早于今天（同日 23:59 结束仍有效）；
+ * - 一次性任务的开始必须有日期且是未来时刻（重复任务的开始日期由日期选择器的 min 兜住）。
+ */
+export function resolveAutomationScheduleOptionsErrors(input: {
+  frequency: CronFrequency;
+  startDate?: string;
+  hour: number;
+  minute: number;
+  maxRunsInput: string;
+  endAt?: number;
+  now?: number;
+}): ReadonlySet<AutomationScheduleOptionsError> {
+  const errors = new Set<AutomationScheduleOptionsError>();
+  const now = input.now ?? Date.now();
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+
+  if (input.frequency === "none") {
+    // 一次性任务用 startDate + hour/minute 组成唯一的触发时刻，必须严格晚于当前时间。
+    const startDate = parseStartDateValue(input.startDate);
+    if (!startDate) {
+      errors.add("startDateRequired");
+    } else {
+      const startAt = new Date(
+        startDate.getFullYear(),
+        startDate.getMonth(),
+        startDate.getDate(),
+        input.hour,
+        input.minute,
+        0,
+        0,
+      ).getTime();
+      if (startAt <= now) errors.add("startDateNotFuture");
+    }
+  }
+
+  if (input.frequency !== "none") {
+    const maxRunsText = input.maxRunsInput.trim();
+    if (maxRunsText && (!/^\d+$/.test(maxRunsText) || Number(maxRunsText) < 1)) {
+      errors.add("maxRunsInvalid");
+    }
+  }
+
+  if (input.frequency !== "none" && input.endAt !== undefined) {
+    const endDate = new Date(input.endAt);
+    const endDayStart = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
+    if (Number.isNaN(endDayStart.getTime()) || endDayStart.getTime() < todayStart.getTime()) {
+      errors.add("endDatePast");
+    }
+  }
+
+  return errors;
+}
+
+export type AutomationActionKind = "create" | "update" | "toggle" | "restart" | "delete";
+
+function automationErrorMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  return "";
+}
+
+/**
+ * 领域错误码 → 可行动文案。原始 message 只留在日志里，界面只展示映射后的提示。
+ * create / update 共用同一张表；toggle / restart / delete 没有领域码，回退到动作级兜底文案。
+ * `project.bound-task` 只可能来自未升级的 Host（新服务端已允许项目 + 会话共存），保留映射兼容旧端。
+ */
+export function resolveAutomationActionErrorToastId(
+  action: AutomationActionKind,
+  error?: unknown,
+): string {
+  const message = automationErrorMessage(error);
+  if (message.includes("AUTOMATION_CREATE_LIMIT_REACHED")) {
+    return "automations.error.createLimit";
+  }
+  if (message.includes("project.not-found")) return "automations.error.projectNotFound";
+  if (message.includes("project.host-offline")) return "automations.error.projectHostOffline";
+  if (
+    message.includes("project.primaryRootMissing") ||
+    message.includes("project.directory-required")
+  ) {
+    return "automations.error.projectRootMissing";
+  }
+  if (message.includes("project.creation-unavailable")) {
+    return "automations.error.projectUnavailable";
+  }
+  if (message.includes("project.bound-task")) return "automations.error.projectBoundTask";
+  if (message.includes("Automation 不存在")) return "automations.error.automationMissing";
+  return `automations.error.${action}`;
+}
+
+export type AutomationSubmitDisabledReason =
+  | "remoteWaiting"
+  | "modelLoading"
+  | "modelUnavailable"
+  | "selectionInvalid"
+  | "modelNotInCatalog"
+  | "reasoningRequired";
+
+export interface AutomationSubmitDisabledReasonInput {
+  /** 有项目候选但用户还没选目标：页面已有项目字段提示，不重复输出。 */
+  workspaceTargetRequired: boolean;
+  /** Boolean(editing) || Boolean(selectedWorkspace)。 */
+  hasWorkspace: boolean;
+  modelStatus: "loading" | "ready" | "unavailable" | "error";
+  unavailableReason?: "remote-waiting" | "missing-target";
+  /** 已保存的选择在目录里失效（selectionIssue）。 */
+  selectionInvalid: boolean;
+  /** 目录里找不到当前生效的模型候选。 */
+  modelMissing: boolean;
+  reasoningLevel: string;
+}
+
+/**
+ * 提交按钮禁用原因：按「用户能先修哪一项」排序，只返回第一条命中的原因。
+ * 全部就绪时返回 null；项目缺失不返回原因，由页面既有的项目字段提示承担。
+ */
+export function resolveAutomationSubmitDisabledReason(
+  input: AutomationSubmitDisabledReasonInput,
+): { id: string } | null {
+  if (input.workspaceTargetRequired || !input.hasWorkspace) return null;
+  if (input.modelStatus === "unavailable" && input.unavailableReason === "remote-waiting") {
+    return { id: "automations.form.submit.remoteWaiting" };
+  }
+  if (input.modelStatus === "loading") return { id: "automations.form.submit.modelLoading" };
+  if (input.modelStatus === "error" || input.modelStatus === "unavailable") {
+    return { id: "automations.form.submit.modelUnavailable" };
+  }
+  if (input.selectionInvalid) return { id: "automations.form.submit.selectionInvalid" };
+  if (input.modelMissing) return { id: "automations.form.submit.modelNotInCatalog" };
+  if (!input.reasoningLevel.trim()) return { id: "automations.form.submit.reasoningRequired" };
+  return null;
 }
 
 /** cron → 可读调度摘要（如 “每天 09:00”“每周一、三 18:30”）；无法识别回退原始表达式。 */

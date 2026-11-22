@@ -46,6 +46,12 @@ export const TID_AUTOMATION_YEAR_MONTHDAY = "automation-year-monthday";
 export const TID_AUTOMATION_YEAR_MONTH_OPTION = "automation-year-month-option";
 export const TID_AUTOMATION_YEAR_DAY_OPTION = "automation-year-day-option";
 export const TID_AUTOMATION_SCHEDULE_PREVIEW = "automation-schedule-preview";
+/** 第二行摘要按钮：点击打开「调度选项」弹窗。 */
+export const TID_AUTOMATION_SCHEDULE_OPTIONS_OPEN = "automation-schedule-options-open";
+/** 「调度选项」弹窗的确定按钮：只回写父表单草稿，不落库。 */
+export const TID_AUTOMATION_SCHEDULE_OPTIONS_CONFIRM = "automation-schedule-options-confirm";
+/** 删除调度后的「撤销移除」入口。 */
+export const TID_AUTOMATION_SCHEDULE_UNDO = "automation-schedule-undo";
 export const TID_AUTOMATION_SCHEDULE_ADD = "automation-schedule-add";
 export const TID_AUTOMATION_SCHEDULE_DELETE = "automation-schedule-delete";
 /** 「开始」从「尽快」切成具体日期的入口；一次性任务的开始日期用同一控件。 */

@@ -12,7 +12,6 @@ import { CircleCheck, FolderOpen, RotateCcw, TriangleAlert } from "lucide-react"
 import {
   AUTOMATION_CREATE_LIMIT,
   BUILTIN_MODEL_PROVIDER_IDS,
-  isAutomationCreateLimitError,
   resolveWorkspaceKey,
   type ZCodeAutomation,
   type ZCodeOffPeakTask,
@@ -81,8 +80,10 @@ import { OffPeakEditView, type OffPeakEditSubmit } from "@/settings/OffPeakEditV
 import {
   formatAutomationCardNextRun,
   hasAutomationFailureState,
+  resolveAutomationActionErrorToastId,
   resolveAutomationFailureReason,
   resolveAutomationStatusKind,
+  type AutomationActionKind,
   type AutomationStatusKind,
 } from "@/settings/automationFormat.js";
 import { describeAutomationCardSchedule } from "@/settings/automationCardSchedule.js";
@@ -359,17 +360,15 @@ export function getAutomationRunNowToastId(
   return "automations.runNowFailed";
 }
 
-export type AutomationActionError = "create" | "update" | "toggle" | "restart" | "delete";
+export type AutomationActionError = AutomationActionKind;
 
 /** 原始 Agent/RPC 错误留在 logger；界面只展示当前动作对应的可理解提示。 */
 export function getAutomationActionErrorToastId(action: AutomationActionError): string {
-  return `automations.error.${action}`;
+  return resolveAutomationActionErrorToastId(action);
 }
 
 export function getAutomationCreateErrorToastId(error: unknown): string {
-  return isAutomationCreateLimitError(error)
-    ? "automations.error.createLimit"
-    : getAutomationActionErrorToastId("create");
+  return resolveAutomationActionErrorToastId("create", error);
 }
 
 export function resolveAutomationDetailTarget(
@@ -1162,6 +1161,7 @@ export function AutomationsSection({
       workspaceIdentity: targetIdentity,
     }: AutomationEditSubmit) => {
       if (view.mode === "edit") {
+        const previousLifecycleStatus = view.automation.lifecycleStatus;
         const ok = await updateAutomation(
           view.automation.automationId,
           input,
@@ -1170,10 +1170,30 @@ export function AutomationsSection({
         if (!ok) {
           toast(
             intl.formatMessage({
-              id: getAutomationActionErrorToastId("update"),
+              id: resolveAutomationActionErrorToastId(
+                "update",
+                useAutomationManagementStore.getState().error,
+              ),
             }),
           );
         } else {
+          // 保存后服务端可能因「结束时间早于首次运行」直接把任务置为 completed；
+          // 以列表刷新后的生命周期为唯一事实，只提示一次，不自动改动用户设置。
+          if (previousLifecycleStatus !== "completed") {
+            const updated = useAutomationManagementStore
+              .getState()
+              .automations.find((item) => item.automationId === view.automation.automationId);
+            if (
+              updated?.lifecycleStatus === "completed" &&
+              updated.cronExpr.trim() &&
+              updated.endAt !== undefined
+            ) {
+              toast(intl.formatMessage({ id: "automations.warning.completedOnSave" }), {
+                variant: "warning",
+                position: "bottom-center",
+              });
+            }
+          }
           setNow(Date.now());
         }
         return ok;
@@ -1204,11 +1224,18 @@ export function AutomationsSection({
         const createError = useAutomationManagementStore.getState().error;
         toast(
           intl.formatMessage(
-            { id: getAutomationCreateErrorToastId(createError) },
+            { id: resolveAutomationActionErrorToastId("create", createError) },
             { limit: String(AUTOMATION_CREATE_LIMIT) },
           ),
         );
         return false;
+      }
+      // 创建即 completed：结束时间早于首次运行，任务已落库但不会再触发。
+      if (created.lifecycleStatus === "completed" && (input.cronExpr ?? "").trim()) {
+        toast(intl.formatMessage({ id: "automations.warning.completedOnSave" }), {
+          variant: "warning",
+          position: "bottom-center",
+        });
       }
       setNow(Date.now());
       return true;

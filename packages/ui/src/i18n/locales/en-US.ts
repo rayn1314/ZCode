@@ -9173,6 +9173,16 @@ const enUS: Record<string, string> = {
   "automations.error.delete": "Could not delete the task. Try again.",
   "automations.error.targetNotFound":
     "This scheduled task was not found. It may have been deleted.",
+  "automations.error.projectNotFound":
+    "The target project no longer exists. It may have been deleted on the target device.",
+  "automations.error.projectHostOffline": "The target device is offline. Connect it and try again.",
+  "automations.error.projectRootMissing":
+    "The target project's root directory is unavailable. Check it and try again.",
+  "automations.error.projectUnavailable":
+    "The target device does not support creating tasks by project.",
+  "automations.error.projectBoundTask":
+    "The target device does not support the project + session combination yet. Update the target device and try again.",
+  "automations.error.automationMissing": "The task no longer exists or has been deleted.",
   "automations.edit.newTask": "New task",
   "automations.edit.createSubtitle":
     "Configure when this task runs, what it does, and how it works.",
@@ -9245,6 +9255,40 @@ const enUS: Record<string, string> = {
   "automations.schedule.customYearly": "Every {interval} year(s) on {month}/{day} at {time}",
   "automations.schedule.once": "One-time",
   "automations.schedule.onceAt": "Once on {date} at {time}",
+  "automations.schedule.timezone.local": "Local time {offset}",
+  "automations.schedule.timezone.hint":
+    "Repeat times follow the local timezone ({offset}); cloud projects are also triggered by this machine.",
+  "automations.schedule.summary.edit": "Edit schedule",
+  "automations.schedule.summary.startFrom": "starts {date}",
+  "automations.schedule.summary.maxRuns": "at most {count} runs",
+  "automations.schedule.summary.endAt": "ends {date}",
+  "automations.schedule.summary.earliestWins": " (whichever comes first)",
+  "automations.schedule.summary.catchUp": "catch up missed runs",
+  "automations.schedule.summary.separator": ", ",
+  "automations.schedule.options.title": "Schedule options",
+  "automations.schedule.options.start.label": "Start",
+  "automations.schedule.options.start.asap": "Start as soon as possible",
+  "automations.schedule.options.start.asapHint": "Starts at the next matching time",
+  "automations.schedule.options.start.date": "On a specific date",
+  "automations.schedule.options.start.dateRequired": "Start date cannot be earlier than today",
+  "automations.schedule.options.start.futureRequired": "A one-time task must start in the future",
+  "automations.schedule.options.end.label": "End",
+  "automations.schedule.options.end.runs": "Run count",
+  "automations.schedule.options.end.runsUnlimited": "Unlimited runs",
+  "automations.schedule.options.end.runsAtMost": "At most",
+  "automations.schedule.options.end.runsSuffix": "runs",
+  "automations.schedule.options.end.runsInvalid": "Run count must be an integer of at least 1",
+  "automations.schedule.options.end.date": "End date",
+  "automations.schedule.options.end.noDate": "No end date",
+  "automations.schedule.options.end.onDate": "On a specific date",
+  "automations.schedule.options.end.dateInvalid": "End date cannot be earlier than today",
+  "automations.schedule.options.end.bothHint":
+    "When both are set, whichever comes first ends the task.",
+  "automations.schedule.options.catchUp.title": "Missed runs",
+  "automations.schedule.options.catchUp.label": "Catch up missed runs",
+  "automations.schedule.options.catchUp.hint":
+    "If the machine is off at the scheduled time, run once after it starts; uncheck to skip that round.",
+  "automations.schedule.undoRemove": "Undo remove",
   "automations.time.soon": "soon",
   "automations.time.justNow": "just now",
   "automations.time.minutes": "{value}m",
@@ -9336,6 +9380,19 @@ const enUS: Record<string, string> = {
   "automations.form.cancel": "Cancel",
   "automations.form.save": "Save",
   "automations.form.saving": "Saving…",
+  "automations.form.submit.remoteWaiting":
+    "Connecting to the target device. You can save once the model catalog is ready.",
+  "automations.form.submit.modelLoading": "Reading the model catalog…",
+  "automations.form.submit.modelUnavailable":
+    "Could not read the model catalog for the target environment. Check the connection and try again.",
+  "automations.form.submit.selectionInvalid":
+    "The current model configuration is unavailable. Select another model.",
+  "automations.form.submit.modelNotInCatalog":
+    "The selected model is not in the current model catalog. Select another model.",
+  "automations.form.submit.reasoningRequired":
+    "The selected model has no available reasoning levels. Choose another model.",
+  "automations.warning.completedOnSave":
+    "The task was saved, but its end time is earlier than the first run, so it ended immediately. Adjust the end time, then re-enable it.",
   "automations.unsaved.title": "Discard scheduled task draft?",
   "automations.unsaved.description": "Your changes to this scheduled task will be lost",
   "automations.unsaved.discard": "Discard",
