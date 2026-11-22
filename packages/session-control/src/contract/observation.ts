@@ -21,6 +21,8 @@ export const operationRefSchema = z.strictObject({
   commandId: identifierSchema.describe(
     "Pass this operation straight back as one WaitSessions operation; do not rebuild it.",
   ),
+  // 目标会话的可读标题，供 UI 用标题替代回执里裸 sessionId；拿不到就省略。
+  sessionTitle: z.string().optional(),
 });
 export const cliOperationRefSchema = operationRefSchema.extend({ session: cliSessionRefSchema });
 export const appOperationRefSchema = operationRefSchema.extend({ session: appSessionRefSchema });
@@ -28,6 +30,7 @@ export type OperationRef<R extends SessionRef = SessionRef> = {
   session: R;
   sessionId: string;
   commandId: string;
+  sessionTitle?: string;
 };
 export type CliOperationRef = z.infer<typeof cliOperationRefSchema>;
 export type AppOperationRef = z.infer<typeof appOperationRefSchema>;

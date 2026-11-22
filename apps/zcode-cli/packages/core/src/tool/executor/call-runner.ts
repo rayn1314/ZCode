@@ -4,6 +4,7 @@ import {
   type AgentTelemetryErrorCategory,
   CoreErrorType,
   HookEventName,
+  SEND_MESSAGE_TOOL_NAME,
   createChildTraceContext,
   createCoreError,
   createRootTraceContext,
@@ -13,6 +14,7 @@ import {
   type ModelMessageContent,
   type ToolExecutionSpanWriter,
   type SessionEvent,
+  type SessionId,
 } from "@zcode/contracts";
 import {
   OFFICIAL_CUA_FRAME_MODEL_CONTENT_PROTECTION,
@@ -668,9 +670,18 @@ async function executeToolCallImpl(
           traceContext,
         )),
       ];
+      // SendMessage 的 output schema 不含目标标题；卡面要显示人话只能用 tool input 的 `to`
+      // 反查。反查只在 SendMessage 分支发生，其它工具的 display 构造不受影响。
+      // executeToolCallImpl 本就是 async，因此在构造 display 前 await 不改变
+      // createToolResultDisplay 的同步签名，也不波及整条执行链。
+      const targetTitle =
+        canonicalToolCall.name === SEND_MESSAGE_TOOL_NAME
+          ? await resolveSendMessageTargetTitle(deps, canonicalToolCall.input)
+          : undefined;
       const display = createToolResultDisplay(canonicalToolCall.name, output, {
         mcp: entry.metadata.mcpPresentation,
         officialCua: entry.modelContentProtection === OFFICIAL_CUA_FRAME_MODEL_CONTENT_PROTECTION,
+        ...(targetTitle === undefined ? {} : { targetTitle }),
       });
       const perf = mergeToolExecutionTelemetry(readToolExecutionTelemetry(output), {
         permissionWaitMs,
@@ -830,6 +841,45 @@ async function executeToolCallImpl(
   } finally {
     lifetime?.release();
   }
+}
+
+const SEND_MESSAGE_AGENT_PREFIX = "agent_";
+const SEND_MESSAGE_SESSION_PREFIX = "sess_";
+
+/**
+ * SendMessage 目标标题反查：卡面显示可读标题，hover 仍保留裸 ID。
+ *
+ * - `agent_*`：agentId 即 registry 的 taskId（`agent_${uuid}`），`get` 同步命中运行中的子代理；
+ *   未命中（进程重启 / 会话重新接管）再退回持久化 lifecycle entry。
+ * - `sess_*`：`to` 就是裸 sessionId（`send-message.ts` 里有 `parsed.to === context.sessionId`
+ *   的自投递判断），经 sessionStore 取 title。
+ *
+ * 两个回退源都是异步端口，但本函数的调用点 `executeToolCallImpl` 本就是 async；拿不到标题一律
+ * 返回 undefined，display 不塞裸 ID 冒充标题，UI 回退「未命名会话」+ hover ID（spec D4）。
+ */
+async function resolveSendMessageTargetTitle(
+  deps: ToolExecutorDeps,
+  rawInput: unknown,
+): Promise<string | undefined> {
+  if (typeof rawInput !== "object" || rawInput === null || Array.isArray(rawInput))
+    return undefined;
+  const to = (rawInput as Record<string, unknown>).to;
+  if (typeof to !== "string") return undefined;
+
+  if (to.startsWith(SEND_MESSAGE_AGENT_PREFIX)) {
+    const live = deps.runtimeTaskRegistry?.get(to)?.description;
+    if (live) return live;
+    const persisted = await deps.findPersistedSubagentTask?.(to);
+    return persisted?.description || undefined;
+  }
+
+  if (to.startsWith(SEND_MESSAGE_SESSION_PREFIX)) {
+    const stored = await deps.sessionStore?.getSession(to as SessionId);
+    const title = stored?.title;
+    return typeof title === "string" && title.trim().length > 0 ? title : undefined;
+  }
+
+  return undefined;
 }
 
 function resolveModelOutputEntry(entry: ToolEntry, output: unknown): ToolEntry {

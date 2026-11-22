@@ -83,7 +83,8 @@ export function pendingPermissionToLegacyRequest(
   return {
     type: "permission_request",
     taskId: sessionId,
-    traceId: sessionId,
+    // traceId 只用于排障 tooltip；不能把会话 ID 冒充 traceId 显示（类型要求必填，用空串表示没有）。
+    traceId: "",
     requestId: interaction.interactionId,
     description: payload.summary,
     kind: payload.toolName,
@@ -135,7 +136,7 @@ export function pendingUserInputToElicitationRequest(
   return {
     type: "elicitation_request",
     taskId: sessionId,
-    traceId: payload.traceId ?? sessionId,
+    traceId: payload.traceId ?? "",
     requestId: interaction.interactionId,
     message: firstQuestion?.question ?? payload.prompt,
     header: firstQuestion?.header,

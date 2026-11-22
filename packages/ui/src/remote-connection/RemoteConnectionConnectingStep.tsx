@@ -886,8 +886,7 @@ export function RemoteConnectionConnectingStep({
                               key={`${task.workspaceIdentity ?? task.workspacePath}:${task.sessionId}`}
                               className="break-all text-ui-sm"
                             >
-                              <span>{task.sessionId}</span>
-                              <span className="ml-2 font-mono">{task.workspacePath}</span>
+                              <span title={task.sessionId}>{task.workspacePath}</span>
                             </li>
                           ))}
                         </ul>

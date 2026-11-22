@@ -153,9 +153,12 @@ export async function getSourceServerForceUpdateDescription(
   );
 }
 
-/** 运行中任务清单的展示（强制更新与停止 / 重启远端服务共用）：每行 `sessionId — workspacePath`。 */
+/**
+ * 运行中任务清单的展示（强制更新与停止 / 重启远端服务共用）：每行以 workspacePath 标识任务，
+ * sessionId 只放括号里供排障，不再当任务名字。协议里没有 title 字段，路径是唯一可读身份。
+ */
 export function formatSourceServerRunningTasks(tasks: readonly SourceServerRunningTask[]): string {
-  return tasks.map((task) => `${task.sessionId} — ${task.workspacePath}`).join("\n");
+  return tasks.map((task) => `${task.workspacePath} (${task.sessionId})`).join("\n");
 }
 
 /**

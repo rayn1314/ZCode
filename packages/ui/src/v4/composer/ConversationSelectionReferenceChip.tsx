@@ -126,10 +126,10 @@ export function ConversationSelectionReferenceChip({
             )}
             <div className="min-w-0 flex-1">
               {reference.senderName || reference.senderId || reference.sentAt ? (
-                <div className="mb-1 text-ui-sm text-foreground-subtle">
+                <div className="mb-1 text-ui-sm text-foreground-subtle" title={reference.senderId}>
                   {reference.senderName ||
                     (reference.senderId
-                      ? `${reference.senderId.slice(0, 8)}…${reference.senderId.slice(-4)}`
+                      ? intl.formatMessage({ id: "chat.sessionTitleFallback" })
                       : "")}
                   {reference.sentAt ? (
                     <>

@@ -56,7 +56,7 @@ describe("TaskStop tool", () => {
     // 模型自己停的：initiator 是 model，终态通知据此不会写成用户的决定。
     expect(stopped).toEqual(["task_123:strict:true:model"]);
     expect(output).toEqual({
-      message: "Successfully stopped task: task_123 (sleep 30)",
+      message: "Stopped sleep 30",
       task_id: "task_123",
       task_type: "local_bash",
       command: "sleep 30",
@@ -105,7 +105,7 @@ describe("TaskStop tool", () => {
     expect(stopped).toEqual(["agent_bg:strict:true:model"]);
     expect(result.success).toBe(true);
     expect(result.output).toMatchObject({
-      message: "Successfully stopped task: agent_bg (Research the current odds)",
+      message: "Stopped Research the current odds",
       task_id: "agent_bg",
       task_type: "local_agent",
       command: "Research the current odds",

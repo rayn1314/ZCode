@@ -90,7 +90,8 @@ test("approvals raised outside any submit show their source session and resolve 
       background = registered!(permissionRequest(BACKGROUND, "background.txt"));
     });
     let frame = view.captureCharFrame();
-    assert.match(frame, /From background session sess_background/);
+    // 来源标注念兜底名，裸 ID 只以括号形式保留供排障，不再直接当显示名。
+    assert.match(frame, /From background session Untitled session \(sess_background\)/);
     assert.match(frame, /Approval required: Write/);
 
     // 默认选中 Deny；上移两次到 Allow once 再确认。
@@ -120,7 +121,10 @@ test("approvals raised outside any submit show their source session and resolve 
         signal: controller.signal,
       });
     });
-    assert.match(view.captureCharFrame(), /From background session sess_background/);
+    assert.match(
+      view.captureCharFrame(),
+      /From background session Untitled session \(sess_background\)/,
+    );
     // 先挂上拒绝断言再中止，避免拒绝在断言前被当作未处理。
     const rejection = assert.rejects(cancelled!, /Permission request cancelled/);
     await step(() => controller.abort());

@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ProjectTree } from "@zcode/services";
 import type { ZCodeProvider, ZCodeTaskMeta } from "@zcode/shared";
-import { buildSessionMentionMarkdown } from "@/mentions/mentionMarkdown.js";
+import {
+  buildSessionMentionMarkdown,
+  isBareSessionMentionLabel,
+} from "@/mentions/mentionMarkdown.js";
 import { filterMentionItemsWithOptions } from "@/mentions/mentionSearch.js";
 import type { MentionCategoryResult, MentionItem } from "@/mentions/mentionTypes.js";
 import type { SessionMentionWorkspaceScope } from "@/mentions/mentionPanelRouting.js";
@@ -32,7 +35,8 @@ function compareSessionTasks(
 
 function getSessionLabel(task: ZCodeTaskMeta): string {
   const title = task.title.replace(/^#(?:sess|session)_[a-zA-Z0-9._-]+\s*/, "").trim();
-  return title || "Untitled session";
+  // 历史任务的 title 可能就是裸会话 ID，提及候选不能把它当名字显示。
+  return title && !isBareSessionMentionLabel(title) ? title : "Untitled session";
 }
 
 function getWorkspaceLabel(task: ZCodeTaskMeta): string {

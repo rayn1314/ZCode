@@ -14,6 +14,7 @@ import { EvalWorkflowSnippetToolCallBlock } from "@/ToolCallBlocks/renderers/eva
 import { ExecuteToolCallBlock } from "@/ToolCallBlocks/renderers/execute.js";
 import { FallbackToolCallBlock } from "@/ToolCallBlocks/renderers/fallback.js";
 import { GetWorkflowRunToolCallBlock } from "@/ToolCallBlocks/renderers/get-workflow-run.js";
+import { ListAgentsToolCallBlock } from "@/ToolCallBlocks/renderers/list-agents.js";
 import { ListModelsToolCallBlock } from "@/ToolCallBlocks/renderers/list-models.js";
 import { ListSavedWorkflowsToolCallBlock } from "@/ToolCallBlocks/renderers/list-saved-workflows.js";
 import { ListWorkflowRunsToolCallBlock } from "@/ToolCallBlocks/renderers/list-workflow-runs.js";
@@ -62,6 +63,9 @@ export function resolveToolCallRenderer(context: ToolCallBlockRenderContext) {
   // 工具目录查询只复用搜索卡片；不改 search family，避免被聚合为 Explore 内容搜索。
   const toolCall = context.toolCallNode.toolCall;
   const toolName = toolCall.toolName ?? toolCall.kind;
+  // 按工具名精确匹配，不依赖 tool identity / isSessionToolName：ListAgents 还没进 identity 表，
+  // 且并行改动可能调整该表；按名认领能确保它永远不走兜底 JSON 卡。
+  if (toolName === "ListAgents") return ListAgentsToolCallBlock;
   if (isSessionToolName(toolName)) return SessionToolCallBlock;
   // 参数生成和中途停止尚未经过执行归一化，必须让 Local 名称也复用同一卡片与文案。
   if (toolName === "ToolSearch" || toolName === "LocalToolSearch") {

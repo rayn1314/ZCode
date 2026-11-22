@@ -64,6 +64,7 @@ function compactLegacyTaskStopResult(
   message: string | undefined,
   taskId: string | undefined,
   command: string | undefined,
+  stoppedLabel: string,
 ): string | undefined {
   if (!message || !taskId || command === undefined) {
     return message;
@@ -71,8 +72,9 @@ function compactLegacyTaskStopResult(
 
   // 旧 snapshot 只保存了会重复 command/prompt 的标准成功文案。
   // 仅做完整模板匹配，避免裁剪 provider 返回的自定义结果。
+  // 命中后只回可读的「已停止」文案：taskId 已在卡面 hover 保留，正文不再出现裸 ID。
   const standardMessage = `Successfully stopped task: ${taskId} (${command})`;
-  return message === standardMessage ? `Successfully stopped task: ${taskId}` : message;
+  return message === standardMessage ? stoppedLabel : message;
 }
 
 function DetailField({
@@ -124,9 +126,10 @@ export function TaskStopToolCallBlock(context: ToolCallBlockRenderContext) {
   const isStopped = toolCall.status === "stopped";
   const isFailed = toolCall.status === "failed";
   const isUnsuccessful = isFailed || isDenied || isStopped;
+  const stoppedLabel = intl.formatMessage({ id: "chat.toolCall.taskStop.stopped" });
   const resultMessage = isUnsuccessful
     ? (context.errorText ?? outputMessage)
-    : compactLegacyTaskStopResult(outputMessage, taskId, resultCommand);
+    : compactLegacyTaskStopResult(outputMessage, taskId, resultCommand, stoppedLabel);
   const hasDetails = Boolean(taskType || taskDetail || resultMessage || detailsTruncated);
   const kindLabelId = context.isRunning
     ? "chat.toolCall.taskStop.stopping"
@@ -138,11 +141,16 @@ export function TaskStopToolCallBlock(context: ToolCallBlockRenderContext) {
       : isStopped
         ? "chat.toolCall.status.stopped"
         : undefined;
+  // 数据层新增的 display.title 是可读标题（字段暂缺时用局部类型扩展访问）；
+  // taskId 保留为该卡 hover 的排障信息，不再当卡面正文。
+  const displayTitle = (taskStopDisplay as { title?: string } | undefined)?.title;
   const primaryText = useMemo(
     () => (
-      <code className="min-w-0 truncate font-mono">{taskId ?? toolCall.title ?? "TaskStop"}</code>
+      <code className="min-w-0 truncate font-mono" title={taskId}>
+        {displayTitle ?? toolCall.title ?? "TaskStop"}
+      </code>
     ),
-    [taskId, toolCall.title],
+    [displayTitle, taskId, toolCall.title],
   );
   const renderContent = useCallback(
     () => (

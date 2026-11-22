@@ -566,3 +566,27 @@ test("mailbox port is assembled by default and absent when disabled", () => {
   assert.notEqual(createSessionMailboxPortFromEnv({}), undefined);
   assert.equal(createSessionMailboxPortFromEnv({ ZCODE_MESSAGE_ENABLED: "0" }), undefined);
 });
+
+// ── 发送方可读标题透传（spec D4）：直投信封、mailbox 信封、跨进程上报三条消费点 ──
+
+test("direct delivery envelope carries from_session_title from the sender request", async () => {
+  const { host, state } = createHost();
+  await new BootstrapSessionMessagePort(host).deliver(
+    createRequest({ fromSessionTitle: 'Research "odds"' }),
+  );
+  assert.match(state.sends[0]!.text, /from_session_title="Research &quot;odds&quot;"/);
+});
+
+test("mailbox envelope and cross-process notification carry fromSessionTitle", async () => {
+  const { host, state } = createHost({ resident: new Set(), resumeResult: false });
+  const notifications: Array<{ method: string; params: unknown }> = [];
+  const port = new BootstrapSessionMessagePort({
+    ...host,
+    notify: (notification) => notifications.push(notification),
+  });
+  await port.deliver(createRequest({ fromSessionTitle: "Nightly triage" }));
+
+  assert.equal(state.stored[0]?.fromSessionTitle, "Nightly triage");
+  const params = notifications[0]?.params as { request: { fromSessionTitle?: string } };
+  assert.equal(params.request.fromSessionTitle, "Nightly triage");
+});

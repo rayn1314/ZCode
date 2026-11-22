@@ -848,7 +848,11 @@ export function SessionPane({
     sessionId ? storeState.dockStates[sessionId] : undefined,
   );
   const shareDock = shareDockState ?? DEFAULT_CONVERSATION_SHARE_DOCK_STATE;
-  const shareTitle = shareDock.title ?? snapshot?.meta.title?.trim() ?? sessionId ?? "";
+  // 分享标题不再回退到裸 sessionId：无标题时用「未命名会话」，ID 由其它排障入口保留。
+  const shareTitle =
+    shareDock.title ??
+    snapshot?.meta.title?.trim() ??
+    intl.formatMessage({ id: "chat.sessionTitleFallback" });
   const shareDisclosureAccepted = shareDock.disclosureAccepted;
   const sharePublishing = shareDock.publishing;
   const shareProgress = shareDock.progress;

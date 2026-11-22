@@ -45,6 +45,8 @@ const MAX_DISPLAY_DIFF_HUNKS = 8;
 const MAX_DISPLAY_DIFF_LINES = 160;
 const MAX_SEND_MESSAGE_DISPLAY_FIELD_BYTES = 4 * 1024;
 const MAX_TASK_STOP_DISPLAY_FIELD_BYTES = 16 * 1024;
+// 标题是卡面上的一行可读文本，远小于命令/输出字段；和最长的 display 字段分开限长。
+const MAX_TASK_TITLE_DISPLAY_FIELD_BYTES = 512;
 export const MAX_NODE_REPL_DISPLAY_IMAGE_BASE64_BYTES = 200 * 1024;
 const MAX_NODE_REPL_DISPLAY_IMAGES = 2;
 
@@ -178,6 +180,11 @@ export function createToolResultDisplay(
   options?: {
     officialCua?: boolean;
     mcp?: McpToolDisplayMetadata;
+    /**
+     * SendMessage 目标会话 / 子代理的可读标题。output schema 不含该值，调用方若能从 tool input
+     * 的 `to` 反查到标题就通过这里传入；拿不到就不填，UI 自行反查并回退「未命名会话」。
+     */
+    targetTitle?: string;
   },
 ): ToolResultDisplayPayload | undefined {
   if (toolName === "Bash") return createBashResultDisplay(output);
@@ -213,11 +220,16 @@ export function createToolResultDisplay(
       parsed.data.message === undefined
         ? undefined
         : boundDisplayText(parsed.data.message, MAX_SEND_MESSAGE_DISPLAY_FIELD_BYTES).value;
+    const targetTitle =
+      options?.targetTitle === undefined
+        ? undefined
+        : boundDisplayText(options.targetTitle, MAX_SEND_MESSAGE_DISPLAY_FIELD_BYTES).value;
     return {
       kind: "local_agent_message",
       status: parsed.data.status,
       ...(error !== undefined ? { error } : {}),
       ...(message !== undefined ? { message } : {}),
+      ...(targetTitle !== undefined ? { targetTitle } : {}),
     };
   }
 
@@ -228,17 +240,24 @@ export function createToolResultDisplay(
       parsed.data.command === undefined
         ? undefined
         : boundDisplayText(parsed.data.command, MAX_TASK_STOP_DISPLAY_FIELD_BYTES);
+    // 卡面标题展示命令（无命令时退回任务类型）；taskId 仍留在 taskId 字段供模型寻址，
+    // 但不再出现在结果行文案里（见 compactTaskStopDisplayMessage）。
+    const title = boundDisplayText(
+      parsed.data.command ?? parsed.data.task_type,
+      MAX_TASK_TITLE_DISPLAY_FIELD_BYTES,
+    );
     const message = boundDisplayText(
-      compactTaskStopDisplayMessage(parsed.data),
+      compactTaskStopDisplayMessage(parsed.data.message, title.value),
       MAX_TASK_STOP_DISPLAY_FIELD_BYTES,
     );
-    const truncated = command?.truncated === true || message.truncated;
+    const truncated = command?.truncated === true || message.truncated || title.truncated;
     return {
       kind: "task_stop",
       taskId: parsed.data.task_id,
       taskType: parsed.data.task_type,
       ...(command !== undefined ? { command: command.value } : {}),
       message: message.value,
+      title: title.value,
       ...(truncated ? { truncated: true } : {}),
     };
   }
@@ -255,11 +274,16 @@ export function createToolResultDisplay(
 
     // UI display 是独立于 provider content 的有界投影；禁止把完整 TaskOutput XML
     // 或结果对象塞进实时事件和持久化 metadata。
+    // description 是任务的可读标题（TaskOutputTaskSchema 必填），卡面据此替代裸 task_id。
+    const title = parsed.data.task?.description
+      ? boundDisplayText(parsed.data.task.description, MAX_TASK_TITLE_DISPLAY_FIELD_BYTES).value
+      : undefined;
     return {
       kind: "task_output",
       retrievalStatus: parsed.data.retrieval_status,
       ...(taskStatus ? { taskStatus } : {}),
       ...(hasOutput ? { output: fullOutput.slice(0, TASK_OUTPUT_DISPLAY_MAX_OUTPUT_CHARS) } : {}),
+      ...(title !== undefined ? { title } : {}),
       ...(truncated ? { truncated: true } : {}),
     };
   }
@@ -484,21 +508,11 @@ function createNodeReplDisplay(
   };
 }
 
-function compactTaskStopDisplayMessage(output: {
-  command?: string;
-  message: string;
-  task_id: string;
-}): string {
-  if (output.command === undefined) {
-    return output.message;
-  }
-
-  // TaskStop 的标准成功文案会把 command 再拼进括号；display 已有
-  // 独立 command 字段，结果行只保留停止结论。
-  const standardMessage = `Successfully stopped task: ${output.task_id} (${output.command})`;
-  return output.message === standardMessage
-    ? `Successfully stopped task: ${output.task_id}`
-    : output.message;
+function compactTaskStopDisplayMessage(message: string, title: string): string {
+  // TaskStop 标准成功文案是 "Successfully stopped task: <task_id> (<command>)"。task_id 是模型
+  // 内部寻址用的裸 ID，结果行不再复述它，改用可读标题；非标准文案（hook 改写等）保留原样。
+  // 这里用前缀匹配而非逐字比对：command 缺省时标准文案没有括号，两种情况都要命中。
+  return /^Successfully stopped task: \S+/u.test(message) ? `Stopped ${title}` : message;
 }
 
 function isDiffHunk(value: unknown): value is DiffHunk {

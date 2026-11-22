@@ -13,6 +13,8 @@ export interface SessionMessageEnvelopeReference {
   source?: string;
   messageId: string;
   fromSessionId?: string;
+  /** 来源会话的可读标题；产出方可选注入，缺失时 UI 显示「未命名会话」兜底。 */
+  fromSessionTitle?: string;
   senderKind?: string;
   hop?: string;
   origin?: string;
@@ -32,6 +34,7 @@ const ATTRIBUTE_FIELDS = {
   source: "source",
   message_id: "messageId",
   from_session: "fromSessionId",
+  from_session_title: "fromSessionTitle",
   sender_kind: "senderKind",
   hop: "hop",
   origin: "origin",
@@ -131,6 +134,7 @@ export function parseSessionMessageEnvelopes(text: string): {
       source: readAttribute(opening.attributes, "source"),
       messageId,
       fromSessionId: readAttribute(opening.attributes, "from_session"),
+      fromSessionTitle: readAttribute(opening.attributes, "from_session_title"),
       senderKind: readAttribute(opening.attributes, "sender_kind"),
       hop: readAttribute(opening.attributes, "hop"),
       origin: readAttribute(opening.attributes, "origin"),

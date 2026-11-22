@@ -510,10 +510,14 @@ export function OffPeakEditView({
             // 会话内创建的任务绑定并运行在创建它的会话里；露出会话标题与跳转，并提示 Stop 即取消。
             <div className={AUTOMATION_FORM_FIELD_CLASSNAME}>
               <div className="flex min-w-0 items-center gap-2 text-ui-base leading-5">
-                <span className="min-w-0 truncate text-foreground">
+                <span className="min-w-0 truncate text-foreground" title={editing.sessionId}>
                   {intl.formatMessage(
                     { id: "offPeak.boundSession.label" },
-                    { title: editing.sessionTitle ?? editing.sessionId },
+                    {
+                      title:
+                        editing.sessionTitle ??
+                        intl.formatMessage({ id: "chat.sessionTitleFallback" }),
+                    },
                   )}
                 </span>
                 {onOpenSession ? (

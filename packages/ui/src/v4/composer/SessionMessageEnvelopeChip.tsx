@@ -4,11 +4,6 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { SessionMessageEnvelopeReference } from "@/lib/sessionMessageEnvelope.js";
 import { ContextAttachmentPill } from "@/v4/composer/ContextAttachmentPill.js";
 
-/** 会话 id 很长，卡片里只给结尾几位，完整值放 title。 */
-function shortenSessionId(sessionId: string): string {
-  return sessionId.length > 8 ? `…${sessionId.slice(-8)}` : sessionId;
-}
-
 export function SessionMessageEnvelopeChip({
   references,
   contentAlign = "start",
@@ -58,7 +53,8 @@ export function SessionMessageEnvelopeChip({
           <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-ui-sm text-foreground-subtlest">
             {reference.fromSessionId ? (
               <span title={reference.fromSessionId}>
-                {shortenSessionId(reference.fromSessionId)}
+                {reference.fromSessionTitle ??
+                  intl.formatMessage({ id: "chat.sessionTitleFallback" })}
               </span>
             ) : null}
             {reference.senderKind ? <span>{reference.senderKind}</span> : null}

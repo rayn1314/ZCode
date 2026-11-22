@@ -123,6 +123,19 @@ export function createCliSessionControlRuntime(
   function ref(sessionId: string): CliSessionRef {
     return { ...workspace, sessionId };
   }
+  /** 回执标题：store 读不到或异常都省略，UI 回退「未命名会话」+ hover ID，不塞裸 ID。 */
+  async function resolveSessionTitle(
+    options: CliSessionControlRuntimeOptions,
+    sessionId: string,
+  ): Promise<string | undefined> {
+    try {
+      const stored = await options.sessionStore.getSession(sessionId as never);
+      const title = stored?.title;
+      return typeof title === "string" && title.trim().length > 0 ? title : undefined;
+    } catch {
+      return undefined;
+    }
+  }
   function owner(session: CliSessionRef): Root {
     if (
       scopeKey(session) !== scopeKey(workspace) ||
@@ -318,11 +331,17 @@ export function createCliSessionControlRuntime(
     grant: AccessGrant<CliScope>,
   ): Promise<SendToSessionResult<CliSessionRef>> {
     const session = ref(root.app.sessionId);
+    // 目标会话的可读标题（operationRef / sendToSessionResult 的 sessionTitle，spec 0.14）。
+    // submit 本就是 async，await 一次 store 读不会把同步路径改成异步；拿不到就省略，
+    // UI 回退「未命名会话」+ hover ID，绝不塞裸 ID 冒充标题。
+    const sessionTitle = await resolveSessionTitle(options, root.app.sessionId);
+    const titleFields = sessionTitle === undefined ? {} : { sessionTitle };
     // 回执带裸 sessionId，模型才能把整个 operation 原样放回 WaitSessions（规格 0.14）。
     const operation = {
       session,
       sessionId: session.sessionId,
       commandId: commandId(ctx, requestId),
+      ...titleFields,
     };
     const observed = observations.register(operation);
     const executionOptions = {
@@ -366,6 +385,7 @@ export function createCliSessionControlRuntime(
           requestId,
           admission: "accepted",
           delivery: queued ? "queued" : "start_now",
+          ...titleFields,
         };
       }
       const prepare = (async () => {
@@ -393,9 +413,17 @@ export function createCliSessionControlRuntime(
           admission: "rejected",
           delivery: "none",
           reason: "Initial execution was not admitted",
+          ...titleFields,
         };
       }
-      return { requestId, session, operation, admission: "accepted", delivery: "start_now" };
+      return {
+        requestId,
+        session,
+        operation,
+        admission: "accepted",
+        delivery: "start_now",
+        ...titleFields,
+      };
     } catch (error) {
       // Bug 根因：这里原先把任意 admission 异常写进 root.failure，而 writable() 把该字段当成
       // 永久不可写。于是 provider 抖动、网络错误等可恢复失败会让刚建好的会话再也发不出消息。
@@ -413,6 +441,7 @@ export function createCliSessionControlRuntime(
         admission: "unknown",
         delivery: "unknown",
         reason: "Input admission failed without a conclusive receipt",
+        ...titleFields,
       };
     }
   }

@@ -1082,7 +1082,8 @@ describe("会话区 Background Runtime Task E2E", () => {
       {
         includes: [
           "E2E_BACKGROUND_TASKSTOP_AGENT",
-          "Successfully stopped task:",
+          // TaskStop 模型可见文案已去掉裸 task_id，只留 "Stopped <command>" 前缀。
+          "Stopped ",
           "<task-notification>",
           "<tool-use-id>toolu_e2e_background_taskstop_agent</tool-use-id>",
           // 模型用 TaskStop 停止：summary 写明是 ZCode 停止的。

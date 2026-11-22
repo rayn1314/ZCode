@@ -675,7 +675,7 @@ describe("ToolExecutor trace propagation", () => {
     const events: SessionEvent[] = [];
     const registry = createToolRegistry();
     const output = {
-      message: "Successfully stopped task: task_alpha (pnpm test)",
+      message: "Stopped pnpm test",
       task_id: "task_alpha",
       task_type: "background_shell",
       command: "pnpm test",
@@ -749,12 +749,11 @@ describe("ToolExecutor trace propagation", () => {
         taskId: "task_alpha",
         taskType: "background_shell",
         command: "pnpm test",
-        message: "Successfully stopped task: task_alpha",
+        message: "Stopped pnpm test",
+        title: "pnpm test",
       },
     });
-    expect(resultEvent.payload.result.content).toContain(
-      "Successfully stopped task: task_alpha (pnpm test)",
-    );
+    expect(resultEvent.payload.result.content).toContain("Stopped pnpm test");
     // Hook 文本只进工具批次后的附件，不进 tool_call_result 事件和工具卡。
     expect(resultEvent.payload.result.content).not.toContain("extra post context");
     expect(JSON.stringify(resultEvent.payload.result.display)).not.toContain("extra post context");

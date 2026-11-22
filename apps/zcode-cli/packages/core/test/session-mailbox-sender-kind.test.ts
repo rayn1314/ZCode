@@ -57,3 +57,18 @@ test("旧信封无 senderKind：不输出该属性", async () => {
   assert.match(context, /from_session="sess_subagent_abc" created_at=/);
   assert.doesNotMatch(context, /sender_kind=/);
 });
+
+test("信封带发送方标题：输出转义后的 from_session_title 属性", async () => {
+  const context = await inject(envelope({ fromSessionTitle: 'Research "odds" & more' }));
+
+  assert.match(
+    context,
+    /from_session_title="Research &quot;odds&quot; &amp; more"/,
+  );
+});
+
+test("旧信封无发送方标题：不输出 from_session_title 属性", async () => {
+  const context = await inject(envelope());
+
+  assert.doesNotMatch(context, /from_session_title=/);
+});

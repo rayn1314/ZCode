@@ -84,11 +84,16 @@ export function TaskOutputToolCallBlock(context: ToolCallBlockRenderContext) {
     id: context.isRunning ? "chat.toolCall.taskOutput.fetching" : "chat.toolCall.kind.taskOutput",
   });
 
+  // display.title 是数据层新增的可读标题（字段暂缺时用局部类型扩展访问）；
+  // taskId 只作卡片 hover 的排障信息，不上卡面正文。
+  const displayTitle = (taskOutputDisplay as { title?: string } | undefined)?.title;
   const primaryText = useMemo(
     () => (
-      <code className="min-w-0 truncate font-mono">{taskId ?? toolCall.title ?? "TaskOutput"}</code>
+      <code className="min-w-0 truncate font-mono" title={taskId}>
+        {displayTitle ?? toolCall.title ?? "TaskOutput"}
+      </code>
     ),
-    [taskId, toolCall.title],
+    [displayTitle, taskId, toolCall.title],
   );
   const renderContent = useCallback(
     () => (

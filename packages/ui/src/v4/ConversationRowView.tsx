@@ -241,15 +241,16 @@ const SessionSourceHint = memo(function SessionSourceHint({ source }: { source: 
       ...(workspaceIdentity ? { workspaceIdentity } : {}),
     });
   }, [source.sessionId, workspaceIdentity, workspacePath]);
-  const label = intl.formatMessage(
-    { id: "conversation.fromSession" },
-    { name: task?.title || source.title || source.sessionId },
-  );
+  // 来源名只显示可读标题，裸 sessionId 收到 hover 供排障（div 的 title 不与跳转按钮冲突）。
+  const sourceName =
+    task?.title || source.title || intl.formatMessage({ id: "chat.sessionTitleFallback" });
+  const label = intl.formatMessage({ id: "conversation.fromSession" }, { name: sourceName });
   return (
     <div
       className="mt-1 text-right text-ui-sm text-foreground-subtlest"
       data-v4-user-input-source="session"
       data-source-session-id={source.sessionId}
+      title={source.sessionId}
     >
       {workspacePath ? (
         <button

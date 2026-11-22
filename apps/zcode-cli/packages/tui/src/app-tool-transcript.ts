@@ -4,6 +4,7 @@ import type { Message, ToolResultDisplay, ToolTranscriptPart } from "./app-model
 import { formatFileDiffDisplay } from "./app-tool-diff-display.js";
 import { formatToolFilePath } from "./app-tool-path-display.js";
 import { truncateDisplay } from "./app-terminal-width.js";
+import { DEFAULT_TUI_COPY } from "./app-locale.js";
 import { asRecord, booleanField, stringField } from "./state.js";
 
 const MAX_DETAIL_LINES = 4;
@@ -11,10 +12,38 @@ const MAX_DETAIL_WIDTH = 100;
 const SENSITIVE_KEY_PATTERN = /token|secret|password|api[_-]?key|authorization|credential|cookie/i;
 const LARGE_TEXT_KEYS = new Set(["content", "old_string", "new_string"]);
 
+// 这些工具的入参里带会话/任务 ID，卡面要把 ID 投影成可读标题，裸 ID 另起一行留给排障。
+// key 是工具名小写形式；label 是投到卡面上的字段名。
+const SESSION_IDENTITY_FIELDS: Readonly<Record<string, { idKey: string; label: string }>> = {
+  sendmessage: { idKey: "to", label: "to" },
+  send_message: { idKey: "to", label: "to" },
+  taskoutput: { idKey: "task_id", label: "task" },
+  taskstop: { idKey: "task_id", label: "task" },
+  sendtosession: { idKey: "sessionId", label: "session" },
+  send_to_session: { idKey: "sessionId", label: "session" },
+  readsession: { idKey: "sessionId", label: "session" },
+  read_session: { idKey: "sessionId", label: "session" },
+  waitsessions: { idKey: "sessionId", label: "session" },
+  wait_sessions: { idKey: "sessionId", label: "session" },
+  createsession: { idKey: "sessionId", label: "session" },
+  create_session: { idKey: "sessionId", label: "session" },
+  forksession: { idKey: "sessionId", label: "session" },
+  fork_session: { idKey: "sessionId", label: "session" },
+  interruptsession: { idKey: "sessionId", label: "session" },
+  interrupt_session: { idKey: "sessionId", label: "session" },
+  renamesession: { idKey: "sessionId", label: "session" },
+  rename_session: { idKey: "sessionId", label: "session" },
+};
+
+// input 里若已带可读标题，优先用它当显示名；这些字段同时从详情里省略，避免重复。
+const TITLE_INPUT_KEYS = ["title", "sessionTitle", "session_title", "description"] as const;
+
 export { formatFileDiffDisplay } from "./app-tool-diff-display.js";
 
 type ToolTranscriptHandlers = {
   assistantMessageIdsByToolCallId?: Map<string, string>;
+  /** 会话/任务标题缺失时的兜底显示名；由调用方按当前 locale 传入。 */
+  untitledSession?: string;
   setMessages: React.Dispatch<React.SetStateAction<Message[]>>;
   toolNamesById: Map<string, string>;
   workspaceDirectory?: string;
@@ -39,7 +68,12 @@ export function applyToolTranscriptEvent(
 
   if (event.type === SessionEventType.ToolCallScheduled) {
     const input = "input" in payload ? payload.input : undefined;
-    const projection = buildToolTranscriptProjection(toolName, input, handlers.workspaceDirectory);
+    const projection = buildToolTranscriptProjection(
+      toolName,
+      input,
+      handlers.workspaceDirectory,
+      handlers.untitledSession ?? DEFAULT_TUI_COPY.untitledSession,
+    );
     const part: ToolTranscriptPart = {
       detailLines: projection.detailLines,
       status: "pending",
@@ -108,6 +142,7 @@ export function buildToolTranscriptProjection(
   toolName: string,
   input: unknown,
   workspaceDirectory?: string,
+  untitledLabel: string = DEFAULT_TUI_COPY.untitledSession,
 ): ToolTranscriptInputProjection {
   const record = asRecord(input);
   const normalized = toolName.toLowerCase();
@@ -133,6 +168,9 @@ export function buildToolTranscriptProjection(
     return {
       detailLines: compactLines([fieldLine(record, "name"), fieldLine(record, "args")]),
     };
+
+  const identity = SESSION_IDENTITY_FIELDS[normalized];
+  if (identity) return { detailLines: sessionIdentityDetails(record, identity, untitledLabel) };
 
   return { detailLines: genericInputDetails(record) };
 }
@@ -335,6 +373,34 @@ function genericInputDetails(record: Record<string, unknown>): string[] {
     lines.push(`${key}: ${previewValue(key, value)}`);
   }
   return lines;
+}
+
+/**
+ * 会话/任务类工具的详情投影：卡面念可读标题，裸 ID 单独落到 id 行供排障。
+ * 标题只取 input 里现成的 title/sessionTitle/description；这些工具当前入参不含目标会话标题，
+ * 取不到时如实用兜底名，不臆造查询、也不把裸 ID 截断当名字。
+ */
+function sessionIdentityDetails(
+  record: Record<string, unknown>,
+  identity: { idKey: string; label: string },
+  untitledLabel: string,
+): string[] {
+  const rawId = stringField(record, identity.idKey);
+  const title = TITLE_INPUT_KEYS.map((key) => stringField(record, key)).find(
+    (value): value is string => Boolean(value?.trim()),
+  );
+  const displayName = title ? previewText(title) : untitledLabel;
+  const lines = [`${identity.label}: ${displayName}`];
+  if (rawId) lines.push(`id: ${previewText(rawId)}`);
+
+  // 其余字段照常输出，但去掉已投影成标题的字段与 ID 字段，避免重复或再次露出裸 ID。
+  const consumed = new Set<string>([identity.idKey, ...TITLE_INPUT_KEYS]);
+  for (const [key, value] of Object.entries(record)) {
+    if (lines.length >= MAX_DETAIL_LINES) break;
+    if (consumed.has(key)) continue;
+    lines.push(`${key}: ${previewValue(key, value)}`);
+  }
+  return compactLines(lines);
 }
 
 function bashEnvLine(record: Record<string, unknown>): string | undefined {

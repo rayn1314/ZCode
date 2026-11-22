@@ -47,7 +47,10 @@ function ImportIssuesList({
             key={`${item.provider}-${item.sessionId}-${item.reason}`}
             className="rounded-lg border border-border bg-background px-3 py-2"
           >
-            <div className="font-mono text-ui-base text-foreground">{item.sessionId}</div>
+            <div className="text-ui-base text-foreground" title={item.sessionId}>
+              {intl.formatMessage({ id: "chat.sessionTitleFallback" })}{" "}
+              <span className="font-mono">{item.sessionId}</span>
+            </div>
             {item.workspacePath ? (
               <div className="mt-1 text-ui-xs text-foreground-subtle">
                 {intl.formatMessage({ id: "settings.migration.workspacePathLabel" })}
@@ -232,8 +235,9 @@ export function MigrationCandidatesCard({
                     <div className="min-w-0 flex-1 space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <div className="min-w-0 flex-1 text-ui-base font-medium text-foreground">
-                          <span className="line-clamp-1 break-all">
-                            {candidate.previewTitle || candidate.sessionId}
+                          <span className="line-clamp-1 break-all" title={candidate.sessionId}>
+                            {candidate.previewTitle ||
+                              intl.formatMessage({ id: "chat.sessionTitleFallback" })}
                           </span>
                         </div>
                         <Badge variant="outline" className="font-mono">

@@ -6845,7 +6845,6 @@ const enUS: Record<string, string> = {
   "chat.hooks.state.failed": "Failed",
   "chat.hooks.state.cancelled": "Cancelled",
   "chat.hooks.state.timedOut": "Timed out",
-  "chat.message.mailbox.from": "New message from {sessionId}",
   "chat.message.expand": "Expand",
   "chat.message.collapse": "Collapse",
   "chat.userInput.epilogue.label": "Workflow engine instructions",
@@ -7197,6 +7196,7 @@ const enUS: Record<string, string> = {
   "chat.toolCall.status.running": "Running",
   "chat.toolCall.status.completed": "Completed",
   "chat.toolCall.status.failed": "Failed",
+  "chat.sessionTitleFallback": "Untitled session",
   "chat.toolCall.status.denied": "Denied",
   "chat.toolCall.status.stopped": "Stopped",
   "chat.toolCall.expandDetails": "Expand tool details",
@@ -8565,9 +8565,6 @@ const enUS: Record<string, string> = {
     "You're sending requests too quickly. Please try again later.",
 
   // Debug info bar
-  "debugInfo.taskId": "Task ID",
-  "debugInfo.traceId": "Trace ID",
-  "debugInfo.sessionId": "Session ID",
   "debugInfo.provider": "Provider",
   "debugInfo.copied": "Copied",
 
@@ -8847,7 +8844,7 @@ const enUS: Record<string, string> = {
     "I encountered a problem with this task. Please help investigate.",
   "feedback.submit.template.section.taskInfo": "Task Info",
   "feedback.submit.template.section.taskTitle": "Task title: {title}",
-  "feedback.submit.template.section.taskId": "Task ID: {id}",
+  "feedback.submit.template.section.taskId": "Task ID (for troubleshooting): {id}",
   "feedback.submit.template.section.taskWorkspace": "Workspace: {path}",
   "feedback.submit.template.section.taskSessionPath": "Task session: {path}",
   "feedback.submit.template.section.taskLogPath": "Task log: {path}",

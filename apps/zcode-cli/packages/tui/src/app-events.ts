@@ -131,17 +131,17 @@ export function applySessionEventToState(
       break;
     case SessionEventType.ToolCallScheduled:
       rememberToolName(payload, handlers.toolNamesById);
-      applyToolTranscriptEvent(event, handlers);
+      applyToolTranscriptEvent(event, { ...handlers, untitledSession: copy.untitledSession });
       handlers.setStatus(copy.status.toolPending(toolLabel(payload, handlers.toolNamesById)));
       break;
     case SessionEventType.ToolCallStarted:
     case SessionEventType.ToolCallProgress:
       rememberToolName(payload, handlers.toolNamesById);
-      applyToolTranscriptEvent(event, handlers);
+      applyToolTranscriptEvent(event, { ...handlers, untitledSession: copy.untitledSession });
       handlers.setStatus(copy.status.toolRunning(toolLabel(payload, handlers.toolNamesById)));
       break;
     case SessionEventType.ToolCallResult:
-      applyToolTranscriptEvent(event, handlers);
+      applyToolTranscriptEvent(event, { ...handlers, untitledSession: copy.untitledSession });
       applyModifiedFileDisplayEvent(payload, handlers);
       applyToolResultEvent(
         payload,
@@ -152,7 +152,7 @@ export function applySessionEventToState(
       );
       break;
     case SessionEventType.ToolCallError:
-      applyToolTranscriptEvent(event, handlers);
+      applyToolTranscriptEvent(event, { ...handlers, untitledSession: copy.untitledSession });
       handlers.setStatus(copy.status.toolFailed(toolLabel(payload, handlers.toolNamesById)));
       handlers.setLastError(formatEventError(payload));
       break;

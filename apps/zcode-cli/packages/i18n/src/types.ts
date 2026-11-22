@@ -16,9 +16,11 @@ export interface CliCopy {
 }
 
 export interface TuiCopy {
+  /** 会话/任务没有可读标题时的兜底显示名，避免把裸 ID 当名字上屏。 */
+  untitledSession: string;
   approval: {
     /** 审批请求来自主会话之外的会话（例如 CreateSession 建的后台会话）时，面板上方的来源标注。 */
-    fromSession(sessionId: string): string;
+    fromSession(name: string): string;
   };
   copy: {
     copied: string;

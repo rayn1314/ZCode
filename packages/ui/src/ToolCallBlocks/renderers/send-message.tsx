@@ -77,16 +77,19 @@ function readRawResultContent(raw: unknown): unknown {
 function DetailField({
   label,
   value,
+  valueTitle,
   mono = false,
 }: {
   label: string;
   value: string;
+  valueTitle?: string;
   mono?: boolean;
 }) {
   return (
     <div className="space-y-1">
       <dt className="text-ui-base font-medium text-foreground-subtle">{label}</dt>
       <dd
+        title={valueTitle}
         className={
           mono
             ? "whitespace-pre-wrap break-words font-mono text-ui-base text-foreground"
@@ -148,6 +151,14 @@ export function SendMessageToolCallBlock(context: ToolCallBlockRenderContext) {
         ? "chat.toolCall.status.stopped"
         : undefined;
   const previewText = summary ?? readFirstLine(message);
+  // display.targetTitle 是数据层新增的可读目标标题（字段暂缺时用局部类型扩展访问）。
+  // 拿不到标题时按 to 前缀给语义标签：agent_ 是子代理，其余是会话，绝不回退到裸 ID。
+  const targetTitle = (messageDisplay as { targetTitle?: string } | undefined)?.targetTitle;
+  const targetLabel =
+    targetTitle ??
+    intl.formatMessage({
+      id: target?.startsWith("agent_") ? "sidePane.subagent" : "chat.sessionTitleFallback",
+    });
   const primaryText = useMemo(
     () => (
       <span className="min-w-0 truncate">{previewText ?? toolCall.title ?? "SendMessage"}</span>
@@ -157,14 +168,14 @@ export function SendMessageToolCallBlock(context: ToolCallBlockRenderContext) {
   const secondaryText = useMemo(
     () =>
       target ? (
-        <span className="inline-flex min-w-0 items-center gap-1">
+        <span className="inline-flex min-w-0 items-center gap-1" title={target}>
           <span className="shrink-0">
             {intl.formatMessage({ id: "chat.toolCall.sendMessage.to" })}
           </span>
-          <code className="min-w-0 truncate font-mono">{target}</code>
+          <code className="min-w-0 truncate">{targetLabel}</code>
         </span>
       ) : undefined,
-    [intl, target],
+    [intl, target, targetLabel],
   );
   const renderContent = useCallback(
     () => (
@@ -173,8 +184,8 @@ export function SendMessageToolCallBlock(context: ToolCallBlockRenderContext) {
           {target ? (
             <DetailField
               label={intl.formatMessage({ id: "chat.toolCall.sendMessage.target" })}
-              value={target}
-              mono
+              value={targetLabel}
+              valueTitle={target}
             />
           ) : null}
           {summary ? (
@@ -192,7 +203,7 @@ export function SendMessageToolCallBlock(context: ToolCallBlockRenderContext) {
         </dl>
       </div>
     ),
-    [intl, message, summary, target],
+    [intl, message, summary, target, targetLabel],
   );
 
   return (

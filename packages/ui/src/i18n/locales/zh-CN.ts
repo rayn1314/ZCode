@@ -6404,7 +6404,6 @@ const zhCN: Record<string, string> = {
   "chat.hooks.state.failed": "失败",
   "chat.hooks.state.cancelled": "已取消",
   "chat.hooks.state.timedOut": "已超时",
-  "chat.message.mailbox.from": "来自 {sessionId} 的新消息",
   "chat.message.expand": "展开",
   "chat.message.collapse": "收起",
   // 子代理 transcript 里折起来的引擎尾注。
@@ -6745,6 +6744,7 @@ const zhCN: Record<string, string> = {
   "chat.toolCall.status.running": "执行中",
   "chat.toolCall.status.completed": "已执行",
   "chat.toolCall.status.failed": "执行失败",
+  "chat.sessionTitleFallback": "未命名会话",
   "chat.toolCall.status.denied": "已拒绝",
   "chat.toolCall.status.stopped": "已停止",
   "chat.toolCall.expandDetails": "展开工具详情",
@@ -8132,9 +8132,6 @@ const zhCN: Record<string, string> = {
   "zcode.error.providerBusiness.429": "请求过于频繁，请稍后重试。",
 
   // 调试信息栏
-  "debugInfo.taskId": "Task ID",
-  "debugInfo.traceId": "Trace ID",
-  "debugInfo.sessionId": "Session ID",
   "debugInfo.provider": "Provider",
   "debugInfo.copied": "已复制",
 
@@ -8397,7 +8394,7 @@ const zhCN: Record<string, string> = {
   "feedback.submit.template.section.taskHeading": "我在这个任务里遇到了问题，请帮忙排查。",
   "feedback.submit.template.section.taskInfo": "任务信息",
   "feedback.submit.template.section.taskTitle": "任务标题: {title}",
-  "feedback.submit.template.section.taskId": "任务 ID: {id}",
+  "feedback.submit.template.section.taskId": "任务 ID（排障用）: {id}",
   "feedback.submit.template.section.taskWorkspace": "工作区: {path}",
   "feedback.submit.template.section.taskSessionPath": "任务会话: {path}",
   "feedback.submit.template.section.taskLogPath": "任务日志: {path}",

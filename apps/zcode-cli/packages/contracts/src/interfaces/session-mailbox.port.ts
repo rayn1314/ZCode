@@ -14,6 +14,11 @@ export interface SessionMailboxEnvelope {
    */
   senderKind?: SessionMessageSenderKind;
   /**
+   * 发送方会话的可读标题（由投递端在可得时写入）；旧信封没有该字段，读取方按缺省处理。
+   * 绝不塞裸 ID 冒充标题——拿不到就省略，UI 回退到「未命名会话」。
+   */
+  fromSessionTitle?: string;
+  /**
    * 防环链（spec D7）。信封是 mailbox 通路的结构化载体：drain 时必须把链交回 runtime，
    * 否则"实时投递被降级为落盘"会让链在接收侧断掉，互相回信失去计数。
    */

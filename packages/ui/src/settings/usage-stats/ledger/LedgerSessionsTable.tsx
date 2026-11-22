@@ -269,7 +269,13 @@ export function LedgerSessionsTable({
                                 "min-w-0 truncate",
                                 node.depth === 0 && "font-medium text-foreground",
                               )}
-                              title={session.title ?? session.sessionId}
+                              title={
+                                session.title ||
+                                intl.formatMessage({
+                                  id: "settings.usage.ledger.sessions.untitled",
+                                })
+                              }
+                              data-session-id={session.sessionId}
                             >
                               {session.title ||
                                 intl.formatMessage({

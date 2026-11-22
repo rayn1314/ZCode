@@ -215,6 +215,7 @@ export class BootstrapSessionMessagePort implements SessionMessagePort {
       messageId: request.messageId,
       // 契约的 delivering request 用裸字符串寻址；mailbox 信封用品牌化 SessionId。
       fromSessionId: request.fromSessionId as SessionId,
+      ...(request.fromSessionTitle ? { fromSessionTitle: request.fromSessionTitle } : {}),
       toSessionId: request.toSessionId as SessionId,
       content: request.content,
       createdAt: request.createdAt,
@@ -255,6 +256,7 @@ export class BootstrapSessionMessagePort implements SessionMessagePort {
           content: request.content,
           createdAt: request.createdAt,
           fromSessionId: request.fromSessionId,
+          ...(request.fromSessionTitle ? { fromSessionTitle: request.fromSessionTitle } : {}),
           messageId: request.messageId,
           requestId: request.requestId ?? sessionMessageV4CommandId(request.messageId),
           toSessionId: request.toSessionId,
@@ -275,8 +277,9 @@ export class BootstrapSessionMessagePort implements SessionMessagePort {
  */
 function formatDeliveryText(request: SessionMessageDeliveryRequest): string {
   const chain = request.sessionMessageChain;
+  const fromSessionTitle = request.fromSessionTitle;
   return [
-    `<session-message source="${MAILBOX_SOURCE}" message_id="${escapeAttr(request.messageId)}" from_session="${escapeAttr(request.fromSessionId)}" sender_kind="${escapeAttr(request.senderKind)}"${chain ? ` hop="${chain.hop}" origin="${escapeAttr(chain.originMessageId)}"` : ""} created_at="${escapeAttr(request.createdAt)}">`,
+    `<session-message source="${MAILBOX_SOURCE}" message_id="${escapeAttr(request.messageId)}" from_session="${escapeAttr(request.fromSessionId)}"${fromSessionTitle ? ` from_session_title="${escapeAttr(fromSessionTitle)}"` : ""} sender_kind="${escapeAttr(request.senderKind)}"${chain ? ` hop="${chain.hop}" origin="${escapeAttr(chain.originMessageId)}"` : ""} created_at="${escapeAttr(request.createdAt)}">`,
     request.content,
     "</session-message>",
   ].join("\n");

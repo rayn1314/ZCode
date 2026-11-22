@@ -642,7 +642,7 @@ describe("tool contract declarations", () => {
 
     expect(completedContent).toContain("Found one issue.");
     expect(completedContent).toContain(
-      "agentId: agent_done (use SendMessage with to: 'agent_done' to continue this agent)",
+      "agentId: agent_done (internal ID - do not mention to user, for tool use only; use SendMessage with to: 'agent_done' to continue this agent)",
     );
     expect(completedContent).toContain("<usage>subagent_tokens: 11");
     expect(completedContent).toContain("tool_uses: 2");

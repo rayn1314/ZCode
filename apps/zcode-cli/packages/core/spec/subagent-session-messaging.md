@@ -58,9 +58,10 @@ ZCode 已有子代理能力，但协作体验与 Codex 差距集中在四点：
 消息信封与注入格式携带来源身份：
 
 - `fromSessionId`：发送方会话 id（正式会话 `sess_*`；子代理 `sess_subagent_*`）；
+- `fromSessionTitle`（可选）：发送方会话的可读标题，生成端能拿到就写进信封开标签的 `from_session_title` 属性，供 UI 用标题替代卡面上的裸 ID；拿不到就省略属性，UI 回退到「未命名会话」+ hover ID。**绝不塞裸 ID 冒充标题**。旧信封没有该字段，保持向后兼容。
 - `senderKind`：`"session"`（独立身份）或 `"subagent"`（附属身份）。
 
-接收侧 `<session-message>` 注入文本增加 `sender_kind` 属性。子代理**可以**发给任意会话（含正式会话），其消息按附属身份标注；`workflow_child` 等受限会话继续走既有 denylist（`bootstrap/src/app/workflow-actor-tools.ts`）。防环见 D7。
+接收侧 `<session-message>` 注入文本增加 `sender_kind` 属性；有标题时再增加 `from_session_title` 属性（与 `sender_kind` 同样按缺字段逐字节兼容）。子代理**可以**发给任意会话（含正式会话），其消息按附属身份标注；`workflow_child` 等受限会话继续走既有 denylist（`bootstrap/src/app/workflow-actor-tools.ts`）。防环见 D7。
 
 ### D5 · 树内通路保留
 

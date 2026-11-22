@@ -6,7 +6,7 @@ import {
   sessionRefSchema,
   type SessionRef,
 } from "#session-control/contract/common";
-import { operationRefSchema } from "#session-control/contract/observation";
+import { operationRefSchema, type OperationRef } from "#session-control/contract/observation";
 
 export const sessionSummarySchema = z.strictObject({
   session: sessionRefSchema,
@@ -59,6 +59,8 @@ export const sendToSessionResultSchema = z
     operation: operationRefSchema,
     admission: admissionSchema,
     delivery: deliverySchema,
+    // 目标会话的可读标题，供 UI 替代卡面上的裸 sessionId；拿不到就省略。
+    sessionTitle: z.string().optional(),
     reason: z.string().optional(),
   })
   .superRefine((value, ctx) => {
@@ -77,7 +79,7 @@ function validDelivery(
 export type SendToSessionResult<R extends SessionRef = SessionRef> = Omit<
   z.infer<typeof sendToSessionResultSchema>,
   "session" | "operation"
-> & { session: R; operation: { session: R; sessionId: string; commandId: string } };
+> & { session: R; operation: OperationRef<R> };
 export const createSessionResultSchema = z
   .strictObject({
     // 规格 0.14：重试身份由回执给出，模型不发明 id。
@@ -109,7 +111,7 @@ export const createSessionResultSchema = z
 export type CreateSessionResult<R extends SessionRef = SessionRef> = Omit<
   z.infer<typeof createSessionResultSchema>,
   "session" | "operation"
-> & { session?: R; operation?: { session: R; sessionId: string; commandId: string } };
+> & { session?: R; operation?: OperationRef<R> };
 export const forkSessionResultSchema = z
   .strictObject({
     status: z.enum(["created", "rejected", "unknown"]),

@@ -34,7 +34,7 @@ import { createTestModelFactory } from "./test-runtime-model.js";
 const PROVIDER_FAILURE = "Provider rate limited the request (HTTP 429)";
 const PARTIAL_OUTPUT_NOTE = "Everything below is PARTIAL output recovered from the agent";
 const AGENT_ID_LINE =
-  /agentId: (agent_[\w-]+) \(use SendMessage with to: '\1', summary: '<5-10 word recap>' to continue this agent\)/;
+  /agentId: (agent_[\w-]+) \(internal ID - do not mention to user, for tool use only; use SendMessage with to: '\1', summary: '<5-10 word recap>' to continue this agent\)/;
 
 function createFailingChildScenario(childSteps: (step: number) => unknown) {
   const sessionId = createSessionId(`runtime-sync-subagent-failure-${crypto.randomUUID()}`);

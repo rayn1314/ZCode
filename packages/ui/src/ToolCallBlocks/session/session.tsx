@@ -35,6 +35,7 @@ function rows(value: unknown): Record<string, unknown>[] {
 function sessionId(value: unknown): string | undefined {
   return text(record(value).sessionId);
 }
+// 完整 ID 只进 hover/title 与纯文本详情；卡面正文一律用可读标题。
 function shortId(value: string): string {
   return value.length > 20 ? `${value.slice(0, 12)}…${value.slice(-6)}` : value;
 }
@@ -70,7 +71,9 @@ export function SessionToolCallBlock(context: ToolCallBlockRenderContext) {
     sessionId(summary.session) ??
     text(input.sessionId) ??
     sessionId(input.session);
-  const target = text(summary.title) ?? (targetId ? shortId(targetId) : undefined);
+  const fallbackTitle = t("unknownSession");
+  const target =
+    text(summary.title) ?? text((summary as Record<string, unknown>).sessionTitle) ?? fallbackTitle;
   const sessions = rows(output.sessions);
   const operations = rows(output.operations);
   const inputOperations = rows(input.operations);
@@ -103,7 +106,7 @@ export function SessionToolCallBlock(context: ToolCallBlockRenderContext) {
     };
     status = t(waitStatus[text(output.status) ?? ""] ?? "unknown");
   }
-  let primary = target;
+  let primary: string | undefined = target;
   if (name === "ListSessions")
     primary =
       !aborted && Array.isArray(output.sessions)
@@ -144,9 +147,7 @@ export function SessionToolCallBlock(context: ToolCallBlockRenderContext) {
     add("textResult", t("result"), paragraph(resultText), resultText);
   } else if (name === "ListSessions" && Array.isArray(output.sessions)) {
     const visible = sessions.map((row) => ({
-      title:
-        text(row.title) ??
-        (sessionId(row.session) ? shortId(sessionId(row.session)!) : t("unknownSession")),
+      title: text(row.title) ?? fallbackTitle,
       id: sessionId(row.session),
       status: statusText(row.status),
     }));
@@ -213,12 +214,14 @@ export function SessionToolCallBlock(context: ToolCallBlockRenderContext) {
     const entries = operations.length
       ? operations.map((row) => ({
           id: sessionId(record(row.operation).session),
+          title: text(row.sessionTitle) ?? fallbackTitle,
           state: statusText(row.status),
           reason: text(row.reason),
           attention: text(record(row.attention).message),
         }))
       : inputOperations.map((row) => ({
           id: sessionId(row.session) ?? text(row.sessionId),
+          title: text(row.sessionTitle) ?? fallbackTitle,
           state: t("pending"),
           reason: undefined,
           attention: undefined,
@@ -231,7 +234,7 @@ export function SessionToolCallBlock(context: ToolCallBlockRenderContext) {
           <li key={index} className="space-y-1">
             <div className="flex min-w-0 gap-3">
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]" title={row.id}>
-                {row.id ? shortId(row.id) : t("unknownSession")}
+                {row.title}
               </span>
               <span className="shrink-0 text-foreground-subtlest">{row.state}</span>
             </div>

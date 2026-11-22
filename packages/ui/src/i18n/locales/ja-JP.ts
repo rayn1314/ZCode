@@ -6163,7 +6163,6 @@ const jaJP: Record<string, string> = {
   "chat.hooks.state.failed": "失敗",
   "chat.hooks.state.cancelled": "キャンセル済み",
   "chat.hooks.state.timedOut": "タイムアウト",
-  "chat.message.mailbox.from": "{sessionId}からの新しいメッセージ",
   "chat.message.expand": "展開",
   "chat.message.collapse": "折りたたむ",
   "chat.userInput.epilogue.label": "ワークフローエンジンの指示",
@@ -6483,6 +6482,7 @@ const jaJP: Record<string, string> = {
   "chat.toolCall.status.running": "実行中",
   "chat.toolCall.status.completed": "完了",
   "chat.toolCall.status.failed": "失敗",
+  "chat.sessionTitleFallback": "名称未設定のセッション",
   "chat.toolCall.status.denied": "拒否",
   "chat.toolCall.status.stopped": "停止",
   "chat.toolCall.expandDetails": "ツールの詳細を展開",
@@ -7805,9 +7805,6 @@ const jaJP: Record<string, string> = {
     "リクエストの送信が速すぎます。しばらくしてからもう一度お試しください。",
 
   // Debug info bar
-  "debugInfo.taskId": "タスク ID",
-  "debugInfo.traceId": "Trace ID",
-  "debugInfo.sessionId": "セッション ID",
   "debugInfo.provider": "プロバイダー",
   "debugInfo.copied": "コピーしました",
 
@@ -8091,7 +8088,7 @@ const jaJP: Record<string, string> = {
     "このタスクで問題が発生しました。調査をお願いします。",
   "feedback.submit.template.section.taskInfo": "タスク情報",
   "feedback.submit.template.section.taskTitle": "タスクのタイトル: {title}",
-  "feedback.submit.template.section.taskId": "タスク ID: {id}",
+  "feedback.submit.template.section.taskId": "タスク ID（トラブルシューティング用）: {id}",
   "feedback.submit.template.section.taskWorkspace": "ワークスペース: {path}",
   "feedback.submit.template.section.taskSessionPath": "タスクのセッション: {path}",
   "feedback.submit.template.section.taskLogPath": "タスクのログ: {path}",

@@ -154,7 +154,9 @@ export function GoalSessionField({
                 <SelectContent>
                   {sessionOptions.map((session) => (
                     <SelectItem key={session.sessionId} value={session.sessionId}>
-                      {session.title || session.sessionId}
+                      <span title={session.sessionId} className="block truncate">
+                        {session.title || intl.formatMessage({ id: "chat.sessionTitleFallback" })}
+                      </span>
                     </SelectItem>
                   ))}
                 </SelectContent>

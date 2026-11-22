@@ -254,8 +254,10 @@ function escapeSessionMessageAttr(value: string): string {
  */
 function formatSessionMessageDeliveryText(request: SessionMessageSendRequested): string {
   const chain = request.sessionMessageChain;
+  // 发送方标题由上报端在可得时写入；拿不到就不塞 ID，UI 回退到「未命名会话」+ hover ID。
+  const fromSessionTitle = request.fromSessionTitle;
   return [
-    `<session-message source="session-message" message_id="${escapeSessionMessageAttr(request.messageId)}" from_session="${escapeSessionMessageAttr(request.fromSessionId)}" sender_kind="${escapeSessionMessageAttr(request.senderKind ?? "session")}"${chain ? ` hop="${chain.hop}" origin="${escapeSessionMessageAttr(chain.originMessageId)}"` : ""} created_at="${escapeSessionMessageAttr(request.createdAt)}">`,
+    `<session-message source="session-message" message_id="${escapeSessionMessageAttr(request.messageId)}" from_session="${escapeSessionMessageAttr(request.fromSessionId)}"${fromSessionTitle ? ` from_session_title="${escapeSessionMessageAttr(fromSessionTitle)}"` : ""} sender_kind="${escapeSessionMessageAttr(request.senderKind ?? "session")}"${chain ? ` hop="${chain.hop}" origin="${escapeSessionMessageAttr(chain.originMessageId)}"` : ""} created_at="${escapeSessionMessageAttr(request.createdAt)}">`,
     request.content,
     "</session-message>",
   ].join("\n");

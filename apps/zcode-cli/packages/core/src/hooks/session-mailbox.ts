@@ -143,7 +143,7 @@ function formatMailboxMessages(
   return messages
     .map((message) =>
       [
-        `<session-message source="mailbox" message_id="${escapeAttr(message.messageId)}" from_session="${escapeAttr(message.fromSessionId)}"${senderKindAttribute(message.senderKind)}${chainAttributes(message.chain)} created_at="${escapeAttr(message.createdAt)}">`,
+        `<session-message source="mailbox" message_id="${escapeAttr(message.messageId)}" from_session="${escapeAttr(message.fromSessionId)}"${fromSessionTitleAttribute(message)}${senderKindAttribute(message.senderKind)}${chainAttributes(message.chain)} created_at="${escapeAttr(message.createdAt)}">`,
         "For reference only. Verify against raw source before acting.",
         "",
         message.content,
@@ -183,6 +183,12 @@ export function resolveDrainedSessionMessageChain(
  */
 function senderKindAttribute(senderKind: SessionMailboxEnvelope["senderKind"]): string {
   return senderKind === undefined ? "" : ` sender_kind="${escapeAttr(senderKind)}"`;
+}
+
+/** 发送方可读标题；旧信封没有它时逐字节保持一致（同 senderKindAttribute 的兼容语义）。 */
+function fromSessionTitleAttribute(message: SessionMailboxEnvelope): string {
+  const title = message.fromSessionTitle;
+  return title ? ` from_session_title="${escapeAttr(title)}"` : "";
 }
 
 function escapeAttr(value: string): string {

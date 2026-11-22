@@ -166,12 +166,17 @@ async function sendToSession(
   }
 
   const messageId = `msg_${crypto.randomUUID()}`;
+  // 发送方可读标题（spec D4）：从本会话 store 异步读取，让信封卡面显示标题而非裸 ID；
+  // 拿不到就省略，UI 回退「未命名会话」+ hover ID，绝不塞 ID 冒充标题。
+  // handler 本就是 async，读取失败（store 异常）与读不到一视同仁地降级，不影响投递。
+  const fromSessionTitle = await resolveFromSessionTitle(context);
   const request: SessionMessageDeliveryRequest = {
     toSessionId: parsed.to,
     content: parsed.message,
     messageId,
     // 身份由发送方 runtime 填充，接收方只读（spec D4）：子代理 runtime 标附属身份。
     fromSessionId: context.sessionId,
+    ...(fromSessionTitle === undefined ? {} : { fromSessionTitle }),
     senderKind: resolveSenderKind(context),
     createdAt: new Date().toISOString(),
     // 发送侧算链（spec D7）：读本会话**实时**入站链（guide 可能在本回合中途注入新链）。
@@ -231,6 +236,22 @@ function invalidRecipientFailure(to: string): ToolHandlerFailure {
       `invalid_recipient: "${to}" is not a valid recipient. ` +
       "Use `agent_<uuid>` for a subagent this session spawned, or `sess_*` for any session.",
   };
+}
+
+/**
+ * 读取发送方会话的可读标题（spec D4）。子代理的 `sessionId` 是 `sess_subagent_*`、
+ * 未必在 store 里有独立行，查不到就是没有标题——按可选字段语义省略，不伪装。
+ * store 异常同样降级：标题只是卡面优化，不能让一次跨会话投递失败。
+ */
+async function resolveFromSessionTitle(context: ToolExecutionContext): Promise<string | undefined> {
+  if (!context.sessionStore) return undefined;
+  try {
+    const stored = await context.sessionStore.getSession(context.sessionId);
+    const title = stored?.title;
+    return typeof title === "string" && title.trim().length > 0 ? title : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

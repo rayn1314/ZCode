@@ -108,6 +108,25 @@ test("renders Read errors under the path title with error styling", () => {
   assert.equal(lines[1]?.style.fg, "#fca5a5");
 });
 
+test("projects SendMessage recipient id into a readable name and keeps the raw id for debugging", () => {
+  const lines = buildToolTranscriptProjection("SendMessage", {
+    to: "sess_abc123",
+    summary: "check the build",
+    message: "please check",
+  });
+
+  assert.deepEqual(lines.detailLines.slice(0, 2), ["to: Untitled session", "id: sess_abc123"]);
+});
+
+test("prefers an available title over the untitled fallback for session tools", () => {
+  const lines = buildToolTranscriptProjection("TaskOutput", {
+    task_id: "agent_xyz",
+    description: "Refactor the parser",
+  });
+
+  assert.deepEqual(lines.detailLines.slice(0, 2), ["task: Refactor the parser", "id: agent_xyz"]);
+});
+
 test("renders the tool title and indented detail rows", () => {
   const part: ToolTranscriptPart = {
     detailLines: ["command: npm test", "cwd: packages/tui"],

@@ -34,7 +34,7 @@ const agentOutputDir = (agentId: string) => join(outputRoot, PARENT_ID, agentId)
 function launchAck(agentId: string, outputDir: string | undefined): string {
   return [
     "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)",
-    `agentId: ${agentId} (internal ID - do not mention to user. Use SendMessage with to: '${agentId}', summary: '<5-10 word recap>' to continue this agent.)`,
+    `agentId: ${agentId} (internal ID - do not mention to user, for tool use only; use SendMessage with to: '${agentId}', summary: '<5-10 word recap>' to continue this agent)`,
     "The agent is working in the background. You will be notified automatically when it completes.",
     ...(outputDir ? [`output_file: ${join(outputDir, "output.txt")}`] : []),
   ].join("\n");

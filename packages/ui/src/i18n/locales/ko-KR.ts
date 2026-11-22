@@ -6019,7 +6019,6 @@ const koKR: Record<string, string> = {
   "chat.hooks.state.failed": "실패",
   "chat.hooks.state.cancelled": "취소됨",
   "chat.hooks.state.timedOut": "시간 초과",
-  "chat.message.mailbox.from": "{sessionId}의 새 메시지",
   "chat.message.expand": "펼치기",
   "chat.message.collapse": "접기",
   "chat.userInput.epilogue.label": "워크플로 엔진 지침",
@@ -6331,6 +6330,7 @@ const koKR: Record<string, string> = {
   "chat.toolCall.status.running": "실행 중",
   "chat.toolCall.status.completed": "완료됨",
   "chat.toolCall.status.failed": "실패",
+  "chat.sessionTitleFallback": "이름 없는 세션",
   "chat.toolCall.status.denied": "거부됨",
   "chat.toolCall.status.stopped": "중지됨",
   "chat.toolCall.expandDetails": "도구 상세 펼치기",
@@ -7625,9 +7625,6 @@ const koKR: Record<string, string> = {
   "zcode.error.providerBusiness.429":
     "요청을 너무 빠르게 보내고 있습니다. 잠시 후 다시 시도하세요.",
   // Debug info bar
-  "debugInfo.taskId": "작업 ID",
-  "debugInfo.traceId": "Trace ID",
-  "debugInfo.sessionId": "세션 ID",
   "debugInfo.provider": "공급자",
   "debugInfo.copied": "복사됨",
   // Resource manager
@@ -7904,7 +7901,7 @@ const koKR: Record<string, string> = {
     "이 작업에서 문제가 발생했습니다. 조사를 도와주세요.",
   "feedback.submit.template.section.taskInfo": "작업 정보",
   "feedback.submit.template.section.taskTitle": "작업 제목: {title}",
-  "feedback.submit.template.section.taskId": "작업 ID: {id}",
+  "feedback.submit.template.section.taskId": "작업 ID(문제 해결용): {id}",
   "feedback.submit.template.section.taskWorkspace": "워크스페이스: {path}",
   "feedback.submit.template.section.taskSessionPath": "작업 세션: {path}",
   "feedback.submit.template.section.taskLogPath": "작업 로그: {path}",

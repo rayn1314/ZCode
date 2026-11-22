@@ -22,6 +22,10 @@ export interface SessionMessageSendRequested {
    */
   senderKind?: SessionMessageSenderKind;
   /**
+   * 发送方会话的可读标题：生成端能拿到就填并写进信封开标签；拿不到就省略，不塞裸 ID。
+   */
+  fromSessionTitle?: string;
+  /**
    * 防环链（spec D7）：跨进程原样透传。接收侧**不做** cap 裁决——拒绝只发生在发送方端口，
    * 这里因链深丢消息等于静默吞消息。
    */

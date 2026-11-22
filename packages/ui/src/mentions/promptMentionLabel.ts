@@ -1,3 +1,4 @@
+import { isBareSessionMentionLabel } from "@/mentions/mentionMarkdown.js";
 import type { MentionCategory } from "@/mentions/mentionTypes.js";
 
 function unescapePromptMentionMarkdownText(text: string): string {
@@ -46,5 +47,9 @@ export function normalizePromptMentionDisplayLabel(
   // 旧草稿快照里可能把完整 markdown 链接写进 mention node 的 text 字段。
   // 这会让恢复后的 tag 图标还在，但文本显示成 `[$skill](path)` 原文。显示层只取人类可读 label，
   // markdown 字段继续保留完整原文用于发送。
-  return displayLabel.trim() || value;
+  const trimmed = displayLabel.trim();
+  if (category === "sessions" && (!trimmed || isBareSessionMentionLabel(trimmed))) {
+    return "Untitled session";
+  }
+  return trimmed || value;
 }

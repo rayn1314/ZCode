@@ -3098,7 +3098,10 @@ export function AutomationEditView({
                       ) : null}
                       {(sessionOptions ?? []).map((session) => (
                         <SelectItem key={session.sessionId} value={session.sessionId}>
-                          {session.title?.trim() || session.sessionId}
+                          <span title={session.sessionId} className="block truncate">
+                            {session.title?.trim() ||
+                              intl.formatMessage({ id: "chat.sessionTitleFallback" })}
+                          </span>
                         </SelectItem>
                       ))}
                     </SelectContent>

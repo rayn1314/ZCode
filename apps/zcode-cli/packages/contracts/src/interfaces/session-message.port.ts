@@ -84,6 +84,11 @@ export interface SessionMessageDeliveryRequest {
   messageId: string;
   /** 发送方会话 id；子代理为 `sess_subagent_*`，不得伪造正式会话身份。 */
   fromSessionId: string;
+  /**
+   * 发送方会话的可读标题。生成端能拿到就填、写进信封开标签供 UI 替代裸 ID；拿不到就省略，
+   * 绝不塞 ID 冒充标题。旧调用方无此字段，保持可选。
+   */
+  fromSessionTitle?: string;
   senderKind: SessionMessageSenderKind;
   createdAt: string;
   /** 跨进程幂等键：同一 requestId 的重复投递只应落地一次。 */

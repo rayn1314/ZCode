@@ -161,6 +161,15 @@ function parsePluginStableId(destination: string): string | undefined {
 }
 
 /**
+ * 手打 `#sess_xxx` / 旧消息只有裸 ID 时，回显不能把 ID 当会话名字。
+ * 只判定；具体兜底文案由调用方用 i18n 提供，Markdown 生成协议保持原样。
+ */
+export function isBareSessionMentionLabel(label: string): boolean {
+  // session_ 是旧版会话 ID 前缀，解析器（下方 #session_ 分支）仍认它，守卫必须同步覆盖。
+  return /^(?:sess|session|agent)_[a-zA-Z0-9._-]+$/.test(label.trim());
+}
+
+/**
  * 将技能 slug（如 code-review）格式化为聊天气泡中的可读标题（Code Review）。
  * 已是包含空格的短语时原样返回，避免破坏用户自定义展示名。
  */

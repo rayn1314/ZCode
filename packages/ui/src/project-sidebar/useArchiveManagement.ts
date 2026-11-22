@@ -118,14 +118,18 @@ export function useArchiveManagement() {
                         files: preview.deletedFiles,
                       }),
                     );
+                    // 无标题时给可读兜底，裸 ID 只放括号里供排障，不当会话名字。
+                    const sessionLabel = (item: { title?: string; sessionId?: string }) =>
+                      item.title ||
+                      `${intl.formatMessage({ id: "chat.sessionTitleFallback" })}${item.sessionId ? ` (${item.sessionId})` : ""}`;
                     for (const fork of preview.forks)
-                      retained.push(msg("keepFork", { title: fork.title || fork.sessionId }));
+                      retained.push(msg("keepFork", { title: sessionLabel(fork) }));
                     for (const file of preview.retainedArtifacts)
                       retained.push(
                         msg("keepAttachment", {
                           name: file.fileName,
                           referrers:
-                            file.referrers.map((ref) => ref.title || ref.sessionId).join(", ") ||
+                            file.referrers.map((ref) => sessionLabel(ref)).join(", ") ||
                             msg("previousReference"),
                         }),
                       );

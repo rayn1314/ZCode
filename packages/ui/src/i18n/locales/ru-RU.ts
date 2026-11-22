@@ -6141,7 +6141,6 @@ const ruRU: Record<string, string> = {
   "chat.hooks.state.failed": "Ошибка",
   "chat.hooks.state.cancelled": "Отменён",
   "chat.hooks.state.timedOut": "Тайм-аут",
-  "chat.message.mailbox.from": "Новое сообщение от {sessionId}",
   "chat.message.expand": "Развернуть",
   "chat.message.collapse": "Свернуть",
   "chat.userInput.epilogue.label": "Инструкции движка рабочих процессов",
@@ -6463,6 +6462,7 @@ const ruRU: Record<string, string> = {
   "chat.toolCall.status.running": "Выполняется",
   "chat.toolCall.status.completed": "Завершено",
   "chat.toolCall.status.failed": "Ошибка",
+  "chat.sessionTitleFallback": "Сессия без названия",
   "chat.toolCall.status.denied": "Отклонено",
   "chat.toolCall.status.stopped": "Остановлено",
   "chat.toolCall.expandDetails": "Развернуть сведения об инструменте",
@@ -7771,9 +7771,6 @@ const ruRU: Record<string, string> = {
   "zcode.error.providerBusiness.429":
     "Вы отправляете запросы слишком часто. Повторите попытку позже.",
   // Debug info bar
-  "debugInfo.taskId": "ID задачи",
-  "debugInfo.traceId": "Trace ID",
-  "debugInfo.sessionId": "ID сеанса",
   "debugInfo.provider": "Провайдер",
   "debugInfo.copied": "Скопировано",
   // Resource manager
@@ -8050,7 +8047,7 @@ const ruRU: Record<string, string> = {
     "С этой задачей возникла проблема. Помогите разобраться.",
   "feedback.submit.template.section.taskInfo": "Сведения о задаче",
   "feedback.submit.template.section.taskTitle": "Название задачи: {title}",
-  "feedback.submit.template.section.taskId": "ID задачи: {id}",
+  "feedback.submit.template.section.taskId": "ID задачи (для устранения неполадок): {id}",
   "feedback.submit.template.section.taskWorkspace": "Рабочее пространство: {path}",
   "feedback.submit.template.section.taskSessionPath": "Сеанс задачи: {path}",
   "feedback.submit.template.section.taskLogPath": "Лог задачи: {path}",

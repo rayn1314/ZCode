@@ -367,6 +367,22 @@ describe("tool result display", () => {
     expect(parseToolResultDisplayPayload(display)).toEqual(display);
   });
 
+  it("carries an optional target title passed by the caller for local-agent messages", () => {
+    // SendMessageOutput 不含标题；调用方从 tool input 的 to 反查到标题时经 options 传入。
+    const display = createToolResultDisplay(
+      "SendMessage",
+      { status: "success", messageId: "msg_ok" },
+      { targetTitle: "Research odds" },
+    );
+
+    expect(display).toEqual({
+      kind: "local_agent_message",
+      status: "success",
+      targetTitle: "Research odds",
+    });
+    expect(parseToolResultDisplayPayload(display)).toEqual(display);
+  });
+
   it("bounds oversized SendMessage display fields independently from result serialization", () => {
     const error = "错".repeat(10_000);
     const message = "信".repeat(10_000);
@@ -398,8 +414,9 @@ describe("tool result display", () => {
   });
 
   it("projects TaskStop details independently from model content", () => {
+    // 模型可见文案来自 handler，已不带裸 task_id；display 仍从历史成功文案里识别并压成标题。
     const output = {
-      message: "Successfully stopped task: task_alpha (pnpm test)",
+      message: "Stopped pnpm test",
       task_id: "task_alpha",
       task_type: "background_shell",
       command: "pnpm test",
@@ -411,10 +428,28 @@ describe("tool result display", () => {
       taskId: "task_alpha",
       taskType: "background_shell",
       command: "pnpm test",
-      message: "Successfully stopped task: task_alpha",
+      message: "Stopped pnpm test",
+      title: "pnpm test",
     });
-    expect(output.message).toBe("Successfully stopped task: task_alpha (pnpm test)");
+    expect(output.message).toBe("Stopped pnpm test");
     expect(parseToolResultDisplayPayload(display)).toEqual(display);
+  });
+
+  it("compacts legacy TaskStop success messages that still carry a task id", () => {
+    // 冷恢复 / 旧 envelope 里仍可能读到带裸 ID 的老文案；display 必须压成可读标题而不复述 ID。
+    const display = createToolResultDisplay("TaskStop", {
+      message: "Successfully stopped task: task_alpha (pnpm test)",
+      task_id: "task_alpha",
+      task_type: "background_shell",
+      command: "pnpm test",
+    });
+
+    expect(display).toMatchObject({
+      kind: "task_stop",
+      message: "Stopped pnpm test",
+      title: "pnpm test",
+    });
+    expect(JSON.stringify(display)).not.toContain("task_alpha (pnpm");
   });
 
   it("bounds oversized TaskStop display fields independently from result serialization", () => {
@@ -474,6 +509,7 @@ describe("tool result display", () => {
               retrievalStatus,
               taskStatus: retrievalStatus === "not_ready" ? "running" : "completed",
               output: retrievalStatus === "not_ready" ? "partial output" : "final output",
+              title: "Inspect the project",
             },
       );
       expect(parseToolResultDisplayPayload(display)).toEqual(display);
@@ -500,18 +536,21 @@ describe("tool result display", () => {
       kind: "task_output",
       retrievalStatus: "success",
       taskStatus: "completed",
+      title: "Run command",
     });
     expect(createTaskOutput("x".repeat(2_000))).toEqual({
       kind: "task_output",
       retrievalStatus: "success",
       taskStatus: "completed",
       output: "x".repeat(2_000),
+      title: "Run command",
     });
     expect(createTaskOutput(`${"x".repeat(2_000)}y`)).toEqual({
       kind: "task_output",
       retrievalStatus: "success",
       taskStatus: "completed",
       output: "x".repeat(2_000),
+      title: "Run command",
       truncated: true,
     });
   });
@@ -532,6 +571,7 @@ describe("tool result display", () => {
       kind: "task_output",
       retrievalStatus: "success",
       taskStatus: "s".repeat(64),
+      title: "Workflow",
     });
     expect(parseToolResultDisplayPayload(display)).toEqual(display);
   });

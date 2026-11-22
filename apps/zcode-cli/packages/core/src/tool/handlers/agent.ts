@@ -184,7 +184,9 @@ const SUBAGENT_PARTIAL_OUTPUT_NOTE =
   "Everything below is PARTIAL output recovered from the agent before it was cut off. The agent did NOT finish its task \u2014 treat these results as incomplete.";
 
 function formatAgentContinuation(agentId: string): string {
-  return `agentId: ${agentId} (use SendMessage with to: '${agentId}', summary: '<5-10 word recap>' to continue this agent)`;
+  // agentId 是模型后续续接子代理的寻址键，必须保留；但它属于内部元数据，绝不转述给用户。
+  // 沿用启动 ACK 的 "internal ID - do not mention to user" 措辞，并补上 "for tool use only"。
+  return `agentId: ${agentId} (internal ID - do not mention to user, for tool use only; use SendMessage with to: '${agentId}', summary: '<5-10 word recap>' to continue this agent)`;
 }
 
 function formatAgentUsage(usage: {

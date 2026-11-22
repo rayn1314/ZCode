@@ -282,6 +282,8 @@ export interface ZCodeAgentSessionMessageSendRequested extends ZCodeAgentWorkspa
     content: string;
     createdAt: string;
     fromSessionId: string;
+    /** 发送方可读标题：生成端可得时随请求上报，Host 写进信封开标签；缺省不塞裸 ID。 */
+    fromSessionTitle?: string;
     messageId: string;
     requestId: string;
     toSessionId: string;

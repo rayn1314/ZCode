@@ -54,13 +54,27 @@ export function ApprovalArea({
           "text",
           { style: { fg: palette.accent, height: 1, width: "100%" } },
           truncateDisplay(
-            copy.approval.fromSession(originSessionId),
+            copy.approval.fromSession(originSessionDisplayName(approval, copy.untitledSession)),
             normalizeApprovalContentWidth(contentWidth),
           ),
         )
       : null,
     h(ApprovalPanel, { approval, contentWidth }),
   );
+}
+
+/**
+ * 来源标注念可读标题而不是裸 ID。PermissionBrokerRequest 当前不带会话标题，
+ * 仅当 input 里恰好带了 title/description 才采用；否则用兜底名。裸 ID 始终放括号里供排障。
+ */
+function originSessionDisplayName(approval: ApprovalPrompt, untitled: string): string {
+  const input = approval.request.input;
+  const record = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const title = ["title", "sessionTitle", "session_title", "description"]
+    .map((key) => record[key])
+    .find((value): value is string => typeof value === "string" && value.trim().length > 0);
+  const name = title ? truncateDisplay(title.replace(/\s+/g, " ").trim(), 60) : untitled;
+  return `${name} (${approval.request.sessionId})`;
 }
 
 /** 主会话未知时不猜测来源；只有确定不同才标注。 */

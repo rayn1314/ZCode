@@ -177,7 +177,7 @@ export function ModelTrajectoryPane({
     <div className="flex h-full min-h-0 flex-col bg-background">
       <header className="flex shrink-0 flex-col px-3 py-2">
         <div className="flex items-center gap-2">
-          <div className="min-w-0 flex-1" title={taskId}>
+          <div className="min-w-0 flex-1" title={title?.trim() ? title : taskId}>
             <span className="block truncate text-ui-base font-medium text-foreground">
               {title?.trim() || intl.formatMessage({ id: "modelTrajectory.title" })}
             </span>

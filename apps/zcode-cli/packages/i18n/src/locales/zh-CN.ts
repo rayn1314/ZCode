@@ -72,8 +72,11 @@ Slash Commands:
 `,
   },
   tui: {
+    /** 会话/任务没有可读标题时的兜底名；不展示裸 ID。 */
+    untitledSession: "未命名会话",
     approval: {
-      fromSession: (sessionId) => `来自后台会话 ${sessionId}`,
+      // 参数是「显示名」；裸 ID 由调用方拼进 name 里，仅用于排障。
+      fromSession: (name) => `来自后台会话 ${name}`,
     },
     copy: {
       copied: "已复制选中文本到剪贴板。",

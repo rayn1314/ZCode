@@ -19,8 +19,10 @@ import {
   getPromptMentionVariantClassName,
   PROMPT_MENTION_BASE_CLASS_NAME,
 } from "@/mentions/mentionChip.js";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import {
   formatSkillMentionDisplayLabel,
+  isBareSessionMentionLabel,
   parseMentionMarkdown,
 } from "@/mentions/mentionMarkdown.js";
 import { parseV4VisibleSlashCommand } from "@/v4/slashCommands.js";
@@ -86,6 +88,7 @@ function V4UserInputMention({
   pluginIcon?: string;
   imagePreviewContext?: ImageFilePreviewContext;
 }) {
+  const { intl } = useZCodeIntl();
   if (part.type === "file" || part.type === "directory") {
     const content = (
       <FileDisplayInline
@@ -122,10 +125,12 @@ function V4UserInputMention({
   }
 
   if (part.type === "session") {
+    // 手打 #sess_xxx / 旧消息只带裸 ID 时，卡片说人话，ID 留 hover 供排障。
+    const bare = isBareSessionMentionLabel(part.label);
     return (
-      <span className={mentionClassName("sessions")}>
+      <span className={mentionClassName("sessions")} title={bare ? part.label : undefined}>
         <MessagesSquare aria-hidden="true" className="size-4 shrink-0" />
-        {part.label}
+        {bare ? intl.formatMessage({ id: "chat.sessionTitleFallback" }) : part.label}
       </span>
     );
   }

@@ -5,6 +5,7 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { ToolSnapshotFieldNotice } from "@/ToolCallBlocks/ToolSnapshotFieldNotice.js";
 import { ToolLayout } from "@/ToolCallBlocks/ToolLayout.js";
 import type { ToolCallBlockRenderContext } from "@/ToolCallBlocks/shared.js";
+import { readToolResultDisplay } from "@/ToolCallBlocks/toolResultDisplay.js";
 
 const READ_SESSION_CONTEXT_TOOL_ICON = (
   <BookOpenTextIcon className="size-4 shrink-0 text-foreground-subtle" />
@@ -183,6 +184,14 @@ export function ReadSessionContextToolCallBlock(context: ToolCallBlockRenderCont
   const resultContent = extractResultContent(toolCall);
   const visibleResult = toolCall.status === "failed" ? errorText : resultContent;
   const fallbackTitle = intl.formatMessage({ id: "chat.toolCall.sessionContext.title" });
+  // 副文案显示可读标题，裸 sessionId 只作 hover 排障；数据层新增的 title 字段用局部类型扩展访问。
+  const display = readToolResultDisplay(toolCall.raw);
+  const displayTitle = (display as { title?: string } | undefined)?.title;
+  const summaryTitle = readStringField(isPlainRecord(toolCall.output) ? toolCall.output : {}, [
+    "title",
+  ]);
+  const sessionLabel =
+    displayTitle ?? summaryTitle ?? intl.formatMessage({ id: "chat.sessionTitleFallback" });
   const primaryText = useMemo(
     () => <span className="min-w-0 truncate">{query ?? toolCall.title ?? fallbackTitle}</span>,
     [fallbackTitle, query, toolCall.title],
@@ -190,11 +199,14 @@ export function ReadSessionContextToolCallBlock(context: ToolCallBlockRenderCont
   const secondaryText = useMemo(
     () =>
       sessionId ? (
-        <code className="min-w-0 truncate rounded-md bg-surface px-1.5 py-0.5 font-mono text-ui-base text-foreground-subtle">
-          {sessionId}
+        <code
+          title={sessionId}
+          className="min-w-0 truncate rounded-md bg-surface px-1.5 py-0.5 text-ui-base text-foreground-subtle"
+        >
+          {sessionLabel}
         </code>
       ) : undefined,
-    [sessionId],
+    [sessionId, sessionLabel],
   );
   const renderContent = useCallback(
     () => (

@@ -72,8 +72,11 @@ Slash Commands:
 `,
   },
   tui: {
+    /** 兜底显示名 when a session/task has no readable title; never show a raw ID. */
+    untitledSession: "Untitled session",
     approval: {
-      fromSession: (sessionId) => `From background session ${sessionId}`,
+      // The parameter is a display name; callers append the raw ID for troubleshooting.
+      fromSession: (name) => `From background session ${name}`,
     },
     copy: {
       copied: "Copied selected text to clipboard.",

@@ -88,8 +88,10 @@ const taskStopHandler: ToolHandler = async (input, context) => {
   }
 
   const taskType = result.type ?? "background_task";
+  // 模型可见文案不再复述裸 task_id（它是内部寻址标识，UI 已改用可读标题）；
+  // task_id 仍在结构化字段里，模型后续需要时照常可读。命令即任务的可读标题。
   const output: TaskStopOutput = {
-    message: `Successfully stopped task: ${result.taskId} (${result.command ?? taskType})`,
+    message: `Stopped ${result.command ?? taskType}`,
     task_id: result.taskId,
     task_type: taskType,
     ...(result.command ? { command: result.command } : {}),

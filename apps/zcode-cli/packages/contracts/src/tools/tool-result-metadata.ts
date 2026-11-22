@@ -92,6 +92,9 @@ export const localAgentMessageToolResultDisplayPayloadSchema = z
     status: z.enum(["success", "failed"]),
     error: z.string().optional(),
     message: z.string().optional(),
+    // 与 @zcode/shared 的 toolResultDisplaySchema 镜像：目标会话 / 子代理可读标题，
+    // 供 UI 替换卡面上的裸 ID。strict union，缺字段会让整段 display 被剥掉，必须同步。
+    targetTitle: z.string().optional(),
   })
   .strict();
 
@@ -102,6 +105,8 @@ export const taskStopToolResultDisplayPayloadSchema = z
     taskType: z.string().min(1),
     command: z.string().min(1).optional(),
     message: z.string().min(1),
+    // 被停止任务的可读标题（严格镜像，见上）。
+    title: z.string().optional(),
     truncated: z.boolean().optional(),
   })
   .strict();
@@ -112,6 +117,8 @@ export const taskOutputToolResultDisplayPayloadSchema = z
     retrievalStatus: z.enum(["success", "not_ready", "timeout"]),
     taskStatus: z.string().min(1).max(TASK_OUTPUT_DISPLAY_MAX_STATUS_CHARS).optional(),
     output: z.string().min(1).max(TASK_OUTPUT_DISPLAY_MAX_OUTPUT_CHARS).optional(),
+    // 被读取任务的可读标题（严格镜像，见上）。
+    title: z.string().optional(),
     truncated: z.literal(true).optional(),
   })
   .strict();
