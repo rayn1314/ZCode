@@ -150,6 +150,9 @@ export function useWorkflowRunSave(host: WorkflowRunSaveHost): WorkflowRunSaveCo
       }
       const result = await launcher.launch(
         {
+          // Bug 原因：与全局组启动同病——destination 解析出的 projectId 在这里被丢掉，
+          // 远端 host 的 createSession 预订拿不到项目归属即拒 `project.remote-project-required`。
+          ...(destination.projectId ? { projectId: destination.projectId } : {}),
           workspacePath: destination.workspacePath,
           ...(destination.workspaceIdentity
             ? { workspaceIdentity: destination.workspaceIdentity }

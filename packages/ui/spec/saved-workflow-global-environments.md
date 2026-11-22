@@ -67,6 +67,16 @@
 候选 = **这次 run 自己的环境**（`resolveHostIdFromWorkspace(run.workspaceIdentity)`），默认落点 =
 这次 run 的项目。远端 run 不再被改投本机项目。
 
+### GUI 直接启动的落点命令
+
+启动编排（`useSavedWorkflowLauncher`，全局组与「再次运行」共用）= 在「运行于」项目里建空会话
+（`createSession`）→ 向它发 `startSavedWorkflow`。`createSession` 的 RPC context **必须携带目标项目
+的 `projectId`**：远端 host（`projectStorageHostId ≠ local`）的会话预订（`reserveCreatedTask` →
+`assertRemoteTaskDirectories`）在目录副作用之前就要求项目归属，缺了直接拒
+`project.remote-project-required`；本机 owner=local 放行无项目创建，所以漏传只在远端环境暴露。
+远端项目的 `projectId` 与目标 host 的项目库同库同名（目录树按 `hostId` 路由到远端读取），可安全下发；
+`remoteSessionId` 只决定连接 endpoint，不进命令参数。
+
 ### 「提升为全局」的环境范围
 
 项目档 → 全局档始终发生在**该项目所在环境**：GUI 在该项目建会话、自动发概括提示，模型经
@@ -91,6 +101,8 @@
   类型检查与写盘；GUI 不自己拼 frontmatter。
 - **默认落点只来自用户或活动项目**：reconcile 的 `first-candidate` 回退仍然允许，但它只在**在线**候选里选，
   不会是静默的跨环境改投。
+- **启动 target 必须携带目标项目的 `projectId`**：直接启动（全局组）与「再次运行」（`useWorkflowRunSave`）
+  构造 launch target 时不得丢弃调用方解析出的项目 id；远端 host 的 createSession 预订必填。
 
 ## 失败语义
 

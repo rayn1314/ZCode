@@ -206,6 +206,12 @@ export function useSavedWorkflowGlobalGroup({
       if (!targetOption) return;
       const result = await launcher.launch(
         {
+          // Bug 原因：launch target 丢了 projectId，远端 host 的 createSession 预订
+          // （reserveCreatedTask）拿不到项目归属，按远端策略在目录副作用前直接拒
+          // `project.remote-project-required`（本机 owner=local 才放行无项目创建，
+          // 所以只有远端环境启动失败）。远端项目的 id 与目标 host 的项目库同库同名
+          // （目录树按 hostId 路由到远端读取），必须随命令下发。
+          ...(targetOption.projectId ? { projectId: targetOption.projectId } : {}),
           workspacePath: targetOption.workspacePath,
           ...(targetOption.workspaceIdentity
             ? { workspaceIdentity: targetOption.workspaceIdentity }
