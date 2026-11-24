@@ -183,7 +183,13 @@
 5. 设置页在云机 tab 下显示的仍是同一份值，且不存在「按设备配置压缩」的入口。
 6. 手机远控打开设置页看不到类别一分区。
 
-## 11. 后续
+## 11. 部署与验收边界
+
+这份改动落在桌面 App 与 services 源码；**运行中的桌面 App 与云机上的打包版仍是旧代码**，不会自动获得下发能力。完整端到端验收（本机改设置 → 云机 setting.json 变化 → 云机活跃会话热更新）要求：①桌面端重新构建/加载新代码；②云机 Source 升级到含本改动的版本（旧版 settingService 无 onDidUpdate 订阅，副本写入只影响新建会话，不热更新存量会话）。这两步属于部署动作，不在本 spec 的实施范围内。
+
+已验证部分（2026-11-24）：火山 ECS 的 `/root/.zcode-rayn/v2/setting.json` 存在且可写；缺省键（如 `compactionBufferTokens`）缺席时 fanout 的 diff 视其为差异并补齐。
+
+## 12. 后续
 
 - 若未来出现新的「全局执行偏好」字段（目前 `sessionRuntimePreferences` 已覆盖），只需加入
   `GLOBAL_EXECUTION_SETTING_KEYS`；若新增字段无法热更新，在 D5 的订阅里补一条按需同步。
