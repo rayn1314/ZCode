@@ -2,6 +2,8 @@
 
 设置页 Scope 菜单按设备分组（`docs/remote/data-sync.md`「Scope 菜单按设备分组」）。插件、MCP、技能、命令、子智能体、钩子页共用；记忆开关复用其中的设备「用户」项，文件查看仍使用独立的本机项目菜单（`docs/remote/memory-settings.md`）。指令页用同一选择器决定两张 `AGENTS.md` 卡的编辑对象（`packages/ui/spec/settings-scope-target.md`）。
 
+设置项按三类归属划分：**全局执行策略**（本机一份权威、自动覆盖所有执行环境，不进入本选择器）、**设备/项目内容**（本选择器负责）、**本机界面偏好**（不参与任何同步）。判据与成员清单见 `packages/ui/spec/settings-scope-model.md`——新增设置项先按那里的三问归类，再决定是否接入本模块。
+
 - `domain/scope.ts`：纯函数。`buildSettingsScopeGroups`（本机在前，在线设备各一组；离线设备不列出）、`resolveDefaultSettingsScopeKey`（当前 workspace 所在设备的「用户」）、`resolveSettingsScope`（ready / offline / missing）。
 - `app/useSettingsScope.ts`：Scope 状态唯一 owner。项目来自配置目录目录表，设备名与在线状态来自管理快照，远端「用户」经该设备的 source-settings attachment（`ensureSourceSettingsServices`）+ `systemService.info().homedir`。
 - `app/useSettingsScopeForm.ts`：设置页表单的设备 owner（子智能体、钩子页共用）。`useSettingsScopeForm<T>(scope)` 返回 `{ form, openForm, closeForm }`：`openForm` 以当前设备为 owner 打开表单，`form` 只给出当前设备拥有的表单值。

@@ -46,8 +46,12 @@ _Avoid_: 新造第三套解析器；用 `useServices()` 写跨环境数据
 一台承载执行的主机及其身份数据根，以 `hostId` 标识：`"local"` = 本机（数据根 `~/.zcode-rayn`），远端 = `remote:ssh:…` / `remote:wsl:…` / `remote:server:…`（数据根 `<serverRoot>/.zcode`）。**「全局」是每环境一份档案**，不是跨环境共享：全局工作流的文件落在各自环境的数据根 `workflows/` 下，`scope: "global"` 的协议请求由**接收方**解析它自己的根，`workspace` 只当路由载体。跨环境复用只能显式「复制到环境」（逐字节副本），不做隐式同步或迁移。GUI 的统揽式页面（工作流中枢、自动化页）按环境分列，内容不随外层当前打开的项目变化。
 _Avoid_: 把「全局」理解成跨机器共享；用 `workspacePath` 判断环境（同一路径在本地与远端是两个项目）；把跨环境复制写成移动
 
+**设置项归属（Settings Ownership）**:
+设置页先按「这个东西描述谁」分三类，再决定读写目标。**全局执行策略**（上下文压缩、工具搜索、原生搜索增强、问答自动选择、授权超时、model IO 保留）描述使用习惯与成本偏好，由**本机一份权威**自动下发到所有在线执行环境，不提供设备选择器；**设备/项目内容**（记忆、指令、技能、MCP、插件、命令、子智能体、钩子）描述某台机器或仓库里存了什么，用 `settings-scope` 显式选择；**本机界面偏好**（主题、语言、字体、快捷键、消息流展示）只影响这台电脑，不参与任何同步。判据三问与成员清单见 [packages/ui/spec/settings-scope-model.md](packages/ui/spec/settings-scope-model.md)。
+_Avoid_: 给全局策略加设备选择器（会造成同一策略多处漂移）；把设备/项目内容钉死本机；让本机界面偏好进入同步路径
+
 **编辑对象（Settings Edit Target）**:
-设置页里「改的是哪台机器、哪个项目的哪份配置」。它是**分区自己的状态**（`settings-scope` 的设备 + 项目选择器），不是外层当前打开的对话：页面只把当前 workspace 所在设备/项目当初始默认值，之后由用户的选择决定。项目相关分区（插件、MCP、技能、命令、子智能体、钩子、记忆、指令）都按这个目标解析服务与读写文件；选中设备离线时 fail-closed。规则见 [packages/ui/spec/settings-scope-target.md](packages/ui/spec/settings-scope-target.md)。
+设置页里「改的是哪台机器、哪个项目的哪份配置」。它是**分区自己的状态**（`settings-scope` 的设备 + 项目选择器），不是外层当前打开的对话：页面只把当前 workspace 所在设备/项目当初始默认值，之后由用户的选择决定。**只有设备/项目内容类分区**（插件、MCP、技能、命令、子智能体、钩子、记忆、指令）按这个目标解析服务与读写文件；选中设备离线时 fail-closed。规则见 [packages/ui/spec/settings-scope-target.md](packages/ui/spec/settings-scope-target.md)。
 _Avoid_: 用 `activeWorkspacePath` 当编辑目标；在分区内另建第二套项目选择器
 
 **Session（会话）**:

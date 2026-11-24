@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AppSettings } from "./protocol.js";
 import {
   DEFAULT_ZCODE_COMPACTION_PREFERENCES,
   zcodeCompactionPreferencesSchema,
@@ -30,3 +31,61 @@ export const appRuntimePreferencesChangedBroadcastPayloadSchema = z
 export type AppRuntimePreferencesChangedBroadcastPayload = z.infer<
   typeof appRuntimePreferencesChangedBroadcastPayloadSchema
 >;
+
+/**
+ * 全局执行偏好：描述「我这个人的使用习惯与成本偏好」，换一台机器执行也应一样。
+ * 本机 setting.json 是唯一权威，比对后下发到每台在线执行环境的 setting.json 副本。
+ * 分类判据见 packages/ui/spec/settings-scope-model.md（三类归属模型）。
+ *
+ * 新增字段只改这里：Host 热更新订阅与跨设备下发都读这份清单，避免逐页漏字段。
+ */
+export const GLOBAL_EXECUTION_SETTING_KEYS = [
+  "askUserQuestionAutoResolutionEnabled",
+  "permissionRequestAutoDenyEnabled",
+  "modelIoFullRetentionEnabled",
+  "pluginAutoRecommendationEnabled",
+  "toolSearchMode",
+  "nativeSearchEnhancementsEnabled",
+  "compactionBufferTokens",
+  "compactionMicrocompactEnabled",
+  "compactionMicrocompactKeepRecentToolResults",
+  "compactionMicrocompactClearErrorResults",
+  "compactionPostTurnEnabled",
+  "compactionPostTurnThresholdOffsetTokens",
+  "compactionModelDownshiftEnabled",
+] as const satisfies readonly (keyof AppSettings)[];
+
+export type GlobalExecutionSettingKey = (typeof GLOBAL_EXECUTION_SETTING_KEYS)[number];
+
+export function isGlobalExecutionSettingKey(key: string): key is GlobalExecutionSettingKey {
+  return (GLOBAL_EXECUTION_SETTING_KEYS as readonly string[]).includes(key);
+}
+
+/**
+ * 本机 AppSettings → 下发到设备 setting 的补丁：13 键完整显式值。
+ *
+ * 这是 setting→setting 的原样复制，**不走** resolveCompactionPreferencesFromSettings 的
+ * 协议层归一——那是 setting→协议偏好用的，会把 bufferTokens 的「自动」(null/undefined) 改写成
+ * 默认 13000，破坏原语义。缺省布尔按产品默认补齐，枚举与数字原值透传。
+ */
+export function resolveGlobalExecutionSettingsPatch(
+  settings: AppSettings,
+): Pick<AppSettings, GlobalExecutionSettingKey> {
+  return {
+    askUserQuestionAutoResolutionEnabled: settings.askUserQuestionAutoResolutionEnabled !== false,
+    permissionRequestAutoDenyEnabled: settings.permissionRequestAutoDenyEnabled !== false,
+    modelIoFullRetentionEnabled: settings.modelIoFullRetentionEnabled === true,
+    pluginAutoRecommendationEnabled: settings.pluginAutoRecommendationEnabled === true,
+    toolSearchMode: settings.toolSearchMode ?? DEFAULT_APP_TOOL_SEARCH_MODE,
+    nativeSearchEnhancementsEnabled: settings.nativeSearchEnhancementsEnabled !== false,
+    compactionBufferTokens: settings.compactionBufferTokens ?? null,
+    compactionMicrocompactEnabled: settings.compactionMicrocompactEnabled === true,
+    compactionMicrocompactKeepRecentToolResults:
+      settings.compactionMicrocompactKeepRecentToolResults ?? 5,
+    compactionMicrocompactClearErrorResults:
+      settings.compactionMicrocompactClearErrorResults === true,
+    compactionPostTurnEnabled: settings.compactionPostTurnEnabled === true,
+    compactionPostTurnThresholdOffsetTokens: settings.compactionPostTurnThresholdOffsetTokens ?? 0,
+    compactionModelDownshiftEnabled: settings.compactionModelDownshiftEnabled === true,
+  };
+}
