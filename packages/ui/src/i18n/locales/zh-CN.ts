@@ -3595,6 +3595,9 @@ const zhCN: Record<string, string> = {
   "settings.uiFontSize": "界面字号",
   "settings.uiFontSizeDescription": "调整应用界面的文字大小，图标和布局尺寸不受影响。",
   "settings.agentBehavior.title": "行为与工具",
+  // 执行侧设置经 fanout 自动下发所有在线执行环境；界面显示类仅本机生效，需明确区分避免误解。
+  "settings.agentBehavior.globalScopeNote":
+    "其中工具搜索与执行行为相关设置对所有执行环境生效，改一次会自动同步到在线的远程设备；消息流展示与交互行为等界面设置仅影响本机。",
   "settings.systemTitle": "常规",
   "settings.systemDescription": "这些设置会影响当前窗口的显示与交互。",
   "settings.locale": "界面语言",
@@ -3680,6 +3683,11 @@ const zhCN: Record<string, string> = {
   "settings.contextCompaction.title": "上下文压缩",
   "settings.contextCompaction.description":
     "控制会话上下文如何自动压缩。默认全部关闭，保持当前行为。",
+  "settings.contextCompaction.globalScopeNote":
+    "此设置对所有执行环境生效：改一次后会自动同步到在线的远程设备。",
+  // D7：手机不是执行环境，base services 可能归属远端 Source，允许编辑会把「副本」变成第二个权威。
+  "settings.contextCompaction.webRemoteReadOnly":
+    "上下文压缩设置请在本地桌面端修改；手机远控下不可编辑，本机改动会自动同步到在线的远程设备。",
   "settings.contextCompaction.buffer.label": "安全余量",
   "settings.contextCompaction.buffer.info":
     "当前模型：窗口 {window}K → 阈值 {threshold}K（约 {percent}%）",

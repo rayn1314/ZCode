@@ -2178,11 +2178,19 @@ export function SettingsPage({
                               workspaceDisplayNames={memoryWorkspaceDisplayNames}
                             />
                           ) : activeSection === "contextCompaction" ? (
-                            // 压缩偏好经 useSettingService 同步门下发到 workspace 级 RPC，
-                            // 与设置数据同源（Local Host），不随远程 workspace 漂移。
-                            // 这一来源由 ContextCompactionSection 显式注入本机权威通道保证：
-                            // 偏好是这台机器的运行策略，远端 tab 下也不能读写云机的设置。
-                            <ContextCompactionSection />
+                            // D7：手机不是执行环境，其 base services 可能归属远端 Source，
+                            // 允许编辑会把「副本」变成第二个权威，故手机远控下只显示只读提示。
+                            // 桌面/远端 tab 下压缩偏好仍走本机权威通道（ContextCompactionSection
+                            // 显式注入 localHostServices），不随远程 workspace 漂移。
+                            isWebRemoteControl ? (
+                              <p className="text-ui-base leading-6 text-foreground-subtle">
+                                {intl.formatMessage({
+                                  id: "settings.contextCompaction.webRemoteReadOnly",
+                                })}
+                              </p>
+                            ) : (
+                              <ContextCompactionSection />
+                            )
                           ) : activeSection === "plugin" ? (
                             <PluginsSection
                               key={`plugin:${settingsSectionNavigationVersion}`}

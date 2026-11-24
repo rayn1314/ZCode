@@ -910,6 +910,11 @@ export function AgentBehaviorSectionContent({
 
   return (
     <div className="space-y-4">
+      {/* 执行侧 5 项是本机一份权威、自动下发所有在线执行环境；界面显示类只影响本机。
+          在此统一标注归属，避免用户误以为可以按设备配置执行策略（spec D2）。 */}
+      <p className="text-ui-sm leading-5 text-foreground-subtle">
+        {intl.formatMessage({ id: "settings.agentBehavior.globalScopeNote" })}
+      </p>
       <SettingsGroupCard>
         <SettingsRow
           searchId="settings.toolSearch"

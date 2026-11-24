@@ -3843,6 +3843,9 @@ const enUS: Record<string, string> = {
   "settings.uiFontSizeDescription":
     "Adjust interface text without changing icons or layout dimensions.",
   "settings.agentBehavior.title": "Behavior and tools",
+  // Execution-side settings fan out to every online execution environment; UI-only settings stay local — distinguish them to avoid confusion.
+  "settings.agentBehavior.globalScopeNote":
+    "Tool search and execution behavior settings apply to all execution environments: change once and it syncs automatically to online remote devices. Message stream display and interaction behavior settings affect only this machine.",
   "settings.systemTitle": "General",
   "settings.systemDescription": "These preferences affect the current window experience.",
   "settings.locale": "Language",
@@ -3932,6 +3935,11 @@ const enUS: Record<string, string> = {
   "settings.contextCompaction.title": "Context compaction",
   "settings.contextCompaction.description":
     "Control how the conversation context is compacted automatically. Everything is off by default, keeping the current behavior.",
+  "settings.contextCompaction.globalScopeNote":
+    "This setting applies to all execution environments: change it once and it syncs automatically to online remote devices.",
+  // D7: the phone is not an execution environment and its base services may belong to a remote Source; allowing edits would create a second authority.
+  "settings.contextCompaction.webRemoteReadOnly":
+    "Change context compaction settings in the local desktop app; they cannot be edited in web remote control, and changes made locally sync automatically to online remote devices.",
   "settings.contextCompaction.buffer.label": "Safety margin",
   "settings.contextCompaction.buffer.info":
     "Current model: window {window}K → threshold {threshold}K (about {percent}%)",

@@ -91,6 +91,11 @@ export function ContextCompactionSection() {
       <div className="text-ui-base font-medium text-foreground-subtle">
         {intl.formatMessage({ id: "settings.contextCompaction.description" })}
       </div>
+      {/* 执行策略是本机一份权威、自动下发所有在线执行环境；明确写出下发行为，避免用户
+          误以为只影响当前 tab/设备，从而去找并不存在的按设备配置入口（spec D2）。 */}
+      <p className="text-ui-sm leading-5 text-foreground-subtle">
+        {intl.formatMessage({ id: "settings.contextCompaction.globalScopeNote" })}
+      </p>
       <SettingsGroupCard>
         <BufferTokensRow
           disabled={saving}
