@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ZCODE_VERSION } from "../version.js";
+import { ZCODE_COMMIT, ZCODE_VERSION } from "../version.js";
 
 declare const __ZCODE_MIN_COMPATIBLE_VERSION__: string;
 
@@ -19,11 +19,26 @@ export const ZCODE_MIN_COMPATIBLE_VERSION =
  */
 export const SOURCE_SERVER_LIFECYCLE_CONTROL_MIN_VERSION = "3.17.0";
 
+/**
+ * 构建内容的身份标识：只取 commit，不取构建时间。
+ *
+ * Bug 原因（2026-11-24）：客户端与云机 server 是两个独立产物，`productVersion` 同为 3.18.2 时
+ * 实际命令集可以完全不同（客户端含 `setSubagentModelOverride`，云机产物里没有）。兼容门禁只比
+ * semver 会恒判兼容，客户端发旧 server 不认识的命令后只弹出通用的「保存失败」。
+ *
+ * 只用 commit 而不是「commit + 构建时间」：时间每次构建都变，desktop 与 server 即便同源也会被判
+ * 不一致，门禁会变成永远提示升级。commit 恰好表达「代码内容是不是同一份」。
+ */
+export const ZCODE_BUILD_ID: string =
+  ZCODE_COMMIT && ZCODE_COMMIT !== "unknown" ? ZCODE_COMMIT : "";
+
 export const compatibilityManifestSchema = z
   .object({
     schemaVersion: z.literal(1),
     productVersion: z.string().trim().min(1),
     minCompatibleVersion: z.string().trim().min(1),
+    // 可选：旧端没有该字段时退化为 semver 判定，不能被判成不兼容。
+    buildId: z.string().trim().min(1).optional(),
   })
   .strict();
 
@@ -32,11 +47,13 @@ export type CompatibilityManifest = z.infer<typeof compatibilityManifestSchema>;
 export function createCompatibilityManifest(
   productVersion = ZCODE_VERSION,
   minCompatibleVersion = ZCODE_MIN_COMPATIBLE_VERSION,
+  buildId = ZCODE_BUILD_ID,
 ): CompatibilityManifest {
   return compatibilityManifestSchema.parse({
     schemaVersion: 1,
     productVersion,
     minCompatibleVersion,
+    ...(buildId ? { buildId } : {}),
   });
 }
 
@@ -100,6 +117,11 @@ export interface SourceServerCompatibilityResult {
   newerVersion: string;
   olderVersion: string;
   requiredMinimumVersion: string;
+  /**
+   * 内容身份判定结果。`mismatch` 表示两端是同号但内容不同的构建，必须更新；
+   * `unknown` 表示至少一端是旧产物、没有 buildId，只能退回 semver 判定。
+   */
+  contentIdentity: "match" | "mismatch" | "unknown";
 }
 
 export function evaluateSourceServerCompatibility(
@@ -110,6 +132,33 @@ export function evaluateSourceServerCompatibility(
   const newerEndpoint = comparison > 0 ? "controller" : comparison < 0 ? "server" : "equal";
   const newer = comparison >= 0 ? controller : server;
   const older = comparison >= 0 ? server : controller;
+
+  // 内容身份优先：同号不同内容时 semver 判定会说「兼容」，正是这个盲区让客户端发新命令给旧产物。
+  // 两端都有 buildId 才比较；旧端缺字段时保持原 semver 语义，不把旧版本一律判死。
+  const bothHaveBuildId = Boolean(controller.buildId && server.buildId);
+  const contentIdentity: SourceServerCompatibilityResult["contentIdentity"] = bothHaveBuildId
+    ? controller.buildId === server.buildId
+      ? "match"
+      : "mismatch"
+    : "unknown";
+
+  if (contentIdentity === "mismatch") {
+    // 方向按 semver：controller 更新就升级 server，反之升级 controller。
+    // semver 相同时（comparison === 0）默认指向 server：它是后部署的一方，客户端通常已经是最新构建。
+    const upgradeTarget: "controller" | "server" =
+      comparison > 0 ? "server" : comparison < 0 ? "controller" : "server";
+    return {
+      compatible: false,
+      updateAvailable: true,
+      newerEndpoint,
+      upgradeTarget,
+      newerVersion: newer.productVersion,
+      olderVersion: older.productVersion,
+      requiredMinimumVersion: newer.minCompatibleVersion,
+      contentIdentity,
+    };
+  }
+
   const compatible =
     compareCompatibilityVersions(older.productVersion, newer.minCompatibleVersion) >= 0;
   return {
@@ -122,5 +171,6 @@ export function evaluateSourceServerCompatibility(
     newerVersion: newer.productVersion,
     olderVersion: older.productVersion,
     requiredMinimumVersion: newer.minCompatibleVersion,
+    contentIdentity,
   };
 }

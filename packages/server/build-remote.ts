@@ -6,6 +6,7 @@ import {
 } from "./buildRemoteValidation.js";
 import { loadBuiltinProviderConfig } from "../../scripts/builtin-provider-config.mjs";
 import { resolveDesktopProductIdentity } from "../../scripts/product-identity.mjs";
+import { resolveBuildCommitId } from "../../scripts/build-commit-id.mjs";
 import { stageThirdPartyNotices } from "../../scripts/third-party-notices.mjs";
 
 const { version, zcodeCompatibility } = JSON.parse(readFileSync("../../package.json", "utf-8")) as {
@@ -59,6 +60,8 @@ const buildResult = await build({
     // 否则 @zcode/shared 的 ZCODE_DATA_ROOT_SUFFIX 为空串，远端 server 会落到官方数据根，
     // 与同机的官方进程共享同一份会话库与设置。取值与桌面 / CLI 同源（scripts/product-identity.mjs）。
     __ZCODE_DATA_ROOT_SUFFIX__: JSON.stringify(resolveDesktopProductIdentity().dataRootSuffix),
+    // 兼容清单的 buildId 来源：远端 server 是「后部署」的那一端，缺这个值就无法与客户端比对内容。
+    __ZCODE_COMMIT__: JSON.stringify(resolveBuildCommitId()),
   },
   metafile: true,
 });

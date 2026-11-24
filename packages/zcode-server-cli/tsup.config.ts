@@ -16,6 +16,10 @@ const { loadBuiltinProviderConfig } = await import(
 const { resolveDesktopProductIdentity } = await import(
   pathToFileURL(resolve(import.meta.dirname, "../../scripts/product-identity.mjs")).href
 );
+// 代码内容标识：与桌面 / 本地 server / 远端 bundle 共用同一份解析，见 scripts/build-commit-id.mjs。
+const { resolveBuildCommitId } = await import(
+  pathToFileURL(resolve(import.meta.dirname, "../../scripts/build-commit-id.mjs")).href
+);
 
 const { content: zcodeBuiltinProviderConfigJson } = await loadBuiltinProviderConfig();
 
@@ -27,6 +31,9 @@ export const SERVER_CLI_DEFINES = {
   // 与 baseDir 推断都按编译期后缀派生：缺这个 define，产物里后缀恒为空串，自建身份安装/管理
   // 本地 server 会落进官方根 `{home}/.zcode/server`，与远端部署（build-remote.ts 有注入）分叉。
   __ZCODE_DATA_ROOT_SUFFIX__: JSON.stringify(resolveDesktopProductIdentity().dataRootSuffix),
+  // 兼容清单的 buildId 来源：缺它时 shared 的 ZCODE_BUILD_ID 恒为空串，
+  // 云机与客户端的「同号不同内容」会被误判成兼容。
+  __ZCODE_COMMIT__: JSON.stringify(resolveBuildCommitId()),
 };
 
 export default defineConfig({

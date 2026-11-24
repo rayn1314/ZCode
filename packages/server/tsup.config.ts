@@ -12,6 +12,10 @@ const { stageThirdPartyNotices } = await import(
 const { resolveDesktopProductIdentity } = await import(
   pathToFileURL(resolve(import.meta.dirname, "../../scripts/product-identity.mjs")).href
 );
+// 代码内容标识：与桌面 / 远端 bundle / server-cli 共用同一份解析，见 scripts/build-commit-id.mjs。
+const { resolveBuildCommitId } = await import(
+  pathToFileURL(resolve(import.meta.dirname, "../../scripts/build-commit-id.mjs")).href
+);
 
 // tsup config 可能从不同 cwd 加载，基于配置文件自身目录解析仓库根 package.json。
 const rootPackageJsonPath = resolve(import.meta.dirname, "../../package.json");
@@ -33,6 +37,9 @@ export const SERVER_HTTP_DEFINES = {
   // （services/paths.ts 的 `getDataRootDirForBaseDir`）：缺这个 define，产物里它恒为空串，
   // 自建身份跑本地 server 就会落到官方根 `{home}/.zcode`。取值同 build-remote.ts / 桌面 / CLI。
   __ZCODE_DATA_ROOT_SUFFIX__: JSON.stringify(resolveDesktopProductIdentity().dataRootSuffix),
+  // 兼容清单的 buildId 来源：缺这个 define，shared 里的 ZCODE_BUILD_ID 恒为空串，
+  // 「同号不同内容」的兼容门禁会退回只看 semver。
+  __ZCODE_COMMIT__: JSON.stringify(resolveBuildCommitId()),
 };
 
 function createSharedDefines() {
