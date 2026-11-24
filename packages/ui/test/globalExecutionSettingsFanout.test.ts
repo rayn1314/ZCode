@@ -83,6 +83,10 @@ const state = {
   request: vi.fn<(id: string) => Promise<{ attachmentId: string }>>(),
   registered: undefined as IServiceAccessor | undefined,
   online: true,
+  // 本机设置快照可替换，用来模拟「get 在途期间用户又改了设置」触发 effect 重跑。
+  currentSettings: localSettings as AppSettings,
+  // 平台是否提供 attachment 能力；false 模拟 Web/手机。
+  platformAvailable: true,
   // 真实 store 的注册订阅：port 经 postMessage 晚到时靠它触发对齐。
   registrationListeners: new Set<() => void>(),
 };
@@ -92,13 +96,12 @@ vi.mock("@/hooks/useWorkspaceServices.js", () => ({
 }));
 
 vi.mock("@/hooks/useSettingService.js", () => ({
-  useSettings: () => ({ settings: localSettings, loading: false, error: null }),
+  useSettings: () => ({ settings: state.currentSettings, loading: false, error: null }),
 }));
 
 vi.mock("@/hooks/usePlatform.js", () => ({
-  useOptionalPlatform: () => ({
-    requestSourceSettingsAttachment: state.request,
-  }),
+  useOptionalPlatform: () =>
+    state.platformAvailable ? { requestSourceSettingsAttachment: state.request } : null,
 }));
 
 vi.mock("@/hooks/useSourceServerStatuses.js", () => ({
@@ -130,8 +133,48 @@ describe("useGlobalExecutionSettingsFanout（hook 接线冒烟）", () => {
     vi.clearAllMocks();
     state.registered = undefined;
     state.online = true;
+    state.platformAvailable = true;
+    state.currentSettings = localSettings;
     state.registrationListeners.clear();
     state.request.mockResolvedValue({ attachmentId: "att-1" });
+  });
+
+  it("get 在途期间本机又改设置 → 新变更不丢失（P1 回归）", async () => {
+    // 第一次 get 阻塞，期间本机设置变化触发 effect 重跑、追加串行任务。
+    // patch 是全量 13 键，最后执行的任务读最新值一次写全，不应被在途的旧任务吞掉。
+    const remoteCurrent = {
+      ...localSettings,
+      ...resolveGlobalExecutionSettingsPatch(localSettings),
+    };
+    let releaseGet: (() => void) | undefined;
+    const firstGetGate = new Promise<void>((resolve) => {
+      releaseGet = resolve;
+    });
+    let getCount = 0;
+    const { services, update } = makeRemoteServices(async () => {
+      getCount += 1;
+      if (getCount === 1) await firstGetGate;
+      return remoteCurrent;
+    });
+    state.registered = services;
+    const { useGlobalExecutionSettingsFanout } =
+      await import("@/hooks/useGlobalExecutionSettingsFanout.js");
+    const hook = renderHook(() => useGlobalExecutionSettingsFanout());
+    await waitFor(() => expect(services.settingService.get).toHaveBeenCalledTimes(1));
+
+    // 本机改为「轮末压缩关闭」；effect 因 settings 引用变化重跑，第二个任务排队等第一个完成。
+    const changed: AppSettings = { ...localSettings, compactionPostTurnEnabled: false };
+    state.currentSettings = changed;
+    hook.rerender();
+    releaseGet?.();
+
+    // 串行链最终写入的值必须包含第二次变更（全量 patch 一次写全），不丢失。
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({ compactionPostTurnEnabled: false }),
+    );
+    expect(services.settingService.get).toHaveBeenCalledTimes(2);
+    hook.unmount();
   });
 
   it("远端补丁键相同 → 不调用 update", async () => {
@@ -211,17 +254,12 @@ describe("useGlobalExecutionSettingsFanout（hook 接线冒烟）", () => {
   });
 
   it("attachment 申请能力不存在（Web/手机）→ 零请求", async () => {
-    // 用单独 renderHook 覆盖 useOptionalPlatform 返回 null 的场景。
     const { useGlobalExecutionSettingsFanout } =
       await import("@/hooks/useGlobalExecutionSettingsFanout.js");
-    // 当前 mock 的 request 存在，这里直接把 request 置空验证早退。
-    state.request.mockClear();
-    const platformMod = await import("@/hooks/usePlatform.js");
-    const spy = vi.spyOn(platformMod, "useOptionalPlatform").mockReturnValue(null);
+    state.platformAvailable = false;
     const hook = renderHook(() => useGlobalExecutionSettingsFanout());
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(state.request).not.toHaveBeenCalled();
-    spy.mockRestore();
     hook.unmount();
   });
 });

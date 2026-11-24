@@ -1990,6 +1990,7 @@ export function SettingsPage({
                               onModelIoFullRetentionEnabledChange={
                                 handleModelIoFullRetentionEnabledChange
                               }
+                              webRemoteReadOnly={isWebRemoteControl}
                             />
                           ) : activeSection === "dataSync" ? (
                             isDesktop ? (

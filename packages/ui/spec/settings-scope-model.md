@@ -68,8 +68,8 @@
 │ settingService.onDidUpdate（ObservableSettingService）          │
 │   └─ 命中 13 键                                                 │
 │        └─ syncAppRuntimePreferences（本 Host 自己的 agents）     │
-│             ├─ 交互类 5 项：热更新活跃会话                       │
-│             └─ toolSearch / nativeSearch：下次创建会话生效       │
+│             ├─ 交互类 4 项：热更新活跃会话                       │
+│             └─ toolSearch / nativeSearch：下次创建会话生效（2 项） │
 └────────────────────────────────────────────────────────────────┘
 ```
 
@@ -93,14 +93,15 @@
   **不经过 `resolveCompactionPreferencesFromSettings` 的协议层归一**——那是 setting→协议偏好用的，
   会把「自动」改写成默认值 13000，破坏 `null` 的语义。UI、Host 订阅、测试都读这一处，避免逐页漏字段。
 - **D2 压缩分区不提供设备选择器。** `ContextCompactionSection` 维持「读写本机」，只增加一句「对
-  所有设备生效」的说明；Agent 行为分区里执行侧 5 项同理。不要给它们接 `settings-scope`。
+  所有设备生效」的说明；Agent 行为分区里执行侧 6 项同理。不要给它们接 `settings-scope`。
 - **D3 下发时机（三个）。** ①本机设置提交成功后；②某台设备 attachment 就绪（上线/重连）；③
   应用启动、所有在线设备 attachment 就绪后。②③ 用「读远端 → 比对 → 只写差异」保证幂等与补推。
 - **D4 比对后写。** 只写与远端不同的键，避免每次上线都触发远端写盘与 `onDidUpdate` 风暴。
   多窗口重复执行同一次 fanout 无害。
-- **D5 热更新下沉到 Host。** 删除 `useSettingService.update` 里对 `zcodeAgentService` 的直调，
-  改由每个 Host 订阅自己的 `settingService.onDidUpdate` 并调用已有的
-  `syncAppRuntimePreferences`。这样任何写入路径（UI、fanout、手动编辑、程序化同步）都会生效，
+- **D5 热更新下沉到 Host（补充非 UI 写入路径，不替换写入直调）。** 每个 Host 订阅自己的
+  `settingService.onDidUpdate` 并调用已有的 `syncAppRuntimePreferences`；`useSettingService.update`
+  里对 `zcodeAgentService` 的直调**保留**——它让写入窗口立即生效，不等订阅的异步读盘
+  （见第 8 节与实施清单第 5 条）。这样任何写入路径（UI、fanout、手动编辑、程序化同步）都会生效，
   不再依赖「UI 是唯一的翻译层」。`botsService.syncAppRuntimePreferences` 保留：它面向 bot 绑定
   的远端项目连接，与 Host 的 agent 同步目标不同；bot 取 task service 时的既有同步不受影响。
 - **D6 跨窗口广播必须继续触发本窗口 Host 的同步。** `onDidUpdate` 是**进程内** observable，只有
@@ -169,7 +170,7 @@
    同步都保留，分别覆盖写入窗口、非写入窗口、bot 绑定项目三条目标）；D5/D6 的 Host 订阅与广播是
    对它的补充而不是替换。
 6. `packages/ui/src/settings/ContextCompactionSection.tsx`：保持本机读写，补「对所有设备生效」说明。
-7. `packages/ui/src/settingsPageHelpers.tsx`：执行侧 5 项加同组说明；界面显示类开关标注「仅本机」。
+7. `packages/ui/src/settingsPageHelpers.tsx`：执行侧 6 项加同组说明；界面显示类开关标注「仅本机」。
 8. 测试：键集合完整性；`resolveGlobalExecutionSettingsPatch` 的归一（含 `bufferTokens: null`）；
    fanout 的比对/跳过/补推（用假 attachment）；Host 订阅的键过滤。
 
@@ -178,7 +179,7 @@
 1. 本机开「轮末压缩 + 提前量 10000」，火山云机 `setting.json` 在数秒内出现同样字段；云机新建
    会话读到新策略。
 2. 云机离线时本机改设置，云机重连后自动补齐，无需再次操作。
-3. 云机上正在跑的会话收到热更新（交互类 5 项），无需重启；`toolSearchMode` 在下一个新会话生效。
+3. 云机上正在跑的会话收到热更新（交互类 4 项），无需重启；`toolSearchMode` / 原生搜索增强在下一个新会话生效。
 4. 云机本地把某字段改回默认，本机再改一次任意执行偏好，云机被拉回一致。
 5. 设置页在云机 tab 下显示的仍是同一份值，且不存在「按设备配置压缩」的入口。
 6. 手机远控打开设置页看不到类别一分区。

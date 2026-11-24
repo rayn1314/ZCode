@@ -887,6 +887,7 @@ export function AgentBehaviorSectionContent({
   onAskUserQuestionAutoResolutionEnabledChange = async () => {},
   onPermissionRequestAutoDenyEnabledChange = async () => {},
   onModelIoFullRetentionEnabledChange = async () => {},
+  webRemoteReadOnly = false,
 }: {
   toolSearchMode?: AppToolSearchMode;
   onToolSearchModeChange: (mode: AppToolSearchMode) => Promise<void>;
@@ -904,9 +905,20 @@ export function AgentBehaviorSectionContent({
   onAskUserQuestionAutoResolutionEnabledChange?: (enabled: boolean) => Promise<void>;
   onPermissionRequestAutoDenyEnabledChange?: (enabled: boolean) => Promise<void>;
   onModelIoFullRetentionEnabledChange?: (enabled: boolean) => Promise<void>;
+  /** 手机远控下整段只读：不是执行环境，base services 可能归属远端 Source（spec D7）。 */
+  webRemoteReadOnly?: boolean;
 }) {
   const { intl } = useZCodeIntl();
   const hasServices = Boolean(useOptionalServices());
+
+  // 手机不是执行环境，写这里的执行策略会让「副本」变成第二个权威；与压缩分区一致只读。
+  if (webRemoteReadOnly) {
+    return (
+      <p className="text-ui-base leading-6 text-foreground-subtle">
+        {intl.formatMessage({ id: "settings.agentBehavior.webRemoteReadOnly" })}
+      </p>
+    );
+  }
 
   return (
     <div className="space-y-4">

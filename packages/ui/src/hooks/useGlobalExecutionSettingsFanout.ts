@@ -45,11 +45,6 @@ export function diffGlobalExecutionSettings(
   return patch;
 }
 
-interface InflightEntry {
-  services: IServiceAccessor;
-  promise: Promise<void>;
-}
-
 /**
  * 订阅本机设置与设备在线快照，对每台在线设备按 D3/D4 下发全局执行偏好。
  *
@@ -76,11 +71,12 @@ export function useGlobalExecutionSettingsFanout(): void {
     return ids;
   }, [inputs]);
 
-  // 用最新本机值而非闭包捕获值：get 期间若本机又变了，仍以此刻权威为准。
+  // 用最新本机值而非闭包捕获值：任务执行时读此刻权威，而不是入队时的旧快照。
   const latestLocalSettings = useRef(localSettings);
   latestLocalSettings.current = localSettings;
-  // 单飞 + 换代：同一台设备同时只跑一个下发；attachment 换代时旧 entry 失去所有权。
-  const inflightBySourceServerId = useRef<Map<string, InflightEntry>>(new Map());
+  // 每台设备一条串行 promise 链：本机每次变更都入队一个任务，杜绝「get 在途期间的新变更被漏发」。
+  // 链尾 promise 同时承担换代守卫：任务执行时若 services 已被新连接替换则跳过，旧连接不写新连接。
+  const tailBySourceServerId = useRef<Map<string, Promise<void>>>(new Map());
 
   useEffect(() => {
     let alive = true;
@@ -91,16 +87,16 @@ export function useGlobalExecutionSettingsFanout(): void {
 
     const start = (sourceServerId: string, services: IServiceAccessor) => {
       if (!alive) return;
-      const inflight = inflightBySourceServerId.current.get(sourceServerId);
-      // 同一代连接已有下发在跑，复用它，避免并发写同一个 setting.json。
-      if (inflight && inflight.services === services) return;
-
-      const task = (async () => {
+      // 串行追加：即使上一个 get 还在途，本次变更也会有独立任务在读最新值后下发。
+      const previous = tailBySourceServerId.current.get(sourceServerId) ?? Promise.resolve();
+      const task = previous.then(async () => {
         try {
-          const remoteSettings = await services.settingService.get();
           if (!alive) return;
-          // 换代校验：get 期间 attachment 已被新连接替换，旧结果无权写新连接。
+          // 换代校验：入队时与执行时必须是同一代连接，旧服务的任务无权写新连接。
           if (getSourceSettingsServices(sourceServerId) !== services) return;
+          const remoteSettings = await services.settingService.get();
+          // get 跨进程可能数百毫秒至数秒，期间可能卸载或换代，写前逐项复检。
+          if (!alive || getSourceSettingsServices(sourceServerId) !== services) return;
           const current = latestLocalSettings.current;
           if (!current) return;
           const patch = diffGlobalExecutionSettings(current, remoteSettings);
@@ -113,11 +109,13 @@ export function useGlobalExecutionSettingsFanout(): void {
             error: error instanceof Error ? error.message : String(error),
           });
         }
-      })().finally(() => {
-        const entry = inflightBySourceServerId.current.get(sourceServerId);
-        if (entry?.promise === task) inflightBySourceServerId.current.delete(sourceServerId);
       });
-      inflightBySourceServerId.current.set(sourceServerId, { services, promise: task });
+      tailBySourceServerId.current.set(sourceServerId, task);
+      // 链尾完成后若仍是本任务，释放句柄；设备数固定，不留累积引用。
+      void task.finally(() => {
+        if (tailBySourceServerId.current.get(sourceServerId) === task)
+          tailBySourceServerId.current.delete(sourceServerId);
+      });
     };
 
     for (const sourceServerId of onlineSourceServerIds) {

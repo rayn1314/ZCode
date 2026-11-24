@@ -3846,6 +3846,9 @@ const enUS: Record<string, string> = {
   // Execution-side settings fan out to every online execution environment; UI-only settings stay local — distinguish them to avoid confusion.
   "settings.agentBehavior.globalScopeNote":
     "Tool search and execution behavior settings apply to all execution environments: change once and it syncs automatically to online remote devices. Message stream display and interaction behavior settings affect only this machine.",
+  // D7: the phone is not an execution environment; editing execution policy here would make the remote copy a second authority.
+  "settings.agentBehavior.webRemoteReadOnly":
+    "Change behavior and tool settings in the local desktop app; they cannot be edited in web remote control, and changes made locally sync automatically to online remote devices.",
   "settings.systemTitle": "General",
   "settings.systemDescription": "These preferences affect the current window experience.",
   "settings.locale": "Language",

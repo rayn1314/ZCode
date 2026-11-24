@@ -3598,6 +3598,9 @@ const zhCN: Record<string, string> = {
   // 执行侧设置经 fanout 自动下发所有在线执行环境；界面显示类仅本机生效，需明确区分避免误解。
   "settings.agentBehavior.globalScopeNote":
     "其中工具搜索与执行行为相关设置对所有执行环境生效，改一次会自动同步到在线的远程设备；消息流展示与交互行为等界面设置仅影响本机。",
+  // D7：手机不是执行环境，写执行策略会让远端副本变成第二权威。
+  "settings.agentBehavior.webRemoteReadOnly":
+    "行为与工具设置请在本地桌面端修改；手机远控下不可编辑，本机改动会自动同步到在线的远程设备。",
   "settings.systemTitle": "常规",
   "settings.systemDescription": "这些设置会影响当前窗口的显示与交互。",
   "settings.locale": "界面语言",
