@@ -49,14 +49,19 @@ export function getSourceSettingsServices(
 export function useSourceSettingsServices(
   sourceServerId: string | undefined,
 ): IServiceAccessor | undefined {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => getSourceSettingsServices(sourceServerId),
-    () => undefined,
+  return useSyncExternalStore(subscribeSourceSettingsServices, () =>
+    getSourceSettingsServices(sourceServerId),
   );
+}
+
+/**
+ * 非 hook 的注册订阅：attachment 的 service port 经跨进程 postMessage 到达，注册时机晚于
+ * `ensureSourceSettingsServices` 的回包。effect 里等注册的调用方订阅这个事件，不能用
+ * hook（设备集合动态）也不能用 microtask 轮询（消息是 macrotask，必然后到）。
+ */
+export function subscribeSourceSettingsServices(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
 // 同一 Source 的配置面板共享一次 attachment admission，不复制物理连接或业务状态。

@@ -125,6 +125,7 @@ import { resolveProviderAvailabilityState } from "@/lib/modelProviderAvailabilit
 import { useProviderAvailabilityLoginEntryGuard } from "@/root/useProviderAvailabilityLoginEntryGuard.js";
 import { ensureProviderFamilyDomainMigration } from "@/lib/providerFamilyDomainMigration.js";
 import { useSettings } from "@/hooks/useSettingService.js";
+import { useGlobalExecutionSettingsFanout } from "@/hooks/useGlobalExecutionSettingsFanout.js";
 import { CLOSE_ACTIVE_CONTEXT_REQUEST_EVENT } from "@/lib/closeActiveContext.js";
 import { AssistantCodeCommentFeatureProvider } from "@/AssistantCodeCommentFeatureProvider.js";
 import {
@@ -292,6 +293,10 @@ function RootInner({
     refresh: refreshAppSettings,
     update: updateAppSettings,
   } = useSettings();
+  // 全局执行偏好（压缩 7 项 + 执行侧 6 项）只有本机 setting.json 一份权威。
+  // 常驻下发器：本机设置变化或设备上线时，比对后把差异写进各在线云机的 setting.json 副本；
+  // 失败只记日志、下次时机补推，绝不阻塞本机设置保存（spec/settings-scope-model.md D3/D4/D8）。
+  useGlobalExecutionSettingsFanout();
   // docs/dynamic-workflow/launch.md「The user's choice」：设置里的动态工作流选择变化后，通知本窗口
   // 的 Host 重发 CLI 策略（并转发给远程 Host），再重读灰度快照。
   useDynamicWorkflowUserModeSync({

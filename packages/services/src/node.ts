@@ -78,7 +78,9 @@ import {
 } from "./onboarding/localUsageEvidence.js";
 import {
   buildLocalMediaPreviewUrl,
+  isGlobalExecutionSettingKey,
   resolveCompactionPreferencesFromSettings,
+  resolveGlobalExecutionSettingsPatch,
   SESSION_MAILBOX_ROOT_ENV,
   OAUTH_LINKED_BIGMODEL_KEY,
   OAUTH_SESSION_REVISION_KEY,
@@ -465,7 +467,10 @@ import { IOnboardingRecordService } from "./onboarding/onboardingRecord.js";
 import { ICredentialService } from "./credential/credential.js";
 import { IBroadcastService } from "./broadcast/broadcast.js";
 import { IZCodeTaskService } from "./session/zcodeTaskService.js";
-import { IZCodeAgentService } from "./zcode-agent/zcodeAgent.js";
+import {
+  IZCodeAgentService,
+  type ZCodeAgentAppRuntimePreferences,
+} from "./zcode-agent/zcodeAgent.js";
 import type { CuaOperationStateReporter } from "./zcode-agent/cuaOperationTurnTracker.js";
 import { IZCodeSessionService } from "./zcode-session/zcodeSession.js";
 import {
@@ -833,6 +838,9 @@ const providerProvisioningTriggerDisposers = new WeakMap<
 >();
 // 自动归档定时扫描器不是 IPC 服务，随 services 释放时停掉定时器与设置监听。
 const taskAutoArchiveDisposers = new WeakMap<ServiceCollection, () => void>();
+// 全局执行偏好热更新监听不是 IPC 服务，随 services 释放时退订，避免旧 Host 的回调持有 agent service。
+const globalExecutionSettingsSyncDisposers = new WeakMap<ServiceCollection, () => void>();
+const globalExecutionSettingsSyncLog = createServiceLogger("global-execution-settings-sync");
 // TaskIndexRepo / OffPeakTaskRepo 等各自持有 tasks-index.sqlite 的连接句柄；
 // dispose 链必须统一关闭：Windows 上句柄悬着会让宿主回收后临时目录 rm 撞 EBUSY
 // （stdioDesktopPresentationSurface 单测稳定复现），Linux 的 unlink-while-open 语义掩盖了泄漏。
@@ -1315,6 +1323,54 @@ function isGlobalCliZCodeCuaServer(name: string, config: unknown): boolean {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 判断一次设置更新事件是否需要触发全局执行偏好同步。
+ * 键集合以 shared 的 GLOBAL_EXECUTION_SETTING_KEYS 为唯一来源，避免每处硬编码漏字段。
+ */
+export function hasGlobalExecutionSettingKeys(keys: readonly string[]): boolean {
+  return keys.some((key) => isGlobalExecutionSettingKey(key));
+}
+
+/**
+ * AppSettings → Agent 可下发的运行时偏好。13 键先经 shared 取显式值（含默认补齐），
+ * 压缩七项再走协议层 ZCodeCompactionPreferences 归一，与设置页初始化的语义保持同一份。
+ * toolSearchMode / nativeSearchEnhancementsEnabled 只在建会话时读，不在此下发（既有边界）。
+ */
+export function resolveGlobalExecutionPreferences(
+  settings: AppSettings,
+): ZCodeAgentAppRuntimePreferences {
+  const patch = resolveGlobalExecutionSettingsPatch(settings);
+  return {
+    // patch 对这两项已是 `!== false` 的显式布尔值；Pick 保留 AppSettings 的可选类型，
+    // 补 `?? true` 只为类型收窄，缺省方向与 patch 自身默认一致。
+    askUserQuestionAutoResolutionEnabled: patch.askUserQuestionAutoResolutionEnabled ?? true,
+    permissionRequestAutoDenyEnabled: patch.permissionRequestAutoDenyEnabled ?? true,
+    modelIoFullRetentionEnabled: patch.modelIoFullRetentionEnabled,
+    pluginAutoRecommendationEnabled: patch.pluginAutoRecommendationEnabled,
+    compaction: resolveCompactionPreferencesFromSettings(patch),
+  };
+}
+
+export interface GlobalExecutionSettingsSyncDeps {
+  getSettings(): Promise<AppSettings>;
+  syncPreferences(preferences: ZCodeAgentAppRuntimePreferences): Promise<void>;
+  onError(error: unknown): void;
+}
+
+/**
+ * 构造 Host 侧热更新监听器。ObservableSettingService 同步遍历 listener，异步失败必须被吞掉，
+ * 否则一个订阅者会打断后续 listener；读全量设置是为了拿到 13 键的完整显式值而非增量补丁。
+ */
+export function createGlobalExecutionSettingsSyncListener(deps: GlobalExecutionSettingsSyncDeps) {
+  return (event: { readonly keys: readonly string[] }): void => {
+    if (!hasGlobalExecutionSettingKeys(event.keys)) return;
+    void deps
+      .getSettings()
+      .then((settings) => deps.syncPreferences(resolveGlobalExecutionPreferences(settings)))
+      .catch(deps.onError);
+  };
 }
 
 /**
@@ -2773,6 +2829,20 @@ export function createLocalServices(options: {
         }),
   });
   providerConnectivityAgentService = zcodeAgentService;
+  // 翻译下沉到 Host 自己的设置订阅：UI、fanout、手动编辑、程序化写入任何一条路径改了这 13 键，
+  // 本 Host 都要热更新自己的 agents，不能依赖 UI 是唯一翻译层。desktop-attached remote 的 Host
+  // 没有本地设置权威，副本写入同样会触发这里；同步调用安全且幂等，因此同源订阅、不做 mode 裁剪。
+  // 不在 Host 内做去抖状态：写盘层已有队列，事件在 keys 变化时才会发布。
+  const stopGlobalExecutionSettingsSync = settingService.onDidUpdate(
+    createGlobalExecutionSettingsSyncListener({
+      getSettings: () => settingService.get(),
+      syncPreferences: (preferences) => zcodeAgentService.syncAppRuntimePreferences(preferences),
+      onError: (error) =>
+        globalExecutionSettingsSyncLog.warn(undefined, "全局执行偏好热更新失败", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+    }),
+  );
   // Helper health probe 短暂超时不应在 Computer Use turn 中途回收 Agent。resolver 会把 restart
   // 推迟到下一个 request/turn 边界；若 broker 确实已失效，当前 turn 会自然失败并由下一次请求恢复。
   hasActiveTurnRef = () => zcodeAgentService.hasActiveCuaOperationTurn();
@@ -3506,6 +3576,7 @@ export function createLocalServices(options: {
   // 见 sharedSqliteRepos 声明处注释：登记全部 tasks-index sqlite 句柄，dispose 链统一关闭
   sqliteReposToClose.push(taskIndexRepo);
   sharedSqliteRepos.set(services, sqliteReposToClose);
+  globalExecutionSettingsSyncDisposers.set(services, stopGlobalExecutionSettingsSync);
   return services;
 }
 
@@ -3628,6 +3699,8 @@ export function disposeServiceResources(services: ServiceCollection): void {
   providerProvisioningSources.delete(services);
   taskAutoArchiveDisposers.get(services)?.();
   taskAutoArchiveDisposers.delete(services);
+  globalExecutionSettingsSyncDisposers.get(services)?.();
+  globalExecutionSettingsSyncDisposers.delete(services);
   managedHostApiNetworkTransports.get(services)?.dispose();
 }
 
@@ -3673,6 +3746,8 @@ export async function disposeServiceResourcesAndWait(services: ServiceCollection
   providerProvisioningSources.delete(services);
   taskAutoArchiveDisposers.get(services)?.();
   taskAutoArchiveDisposers.delete(services);
+  globalExecutionSettingsSyncDisposers.get(services)?.();
+  globalExecutionSettingsSyncDisposers.delete(services);
   await managedHostApiNetworkTransports
     .get(services)
     ?.disposeAndWait()
