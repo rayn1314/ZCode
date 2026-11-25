@@ -1,10 +1,11 @@
 import { join } from "node:path";
 import { drainMemoryExtractions } from "../src/runtime/helpers/project-memory-extraction.js";
-import { isHiddenReminderMessage } from "../src/runtime/helpers/conversation.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createPartId,
   createSessionId,
+  type ExecutionPort,
+  type ExecutionShellSelection,
   type MessageInfo,
   type MessagePart,
   type MessageWithParts,
@@ -22,7 +23,7 @@ import {
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
 import { createTestModelSelection } from "./test-model-selection.js";
 import { resolveProjectMemoryRoot } from "../src/memory/project-root.js";
-import { createReadFileStateKey } from "../src/tool/read-file-state.js";
+import { createReadFileStatePathKey } from "../src/tool/read-file-state.js";
 import { createToolRegistry, type ToolRegistry } from "../src/tool/registry.js";
 import { MemoryFileSystem } from "./memory-test-utils.js";
 import { createTestImageArtifactStore } from "./test-image-artifact-store.js";
@@ -33,9 +34,12 @@ import {
   type TestModelExecutionObservation,
 } from "./test-runtime-model.js";
 import type { RuntimeModelFactory } from "../src/runtime/types.js";
+import { tmpdir } from "node:os";
 
-const CLI_STORAGE_ROOT = "/storage/cli";
-const WORKSPACE_PATH = "/workspace/project";
+// 提取子代理会按路径真实读写文件：路径经 node:path 归一化，必须用平台原生绝对路径，
+// 否则 Windows 上 `/workspace/project` 会被归一成 `\workspace\project`，与 MemoryFileSystem 的键不匹配。
+const CLI_STORAGE_ROOT = join(tmpdir(), "zcode-memory-extraction-storage");
+const WORKSPACE_PATH = join(tmpdir(), "zcode-memory-extraction-workspace");
 const EXTRACTION_PROMPT_MARKER = "memory extraction subagent";
 const TEST_MODEL_REF = createTestModelSelection("test/memory-extraction");
 
@@ -165,7 +169,7 @@ describe("AgentRuntime background Memory extraction", () => {
 
     const request = extractionRequests[0]!;
     const requestText = providerMessagesToText(request.messages);
-    expect(requestText).toContain("# Memory");
+    expect(requestText).toContain("# Memory\n");
     expect(requestText).toContain("remember this durable project preference");
     expect(requestText).toContain("main answer");
     expect(requestText).toContain(EXTRACTION_PROMPT_MARKER);
@@ -281,10 +285,7 @@ describe("AgentRuntime background Memory extraction", () => {
       (message) => message.info.id === firstTurnBoundary!.info.id,
     );
     expect(firstTurnBoundaryIndex).toBeGreaterThanOrEqual(0);
-    // "~N messages" 只数对话消息：第二轮的隐藏提醒记录（token 预算提醒）不计入。
-    const expectedPendingMessageCount = secondTurnMessages
-      .slice(firstTurnBoundaryIndex + 1)
-      .filter((message) => !isHiddenReminderMessage(message)).length;
+    const expectedPendingMessageCount = secondTurnMessages.length - firstTurnBoundaryIndex - 1;
 
     const futureTurn = runtime.executeTurn(
       "future turn content must stay outside pending extraction",
@@ -501,7 +502,7 @@ describe("AgentRuntime background Memory extraction", () => {
     await runtime.executeTurn("one two");
     await runtime.drainMemoryExtractions();
     (runtime as unknown as { setWorkingDirectory(cwd: string): void }).setWorkingDirectory(
-      `${WORKSPACE_PATH}/nested`,
+      join(WORKSPACE_PATH, "nested"),
     );
     await runtime.executeTurn("persist this durable project preference");
     await runtime.drainMemoryExtractions();
@@ -512,7 +513,7 @@ describe("AgentRuntime background Memory extraction", () => {
     });
     const nestedMemoryRoot = resolveProjectMemoryRoot({
       cliStorageRoot: CLI_STORAGE_ROOT,
-      workspacePath: `${WORKSPACE_PATH}/nested`,
+      workspacePath: join(WORKSPACE_PATH, "nested"),
     });
     const extractionText = providerMessagesToText(extractionRequests[0]?.messages ?? []);
     expect(extractionRequests).toHaveLength(1);
@@ -606,7 +607,7 @@ describe("AgentRuntime background Memory extraction", () => {
         return textResult(request, "Nothing to save.");
       },
     });
-    (runtime as any).readFileState.set(createReadFileStateKey(memoryPath, 1, undefined), {
+    (runtime as any).readFileState.set(createReadFileStatePathKey(memoryPath), {
       path: memoryPath,
       content: "old fact",
       isPartialView: false,
@@ -619,6 +620,157 @@ describe("AgentRuntime background Memory extraction", () => {
 
     expect(followupRequestText).not.toContain("has not been read");
     expect(fileSystemPort.files[memoryPath]).toBe("new fact");
+  });
+
+  // Memory Agent 与 Main 共用单步内核：同一批工具结果的批次提示、同一个渲染器、同一套调度。
+  it.each([
+    { label: "MCS", midConversationSystem: true, noticeRole: "system" },
+    { label: "non-MCS", midConversationSystem: false, noticeRole: "user" },
+  ])(
+    "delivers the Read partial-view notice to the next Extraction request ($label)",
+    async ({ midConversationSystem, noticeRole }) => {
+      const longPath = join(WORKSPACE_PATH, "long-notes.md");
+      const fileSystemPort = new MemoryFileSystem({
+        [longPath]: Array.from(
+          { length: 1_800 },
+          (_, index) => `line ${index + 1} ${"durable project detail ".repeat(4)}`,
+        ).join("\n"),
+      });
+      let extractionTurn = 0;
+      let followup: ModelRequest | undefined;
+      const generateText = async (request: ModelRequest): Promise<ModelResult> => {
+        if (!isExtractionRequest(request)) return textResult(request, "main answer");
+        extractionTurn += 1;
+        if (extractionTurn === 1) {
+          return {
+            ...textResult(request, ""),
+            finishReason: "tool_calls",
+            toolCalls: [{ id: "read-long", name: "Read", input: { file_path: longPath } }],
+          };
+        }
+        followup = request;
+        return textResult(request, "Nothing to save.");
+      };
+      const runtime = createExtractionRuntime({
+        fileSystemPort,
+        generateText,
+        modelFactory: createTestModelFactory({
+          generateText,
+          properties: { supportsMidConversationSystem: midConversationSystem },
+        }),
+      });
+
+      await runtime.executeTurn("persist this durable project preference");
+      await runtime.drainMemoryExtractions();
+
+      const messages = followup!.messages;
+      const toolIndex = messages.findIndex(
+        (message) => message.role === "tool" && message.toolCallId === "read-long",
+      );
+      expect(toolIndex).toBeGreaterThan(0);
+      expect(providerMessagesToText([messages[toolIndex]!])).not.toContain("PARTIAL view");
+      const notice = messages[toolIndex + 1]!;
+      expect(notice.role).toBe(noticeRole);
+      expect(providerMessagesToText([notice])).toContain(
+        `[Truncated: PARTIAL view \u2014 ${longPath}: showing lines 1-`,
+      );
+    },
+  );
+
+  it("runs the Edits of one Extraction batch one after another", async () => {
+    const memoryRoot = resolveProjectMemoryRoot({
+      cliStorageRoot: CLI_STORAGE_ROOT,
+      workspacePath: WORKSPACE_PATH,
+    });
+    const memoryPath = join(memoryRoot, "fact.md");
+    const fileSystemPort = new MemoryFileSystem({ [memoryPath]: "first" });
+    let extractionTurn = 0;
+    let followupRequestText = "";
+    const runtime = createExtractionRuntime({
+      fileSystemPort,
+      async generateText(request) {
+        if (!isExtractionRequest(request)) return textResult(request, "main answer");
+        extractionTurn += 1;
+        if (extractionTurn === 1) {
+          return {
+            ...textResult(request, ""),
+            finishReason: "tool_calls",
+            toolCalls: [
+              {
+                id: "edit-first",
+                name: "Edit",
+                input: { file_path: memoryPath, old_string: "first", new_string: "second" },
+              },
+              {
+                id: "edit-second",
+                name: "Edit",
+                input: { file_path: memoryPath, old_string: "second", new_string: "third" },
+              },
+            ],
+          };
+        }
+        followupRequestText = providerMessagesToText(request.messages);
+        return textResult(request, "Nothing to save.");
+      },
+    });
+    (runtime as any).readFileState.set(createReadFileStatePathKey(memoryPath), {
+      path: memoryPath,
+      content: "first",
+      isPartialView: false,
+      readAt: new Date(),
+      sizeBytes: Buffer.byteLength("first"),
+    });
+
+    await runtime.executeTurn("persist this durable project preference");
+    await runtime.drainMemoryExtractions();
+
+    // Edit 不是 concurrentSafe：与 Main 一样按顺序执行，第二个 Edit 看到第一个的结果。
+    expect(followupRequestText).not.toContain("String to replace not found");
+    expect(fileSystemPort.files[memoryPath]).toBe("third");
+  });
+
+  it("checks Extraction Bash against the session shell before it reaches the executor", async () => {
+    const run = vi.fn();
+    let extractionTurn = 0;
+    let followupRequestText = "";
+    const runtime = createExtractionRuntime({
+      bashShellSelection: {
+        dialect: "cmd",
+        display: { name: "CMD" },
+        id: "cmd",
+        path: String.raw`C:\Windows\System32\cmd.exe`,
+        source: "user-config",
+      },
+      executionPort: { run } as unknown as ExecutionPort,
+      async generateText(request) {
+        if (!isExtractionRequest(request)) return textResult(request, "main answer");
+        extractionTurn += 1;
+        if (extractionTurn === 1) {
+          return {
+            ...textResult(request, ""),
+            finishReason: "tool_calls",
+            toolCalls: [
+              {
+                id: "cmd-chain",
+                name: "Bash",
+                input: { command: String.raw`type # & python G:\temp\hello.py` },
+              },
+            ],
+          };
+        }
+        followupRequestText = providerMessagesToText(request.messages);
+        return textResult(request, "Nothing to save.");
+      },
+    });
+
+    await runtime.executeTurn("persist this durable project preference");
+    await runtime.drainMemoryExtractions();
+
+    // Memory executor 以 yolo 执行，策略是唯一闸门；这里证明会话 shell 快照传到了策略，
+    // 被拒的命令不会到执行端。CMD 语法本身的判定在 memory-agent-loop 单测里覆盖。
+    expect(extractionTurn).toBe(2);
+    expect(run).not.toHaveBeenCalled();
+    expect(followupRequestText).toContain("Only read-only shell commands and rm with all paths");
   });
 
   it("does not let discarded branch prose satisfy the Extraction gate after rewind", async () => {
@@ -695,7 +847,7 @@ describe("AgentRuntime background Memory extraction", () => {
     expect(extractionRequests).toHaveLength(3);
     const finalRequestText = providerMessagesToText(extractionRequests.at(-1)?.messages ?? []);
     // durable 消息计数包含首次目录与 rewind 后补发的目录。
-    expect(finalRequestText).toContain("most recent ~6 messages");
+    expect(finalRequestText).toContain("most recent ~4 messages");
   });
 
   it("reads durable messages and branch metadata at each schedule boundary only", async () => {
@@ -756,6 +908,8 @@ describe("AgentRuntime background Memory extraction", () => {
 function createExtractionRuntime(input: {
   toolSearch?: { mode: "native" | "local" | "off" | "auto" };
   artifactStore?: ToolArtifactStorePort;
+  bashShellSelection?: ExecutionShellSelection;
+  executionPort?: ExecutionPort;
   generateText: (
     request: ModelRequest,
     observation: TestModelExecutionObservation,
@@ -775,6 +929,7 @@ function createExtractionRuntime(input: {
     createSessionId(`runtime-memory-extraction-${crypto.randomUUID()}`),
     {
       toolSearch: input.toolSearch,
+      bashShellSelection: input.bashShellSelection,
       memory: {
         cliStorageRoot: CLI_STORAGE_ROOT,
         enabled: true,
@@ -789,6 +944,7 @@ function createExtractionRuntime(input: {
     {
       artifactStore: input.artifactStore,
       eventStore: createTestSessionEventStore(),
+      executionPort: input.executionPort,
       fileSystemPort,
       isRemoteWorkspace: input.isRemoteWorkspace,
       modelFactory:

@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { channelReplyPartsSchema, channelReplyResultSchema } from "@zcode/shared";
-import { normalizeToolJsonSchema } from "@zcode/contracts";
 import type { SessionId } from "@zcode/contracts";
 
 import type { ToolEntry, ToolHandler } from "../types.js";
@@ -113,10 +112,7 @@ export const replyToChannelToolEntry: ToolEntry = {
       },
     },
   },
-  // channelReplyResultSchema 是 zod v4 的 union：v4 原生转换得到 anyOf，而 anyOf/$ref 属
-  // provider 内部键，内置工具统一经 normalizeToolJsonSchema 归一（anyOf→oneOf、去 $ref/$defs）。
-  // 这里不能用 toToolJsonSchema——它底层的 zod-to-json-schema 不认 v4 union，会把整个分支丢掉。
-  outputSchema: normalizeToolJsonSchema(z.toJSONSchema(channelReplyResultSchema)),
+  outputSchema: z.toJSONSchema(channelReplyResultSchema),
   runtimeInputSchema: inputSchema,
   runtimeOutputSchema: channelReplyResultSchema,
   permission: {

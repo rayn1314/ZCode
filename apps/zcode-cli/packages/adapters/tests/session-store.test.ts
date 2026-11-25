@@ -186,6 +186,73 @@ describe("assistant block order at the read boundary", () => {
     store.close();
   });
 
+  it.each(["pending", "running", "completed", "error", "reasoning"] as const)(
+    "index read omits only unused display content for %s without modifying stored history",
+    async (kind) => {
+      const { store } = await seed([{ id: "first", type: "text", blockIndex: 0 }]);
+      const sessionID = createSessionId("block-order-read");
+      const messageID = createMessageId("block-order-assistant");
+      const big = "历史内容".repeat(32_768);
+      const base = {
+        id: createPartId("large-part"),
+        sessionID,
+        messageID,
+        blockIndex: 1,
+        metadata: { origin: "main", retained: "part metadata" },
+      };
+      try {
+        if (kind === "reasoning") {
+          await store.savePart({ ...base, type: "reasoning", text: big });
+        } else {
+          const input = {
+            todos: [{ content: "保留待办", status: "in_progress", priority: "high" }],
+            command: big,
+          };
+          const metadata = { retained: "tool metadata" };
+          const state =
+            kind === "pending"
+              ? { status: kind, input, raw: big }
+              : kind === "running"
+                ? { status: kind, input, metadata, time: { start: 1 } }
+                : kind === "completed"
+                  ? {
+                      status: kind,
+                      input,
+                      output: big,
+                      title: "TodoWrite",
+                      metadata,
+                      time: { start: 1, end: 2 },
+                    }
+                  : { status: kind, input, error: big, metadata, time: { start: 1, end: 2 } };
+          await store.savePart({
+            ...base,
+            type: "tool",
+            callID: "call-large",
+            tool: "TodoWrite",
+            state,
+          });
+        }
+        const full = await store.messages({ sessionID });
+        const expected = structuredClone(full);
+        const part = expected[0]!.parts[1]!;
+        if (part.type === "reasoning") part.text = "";
+        if (part.type === "tool") {
+          if (part.state.status === "pending") part.state.raw = "";
+          if (part.state.status === "completed") part.state.output = "";
+          if (part.state.status === "error") part.state.error = "";
+        }
+        expect(await store.messages({ sessionID, contentProfile: "index" })).toEqual(expected);
+        expect(await store.messages({ sessionID, contentProfile: "full" })).toEqual(full);
+        expect(await store.messageWithParts({ sessionID, messageID })).toEqual(full[0]);
+        expect(
+          await store.messages({ sessionID: createSessionId("other"), contentProfile: "index" }),
+        ).toEqual([]);
+      } finally {
+        store.close();
+      }
+    },
+  );
+
   it.each(["$.state.input", "$.state"])(
     "reads a damaged tool part without %s instead of failing the whole session",
     async (missingPath) => {
@@ -334,13 +401,33 @@ describe("virtual project CLI session facts", () => {
     const fork = createSessionId("purge-fork");
     const unrelated = createSessionId("purge-unrelated");
     const base = { ...parent.session, title: "x", time: { created: 1, updated: 1 } };
-    await store.createSession({ ...base, id: child, slug: "c", parentID: parent.session.id, taskType: "subagent_child" });
-    await store.createSession({ ...base, id: grandchild, slug: "g", parentID: child, taskType: "workflow_child" });
-    await store.createSession({ ...base, id: fork, slug: "f", parentID: parent.session.id, taskType: "fork" });
+    await store.createSession({
+      ...base,
+      id: child,
+      slug: "c",
+      parentID: parent.session.id,
+      taskType: "subagent_child",
+    });
+    await store.createSession({
+      ...base,
+      id: grandchild,
+      slug: "g",
+      parentID: child,
+      taskType: "workflow_child",
+    });
+    await store.createSession({
+      ...base,
+      id: fork,
+      slug: "f",
+      parentID: parent.session.id,
+      taskType: "fork",
+    });
     await store.createSession({ ...base, id: unrelated, slug: "u" });
 
     const trees = await store.listOwnedSessionTrees?.([parent.session.id, unrelated]);
-    expect(trees?.get(parent.session.id)?.sort()).toEqual([child, parent.session.id, grandchild].sort());
+    expect(trees?.get(parent.session.id)?.sort()).toEqual(
+      [child, parent.session.id, grandchild].sort(),
+    );
     expect(trees?.get(unrelated)).toEqual([unrelated]);
 
     await store.purgeSessions?.([parent.session.id]);
@@ -354,13 +441,18 @@ describe("virtual project CLI session facts", () => {
     expect(await store.getSession(unrelated)).not.toBeNull();
     // 已不存在的会话再次删除是空操作。
     await store.purgeSessions?.([parent.session.id]);
-    expect((await store.listOwnedSessionTrees?.([parent.session.id]))?.get(parent.session.id)).toEqual([]);
+    expect(
+      (await store.listOwnedSessionTrees?.([parent.session.id]))?.get(parent.session.id),
+    ).toEqual([]);
     store.close();
   });
 
   it("lists the live sessions whose parts still point at another session's artifacts", async () => {
     const store = await createSqliteSessionStore({ dbPath: ":memory:" });
-    const source = createSharedContextImportBundle({ sessionSlug: "artifact-source", shareId: "s2" });
+    const source = createSharedContextImportBundle({
+      sessionSlug: "artifact-source",
+      shareId: "s2",
+    });
     await store.commitSharedContextImportBundle?.(source);
     const base = { ...source.session, title: "x", time: { created: 1, updated: 1 } };
     const fork = createSessionId("artifact-fork");
@@ -376,10 +468,23 @@ describe("virtual project CLI session facts", () => {
         agent: "zcode-agent",
         model: { providerID: "p" as ModelProviderId, modelID: "m" as ModelId },
       });
-      await store.savePart({ id: createPartId(`${sessionID}-p`), sessionID, messageID, type: "text", text, time: { start: 1, end: 1 } });
+      await store.savePart({
+        id: createPartId(`${sessionID}-p`),
+        sessionID,
+        messageID,
+        type: "text",
+        text,
+        time: { start: 1, end: 1 },
+      });
     };
     for (const id of [fork, deletedFork, other])
-      await store.createSession({ ...base, id, slug: id, parentID: source.session.id, taskType: "fork" });
+      await store.createSession({
+        ...base,
+        id,
+        slug: id,
+        parentID: source.session.id,
+        taskType: "fork",
+      });
     const uri = `zcode-artifact://${source.session.id}/art_1`;
     await refer(fork, `image ${uri} and again ${uri}`);
     await refer(deletedFork, uri);
@@ -841,6 +946,7 @@ describe("SQLite session store", () => {
       "0025_session_soft_delete_outcome",
       "0026_session_database_identity",
       "0027_session_permanent_deletion",
+      "0028_dwf_run_parent_session_index",
     ];
 
     try {
@@ -882,6 +988,7 @@ describe("SQLite session store", () => {
         "0.16.9",
         "0.16.9",
         "0.17.1",
+        "0.17.3",
       ]);
 
       db.close();
@@ -1152,6 +1259,7 @@ describe("SQLite session store", () => {
         "0025_session_soft_delete_outcome",
         "0026_session_database_identity",
         "0027_session_permanent_deletion",
+        "0028_dwf_run_parent_session_index",
       ]);
       store.close();
     } finally {

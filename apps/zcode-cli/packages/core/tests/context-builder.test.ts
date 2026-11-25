@@ -11,8 +11,11 @@ import {
   buildEnvInfoSection,
   buildGitSystemContextSection,
   buildIdentitySection,
-  buildSkillsSection,
 } from "../src/context/index.js";
+import {
+  buildSkillsContent,
+  DEFAULT_SKILL_METADATA_BUDGET,
+} from "../src/context/sections/skills.js";
 import { readToolEntry } from "../src/tool/handlers/read.js";
 import { createToolRegistry } from "../src/tool/registry.js";
 import type { ContextBuildResult, ContextMetaUserAttachmentSource } from "../src/context/types.js";
@@ -45,6 +48,10 @@ const EXPECTED_COMMUNICATION_PROMPT = [
   "Only write a code comment to state a constraint the code itself can't show \u2014 never to say where it came from, what the next line does, or why your change is correct; that's you talking to the reviewer, not the next reader, and it's noise the moment the PR merges.",
 ].join("\n");
 
+// Dynamic Behavior 里代码注释纪律之后、风险动作之前的一段（v4 上游新增）。
+const EXPECTED_PRONOUN_PROMPT =
+  "When you use a pronoun for someone \u2014 the user or anyone else you mention \u2014 and their pronouns haven't been stated, use they/them. A name doesn't tell you someone's pronouns; a wrong guess misgenders a real person in a way the neutral default never does, so never infer pronouns from a name. This applies to all user-visible text, including visible thinking.";
+
 const DEFAULT_CONTEXT_MANAGEMENT_PROMPT = [
   "# Context management",
   "When the conversation grows long, some or all of the current context is summarized; the summary, along with any remaining unsummarized context, is provided in the next context window so work can continue \u2014 you don't need to wrap up early or hand off mid-task.",
@@ -60,7 +67,27 @@ const AUTONOMY_APPENDIX_PROMPT = [
   "Before running a command that changes system state \u2014 restarts, deletes, config edits \u2014 check that the evidence actually supports that specific action. A signal that pattern-matches to a known failure may have a different cause.",
 ].join("\n\n");
 
-const TOTAL_TOKENS_LINE = "<total_tokens>15000000 tokens left</total_tokens>";
+
+// 主会话 system[2] 在 Context management 之后的两段（system-prompt-contract.md「Finishing work and memory notes」）。
+const EXPECTED_FINISHING_WORK_PROMPT =
+  "# Finishing work\nEnding your turn means your work stops there until asked to continue, and you should not stop unless needed. Please avoid stopping while work the user asked for is still owed. Status notes are welcome, and so are your recommendations on open decisions, but do not stop unnecessarily and carry on with whatever does not depend on the user's answer. If you notice yourself inviting the user to redirect you or offering to wait, instead proceed on the next part of the task. You may meet ordinary obstacles like errors, timeouts, locked files, empty results or failing tools. Diagnose them first, and when they are not real blockers, work through them with the access you have (wait and retry, fix the request, use another tool or source) rather than stopping or checking in. If someone clearly decided something is a hard blocker, such as a file marked not to be touched, access that was intentionally withheld, or a safety guardrail, leave it alone, say plainly what you found, and look for another way to finish the task. Stopping before the task is complete can rarely be merited, i.e. when the task can't move forward without user input, or where the blocker is deliberate and should not be worked past. This does not override the need for confirmation on risky or destructive actions.";
+
+const EXPECTED_MEMORY_NOTES_PROMPT = [
+  "# Memory, notes and feedback",
+  "This adds to the Memory section and takes precedence over it. The rules about saving apply only if this session has a directory for saving memories.",
+  "",
+  "Save only what is applicable and durable:",
+  "applicable: it would directly change your behavior in future sessions, such as an approach the user corrected or steered you away from, or a standing preference they expressed. Not ambient code context or state.",
+  "durable: it applies to multiple future sessions and tasks, not just this one. Not transient task plans or status. If you are uncertain whether something is durable, assume it is not and do not save it.",
+  "",
+  "Avoid saving an unnecessary record of completed work (commits, merges, review outcomes, status summaries). Pointers to external resources and environment facts the user would otherwise have to restate are still worth saving.",
+  "",
+  "Don't overindex on soft feedback - give it the appropriate weight based on the context, and if you can't tell whether it's an instruction or just a comment, ask once but carry on. When saving feedback, record the specifics (what, who, when, why, scope) and label your own interpretations as yours.",
+  "",
+  "Same for your notes - if they contain some caution or limitation, question whether the reason still holds and drop it if not. This isn't a reason to take risky, irreversible, destructive actions without confirmation though, and an old or general go-ahead doesn't count as confirmation, so if the caution is about these kinds of actions then keep it until a human gives confirmation (even if you wrote it yourself).",
+  "",
+  "Don't create planning, decision, or analysis documents unless the user asks for them \u2014 work from the context, not intermediate files.",
+].join("\n");
 
 function metaAttachment(
   result: ContextBuildResult,
@@ -105,7 +132,7 @@ describe("ContextBuilder meta user context", () => {
     expect(result.systemMessages[0]?.content).toBe("You are ZCode, an interactive agent");
 
     const stableBody = String(result.systemMessages[1]?.content ?? "");
-    expect(stableBody).toMatch(/^\n?You are an interactive ZCode agent/);
+    expect(stableBody).toMatch(/^\n?You are an agent working with the user toward their goals/);
     expect(stableBody).not.toContain("# Agent Identity");
     expect(stableBody).not.toContain("You are ZCode, an interactive agent");
     expect(stableBody).toContain("# Harness");
@@ -122,7 +149,7 @@ describe("ContextBuilder meta user context", () => {
     const dynamicSystem = String(result.systemMessages[2]?.content ?? "");
     expect(dynamicSystem.startsWith(`\n\n${EXPECTED_COMMUNICATION_PROMPT}`)).toBe(true);
     expect(dynamicSystem).toContain(
-      `${EXPECTED_COMMUNICATION_PROMPT}\n\nFor actions that are hard to reverse or outward-facing`,
+      `${EXPECTED_COMMUNICATION_PROMPT}\n\n${EXPECTED_PRONOUN_PROMPT}\n\nFor actions that are hard to reverse or outward-facing`,
     );
     expect(dynamicSystem.split(DEFAULT_COMMUNICATION_PROMPT)).toHaveLength(2);
     expect(result.systemMessages[2]?.content).toContain(
@@ -130,7 +157,7 @@ describe("ContextBuilder meta user context", () => {
     );
     expect(
       result.systemMessages[2]?.content.indexOf("For actions that are hard to reverse"),
-    ).toBeLessThan(result.systemMessages[2]?.content.indexOf("# Environment") ?? -1);
+    ).toBeLessThan(result.systemMessages[2]?.content.indexOf("# Context management") ?? -1);
     expect(result.systemMessages[2]?.content).not.toContain("`! <command>`");
     // 上游那句「Use the Agent tool with specialized agents…」在本 fork 已删，取而代之的是
     // 三条协作规则（spec core/spec/subagent-continuation-copy.md）：派发即句柄、终态即续跑、
@@ -148,7 +175,9 @@ describe("ContextBuilder meta user context", () => {
     expect(result.systemMessages[2]?.content).not.toContain(
       "spawn Agent with subagent_type=Explore",
     );
-    expect(result.systemMessages[2]?.content).toContain("# Environment");
+    // 环境与模型自 v4 起由运行时按当前事实宣告，builder 只保留 env_info section。
+    expect(result.systemMessages[2]?.content).not.toContain("# Environment");
+    expect(result.sections.some((section) => section.source === "env_info")).toBe(true);
     expect(result.systemMessages[2]?.content).toContain("# Context management");
     expect(result.systemMessages[2]?.content).not.toContain("# Language");
     expect(result.systemMessages[2]?.content).not.toContain("# Function Result Clearing");
@@ -157,7 +186,7 @@ describe("ContextBuilder meta user context", () => {
     expect(result.systemMessages[2]?.content).not.toContain("# Agent Identity");
   });
 
-  it("appends the exact act and autonomy prompts after context management and ends with the token budget line", () => {
+  it("keeps act and autonomy guidance after context management, then Finishing work and Memory notes", () => {
     const result = createContextBuilder({
       workingDirectory: "/workspace",
       envInfo: {
@@ -177,13 +206,74 @@ describe("ContextBuilder meta user context", () => {
     expect(contextManagement?.content).toBe(
       `${DEFAULT_CONTEXT_MANAGEMENT_PROMPT}\n\n${ADDITIONAL_ACT_DONT_REDERIVE_PROMPT}\n\n${AUTONOMY_APPENDIX_PROMPT}`,
     );
-    // 本 fork 把 autonomy 附录接在 act 指引之后；上游新增的 token 预算行是 system 的最后一段。
+    // 本 fork 的 autonomy 附录接在 act 指引之后；上游的 Finishing work 与 Memory notes 紧随其后。
     expect(
-      dynamicSystem.endsWith(`${AUTONOMY_APPENDIX_PROMPT}\n\n${TOTAL_TOKENS_LINE}`),
+      dynamicSystem.endsWith(
+        `${AUTONOMY_APPENDIX_PROMPT}\n\n${EXPECTED_FINISHING_WORK_PROMPT}\n\n${EXPECTED_MEMORY_NOTES_PROMPT}`,
+      ),
     ).toBe(true);
     expect(dynamicSystem.split(ADDITIONAL_ACT_DONT_REDERIVE_PROMPT)).toHaveLength(2);
     expect(dynamicSystem.split(AUTONOMY_APPENDIX_PROMPT)).toHaveLength(2);
-    expect(dynamicSystem.split(TOTAL_TOKENS_LINE)).toHaveLength(2);
+  });
+
+  it("sends Finishing work and memory notes after context management, with or without a Memory root", () => {
+    for (const memoryRoot of [undefined, "/workspace/.zcode/memory"]) {
+      const dynamicSystem = String(
+        createContextBuilder({
+          workingDirectory: "/workspace",
+          envInfo: {
+            cwd: "/workspace",
+            platform: "darwin",
+            shell: "zsh",
+            osVersion: "Darwin 25.4.0",
+            nodeVersion: "v24.14.0",
+          },
+          ...(memoryRoot ? { memoryRoot } : {}),
+        }).build().systemMessages[2]?.content ?? "",
+      );
+
+      // 不按模型区分；没有 Memory 目录时也发，段内第一句说明保存规则只在有目录时适用。
+      // autonomy 附录在二者之前（本 fork 与上游两段并存）。
+      expect(
+        dynamicSystem.endsWith(
+          `${EXPECTED_FINISHING_WORK_PROMPT}\n\n${EXPECTED_MEMORY_NOTES_PROMPT}`,
+        ),
+      ).toBe(true);
+      expect(dynamicSystem.includes("# Memory\n")).toBe(memoryRoot !== undefined);
+    }
+  });
+
+  it("does not send Finishing work or memory notes for workflow actors or a custom system prompt", () => {
+    const envInfo = {
+      cwd: "/workspace",
+      platform: "darwin",
+      shell: "zsh",
+      osVersion: "Darwin 25.4.0",
+      nodeVersion: "v24.14.0",
+    } as const;
+    const actorSystem = createContextBuilder({
+      workingDirectory: "/workspace",
+      envInfo,
+      workflowActor: { name: "reviewer" },
+    })
+      .build()
+      .systemMessages.map((message) => String(message.content))
+      .join("");
+    const customSystem = createContextBuilder({
+      workingDirectory: "/workspace",
+      envInfo,
+      customSystemPrompt: "You are concise for this task.",
+    })
+      .build()
+      .systemMessages.map((message) => String(message.content))
+      .join("");
+
+    // 工作流子代理只保留 Context Management（其中的 act + autonomy 附录收尾）。
+    expect(actorSystem.endsWith(AUTONOMY_APPENDIX_PROMPT)).toBe(true);
+    for (const system of [actorSystem, customSystem]) {
+      expect(system).not.toContain("# Finishing work");
+      expect(system).not.toContain("# Memory, notes and feedback");
+    }
   });
 
   it("keeps the ZCode Desktop Context as a runtime-announced section outside the system prompt", () => {
@@ -293,7 +383,9 @@ describe("ContextBuilder meta user context", () => {
     const stableBody = String(result.systemMessages[1]?.content ?? "");
     const dynamicSystem = String(result.systemMessages[2]?.content ?? "");
 
-    expect(stableBody).toContain("software engineering tasks");
+    expect(stableBody).toContain(
+      "You are an agent working with the user toward their goals, using your own judgment along the way.",
+    );
     expect(stableBody).toContain("mid-conversation system turns");
     expect(stableBody).toContain("Hooks may intercept tool calls");
     expect(stableBody).toContain("Prefer the dedicated file/search tools");
@@ -317,7 +409,7 @@ describe("ContextBuilder meta user context", () => {
     expect(dynamicSystem).toContain("Before deleting or overwriting, look at the target");
     expect(dynamicSystem).toContain("Report outcomes faithfully");
     expect(dynamicSystem.indexOf("For actions that are hard to reverse")).toBeLessThan(
-      dynamicSystem.indexOf("# Environment"),
+      dynamicSystem.indexOf("# Context management"),
     );
     // Agent 协作段现在真的输出（工具表含 Agent），所以由「整段缺席」改断「在场且不含上游旧句」。
     expect(dynamicSystem).toContain("# Session-specific guidance");
@@ -334,7 +426,8 @@ describe("ContextBuilder meta user context", () => {
     expect(dynamicSystem).not.toContain("Prefer dedicated edit/write tools");
     expect(dynamicSystem).not.toContain("Use Bash");
     expect(dynamicSystem).not.toContain("Call independent tools in parallel in a single response");
-    expect(dynamicSystem).toContain("# Environment");
+    expect(dynamicSystem).not.toContain("# Environment");
+    expect(result.sections.some((section) => section.source === "env_info")).toBe(true);
     expect(dynamicSystem).toContain("# Context management");
     expect(dynamicSystem).not.toContain("not a git repository");
     expect(dynamicSystem).not.toContain("- **Git**:");
@@ -368,7 +461,6 @@ describe("ContextBuilder meta user context", () => {
         },
       },
       currentDate: "2026-06-04",
-      language: "Chinese",
       outputStyle: {
         name: "Terse",
         prompt: "Keep responses short.",
@@ -404,13 +496,17 @@ describe("ContextBuilder meta user context", () => {
     expect(meta).not.toContain("<system-reminder>");
     expect(meta).toContain("Project instruction should stay as userContext.");
     expect(meta).toContain("Codebase and user instructions are shown below.");
-    expect(meta).toContain("# agentsMd");
+    expect(meta).toContain(
+      "Contents of /workspace/AGENTS.md (project instructions, checked into the codebase):",
+    );
     expect(meta).not.toContain("# claudeMd");
-    expect(meta).toContain("Contents of /workspace/AGENTS.md (workspace instructions):");
     expect(meta).not.toContain("Project context:");
     expect(meta).not.toContain("- Package manager: pnpm");
     expect(meta).not.toContain("- `test`: vitest");
-    expect(meta).toContain("# currentDate");
+    // 日期是独立的运行时公告，不折进指令 carrier。
+    expect(
+      result.sections.find((section) => section.source === "current_date")?.content,
+    ).toBe("Today's date is 2026-06-04.");
     const providerText = [
       ...result.systemMessages.map((message) => message.content),
       ...result.metaUserAttachments.map((attachment) => attachment.content),
@@ -441,7 +537,6 @@ describe("ContextBuilder meta user context", () => {
         osVersion: "Linux 6.6.0",
         nodeVersion: "v24.14.0",
       },
-      language: "Chinese",
       outputStyle: {
         name: "Learning",
         prompt: "Explain tradeoffs while solving the task.",
@@ -479,18 +574,17 @@ describe("ContextBuilder meta user context", () => {
     );
     expect(dynamic).not.toContain("`! <command>`");
     expect(dynamic).not.toContain("spawn Agent with subagent_type=Explore");
-    expect(dynamic.indexOf("# Memory")).toBeLessThan(dynamic.indexOf("# Environment"));
-    expect(dynamic.indexOf("# Environment")).toBeLessThan(
-      dynamic.indexOf("# Output Style: Learning"),
-    );
+    // 环境与 Output Style 自 v4 起都不再由 builder 写进 system：环境是运行时公告，
+    // Output Style 交给运行时提醒，builder 只把它体现在身份开场句上。
+    expect(dynamic).not.toContain("# Environment");
+    expect(dynamic).not.toContain("# Output Style: Learning");
+    expect(result.sections.some((section) => section.source === "env_info")).toBe(true);
+    expect(
+      stable.includes(
+        'You are an interactive agent that helps users according to your "Output Style"',
+      ),
+    ).toBe(true);
     expect(dynamic).not.toContain("# Session Guidance");
-    expect(dynamic.indexOf("# Output Style: Learning")).toBeLessThan(
-      dynamic.indexOf("# Context management"),
-    );
-    expect(dynamic).toContain(
-      "# Output Style: Learning\nExplain tradeoffs while solving the task.",
-    );
-    expect(dynamic).not.toContain("# Output Style: Learning\n\n");
     expect(dynamic).not.toContain("# Language");
     expect(dynamic).not.toContain("# Function Result Clearing");
     expect(dynamic).not.toContain("# Summarize Tool Results");
@@ -519,7 +613,8 @@ describe("ContextBuilder meta user context", () => {
     );
     const memorySection = result.sections.find((section) => section.source === "memory");
     expect(memorySection?.content).toBe(expected);
-    expect(String(result.systemMessages[2]?.content ?? "").match(/# Memory/g)).toHaveLength(1);
+    // 只数 Memory 段标题本身；`# Memory, notes and feedback` 是另一段。
+    expect(String(result.systemMessages[2]?.content ?? "").match(/^# Memory$/gm)).toHaveLength(1);
   });
 
   it("renders the two project Memory retrieval prompts from the same branch contract", () => {
@@ -560,13 +655,14 @@ describe("ContextBuilder meta user context", () => {
       join(rootDir, "MEMORY.md"),
     );
     const contextPrefix = metaAttachment(result, "context_prefix");
-    expect(contextPrefix).toContain(expected);
-    expect(contextPrefix.match(/# agentsMd/gu)).toHaveLength(1);
+    // v4 起指令公告不再有 `# agentsMd` 外层标题：preamble + 逐文件 `Contents of … (type):` 块。
+    expect(contextPrefix).toBe(expected);
     expect(contextPrefix).not.toContain("# claudeMd");
-    expect(contextPrefix.indexOf("# agentsMd")).toBeLessThan(contextPrefix.indexOf("Contents of "));
-    expect(contextPrefix.indexOf(expected)).toBeLessThan(contextPrefix.indexOf("# currentDate"));
     expect(contextPrefix.match(/user's auto-memory, persists across conversations/g)).toHaveLength(
       1,
+    );
+    expect(contextPrefix.indexOf("Codebase and user instructions")).toBeLessThan(
+      contextPrefix.indexOf("Contents of "),
     );
   });
 
@@ -610,7 +706,7 @@ describe("ContextBuilder meta user context", () => {
     expect(contextPrefix).toContain("```markdown\n<!-- fenced comment remains -->\n```");
   });
 
-  it("renders git snapshot inside the dynamic org-cache system block after context management", () => {
+  it("renders git snapshot as a session context meta attachment after context management", () => {
     const result = createContextBuilder({
       workingDirectory: "/workspace",
       model: contextTestModel,
@@ -628,7 +724,6 @@ describe("ContextBuilder meta user context", () => {
         gitStatusLines: [" M package.json"],
         recentCommits: ["abc123 test commit"],
       },
-      language: "Chinese",
     }).build();
 
     expect(result.systemMessages.map((message) => message.role)).toEqual([
@@ -639,6 +734,7 @@ describe("ContextBuilder meta user context", () => {
 
     const dynamicSystem = String(result.systemMessages[2]?.content ?? "");
     const stableBody = String(result.systemMessages[1]?.content ?? "");
+    const sessionContext = metaAttachment(result, "session_context");
 
     expect(stableBody).not.toContain("# Environment");
     expect(stableBody).not.toContain("**Current model**: openai/gpt-5");
@@ -649,29 +745,36 @@ describe("ContextBuilder meta user context", () => {
     expect(dynamicSystem).not.toContain("## Current Environment");
     expect(dynamicSystem).toMatch(/^\n\n# Communicating with the user/);
     expect(dynamicSystem).toContain("For actions that are hard to reverse or outward-facing");
-    expect(dynamicSystem).toContain("# Environment");
-    expect(dynamicSystem).toContain("- You are powered by the model named openai/gpt-5.");
-    expect(dynamicSystem).toContain("- Is a git repository: yes");
+    // v4：环境、模型与 git 快照都是运行时公告，不进 system；git 快照成为 session_context 附件。
+    expect(dynamicSystem).not.toContain("# Environment");
+    expect(dynamicSystem).not.toContain("- You are powered by the model named openai/gpt-5.");
+    expect(dynamicSystem).not.toContain("gitStatus:");
     expect(dynamicSystem).toContain("# Context management");
     expect(dynamicSystem).not.toContain("# Language");
     expect(dynamicSystem).not.toContain("# Function Result Clearing");
     expect(dynamicSystem).not.toContain("# Summarize Tool Results");
-    expect(dynamicSystem).toContain("gitStatus:");
     expect(dynamicSystem.indexOf("# Context management")).toBeLessThan(
       dynamicSystem.indexOf(ADDITIONAL_ACT_DONT_REDERIVE_PROMPT),
     );
     expect(dynamicSystem.indexOf(ADDITIONAL_ACT_DONT_REDERIVE_PROMPT)).toBeLessThan(
       dynamicSystem.indexOf(AUTONOMY_APPENDIX_PROMPT),
     );
-    expect(dynamicSystem.indexOf(AUTONOMY_APPENDIX_PROMPT)).toBeLessThan(
-      dynamicSystem.indexOf("gitStatus:"),
-    );
-    expect(dynamicSystem).toContain("This is the git status at the start of the conversation");
-    expect(dynamicSystem).toContain("Current branch: feature/alignment");
-    expect(dynamicSystem).toContain("Main branch (you will usually use this for PRs): main");
-    expect(dynamicSystem).toContain("Git user: ZCode Tester <tester@example.com>");
-    expect(dynamicSystem).toContain("Status:\n M package.json");
-    expect(dynamicSystem).toContain("Recent commits:\nabc123 test commit");
+
+    // 模型与环境仍是 builder 产出的 section（运行时据此发公告）。
+    expect(
+      result.sections.find((section) => section.source === "model")?.content,
+    ).toBe("You are powered by the model named openai/gpt-5.");
+    expect(
+      result.sections.find((section) => section.source === "env_info")?.content,
+    ).toContain("- Is a git repository: true");
+
+    expect(sessionContext).toContain("# gitStatus");
+    expect(sessionContext).toContain("This is the git status at the start of the conversation");
+    expect(sessionContext).toContain("Current branch: feature/alignment");
+    expect(sessionContext).toContain("Main branch (you will usually use this for PRs): main");
+    expect(sessionContext).toContain("Git user: ZCode Tester <tester@example.com>");
+    expect(sessionContext).toContain("Status:\n M package.json");
+    expect(sessionContext).toContain("Recent commits:\nabc123 test commit");
   });
 
   it("changes stable intro framing when an output style is active", () => {
@@ -692,7 +795,9 @@ describe("ContextBuilder meta user context", () => {
     }).build();
 
     const stableBody = String(result.systemMessages[1]?.content ?? "");
-    expect(stableBody).toContain("according to the active Output Style below");
+    expect(stableBody).toContain(
+      'You are an interactive agent that helps users according to your "Output Style", which describes how you should respond to user queries.',
+    );
     expect(stableBody).not.toContain("You help the user with software engineering work");
     expect(stableBody).toContain("# Harness");
     expect(stableBody).not.toContain("# Session-specific guidance");
@@ -704,7 +809,7 @@ describe("ContextBuilder meta user context", () => {
     expect(dynamicSystem).toMatch(/^\n\n# Communicating with the user/);
     expect(dynamicSystem).toContain("For actions that are hard to reverse or outward-facing");
     expect(dynamicSystem).not.toContain("# Session-specific guidance");
-    expect(dynamicSystem).toContain("# Environment");
+    expect(dynamicSystem).not.toContain("# Environment");
     expect(dynamicSystem).toContain("# Context management");
   });
 
@@ -732,11 +837,8 @@ describe("ContextBuilder meta user context", () => {
     expect(stableBody).toContain("Tools run behind a user-selected permission mode");
     expect(dynamicSystem.startsWith(`\n\n${EXPECTED_COMMUNICATION_PROMPT}`)).toBe(true);
     expect(dynamicSystem).toContain("For actions that are hard to reverse or outward-facing");
-    expect(dynamicSystem).toContain("# Output Style: Custom\nUse the custom response style.");
-    expect(dynamicSystem).not.toContain("# Output Style: Custom\n\n");
-    expect(dynamicSystem.indexOf(EXPECTED_COMMUNICATION_PROMPT)).toBeLessThan(
-      dynamicSystem.indexOf("# Output Style: Custom"),
-    );
+    // Output Style 正文自 v4 起由运行时提醒发送，builder 不再产出该 system 段。
+    expect(dynamicSystem).not.toContain("# Output Style");
   });
 
   it("does not render legacy language guidance in the default dynamic block", () => {
@@ -749,7 +851,6 @@ describe("ContextBuilder meta user context", () => {
         osVersion: "Linux 6.6.0",
         nodeVersion: "v24.14.0",
       },
-      language: "日本語",
     }).build();
 
     const dynamic = String(result.systemMessages[2]?.content ?? "");
@@ -841,7 +942,7 @@ describe("ContextBuilder meta user context", () => {
     const meta = metaAttachment(result, "context_prefix");
     expect(cliPrefix).toBe("You are ZCode, an interactive agent");
     expect(stableBody).not.toContain("# Agent Identity");
-    expect(stableBody).toMatch(/^\n?You are an interactive ZCode agent/);
+    expect(stableBody).toMatch(/^\n?You are an agent working with the user toward their goals/);
     expect(stableBody).not.toContain("You are ZCode, an interactive agent");
     expect(stableBody).toContain("# Harness");
     expect(stableBody).not.toContain("# Session-specific guidance");
@@ -855,12 +956,14 @@ describe("ContextBuilder meta user context", () => {
     expect(dynamicSystem).toMatch(/^\n\n# Communicating with the user/);
     expect(dynamicSystem).toContain("For actions that are hard to reverse or outward-facing");
     expect(dynamicSystem).not.toContain("# Session-specific guidance");
-    expect(dynamicSystem).toContain("# Environment");
+    // 环境与模型自 v4 起由运行时按当前事实宣告；builder 只保留 section 作开关与用量统计。
+    expect(result.sections.some((section) => section.source === "env_info")).toBe(true);
+    expect(dynamicSystem).not.toContain("# Environment");
     expect(dynamicSystem).toContain("# Context management");
     expect(stableBody).not.toContain("local AGENTS payload");
     expect(meta).not.toContain("<system-reminder>");
     expect(meta).toContain("Codebase and user instructions are shown below.");
-    expect(meta).toContain("# agentsMd");
+    expect(meta).toContain("Contents of /workspace/AGENTS.md");
     expect(meta).not.toContain("# claudeMd");
     expect(meta).not.toContain("# user_instructions");
     expect(meta).toContain("local AGENTS payload");
@@ -869,12 +972,13 @@ describe("ContextBuilder meta user context", () => {
     expect(meta).not.toContain("Package manager: pnpm");
     expect(meta).not.toContain("`test`: vitest");
     expect(meta).not.toContain("## 项目信息");
-    expect(meta).toContain("# currentDate");
-    expect(meta).toContain("Today's date is 2026-05-04.");
-    expect(meta).not.toContain("</system-reminder>");
-    expect(meta.indexOf("Codebase and user instructions")).toBeLessThan(
-      meta.indexOf("# currentDate"),
+    // v4 起日期是独立的运行时公告（current_date section），不再折进指令 carrier。
+    const dateSection = result.sections.find((section) => section.source === "current_date");
+    expect(dateSection?.content).toBe("Today's date is 2026-05-04.");
+    expect(result.metaUserAttachments.map((attachment) => attachment.content).join("\n")).not.toContain(
+      "Today's date",
     );
+    expect(meta).not.toContain("</system-reminder>");
 
     const sectionTargets = result.sections.map((section) => ({
       name: section.name,
@@ -885,11 +989,11 @@ describe("ContextBuilder meta user context", () => {
       { name: "CLI Prefix", injectionTarget: "system", cacheHint: "stable" },
       { name: "Agent Identity", injectionTarget: "system", cacheHint: "stable" },
       { name: "Dynamic Behavior", injectionTarget: "system", cacheHint: "dynamic" },
-      { name: "Environment Info", injectionTarget: "system", cacheHint: "dynamic" },
+      { name: "Context Management", injectionTarget: "system", cacheHint: "dynamic" },
     ]);
     expect(sectionTargets).toEqual(
       expect.arrayContaining([
-        { name: "Environment Info", injectionTarget: "system", cacheHint: "dynamic" },
+        { name: "Environment Info", injectionTarget: "meta_user", cacheHint: "dynamic" },
         { name: "Context Management", injectionTarget: "system", cacheHint: "dynamic" },
         { name: "Request User Context", injectionTarget: "meta_user", cacheHint: "dynamic" },
         { name: "Current Date", injectionTarget: "meta_user", cacheHint: "dynamic" },
@@ -940,20 +1044,22 @@ describe("ContextBuilder meta user context", () => {
 
     const meta = metaAttachment(result, "context_prefix");
     expect(meta).toContain("Codebase and user instructions are shown below.");
-    expect(meta.match(/# agentsMd/gu)).toHaveLength(1);
     expect(meta).not.toContain("# claudeMd");
-    expect(meta).toContain("Contents of /Users/test/.zcode/AGENTS.md (user default instructions):");
-    expect(meta).toContain("Contents of /workspace/AGENTS.md (workspace instructions):");
+    expect(meta).toContain(
+      "Contents of /Users/test/.zcode/AGENTS.md (user's private global instructions for all projects):",
+    );
+    expect(meta).toContain(
+      "Contents of /workspace/AGENTS.md (project instructions, checked into the codebase):",
+    );
     expect(meta.indexOf("default instructions")).toBeLessThan(
       meta.indexOf("workspace instructions"),
     );
-    expect(meta.indexOf("# agentsMd")).toBeLessThan(meta.indexOf("default instructions"));
     expect(meta.indexOf("Codebase and user instructions")).toBeLessThan(
-      meta.indexOf("# currentDate"),
+      meta.indexOf("default instructions"),
     );
   });
 
-  it("renders only currentDate when request user context has no content", () => {
+  it("renders only the currentDate section when request user context has no content", () => {
     const result = createContextBuilder({
       workingDirectory: "/workspace",
       currentDate: "2026-05-04",
@@ -971,22 +1077,11 @@ describe("ContextBuilder meta user context", () => {
       "system",
       "system",
     ]);
-    expect(result.metaUserAttachments.map((attachment) => attachment.source)).toEqual([
-      "context_prefix",
-    ]);
-    const meta = metaAttachment(result, "context_prefix");
-    expect(meta).toContain("# currentDate");
-    expect(meta).toContain("Today's date is 2026-05-04.");
-    expect(meta).toContain(
-      "\n\n      IMPORTANT: this context may or may not be relevant to your tasks.",
-    );
-    expect(meta).not.toContain(
-      "\n\nIMPORTANT: this context may or may not be relevant to your tasks.",
-    );
-    expect(meta).not.toContain("# agentsMd");
-    expect(meta).not.toContain("# claudeMd");
-    expect(meta).not.toContain("# user_instructions");
-    expect(meta).not.toContain("Project context:");
+    // 没有指令文件就不发 context_prefix；日期是独立 section，由运行时公告。
+    expect(result.metaUserAttachments).toEqual([]);
+    const dateSection = result.sections.find((section) => section.source === "current_date");
+    expect(dateSection?.content).toBe("Today's date is 2026-05-04.");
+    expect(dateSection?.injectionTarget).toBe("meta_user");
   });
 
   it("does not render projectContext-only content without user instructions", () => {
@@ -1010,19 +1105,19 @@ describe("ContextBuilder meta user context", () => {
     }).build();
 
     const meta = metaAttachment(result, "context_prefix");
-    expect(meta).not.toContain("# agentsMd");
-    expect(meta).not.toContain("# claudeMd");
+    expect(meta).toBe("");
     expect(meta).not.toContain("Project context:");
     expect(meta).not.toContain("Project type: Node.js");
     expect(meta).not.toContain("Package manager: pnpm");
     expect(meta).not.toContain("`build`: pnpm build");
     expect(meta).not.toContain("Contents of ");
-    expect(meta).not.toContain("# user_instructions");
     expect(meta).not.toContain("## 项目信息");
-    expect(meta).toContain("# currentDate");
+    expect(
+      result.sections.find((section) => section.source === "current_date")?.content,
+    ).toBe("Today's date is 2026-05-04.");
   });
 
-  it("renders a resolved instruction source under agentsMd", () => {
+  it("renders a resolved instruction source as an instruction block", () => {
     const result = createContextBuilder({
       workingDirectory: "/workspace",
       currentDate: "2026-05-04",
@@ -1045,13 +1140,15 @@ describe("ContextBuilder meta user context", () => {
 
     const meta = metaAttachment(result, "context_prefix");
     expect(meta).toContain("Codebase and user instructions are shown below.");
-    expect(meta).toContain("# agentsMd");
     expect(meta).not.toContain("# claudeMd");
-    expect(meta).toContain("Contents of /workspace/CLAUDE.md (workspace instructions):");
+    expect(meta).toContain(
+      "Contents of /workspace/CLAUDE.md (project instructions, checked into the codebase):",
+    );
     expect(meta).toContain("Workspace resolved instruction payload");
     expect(meta).not.toContain("# user_instructions");
+    expect(meta.toLowerCase()).not.toContain("# agentsmd");
     expect(meta.indexOf("Codebase and user instructions")).toBeLessThan(
-      meta.indexOf("# currentDate"),
+      meta.indexOf("Contents of "),
     );
   });
 
@@ -1075,7 +1172,9 @@ describe("ContextBuilder meta user context", () => {
     expect(result.metaUserAttachments).toEqual([]);
     expect(result.systemMessages[0]?.content).toBe("You are ZCode, an interactive agent");
     expect(result.systemMessages[1]?.content).not.toContain("# Agent Identity");
-    expect(result.systemMessages[1]?.content).toMatch(/^\n?You are an interactive ZCode agent/);
+    expect(result.systemMessages[1]?.content).toMatch(
+      /^\n?You are an agent working with the user toward their goals/,
+    );
     expect(result.systemMessages[1]?.content).toContain("# Harness");
     expect(result.systemMessages[1]?.content).not.toContain("# Session-specific guidance");
     expect(result.systemMessages[1]?.content).not.toContain("# Environment");
@@ -1094,7 +1193,8 @@ describe("ContextBuilder meta user context", () => {
     expect(result.systemMessages[2]?.content).not.toContain("# Function Result Clearing");
     expect(result.systemMessages[2]?.content).not.toContain("# Summarize Tool Results");
     expect(result.systemMessages[2]?.content).not.toContain("## Current Environment");
-    expect(result.systemMessages[2]?.content).toContain("# Environment");
+    expect(result.systemMessages[2]?.content).not.toContain("# Environment");
+    expect(result.sections.some((section) => section.source === "env_info")).toBe(true);
     expect(result.systemMessages[2]?.content).toContain("# Context management");
   });
 
@@ -1126,7 +1226,7 @@ describe("ContextBuilder meta user context", () => {
     expect(promptContext).not.toContain("Read-only:");
   });
 
-  it("renders skills as a separate meta user system reminder", () => {
+  it("keeps the skill listing out of the builder and only adds the slash skill guidance", () => {
     const result = createContextBuilder({
       workingDirectory: "/workspace",
       currentDate: "2026-05-04",
@@ -1163,10 +1263,11 @@ describe("ContextBuilder meta user context", () => {
       "system",
       "system",
     ]);
-    expect(result.metaUserAttachments.map((attachment) => attachment.source)).toEqual([
-      "skills_listing",
-      "context_prefix",
-    ]);
+    // 列表由 runtime 的 skills_listing 收集器追加增量；builder 不再渲染（docs/skills-live-catalog.md）。
+    expect(result.metaUserAttachments).toEqual([]);
+    expect(result.sections.map((section) => section.content).join("\n")).not.toContain(
+      "The following skills are available",
+    );
     expect(result.systemMessages[0]?.content).not.toContain("demo-skill");
     expect(result.systemMessages[2]?.content).toContain("# Session-specific guidance");
     expect(result.systemMessages[2]?.content).toContain("When the user types `/<skill-name>`");
@@ -1177,12 +1278,10 @@ describe("ContextBuilder meta user context", () => {
     expect(result.systemMessages[2]?.content).not.toContain(
       "Use the Agent tool with specialized agents",
     );
-    expect(metaAttachment(result, "skills_listing")).not.toContain("<system-reminder>");
-    expect(metaAttachment(result, "skills_listing")).toContain(
-      "The following skills are available",
-    );
-    expect(metaAttachment(result, "skills_listing")).toContain("demo-skill");
-    expect(metaAttachment(result, "context_prefix")).toContain("# currentDate");
+    expect(metaAttachment(result, "context_prefix")).toBe("");
+    expect(
+      result.sections.find((section) => section.source === "current_date")?.content,
+    ).toBe("Today's date is 2026-05-04.");
   });
 
   it("does not mirror available subagents into meta user context", () => {
@@ -1233,13 +1332,16 @@ describe("ContextBuilder meta user context", () => {
 
     const environment = result.sections.find((section) => section.source === "env_info");
     expect(environment?.content).toContain(
-      "- Primary working directory: /workspace\n- Additional directories:\n  - /work/backend\n  - C:\\work\\shared folder\n- Is a git repository:",
+      " - Primary working directory: /workspace\n - Additional working directories:\n  - /work/backend\n  - C:\\work\\shared folder\n",
     );
+    expect(environment?.content).toContain(" - Is a git repository: false");
+    // 环境是运行时公告：builder 只产出 section，不把它塞进 system 或附件。
+    expect(environment?.injectionTarget).toBe("meta_user");
     expect(
       result.systemMessages.some((message) =>
         String(message.content).includes(environment!.content),
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("keeps the environment prompt unchanged for an absent or empty additional directory list", () => {
@@ -1259,33 +1361,29 @@ describe("ContextBuilder meta user context", () => {
     expect(empty).toEqual(original);
     expect(
       original.sections.find((section) => section.source === "env_info")?.content,
-    ).not.toContain("Additional directories");
+    ).not.toContain("Additional working directories");
   });
 
   it("renders environment info copy in English", () => {
-    const section = buildEnvInfoSection(
-      {
-        cwd: "/workspace",
-        platform: "darwin",
-        shell: "zsh",
-        osVersion: "Darwin 25.4.0",
-        nodeVersion: "v24.14.0",
-        isGitRepository: true,
-        gitBranch: "main",
-        gitMainBranch: "main",
-        gitUser: "ZCode Tester <tester@example.com>",
-        gitStatus: "clean",
-        gitStatusLines: [],
-        recentCommits: ["abc123 test commit"],
-      },
-      contextTestModel,
-    );
+    const section = buildEnvInfoSection({
+      cwd: "/workspace",
+      platform: "darwin",
+      shell: "zsh",
+      osVersion: "Darwin 25.4.0",
+      nodeVersion: "v24.14.0",
+      isGitRepository: true,
+      gitBranch: "main",
+      gitMainBranch: "main",
+      gitUser: "ZCode Tester <tester@example.com>",
+      gitStatus: "clean",
+      gitStatusLines: [],
+      recentCommits: ["abc123 test commit"],
+    });
 
     expect(section.content).toContain("# Environment");
     expect(section.content).toContain("- Primary working directory: /workspace");
     expect(section.content).not.toContain("Node version");
-    expect(section.content).toContain("- You are powered by the model named openai/gpt-5.");
-    expect(section.content).toContain("- Is a git repository: yes");
+    expect(section.content).toContain("- Is a git repository: true");
     expect(section.content).not.toContain("**Git status snapshot**");
     expect(section.content).not.toContain("**Main branch**: main");
     expect(section.content).not.toContain("**Git user**");
@@ -1301,12 +1399,12 @@ describe("ContextBuilder meta user context", () => {
       nodeVersion: "v24.14.0",
       isGitRepository: false,
     });
-    expect(nonGitSection.content).toContain("- Is a git repository: no");
+    expect(nonGitSection.content).toContain("- Is a git repository: false");
     expect(nonGitSection.content).not.toContain("not a git repository");
     expect(nonGitSection.content).not.toContain("- **Git**:");
   });
 
-  it("renders git snapshot copy as systemContext", () => {
+  it("renders git snapshot copy as a session context attachment", () => {
     const section = buildGitSystemContextSection({
       cwd: "/workspace",
       platform: "darwin",
@@ -1330,19 +1428,25 @@ describe("ContextBuilder meta user context", () => {
       ],
     });
 
+    expect(section?.source).toBe("session_context");
     expect(section?.content).toBe(
       [
-        "gitStatus: This is the git status at the start of the conversation. Note that this status is a snapshot in time, and will not update during the conversation.",
+        "As you answer the user's questions, you can use the following context:",
+        [
+          "# gitStatus\nThis is the git status at the start of the conversation. Note that this status is a snapshot in time, and will not update during the conversation.",
+          "",
+          "Current branch: feat/trajectory",
+          "",
+          "Main branch (you will usually use this for PRs): staging",
+          "",
+          "Git user: Dev User",
+          "",
+          "Status:\nM docs/notes/prompt-assembly-notes.md\n M docs/notes/tool-descriptions-notes.md\n M packages/contracts/src/tools/ask-user-question.ts\n?? docs/plan/tool-prompt-plan.md",
+          "",
+          "Recent commits:\ned2cac59d Merge branch 'feat/trajectory' of https://git.example.invalid/codegeex/z-code into feat/trajectory\n07957b58c chore: update doc",
+        ].join("\n"),
         "",
-        "Current branch: feat/trajectory",
-        "",
-        "Main branch (you will usually use this for PRs): staging",
-        "",
-        "Git user: Dev User",
-        "",
-        "Status:\nM docs/notes/prompt-assembly-notes.md\n M docs/notes/tool-descriptions-notes.md\n M packages/contracts/src/tools/ask-user-question.ts\n?? docs/plan/tool-prompt-plan.md",
-        "",
-        "Recent commits:\ned2cac59d Merge branch 'feat/trajectory' of https://git.example.invalid/codegeex/z-code into feat/trajectory\n07957b58c chore: update doc",
+        "ZCode attached this context automatically; it isn't part of the user's message. It describes the user's own account and workspace, so they don't need it reported back.",
       ].join("\n"),
     );
     expect(
@@ -1392,7 +1496,9 @@ describe("ContextBuilder meta user context", () => {
     const identitySection = buildIdentitySection();
 
     expect(prefixSection.content).toBe("You are ZCode, an interactive agent");
-    expect(identitySection.content).toMatch(/^\n?You are an interactive ZCode agent/);
+    expect(identitySection.content).toMatch(
+      /^\n?You are an agent working with the user toward their goals/,
+    );
     expect(identitySection.content).not.toContain("# Agent Identity");
     expect(identitySection.content).not.toContain("You are ZCode, an interactive agent");
     expect(`${prefixSection.content}\n${identitySection.content}`).not.toContain("${");
@@ -1402,7 +1508,9 @@ describe("ContextBuilder meta user context", () => {
   it("includes compact stable body boundaries", () => {
     const section = buildIdentitySection();
 
-    expect(section.content).toMatch(/^\n?You are an interactive ZCode agent/);
+    expect(section.content).toMatch(
+      /^\n?You are an agent working with the user toward their goals/,
+    );
     expect(section.content).not.toContain("# Agent Identity");
     expect(section.content).toContain("# Harness");
     expect(section.content).toContain("IMPORTANT:");
@@ -1426,57 +1534,51 @@ describe("ContextBuilder meta user context", () => {
   });
 
   it("includes slash skill guidance in the available-skills metadata", () => {
-    const section = buildSkillsSection({
-      outcome: {
-        diagnostics: [],
-        totalDiscovered: 1,
-        skills: [
-          {
-            name: "demo-skill",
-            description: "Use this for demos",
-            path: "/workspace/.zcode/skills/demo/SKILL.md",
-            directory: "/workspace/.zcode/skills/demo",
-            rootPath: "/workspace/.zcode/skills",
-            scope: "project",
-            source: "zcode",
-            safeToAutoLoad: true,
-            frontmatterKeys: [],
-            policy: { allowImplicitInvocation: true },
-          },
-        ],
-      },
-    });
+    const content = buildSkillsContent(
+      [
+        {
+          name: "demo-skill",
+          description: "Use this for demos",
+          path: "/workspace/.zcode/skills/demo/SKILL.md",
+          directory: "/workspace/.zcode/skills/demo",
+          rootPath: "/workspace/.zcode/skills",
+          scope: "project",
+          source: "zcode",
+          safeToAutoLoad: true,
+          frontmatterKeys: [],
+          policy: { allowImplicitInvocation: true },
+        },
+      ],
+      DEFAULT_SKILL_METADATA_BUDGET,
+    );
 
-    expect(section?.content).not.toContain("`/<skill-name>`");
-    expect(section?.content).not.toContain("Do not guess missing skill names.");
+    expect(content).not.toContain("`/<skill-name>`");
+    expect(content).not.toContain("Do not guess missing skill names.");
   });
 
   it("shows plugin-qualified skill names in the available-skills metadata", () => {
-    const section = buildSkillsSection({
-      outcome: {
-        diagnostics: [],
-        totalDiscovered: 1,
-        skills: [
-          {
-            name: "test-driven-development",
-            description: "Use this for TDD workflows",
-            pluginName: "superpowers",
-            qualifiedName: "superpowers:test-driven-development",
-            path: "/plugins/superpowers/skills/test-driven-development/SKILL.md",
-            directory: "/plugins/superpowers/skills/test-driven-development",
-            rootPath: "/plugins/superpowers/skills",
-            scope: "system",
-            source: "plugin",
-            safeToAutoLoad: true,
-            frontmatterKeys: [],
-            policy: { allowImplicitInvocation: true },
-          },
-        ],
-      },
-    });
+    const content = buildSkillsContent(
+      [
+        {
+          name: "test-driven-development",
+          description: "Use this for TDD workflows",
+          pluginName: "superpowers",
+          qualifiedName: "superpowers:test-driven-development",
+          path: "/plugins/superpowers/skills/test-driven-development/SKILL.md",
+          directory: "/plugins/superpowers/skills/test-driven-development",
+          rootPath: "/plugins/superpowers/skills",
+          scope: "system",
+          source: "plugin",
+          safeToAutoLoad: true,
+          frontmatterKeys: [],
+          policy: { allowImplicitInvocation: true },
+        },
+      ],
+      DEFAULT_SKILL_METADATA_BUDGET,
+    );
 
-    expect(section?.content).toContain("superpowers:test-driven-development");
-    expect(section?.content).toContain("also loadable as test-driven-development");
+    expect(content).toContain("superpowers:test-driven-development");
+    expect(content).toContain("also loadable as test-driven-development");
   });
 });
 
@@ -1536,8 +1638,8 @@ describe("context builder — workflow actor identity", () => {
     expect(text).not.toContain("For actions that are hard to reverse");
     expect(text).not.toContain("# Session-specific guidance");
     expect(text).not.toContain("ZCode Desktop");
-    // 后续段照常。
-    expect(text).toContain("# Environment");
+    // 后续段照常（环境自 v4 起改由运行时公告，不再进 system）。
+    expect(text).toContain("# Context management");
   });
 
   it("omits the named clause and the persona block when the actor has neither", () => {
@@ -1604,42 +1706,21 @@ describe("context builder — workflow actor identity", () => {
     expect(text).not.toContain("a capability your tools do not give you");
   });
 
-  it("lists skills only when the Skill tool is actually registered", () => {
-    const skills = {
-      skills: [
-        {
-          name: "demo-skill",
-          description: "Demo skill",
-          path: "/workspace/.zcode/skills/demo/SKILL.md",
-          directory: "/workspace/.zcode/skills/demo",
-          rootPath: "/workspace/.zcode/skills",
-          scope: "project" as const,
-          source: "zcode" as const,
-          safeToAutoLoad: true,
-          frontmatterKeys: [],
-          policy: { allowImplicitInvocation: true },
-        },
-      ],
-      diagnostics: [],
-      totalDiscovered: 1,
-    };
-    const sources = (guidanceToolNames: readonly string[] | undefined) =>
-      createContextBuilder({
-        workingDirectory: "/workspace",
-        envInfo,
-        skills: skills as never,
-        workflowActor: { name: "judge" },
-        ...(guidanceToolNames === undefined ? {} : { guidanceToolNames }),
-      })
-        .build()
-        .metaUserAttachments.map((attachment) => attachment.source);
+  it("sends the custom system prompt as given without trimming", () => {
+    const custom = createContextBuilder({
+      workingDirectory: "/workspace",
+      envInfo,
+      customSystemPrompt: "  Keep it short.\n",
+    }).build();
+    // 自定义 prompt 原样发送；开头的 \n 是本块左边界（OpenAI 兼容拼接）。
+    expect(custom.systemMessages[1]?.content).toBe("\n  Keep it short.\n");
 
-    // 工具表里没有 Skill → 不列技能（列了只会让它相信自己有一个没有的工具）。
-    expect(sources(["submit_result", "escalate"])).not.toContain("skills_listing");
-    // Skill 在表里 → 照列。
-    expect(sources(["Skill", "submit_result", "escalate"])).toContain("skills_listing");
-    // 工具表缺席（旧调用方 / 测试）→ 维持旧行为。
-    expect(sources(undefined)).toContain("skills_listing");
+    const blank = createContextBuilder({
+      workingDirectory: "/workspace",
+      envInfo,
+      customSystemPrompt: " \n",
+    }).build();
+    expect(blank.sections.some((section) => section.source === "custom_system_prompt")).toBe(false);
   });
 
   it("refuses workflowActor together with customSystemPrompt", () => {
@@ -1656,9 +1737,9 @@ describe("context builder — workflow actor identity", () => {
   it("leaves the interactive identity byte-identical after the shared-helper refactor", () => {
     const text = systemText({ workingDirectory: "/workspace", envInfo });
     expect(text).toContain(
-      "\nYou are an interactive ZCode agent that helps users with software engineering tasks.\n\nIMPORTANT: Assist with authorized security testing",
+      "\nYou are an agent working with the user toward their goals, using your own judgment along the way.\n\nIMPORTANT: Assist with authorized security testing",
     );
-    expect(text).toContain("\n\n# Harness\n- Text you output outside of tool use");
+    expect(text).toContain("\n\n# Harness\n - Text you output outside of tool use");
   });
 
   it("emits the subagent collaboration rules only when the Agent tool is registered", () => {

@@ -15,6 +15,8 @@ export const AgentType = {
 
 export type AgentType = string;
 
+// Agent 总在后台运行时（开关打开，缺省）的输入，没有 run_in_background（07-subagent.md「ZCode 当前实现」）。
+// 不能改成 strict：模型和插件指令仍会传这个字段，非 strict 的解析把它丢掉，不报参数错误。
 export const AgentInputSchema = z.object({
   description: z.string().describe("A short (3-5 word) description of the task"),
   prompt: z.string().describe("The task for the agent to perform"),
@@ -24,7 +26,8 @@ export const AgentInputSchema = z.object({
     .describe("The type of specialized agent to use for this task"),
   // 派发即句柄：默认后台启动并立即返回 agentId/childSessionId，父代理可在子代理完成前
   // 用 SendMessage 继续指挥；wait: true 才阻塞到完成、一次拿回正文（一次性委派/并行 fan-out）。
-  // 旧字段 run_in_background 已删除；本 schema 非 strict，历史/旧端残留的该键会被静默剥离。
+  // 总后台形态没有 run_in_background，本 schema 非 strict，历史/旧端残留的该键会被静默剥离；
+  // 开关关闭时改走下面的 AgentInputWithBackgroundSchema（同一命名空间外挂那一键）。
   wait: z
     .boolean()
     .optional()
@@ -71,9 +74,23 @@ export const AgentInputSchema = z.object({
     ),
 });
 
-export type AgentInput = z.infer<typeof AgentInputSchema>;
+// 开关关闭时的输入：可选 run_in_background，省略时前台。字段排在最后，与开关出现前的 schema 字节相同。
+// 修复原因：合并时只保留了总后台形态的 schema，运行期仍会剥掉 run_in_background，关闭开关的形态因此
+// 永远拿不到模型的「后台」请求；handler / createAgentToolEntry 已按开关切换 schema，这里补回那份定义。
+export const AgentInputWithBackgroundSchema = AgentInputSchema.extend({
+  run_in_background: z
+    .boolean()
+    .optional()
+    .describe(
+      "Set to true to run this agent in the background. You will be notified when it completes.",
+    ),
+});
+
+export type AgentInput = z.infer<typeof AgentInputWithBackgroundSchema>;
 
 export const AgentInputJsonSchema = toToolJsonSchema(AgentInputSchema);
+
+export const AgentInputWithBackgroundJsonSchema = toToolJsonSchema(AgentInputWithBackgroundSchema);
 
 export interface AgentTextContentBlock {
   type: "text";
@@ -126,7 +143,7 @@ export const AgentCompletedOutputSchema = z
     totalToolUseCount: z.number().int().nonnegative(),
     totalDurationMs: z.number().int().nonnegative(),
     totalTokens: z.number().int().nonnegative().optional(),
-    usage: z.record(z.unknown()).optional(),
+    usage: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 

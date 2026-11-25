@@ -26,6 +26,13 @@ export class SessionMailboxEnqueueRejectedError extends Error {
   }
 }
 
+// 修复原因：错误结果（Bash 非零退出、MCP isError）改跑 PostToolUseFailure 后，只注册 PostToolUse
+// 的 mailbox 在这些调用之后不再取邮件，要等下一次成功的调用或 Stop。工具后的两个事件都按 guide 投递。
+const POST_TOOL_EVENTS: readonly HookEventName[] = [
+  HookEventName.PostToolUse,
+  HookEventName.PostToolUseFailure,
+];
+
 export function createSessionMailboxHookRegistrations(options: {
   /**
    * 把单条 drain 出的信封 steer 进当前回合；投递成功正常返回，
@@ -79,7 +86,7 @@ export function createSessionMailboxHookRegistrations(options: {
     const drainedChain = resolveDrainedSessionMessageChain(messages);
     if (drainedChain) options.noteInboundSessionMessageChain?.(drainedChain);
 
-    if (input.hookEventName === HookEventName.PostToolUse && options.enqueuePendingInput) {
+    if (POST_TOOL_EVENTS.includes(input.hookEventName) && options.enqueuePendingInput) {
       for (let index = 0; index < messages.length; index += 1) {
         const message = messages[index]!;
         try {
@@ -120,21 +127,19 @@ export function createSessionMailboxHookRegistrations(options: {
     };
   };
 
-  return [HookEventName.UserPromptSubmit, HookEventName.PostToolUse, HookEventName.Stop].map(
-    (event) => ({
-      callback,
-      descriptor: {
-        clientVisible: false,
-        commandDisplay: "Session mailbox",
-        executionMode: "foreground",
-        executionType: "process",
-        sourceKind: "internal",
-        timeoutMs: 60_000,
-      },
-      event,
-      source: "builtin.sessionMailbox.drain",
-    }),
-  );
+  return [HookEventName.UserPromptSubmit, ...POST_TOOL_EVENTS, HookEventName.Stop].map((event) => ({
+    callback,
+    descriptor: {
+      clientVisible: false,
+      commandDisplay: "Session mailbox",
+      executionMode: "foreground",
+      executionType: "process",
+      sourceKind: "internal",
+      timeoutMs: 60_000,
+    },
+    event,
+    source: "builtin.sessionMailbox.drain",
+  }));
 }
 
 function formatMailboxMessages(

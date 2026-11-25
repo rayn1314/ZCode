@@ -75,13 +75,6 @@ const scrollFocus = vi.hoisted(() => ({
     onResume?: () => Promise<void>;
     onSendNow?: (queueItemId: string) => void;
   },
-  statusPanelProps: null as null | {
-    onTerminalSectionOpenChange?: (open: boolean) => void;
-    terminalSectionOpen?: boolean;
-    onAgentSectionOpenChange?: (open: boolean) => void;
-    agentSectionOpen?: boolean;
-    summaryPanelVariantOverride?: "panel" | "mini" | null;
-  },
   scrollToBottom: vi.fn(),
 }));
 
@@ -344,16 +337,9 @@ vi.mock("@/v4/ConversationHeader.js", () => ({
 }));
 
 vi.mock("@/v4/ConversationStatusPanel.js", () => ({
-  ConversationStatusPanel: (props: {
-    onTerminalSectionOpenChange?: (open: boolean) => void;
-    terminalSectionOpen?: boolean;
-    onAgentSectionOpenChange?: (open: boolean) => void;
-    agentSectionOpen?: boolean;
-    summaryPanelVariantOverride?: "panel" | "mini" | null;
-  }) => {
-    scrollFocus.statusPanelProps = props;
-    return createElement("div", null);
-  },
+  ConversationStatusPanel: () => createElement("div", null),
+  ComposerStatusRow: (props: { children?: ReactNode }) =>
+    createElement("div", null, props.children),
 }));
 
 vi.mock("@/v4/ConversationTimeline.js", () => ({
@@ -573,7 +559,6 @@ beforeEach(() => {
   prewarmHookInputs.current = [];
   scrollFocus.composerProps = null;
   scrollFocus.queueProps = null;
-  scrollFocus.statusPanelProps = null;
   scrollFocus.scrollToBottom.mockClear();
   projectionState.current = {
     status: "live",
@@ -1100,166 +1085,5 @@ describe("SessionPane composer continuity", () => {
         type: "setAutoDrain",
       }),
     );
-  });
-
-  // 展开后看到的不能比胶囊还少（docs/dynamic-workflow/presentation.md「Other places a run appears」）：
-  // 活的 run 出现时（在跑数从 0 变成 ≥1，包括进入一个本就有活 run 的会话）「工作流」分区打开；
-  // 最后一条结束时折起。读者手动折起后保持折起，直到 run 全部结束或换会话。
-  it("opens the Workflows section while a run is live and respects a manual fold", () => {
-    const root = createRoot(installMinimalDom());
-    mountedRoots.push(root);
-    const liveRun = {
-      runId: "dwfrun-1",
-      toolCallId: "tool-wf-1",
-      status: "running" as const,
-      usage: { spentTokens: 0, nodesUsed: 0 },
-      actors: [],
-      nodes: [],
-      lastEventSequence: 1,
-    };
-    const withRuns = (sessionId: string, runs: (typeof liveRun)[]) => ({
-      status: "live" as const,
-      snapshot: {
-        ...makeDraftSnapshot(),
-        sessionId,
-        workflowRuns: { revision: runs.length, runs },
-      },
-      subscriptionId: `sub-${sessionId}`,
-      lastError: null,
-      optimisticCommands: [],
-      loadingOlder: false,
-    });
-
-    projectionState.current = withRuns("session-1", []);
-    renderPane(root, "session-1");
-    expect(scrollFocus.statusPanelProps?.workflowSectionOpen).toBe(false);
-
-    // 0 → 1：打开。
-    projectionState.current = withRuns("session-1", [liveRun]);
-    renderPane(root, "session-1");
-    expect(scrollFocus.statusPanelProps?.workflowSectionOpen).toBe(true);
-
-    // 手动折起后，run 还在跑（再来一条也一样）就保持折起。
-    act(() => scrollFocus.statusPanelProps?.onWorkflowSectionOpenChange?.(false));
-    projectionState.current = withRuns("session-1", [liveRun, { ...liveRun, runId: "dwfrun-2" }]);
-    renderPane(root, "session-1");
-    expect(scrollFocus.statusPanelProps?.workflowSectionOpen).toBe(false);
-
-    // 全部结束：折起；下一条 run 出现：重新打开。
-    projectionState.current = withRuns("session-1", [{ ...liveRun, status: "completed" as never }]);
-    renderPane(root, "session-1");
-    expect(scrollFocus.statusPanelProps?.workflowSectionOpen).toBe(false);
-    projectionState.current = withRuns("session-1", [{ ...liveRun, runId: "dwfrun-3" }]);
-    renderPane(root, "session-1");
-    expect(scrollFocus.statusPanelProps?.workflowSectionOpen).toBe(true);
-
-    // 在一个有活 run 的会话里折起，再进入另一个也有活 run 的会话：新会话里是打开的。
-    act(() => scrollFocus.statusPanelProps?.onWorkflowSectionOpenChange?.(false));
-    projectionState.current = withRuns("session-2", [liveRun]);
-    renderPane(root, "session-2");
-    expect(scrollFocus.statusPanelProps?.workflowSectionOpen).toBe(true);
-  });
-
-  it("opens typed background sections and resets them independently", () => {
-    const root = createRoot(installMinimalDom());
-    mountedRoots.push(root);
-    const runningWork = {
-      workId: "work-bash",
-      kind: "bash" as const,
-      title: "Run checks",
-      status: "running" as const,
-      startedAt: 1_700_000_000_000,
-      anchorRowId: null,
-    };
-    const runningAgent = {
-      ...runningWork,
-      workId: "work-agent",
-      kind: "subagent" as const,
-      title: "Review changes",
-    };
-    const runningSubagents = [
-      {
-        childSessionId: "child-agent",
-        subagentType: "Explore",
-        title: "Review changes",
-        status: "running",
-        startedAt: 1_700_000_000_000,
-      },
-    ];
-    projectionState.current = {
-      status: "live",
-      snapshot: {
-        ...makeDraftSnapshot(),
-        sessionId: "session-1",
-        backgroundWorks: [runningWork, runningAgent],
-        subagents: {
-          revision: 1,
-          childSessionIds: ["child-agent"],
-          running: runningSubagents,
-          endedTotal: 0,
-        },
-      },
-      subscriptionId: "sub-session-1",
-      lastError: null,
-      optimisticCommands: [],
-      loadingOlder: false,
-    };
-    renderPane(root, "session-1");
-
-    expect(scrollFocus.statusPanelProps?.terminalSectionOpen).toBe(false);
-    expect(scrollFocus.statusPanelProps?.agentSectionOpen).toBe(false);
-    act(() => scrollFocus.composerProps?.onOpenRunningBackgroundWorks?.());
-    expect(scrollFocus.statusPanelProps?.summaryPanelVariantOverride).toBe("panel");
-    expect(scrollFocus.statusPanelProps?.terminalSectionOpen).toBe(true);
-    expect(scrollFocus.statusPanelProps?.agentSectionOpen).toBe(true);
-
-    act(() => scrollFocus.statusPanelProps?.onTerminalSectionOpenChange?.(false));
-    expect(scrollFocus.statusPanelProps?.terminalSectionOpen).toBe(false);
-    expect(scrollFocus.statusPanelProps?.agentSectionOpen).toBe(true);
-    act(() => scrollFocus.composerProps?.onOpenRunningBackgroundWorks?.());
-    expect(scrollFocus.statusPanelProps?.terminalSectionOpen).toBe(true);
-    expect(scrollFocus.statusPanelProps?.agentSectionOpen).toBe(true);
-
-    projectionState.current = {
-      ...projectionState.current,
-      snapshot: {
-        ...projectionState.current.snapshot,
-        sessionId: "session-2",
-        backgroundWorks: [runningWork, runningAgent],
-      },
-      subscriptionId: "sub-session-2",
-    };
-    renderPane(root, "session-2");
-    expect(scrollFocus.statusPanelProps?.terminalSectionOpen).toBe(false);
-    expect(scrollFocus.statusPanelProps?.agentSectionOpen).toBe(false);
-
-    act(() => scrollFocus.composerProps?.onOpenRunningBackgroundWorks?.());
-    projectionState.current = {
-      ...projectionState.current,
-      snapshot: {
-        ...projectionState.current.snapshot,
-        backgroundWorks: [runningAgent],
-      },
-    };
-    renderPane(root, "session-2");
-    expect(scrollFocus.statusPanelProps?.terminalSectionOpen).toBe(false);
-    expect(scrollFocus.statusPanelProps?.agentSectionOpen).toBe(true);
-
-    projectionState.current = {
-      ...projectionState.current,
-      snapshot: {
-        ...projectionState.current.snapshot,
-        backgroundWorks: [],
-        subagents: {
-          revision: 2,
-          childSessionIds: [],
-          running: [],
-          endedTotal: 0,
-        },
-      },
-    };
-    renderPane(root, "session-2");
-    expect(scrollFocus.statusPanelProps?.agentSectionOpen).toBe(false);
-    expect(scrollFocus.composerProps?.onOpenRunningBackgroundWorks).toBeUndefined();
   });
 });

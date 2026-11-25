@@ -228,7 +228,11 @@ export type {
   SyntheticUserMessageSource,
   McpConnectionSnapshot,
   McpPort,
+  McpConfigurationSource,
   McpServerConfig,
+  McpToolCatalogPort,
+  McpToolCatalogPublication,
+  McpToolDescriptor,
   SubagentPort,
   SubagentRosterPort,
   SubagentTaskSnapshot,
@@ -268,11 +272,8 @@ export {
 export type { SessionHistoryHydrationResult } from "../agent/session-history-hydrator.js";
 export { hydrateReadFileStateFromSession } from "../agent/read-file-state-hydrator.js";
 export type { ReadFileStateHydrationResult } from "../agent/read-file-state-hydrator.js";
-export {
-  countContextPrefixMessages,
-  firstUserPromptText,
-  MessageHistoryImpl,
-} from "../agent/message-history.js";
+export { countContextPrefixMessages, MessageHistoryImpl } from "../agent/message-history.js";
+export { firstUserPromptText } from "../agent/first-user-prompt.js";
 export type { MessageHistory } from "../agent/message-history.js";
 export { TurnMachineImpl } from "../agent/turn-machine.js";
 export {
@@ -286,7 +287,12 @@ export type { ToolDependency, ToolSchedule } from "../tool/scheduler.js";
 export { defaultToolScheduler as defaultScheduler, ToolScheduler } from "../tool/scheduler.js";
 export { PermissionService, defaultPermissionConfig } from "../permission/service.js";
 export { createDenyPermissionBroker } from "../permission/broker.js";
-export { createToolExecutor, createToolRegistry, registerBuiltInTools } from "../tool/index.js";
+export {
+  builtInTools,
+  createToolExecutor,
+  createToolRegistry,
+  registerBuiltInTools,
+} from "../tool/index.js";
 export type {
   ExecutableToolCall,
   ReadFileStateEntry,
@@ -308,17 +314,19 @@ export {
   COMPACT_PROMPT_TOO_LONG_USER_MESSAGE,
   DEFAULT_COMPACT_CONTEXT_WINDOW,
   MAX_COMPACT_PROMPT_TOO_LONG_RETRIES,
-  MAX_OUTPUT_TOKENS_FOR_SUMMARY,
   buildCompactPrompt,
   buildCompactSummaryMessage,
   buildManualCompactBoundary,
   createCompactBoundaryId,
   estimateMessageTokens,
   formatCompactSummary,
+  getAutoCompactOutputReserveTokens,
   getAutoCompactThreshold,
   getMessagesToSummarize,
   getUsageTotalTokens,
+  hasCompactSummaryBlock,
   maybeLocalMicrocompactMessages,
+  selectCompactSummaryText,
   shouldAutoCompact,
   applyPostTurnThresholdOffset,
   buildDefaultMicrocompactThreshold,
@@ -339,5 +347,5 @@ export {
   createExploreSubagentPort,
 } from "../subagent/index.js";
 export type { AgentProfile, ExploreSubagentRuntimeRequest } from "../subagent/index.js";
-export { registerMcpTools } from "../mcp/index.js";
+export { registerMcpTools, toMcpToolName } from "../mcp/index.js";
 export type { PluginDiscoveryPort } from "@zcode/contracts";

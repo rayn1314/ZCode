@@ -89,7 +89,7 @@ export type ModelAdmissionWaitReason = "concurrency" | "rate_limit";
  * 治理器的 observer 实现：`awaitRateLimit` 照样生效（限速约束的是 provider 配额，主代理与
  * workflow 共用同一份额度）；**并发**上未配置 provider 硬上限时无条件放行、只喂信号；配置了
  * `requestPolicy.maxConcurrent` 时守 provider 总量、排优先通道（用户交互先于 workflow 队列），
- * 但模型桶的 AIMD cap 与冷却不拦它。
+ * 但模型桶的 AIMD cap 与冷却不拦它。重试时经 `retryCooldownMs` 参考冷却。
  */
 export interface ModelRequestAdmission {
   /**
@@ -104,6 +104,14 @@ export interface ModelRequestAdmission {
     model: ModelRequestTarget;
     signal?: AbortSignal;
   }): Promise<ModelRequestAdmissionTicket>;
+  /**
+   * 重试前至少还要等多久（ms）：这个模型身份上剩余的限流冷却，没有即 0。runner 只在**重试**的退避里读它，
+   * 等待取 `max(本地退避, 这个值)`（冷却部分封顶 5 分钟），首次请求不读。
+   *
+   * 只有主代理的 observer 实现：它不排队、不在闸门上等冷却，重试却不该在冷却期里白白撞墙。排队准入的端口
+   * 不实现——它们的重试会在 `acquire` 里等到冷却结束，再在退避里等一遍就是重复等待。
+   */
+  retryCooldownMs?(input: { model: ModelRequestTarget }): number;
 }
 
 /**
@@ -464,7 +472,8 @@ export interface ModelInputMessage {
   modelId?: ModelId;
   /**
    * 这条 assistant 由一次签名修复后成功的请求产出：它之前的已签名/redacted reasoning
-   * 已被服务端判为失效，之后的请求投影一律不再发送（见 anthropic-reasoning-history-replay.md）。
+   * （OpenAI Responses 为加密推理）已被服务端判为失效，之后的请求投影一律不再发送
+   * （见 anthropic-reasoning-history-replay.md、openai-responses-tool-continuation-boundary.md）。
    */
   signedReasoningReset?: boolean;
 }

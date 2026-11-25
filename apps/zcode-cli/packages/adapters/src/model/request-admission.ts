@@ -25,6 +25,18 @@ export interface AttemptAdmission {
 const NO_ADMISSION: AttemptAdmission = { release() {} };
 
 /**
+ * 准入端口报告的重试冷却（ms）；端口不实现 `retryCooldownMs`（排队准入、无准入）或报出非正数、非有限值时为 0。
+ * 只在重试的退避里读，首次请求不读：主代理（observer）的首次请求照常立刻发出。
+ */
+export function readAdmissionRetryCooldownMs(
+  admission: ModelRequestAdmission | undefined,
+  model: ModelRequestTarget,
+): number {
+  const value = admission?.retryCooldownMs?.({ model });
+  return value !== undefined && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/**
  * 等待准入。**顺序载荷**：先过速率配额，再抢并发槽。
  *
  * 限速等待绝不能放在 `tryAcquire` 之后：并发槽是稀缺资源，而令牌只能靠已发出的请求补充。持槽

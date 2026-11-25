@@ -8,10 +8,7 @@ import {
   resolveRuntimeCompactPolicyConfig,
 } from "./compact-policy-config.js";
 import type { TurnRequestState } from "./turn-loop-state.js";
-import {
-  filterOutputTokenContinuationEntries,
-  preserveCanonicalContextPrefix,
-} from "./turn-output-token-continuation.js";
+import { preserveCanonicalContextPrefix } from "./turn-output-token-continuation.js";
 
 export async function microcompactIfNeeded(
   this: AgentRuntimeInternal,
@@ -53,11 +50,10 @@ export async function microcompactIfNeeded(
     return;
   }
 
-  const recordableEntries = filterOutputTokenContinuationEntries(result.entries);
   this.messageHistory.replaceMessages(
     preserveCanonicalContextPrefix(
       this.messageHistory.borrowReadOnlyRuntimeEntries(),
-      recordableEntries,
+      result.entries,
     ),
   );
   context.turnRequestState.entries = result.entries;

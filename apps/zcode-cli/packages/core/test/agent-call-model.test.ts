@@ -104,15 +104,16 @@ test("输入契约：model 是可选的三态（字符串 | null），出现在 
   const properties = (
     AgentInputJsonSchema as { properties?: Record<string, Record<string, unknown>> }
   ).properties;
-  // 归一化把 `.nullable()` 的 anyOf 收成 oneOf（json-schema.ts），provider 面看到的就是这两支。
-  const oneOf = properties?.model?.oneOf as
+  // union 的任一支都由 `toToolJsonSchema` 归一成 anyOf（contracts/src/tools/json-schema.ts），
+  // 语义仍是「string | null」，provider 面看到的就是这两支。
+  const anyOf = properties?.model?.anyOf as
     | Array<{ minLength?: number; type?: string }>
     | undefined;
   assert.deepEqual(
-    oneOf?.map((branch) => branch.type),
+    anyOf?.map((branch) => branch.type),
     ["string", "null"],
   );
-  assert.equal(oneOf?.[0]?.minLength, 1);
+  assert.equal(anyOf?.[0]?.minLength, 1);
   assert.equal(
     (AgentInputJsonSchema as { required?: string[] }).required?.includes("model") ?? false,
     false,

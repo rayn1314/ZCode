@@ -200,6 +200,7 @@ export type {
   ExecuteTurnOptions,
   GuidePendingInputResult,
   LockPendingInputEditResult,
+  McpStartupPolicy,
   ModelExecutionContext,
   PromptAdmissionOptions,
   PromptAdmissionReceipt,

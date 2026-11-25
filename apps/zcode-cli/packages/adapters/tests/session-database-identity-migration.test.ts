@@ -33,8 +33,9 @@ it.each(["source-first", "agent-first"])(
       // 同一份 SQL 必须得到同一 checksum；两端重复接管不改写 identity 代际。
       expect(agentRow!.checksum).toBe(sourceRow!.checksum);
       expect(db.prepare("SELECT * FROM zcode_database_identity").all()).toEqual([]);
-      // Agent 清单 27 条（含上游 0027 永久删除）+ Source 的 0024 共 28 行；两种顺序结果一致。
-      expect(db.prepare("SELECT COUNT(*) AS n FROM schema_migration").get()?.n).toBe(28);
+      // Agent 清单 28 条：本 fork 的 identity 顺延成 0026，另有上游 0027 永久删除与顺延后的
+      // 0028 dwf 索引；加 Source 的 0024 共 29 行。两种顺序结果一致。
+      expect(db.prepare("SELECT COUNT(*) AS n FROM schema_migration").get()?.n).toBe(29);
       // 重复打开两端都不得改写账本。
       const ledger = db.prepare("SELECT * FROM schema_migration ORDER BY id").all();
       await agent();

@@ -1,6 +1,7 @@
 import type { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { ToolCallBlockRenderContext } from "@/ToolCallBlocks/shared.js";
 import { isSubagentColor } from "@/lib/subagentColors.js";
+import { BACKGROUND_AGENT_LAUNCH_RECEIPT_PREFIX } from "@/lib/zcodeSessionProjection.js";
 
 type AgentIntl = ReturnType<typeof useZCodeIntl>["intl"];
 type AgentToolCall = ToolCallBlockRenderContext["toolCallNode"]["toolCall"];
@@ -200,18 +201,22 @@ export function readBackgroundAgentInfo(toolCall: AgentToolCall) {
   const taskNotification =
     zcode && isPlainRecord(zcode.taskNotification) ? zcode.taskNotification : null;
   const backgroundAgent = zcodeBackgroundAgent;
+  const outputRecord = readRecordFromUnknown(toolCall.output);
   const outputText = readTextFromUnknown(toolCall.output);
   const outputFile =
     (taskNotification && readStringField(taskNotification, ["outputFile", "output_file"])) ??
     (backgroundAgent && readStringField(backgroundAgent, ["outputFile", "output_file"])) ??
+    (outputRecord && readStringField(outputRecord, ["outputFile", "output_file"])) ??
     outputText?.match(/output_file:\s*([^\s]+)/i)?.[1];
-
-  // 读取面只看输出：Agent 默认后台，输入里已没有 run_in_background 可读；历史记录（含该旧键）
-  // 也一律按输出判定。后台启动的输出是 status:"async_launched" 的 JSON 或纯文本 launch ACK。
-  const outputRecord = isPlainRecord(toolCall.output) ? toolCall.output : null;
+  // 修复原因：原来只认输入的 run_in_background 与回执里的 output_file 行。Agent 总在后台运行后输入里
+  // 没有这个字段，父代理没有 Read / Bash 时回执也不带 output_file 行，后台 Agent 卡片因此不显示后台区块；
+  // 现在也认结构化输出的 async_launched 与启动回执本身（含带前缀的回执行）。输入字段只剩旧会话会带，
+  // 读取面不再依赖它：历史记录（含该旧键）也一律按输出判定。
   const launchedInBackground =
-    (outputRecord ? readStringField(outputRecord, ["status"]) === "async_launched" : false) ||
-    (outputText?.includes(ASYNC_AGENT_LAUNCH_ACK_MARKER) ?? false);
+    outputRecord?.status === "async_launched" ||
+    outputText?.startsWith(BACKGROUND_AGENT_LAUNCH_RECEIPT_PREFIX) === true ||
+    outputText?.includes(ASYNC_AGENT_LAUNCH_ACK_MARKER) === true;
+
   if (!launchedInBackground && !outputFile) {
     return null;
   }

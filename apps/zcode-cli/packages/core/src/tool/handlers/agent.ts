@@ -6,6 +6,8 @@ import {
   AgentErrorCode,
   AgentInputJsonSchema,
   AgentInputSchema,
+  AgentInputWithBackgroundJsonSchema,
+  AgentInputWithBackgroundSchema,
   AgentOutputSchema,
   AgentType,
   CoreErrorType,
@@ -14,9 +16,11 @@ import {
   type AgentInput,
   type AgentOutput,
   type ModelCatalogPort,
+  type SessionId,
   type TraceContext,
 } from "@zcode/contracts";
 import { TASK_TOOL_NAME } from "../compat.js";
+import { canReadBackgroundOutputFile } from "../executor/background-task-output.js";
 import { truncateMiddleForModel } from "../result-persistence-format.js";
 import type {
   ToolEntry,
@@ -108,9 +112,11 @@ const AGENT_TOOL_OUTPUT_SCHEMA = {
  * 是强制的」，于是模型被指向一个根本不存在的工具，只会白白撞一次 tool_not_found。
  * 缺省 true：TUI、headless 与既有调用方（包括模块加载期烘焙的 AGENT_PROVIDER_DESCRIPTION）
  * 行为不变，只有显式 false 才抹掉这一行。
+ * alwaysBackground 缺省 true，见 createAgentToolEntry。
  */
 function buildAgentProviderDescription(
   options: {
+    alwaysBackground?: boolean;
     dynamicWorkflowEnabled?: boolean;
   } = {},
 ): string {
@@ -143,6 +149,11 @@ function buildAgentProviderDescription(
     "- The agent's final message is not shown to the user — relay what matters. With the default background launch it arrives later via the completion notification, not in this tool result.",
     "- A new Agent call starts fresh, so the prompt must be self-contained.",
     "- When you launch multiple agents for independent work, send them in a single message with multiple tool uses so they run concurrently (they all run in the background by default).",
+    // 总在后台时没有 run_in_background 参数；关闭开关时它才回到输入里，说明只写这一行。
+    // 两种都要求不编造未到达的结果（07-subagent.md「ZCode 当前实现」）。
+    options.alwaysBackground === false
+      ? "- `run_in_background: true` runs the agent asynchronously; you'll be notified when it completes. Never fabricate or predict a pending agent's results — the notification is never something you write yourself; if the user asks before it arrives, say it's still running."
+      : "- Subagents run in the background; you'll be notified when one completes. Never fabricate or predict a pending agent's results — the notification is never something you write yourself; if the user asks before it arrives, say it's still running.",
     // 只保留「用户点名工作流」这一种情形：工作流一律由用户显式请求触发，与系统提示词其余
     // 部分一致。不能把「结果层层喂给下一步的多代理编排」也划给 CreateWorkflow，
     // 那等于让模型在用户没开口时自行选择工作流。
@@ -302,7 +313,10 @@ function resolveAgentInput(
   input: unknown,
   context: ToolInputResolutionContext,
 ): ToolInputResolutionResult {
-  const parsed = AgentInputSchema.safeParse(input);
+  // 用带 run_in_background 的超集校验：本钩子只在归一 `model` 时重建入参，
+  // 用总后台形态的 schema 会把关闭开关时模型传来的 run_in_background 一并剥掉，
+  // 于是「带 model 的后台派发」静默变前台。超集对总后台形态的校验结果完全相同。
+  const parsed = AgentInputWithBackgroundSchema.safeParse(input);
   // schema 失败由 executor 在更早的位置收口，这里不管。
   if (!parsed.success) return { result: true, input };
   const model = resolveAgentModel(parsed.data.model, context.modelCatalogPort);
@@ -317,68 +331,95 @@ function resolveAgentInput(
   return { result: true, input: { ...parsed.data, model: model.canonical } };
 }
 
-const agentHandler: ToolHandler = async (input, context) => {
-  const parsed = AgentInputSchema.parse(input) as AgentInput;
-  const agentType = parsed.subagent_type ?? AgentType.GeneralPurpose;
+function createAgentHandler(alwaysBackground: boolean): ToolHandler {
+  // 两种形态的输入 schema 不同：总后台形态没有 run_in_background，关闭开关时才有那一键。
+  const inputSchema = alwaysBackground ? AgentInputSchema : AgentInputWithBackgroundSchema;
+  return async (input, context) => {
+    const parsed = inputSchema.parse(input) as AgentInput;
+    const agentType = parsed.subagent_type ?? AgentType.GeneralPurpose;
 
-  if (!context.subagentPort) {
-    throw createCoreError(
-      CoreErrorType.ConfigurationError,
-      "SubagentPort is not configured for Agent tool",
-      {
-        context: {
-          code: AgentErrorCode.SUBAGENT_UNAVAILABLE,
-          toolCallId: context.toolCallId,
-          toolName: "Agent",
+    if (!context.subagentPort) {
+      throw createCoreError(
+        CoreErrorType.ConfigurationError,
+        "SubagentPort is not configured for Agent tool",
+        {
+          context: {
+            code: AgentErrorCode.SUBAGENT_UNAVAILABLE,
+            toolCallId: context.toolCallId,
+            toolName: "Agent",
+          },
+          recoverable: false,
         },
-        recoverable: false,
-      },
-    );
-  }
+      );
+    }
 
-  // 走到 handler 的 `model` 已被 resolveInput 归一：字符串是规范形、`null` 是显式继承（解不出来
-  // 的调用根本走不到这里）。与 CreateWorkflow 的 handler 同一姿态。
-  const callModelInherit = parsed.model === null;
-  const callModelSelection = callModelInherit
-    ? undefined
-    : parseSubagentModelSelection(parsed.model ?? undefined, "agent model");
+    // 走到 handler 的 `model` 已被 resolveInput 归一：字符串是规范形、`null` 是显式继承（解不出来
+    // 的调用根本走不到这里）。与 CreateWorkflow 的 handler 同一姿态。
+    const callModelInherit = parsed.model === null;
+    const callModelSelection = callModelInherit
+      ? undefined
+      : parseSubagentModelSelection(parsed.model ?? undefined, "agent model");
 
-  const request = {
-    sessionId: context.sessionId,
-    turnId: context.turnId,
-    parentToolCallId: context.toolCallId,
-    agentType,
-    description: parsed.description,
-    prompt: parsed.prompt,
-    callerCanReadOutputFile: canReadBackgroundOutputFile(context.providerVisibleToolNames),
-    workingDirectory: context.workingDirectory,
-    workspaceRoot: context.workspaceRoot,
-    trace: {
-      traceId: context.traceId,
-      spanId: context.spanId,
-      parentSpanId: context.parentSpanId,
+    const request = {
       sessionId: context.sessionId,
       turnId: context.turnId,
-    } as TraceContext,
+      parentToolCallId: context.toolCallId,
+      agentType,
+      description: parsed.description,
+      prompt: parsed.prompt,
+      callerCanReadOutputFile: canReadBackgroundOutputFile(context.providerVisibleToolNames),
+      workingDirectory: context.workingDirectory,
+      workspaceRoot: context.workspaceRoot,
+      trace: {
+        traceId: context.traceId,
+        spanId: context.spanId,
+        parentSpanId: context.parentSpanId,
+        sessionId: context.sessionId,
+        turnId: context.turnId,
+      } as TraceContext,
+    };
+    const output = await context.subagentPort.launch(
+      {
+        ...request,
+        // 缺省即后台；前台/后台的唯一分叉判据在 runner.launch，handler 只透传 wait。
+        wait: parsed.wait === true,
+        // 总在后台时不读 run_in_background：模型仍传入的字段已被 runtime schema 丢掉。
+        // 关闭开关时必须显式带 alwaysBackground: false：runner 以「字段缺席」表示 fork 的缺省即后台，
+        // 只带 runInBackground 会让省略 run_in_background 的调用变成后台，与开关语义相反。
+        ...(alwaysBackground
+          ? { alwaysBackground: true }
+          : { alwaysBackground: false, runInBackground: parsed.run_in_background === true }),
+      },
+      {
+        signal: context.abortSignal,
+        ...(context.model ? { model: context.model } : {}),
+        ...(context.subagentModelOverride ? { modelOverride: context.subagentModelOverride } : {}),
+        ...(context.recordSubagent ? { onChildSessionReady: context.recordSubagent } : {}),
+        // 立即发送时由 runner 判断转后台还是取消；executor 读同一个判断。
+        ...(context.inputPreemption ? { inputPreemption: context.inputPreemption } : {}),
+        // 调用级选型只放在本次 launch 的 options 里：不回写 Settings / profile / turn 状态，
+        // 因此历史 tool call 回放不会留下任何能覆盖当前配置的东西。
+        ...(callModelSelection ? { callModelSelection } : {}),
+        // 同理：`null` 只对这一发生效，设置页里那个类型的选择不动。
+        ...(callModelInherit ? { callModelInherit: true as const } : {}),
+      },
+    );
+    // 后台启动的事实与模型可见的启动回执出自这同一个返回值；记成结构化字段，读的一侧不再解析回执文本。
+    if (output.status === "async_launched") {
+      context.recordSubagent?.({
+        agentId: output.agentId,
+        childSessionId: output.childSessionId as SessionId,
+        background: true,
+        outputFile: output.outputFile,
+      });
+    }
+    return output;
   };
-  return context.subagentPort.launch(
-    {
-      ...request,
-      // 缺省即后台；前台/后台的唯一分叉判据在 runner.launch，handler 只透传 wait。
-      wait: parsed.wait === true,
-    },
-    {
-      signal: context.abortSignal,
-      ...(context.model ? { model: context.model } : {}),
-      ...(context.subagentModelOverride ? { modelOverride: context.subagentModelOverride } : {}),
-      // 调用级选型只放在本次 launch 的 options 里：不回写 Settings / profile / turn 状态，
-      // 因此历史 tool call 回放不会留下任何能覆盖当前配置的东西。
-      ...(callModelSelection ? { callModelSelection } : {}),
-      // 同理：`null` 只对这一发生效，设置页里那个类型的选择不动。
-      ...(callModelInherit ? { callModelInherit: true as const } : {}),
-    },
-  );
-};
+}
+
+// 两种形态各一个 handler，Agent 与 Task 别名共用同一个对象。
+const ALWAYS_BACKGROUND_AGENT_HANDLER = createAgentHandler(true);
+const OPTIONAL_BACKGROUND_AGENT_HANDLER = createAgentHandler(false);
 
 export const agentToolEntry: ToolEntry = {
   capability: "Launch a profile-backed subagent; background execution is runtime-configured",
@@ -393,7 +434,7 @@ export const agentToolEntry: ToolEntry = {
     riskLevel: "low",
     needsApproval: false,
   },
-  handler: agentHandler,
+  handler: ALWAYS_BACKGROUND_AGENT_HANDLER,
   resolveInput: resolveAgentInput,
   formatModelContent: formatAgentOutputForModel,
   formatErrorModelContent: formatAgentFailureForModel,
@@ -440,11 +481,6 @@ export const agentToolEntry: ToolEntry = {
   },
 };
 
-function canReadBackgroundOutputFile(toolNames: readonly string[] | undefined): boolean {
-  const names = new Set(toolNames ?? []);
-  return names.has("Read") || names.has("Bash");
-}
-
 export const taskToolEntry: ToolEntry = {
   ...agentToolEntry,
   capability: "Claude Code-compatible alias for launching a ZCode subagent",
@@ -481,22 +517,35 @@ function createTaskToolEntryFromAgent(entry: ToolEntry): ToolEntry {
 
 export function createAgentToolEntry(
   options: {
+    /**
+     * Agent 是否总在后台运行（07-subagent.md「ZCode 当前实现」）。缺省 true：默认后台，
+     * `wait: true` 才前台。只有显式 false 时才承认 run_in_background 并回到「省略即前台」，
+     * 描述、handler 与输入 schema 一起切换，tools 段字节随之不同。
+     */
+    alwaysBackground?: boolean;
     /** 见 buildAgentProviderDescription：缺省 true，只有灰度显式关闭时才去掉工作流那一行。 */
     dynamicWorkflowEnabled?: boolean;
   } = {},
 ): ToolEntry {
+  const alwaysBackground = options.alwaysBackground !== false;
   return {
     ...agentToolEntry,
     metadata: {
       ...agentToolEntry.metadata,
       description: buildAgentProviderDescription(options),
     },
+    handler: alwaysBackground ? ALWAYS_BACKGROUND_AGENT_HANDLER : OPTIONAL_BACKGROUND_AGENT_HANDLER,
+    // 修复原因：输入 schema 必须跟随开关。合并后只剩总后台形态的 schema，关闭开关时模型看到的
+    // 工具契约里没有 run_in_background、执行前又会被剥掉，可选后台形态等于不可用。
+    inputSchema: alwaysBackground ? AgentInputJsonSchema : AgentInputWithBackgroundJsonSchema,
+    runtimeInputSchema: alwaysBackground ? AgentInputSchema : AgentInputWithBackgroundSchema,
   };
 }
 
 export function createTaskToolEntry(
   options: {
-    /** Task 是 Agent 的兼容别名，描述整段内嵌 Agent 的，因此同一道门一起传下去。 */
+    /** Task 是 Agent 的兼容别名，描述与 schema 整段沿用 Agent 的，因此同样的选项一起传下去。 */
+    alwaysBackground?: boolean;
     dynamicWorkflowEnabled?: boolean;
   } = {},
 ): ToolEntry {

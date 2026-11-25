@@ -24,6 +24,7 @@
    - `selection` 字段缺席：删除该 agent 的覆盖，回到环境级 profile。
 
    必须区分「缺席」与 `null`：JSON 里无法用同一值同时表达「删除记录」和「保留一条显式继承记录」。
+
 5. **两条写入各司其职。** session entry `runtime/subagent_model_overrides`（整表覆写一行）是跨进程持久事实；事件 `SubagentModelOverrideChanged` 是投影与日志的可见事实。只写事件不够——事件存储是进程内内存，真重启后读不回来（与 `runtime/model_selection` 同一理由）。
 6. **前端落点：会话右键菜单 →「子智能体配置」弹窗。** 弹窗复用设置页的行控件（`SubagentModelOverrideControl`）与候选来源，不新造一套交互。
 7. **分叉不继承。** `forkAssistant` / `forkCurrentContext` 只继承分叉点的会话选型与 mode；会话级子智能体覆盖属于「这条会话的偏好」，子会话按自己的环境配置解析（分叉后需要时在弹窗里重新设置）。

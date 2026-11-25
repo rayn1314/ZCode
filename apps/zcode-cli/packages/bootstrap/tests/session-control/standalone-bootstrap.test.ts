@@ -6,11 +6,38 @@ import { createSessionId, type PermissionBrokerRequest, type SessionId } from "@
 import { createSqliteSessionStore } from "@zcode/adapters/storage";
 import { createRegistryBackedTestApp } from "../helpers/registry-backed-test-app.js";
 
-import { cleanups, CLI_TOOLS, APP_ONLY_TOOLS } from "./standalone-bootstrap-fixture.js";
-
+const CLI_TOOLS = [
+  "ListSessions",
+  "ReadSession",
+  "CreateSession",
+  "ForkSession",
+  "SendToSession",
+  "WaitSessions",
+  "InterruptSession",
+  "RenameSession",
+];
+const APP_ONLY_TOOLS = ["ListProjects", "OpenSession", "SetSessionArchived", "SetSessionPinned"];
+const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close();
 });
+
+/**
+ * Windows 上 fs.watch 的底层句柄在 close() 返回后仍由事件循环异步释放，rmdir 撞上这个窗口会报
+ * EBUSY：纯上游 v4 也有同一时序（同一组 FSEventWrap，一两个 tick 内归零），fork 多加载插件时
+ * 释放晚一拍才暴露。这是清理脚手架的时序问题，不是产品行为；有界重试避免误判成回归。
+ */
+async function rmWhenUnlocked(cwd: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(cwd, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EBUSY" || attempt >= 5) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+}
 
 describe("standalone session tools bootstrap", () => {
   it("only registers CLI tools at explicit standalone startup and reaches the real root manager", async () => {
@@ -572,5 +599,77 @@ describe("standalone session tools bootstrap", () => {
     expect(cancelled).toBe(true);
     expect((await store.getSession(request.sessionId))?.lastOutcome).toBe("interrupted");
     await expect(readFile(target, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("closing a rejected background root does not dispose the actor model adapter", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "zcode-control-close-isolation-"));
+    cleanups.push(async () => rm(cwd, { recursive: true, force: true }));
+    let calls = 0;
+    const root = await createRegistryBackedTestApp({
+      standaloneSessionControl: true,
+      skipUserConfig: true,
+      env: { ZCODE_STORAGE_DIR: cwd },
+      configuredDefaultModelSelection: { providerId: "zai", modelId: "glm-4.6" },
+      // fork 默认开启轮末记忆提取，它会在每次 submitPrompt 后追加一次提取子代理的模型调用，
+      // 让下面的调用计数多一条。本用例只验 target 关闭不销毁 actor 适配器，显式关掉记忆。
+      runtimeConfig: { workingDirectory: cwd, mode: "yolo", memory: { enabled: false } },
+      modelExecutor: {
+        generateText: async () => {
+          if (calls++ === 0)
+            return {
+              text: "",
+              finishReason: "tool-calls",
+              usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+              toolCalls: [
+                {
+                  id: "invalid-target-model",
+                  name: "CreateSession",
+                  input: {
+                    prompt: "unstarted",
+                    model: "unavailable/model",
+                  },
+                },
+              ],
+            };
+          return {
+            text: "actor still running",
+            finishReason: "stop",
+            usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+          };
+        },
+      },
+    });
+    cleanups.push(async () => {
+      await root.close?.();
+    });
+    expect((await root.submitPrompt("Try an unavailable target model")).response).toBe(
+      "actor still running",
+    );
+    expect((await root.submitPrompt("Continue after target close")).response).toBe(
+      "actor still running",
+    );
+    expect(calls).toBe(3);
+  });
+
+  it("leaves an ordinary embedded runtime without either surface", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "zcode-control-embedded-"));
+    cleanups.push(async () => rmWhenUnlocked(cwd));
+    const root = await createRegistryBackedTestApp({
+      skipUserConfig: true,
+      env: { ZCODE_STORAGE_DIR: cwd },
+      runtimeConfig: { workingDirectory: cwd },
+      modelExecutor: {
+        generateText: async () => ({
+          text: "done",
+          finishReason: "stop",
+          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+        }),
+      },
+    });
+    cleanups.push(async () => {
+      await root.close?.();
+    });
+    const registered = root.runtime.getToolRegistry().list();
+    expect([...CLI_TOOLS, ...APP_ONLY_TOOLS].some((name) => registered.includes(name))).toBe(false);
   });
 });

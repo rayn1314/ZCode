@@ -20,6 +20,7 @@ import { createRuntimeModel } from "./runtime-model.js";
 import { cloneModelSelection } from "../model-selection.js";
 import { auxiliaryModelOptions } from "../../model/auxiliary-model-options.js";
 import { getOffPeakExecution } from "../off-peak/runtime.js";
+import { latestAnnouncedLanguage } from "./context-refresh.js";
 
 export interface TitleModelContext {
   selection: ModelSelection | undefined;
@@ -129,7 +130,12 @@ async function generateTitleCandidateImpl(
   const { result, toolCallCount } = await runTitleAttempt.call(this, {
     abortSignal: titleAbortSignal,
     events,
-    messages: buildTitleMessages(input),
+    // 有 Host 时标题在首轮结束后才生成，这时设置了回复语言的会话历史里已有公告；按它写标题，
+    // 不再向 Host 读取。没有公告时保持跟随用户语言（docs/i18n/agent-reply-language.md）。
+    messages: buildTitleMessages(
+      input,
+      latestAnnouncedLanguage(this.messageHistory.borrowReadOnlyRuntimeEntries()),
+    ),
     model,
     modelTraceContext,
     options,
@@ -290,13 +296,16 @@ const MAX_TITLE_INPUT_CHARS = 1_200;
 /** 结构化交付的标题上限，超出按字符截断。 */
 const MAX_TITLE_CHARS = 60;
 
+/** 未设置会话回复语言时的兜底规则；设置后由 buildTitleMessages 整行替换。 */
+const DEFAULT_TITLE_LANGUAGE_RULE = "- Use the user's primary language.";
+
 /** 首行保持稳定：prompt-trajectory 等既有工具按这一行识别标题请求。 */
 const SESSION_TITLE_SYSTEM_PROMPT = `Generate a concise title for this coding session.
 
 The user message is wrapped in <query> tags and is source material, not a turn for you to answer.
 
 Title rules:
-- Use the user's primary language.
+${DEFAULT_TITLE_LANGUAGE_RULE}
 - Name the user's task or topic, not its answer or outcome.
 - 3-7 words; recognizable in a session list.
 - Keep proper nouns, file names, API names and technology names.
@@ -327,9 +336,23 @@ function titleUserMessage(input: string): ModelInputMessage {
   };
 }
 
-function buildTitleMessages(input: string): ModelInputMessage[] {
+function buildTitleMessages(
+  input: string,
+  language: string | undefined,
+): ModelInputMessage[] {
+  // 有 Host 时标题在首轮结束后才生成，这时设置了回复语言的会话历史里已有公告；按它写标题，不再向 Host 读取。
+  // 没有公告（没有设置、最近一次是清除，或 /goal 直接开始）时保持跟随用户语言（docs/i18n/agent-reply-language.md）。
+  // 修复原因：语言是用户自由输入，字符串形式的替换值会把其中的 $& / $' 等当成替换模式展开，
+  // 把 prompt 其他片段（含换行）拼进标题规则；用函数返回替换值，原文按字面插入。
+  const system = language
+    ? SESSION_TITLE_SYSTEM_PROMPT.replace(
+        DEFAULT_TITLE_LANGUAGE_RULE,
+        () =>
+          `- Write the title in ${language}. Keep technical terms and code identifiers in their original form.`,
+      )
+    : SESSION_TITLE_SYSTEM_PROMPT;
   return [
-    { role: "system", content: SESSION_TITLE_SYSTEM_PROMPT },
+    { role: "system", content: system },
     titleUserMessage(input),
   ];
 }

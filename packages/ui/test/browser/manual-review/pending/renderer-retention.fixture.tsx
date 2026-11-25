@@ -190,7 +190,6 @@ function Fixture() {
             sent.push({ text, delivery: options?.requestedDelivery });
             return "blocked";
           }}
-          onOpenRunningBackgroundWorks={noop}
           onStop={noop}
           onSelectModel={noop}
           onSelectThought={noop}

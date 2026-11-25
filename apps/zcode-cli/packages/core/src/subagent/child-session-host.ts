@@ -52,6 +52,9 @@ export type SubagentChildRuntimeConfigOverrides = Pick<
   // 漏掉这一项子代理会退回默认暴露面（与父会话可派发工具面分叉）。
   | "toolSearch"
   | "toolset"
+  // 4.0.0：token 预算提醒是 runtime 级开关，子会话沿用父会话同一口径；漏掉这一项
+  // 子代理的 system 末尾没有固定预算行、turn-loop 也不会提醒，父子预算口径分叉。
+  | "totalTokensReminder"
   // 3.17.2：Bash 的 `cd` 只改执行 cwd，不绑定 workspace 身份；漏掉这两项子会话会落到
   // 另一个 workspace，重启后无法按身份打开（见上游 subagent-workspace 用例）。
   | "workspaceIdentity"

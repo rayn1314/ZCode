@@ -1186,4 +1186,15 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
         .join("\n")}
     `,
   },
+  {
+    // 上游把它编为 0026，与本 fork 已发布的 0026_session_database_identity 同号，顺延为 0028。
+    // 该迁移首次随 v4.0.0 进入本 fork，没有旧账本记录，无需 previousIds；SQL 是
+    // create index if not exists，对已建的索引重跑仍是幂等的。
+    id: "0028_dwf_run_parent_session_index",
+    appVersion: "0.17.3",
+    touchedTables: ["dwf_run"],
+    // 完整活动历史按父会话查询；缺少索引会同步扫描其他会话的 run 和 actor。
+    // 追加迁移而不修改已发布 SQL，保留现有数据及 checksum。
+    sql: `create index if not exists dwf_run_parent_session_idx on dwf_run(parent_session_id);`,
+  },
 ];

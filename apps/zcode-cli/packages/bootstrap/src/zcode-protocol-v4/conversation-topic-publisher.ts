@@ -397,9 +397,13 @@ export class ConversationTopicPublisher {
   }
 
   /** cold hydration 的 store-verified subagent manifest，不产 delta。 */
-  seedSubagents(seed: SessionSubagentsSeed): void {
+  seedSubagents(
+    seed?: SessionSubagentsSeed,
+    workflows?: import("@zcode/contracts").DynamicWorkflowActivityHistory | null,
+  ): void {
     this.invalidateWireSnapshotMeasureMemo();
-    this.projection.seedSubagents(seed);
+    if (workflows !== undefined) this.projection.seedWorkflowActivityHistory(workflows);
+    if (seed) this.projection.seedSubagents(seed);
     this.wireSnapshotBytesUpperBound = this.measureCurrentWireSnapshotBytes();
   }
 

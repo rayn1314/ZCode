@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { isPublicZCodeErrorCode, ZCODE_VERSION } from "@zcode/shared";
-import { prepareServerCredentialStorage } from "@zcode/shared/credential-security";
+import { prepareServerCredentialFile } from "@zcode/shared/credential-security";
 import { SourceServerWorkspaceAliasRepo } from "@zcode/services/node";
 import {
   CORE_KILL_TIMEOUT_MS,
@@ -23,7 +23,6 @@ import { requestControl } from "./ipc/controlClient.js";
 import type { ServiceDescriptor } from "./platform/serviceManager.js";
 import {
   resolveCanonicalServerLayout,
-  resolveCredentialsFilePathForDataBaseDir,
   resolveServerLayout,
   validateUninstallTarget,
 } from "./runtime/paths.js";
@@ -146,9 +145,11 @@ export async function runServerCli(
         : parsed.layout;
     if (["serve", "update"].includes(command) && parsed.argv.includes("--prepare-credentials")) {
       // Desktop 的在线更新先于 ensureDaemon；候选 Core 启动前也必须准备同一持久密钥。
-      // 路径必须与 core 的 getAppConfigDir() 同源（含身份后缀），单源派生见 resolveCredentialsFilePathForDataBaseDir。
-      await prepareServerCredentialStorage({
-        filePath: resolveCredentialsFilePathForDataBaseDir(layout.dataBaseDir),
+      // 共享库已被同机 Desktop 固定为系统库时改用 Server 自有库（ZCT-2120452663971209216），
+      // Core 启动时按同一事实选择凭据文件。共享库路径由 layout 按产品身份后缀派生。
+      await prepareServerCredentialFile({
+        sharedFilePath: layout.sharedCredentialsFile,
+        serverFilePath: layout.serverCredentialsFile,
       });
     }
     if (proxyStdioRequested) {

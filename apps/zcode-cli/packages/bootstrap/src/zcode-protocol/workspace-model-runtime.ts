@@ -2,7 +2,10 @@
 import { createInMemorySessionEventStore } from "@zcode/adapters/storage";
 import type { ModelSelection } from "@zcode/contracts";
 import {
+  ZCODE_REPLY_LANGUAGE_REQUEST_TIMEOUT_MS,
+  zcodeProtocolMethods,
   zcodeProviderTestModelConnectivityParamsSchema,
+  zcodeSessionReadReplyLanguageResultSchema,
   zcodeWorkspaceReadPresentationParamsSchema,
   type ZCodeWorkspaceRef,
 } from "@zcode/shared";
@@ -10,6 +13,7 @@ import type { ZCodeApp, ZCodeAppOptions } from "../app/types.js";
 import { listProtocolSlashCommands } from "./slash-commands.js";
 import {
   parseParams,
+  protocolTraceFromTraceContext,
   type ZCodeProtocolAgentServerContext,
   type ZCodeProtocolSessionRecord,
 } from "./server-types.js";
@@ -85,6 +89,7 @@ export async function createWorkspaceZCodeApp(
   // `subagentRosterPort` 这里**不再判断**子会话：本入口只负责注入进程级端口，"哪个会话不该
   // 有哪份端口"统一由 App 构造入口（`create-app.ts`）按唯一判据收窄。原先在这里按覆盖包判断
   // 会漏掉冷恢复路径（没有覆盖包），见 `isSubagentChildSession` 的注释。
+  const readReplyLanguage = options.readReplyLanguage ?? createReplyLanguageReader(context);
   return context.deps.createZCodeApp({
     ...options,
     // Hook Trust 等对外字段用会话所属 workspace 的 key；受管 worktree 会话 = 项目 key。
@@ -105,6 +110,7 @@ export async function createWorkspaceZCodeApp(
     ...(context.subagentRosterPort
       ? { subagentRosterPort: context.subagentRosterPort }
       : {}),
+    readReplyLanguage,
     runtimeConfig: {
       ...options.runtimeConfig,
       // createZCodeApp 会把 workingDirectory 规范化为执行 cwd。把协议入口的
@@ -145,4 +151,27 @@ export function resolveSessionModelContextWindow(
   const selection = record.app.runtime.getSessionModelSelection() ?? record.restoredModelSelection;
   const value = selection && record.app.getModelOption?.(selection)?.contextWindow;
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+/**
+ * 回复语言的独立反向请求（docs/i18n/agent-reply-language.md）：Host 从内存同步应答，
+ * 单独的方法与短超时让这次读取的耗时可控，不受其他反向请求排队影响。
+ * 只做传输：失败原样抛出，由 core 统一跳过本次公告。
+ */
+function createReplyLanguageReader(
+  context: ZCodeProtocolAgentServerContext,
+): NonNullable<ZCodeAppOptions["readReplyLanguage"]> {
+  return async ({ sessionId, signal, traceContext }) => {
+    const result = await context.requestClient(
+      zcodeProtocolMethods.sessionReadReplyLanguage,
+      { sessionId },
+      zcodeSessionReadReplyLanguageResultSchema,
+      {
+        signal,
+        trace: protocolTraceFromTraceContext(traceContext),
+        timeoutMs: ZCODE_REPLY_LANGUAGE_REQUEST_TIMEOUT_MS,
+      },
+    );
+    return result.language;
+  };
 }

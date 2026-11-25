@@ -37,6 +37,8 @@ import type {
   PendingInputEditLock,
 } from "./deps.js";
 import type { BackgroundResultOriginMeta, ContextUsageBreakdownItem } from "@zcode/contracts";
+import type { TurnRequestState } from "./methods/turn-loop-state.js";
+import type { McpSessionView } from "../mcp/runtime/session.js";
 import type { RuntimeCommand, RuntimeCommandId } from "./command-queue.js";
 import type { GuidePendingInputResult } from "./methods/steering.js";
 import type { RuntimeMessageEntry } from "../agent/message-history.js";
@@ -73,9 +75,7 @@ import type {
 } from "./types.js";
 
 export interface AgentRuntimeCoreMethods {
-  updateConfig(
-    patch: Pick<AgentRuntimeConfig, "mode" | "planEnabled" | "language" | "outputStyle">,
-  ): void;
+  updateConfig(patch: Pick<AgentRuntimeConfig, "mode" | "planEnabled" | "outputStyle">): void;
   updateCompactionPolicy(patch: AgentRuntimeCompactionPolicyPatch): void;
   /** 热更新子代理配置（profile 清单 + 内置模型覆盖，成对整份替换）；下一次派发即生效（spec subagent-settings-sync.md D3）。 */
   updateSubagentsConfig(patch: import("../subagent/profile.js").SubagentConfigPatch): void;
@@ -311,11 +311,15 @@ export interface AgentRuntimeCoreMethods {
   injectPluginReferenceReminderFromTurn(
     userInput: string,
     traceContext: TraceContext,
+    requestState: TurnRequestState,
+    mcpView: McpSessionView | undefined,
     toolDisallowlist?: readonly string[],
   ): Promise<void>;
   startMcpStartup(traceContext: TraceContext): Promise<McpConnectionSnapshot> | undefined;
-  initializeMcp(traceContext: TraceContext): Promise<void>;
-  refreshMcpToolsIfChanged(traceContext: TraceContext): Promise<void>;
+  initializeMcp(
+    traceContext: TraceContext,
+    options?: { background?: boolean },
+  ): Promise<McpSessionView | undefined>;
   discoverSkillsForContext(traceContext: TraceContext): Promise<SkillLoadOutcome | undefined>;
   createConfigOnlyContextSnapshot(workingDirectory: string): ContextSourceSnapshot;
   initializeMessageHistoryFromContext(
