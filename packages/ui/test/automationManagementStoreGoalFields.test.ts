@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IZCodeAgentService } from "@zcode/services";
 import type { ZCodeAutomation } from "@zcode/shared";
-import { useAutomationManagementStore } from "@/store/automationManagementStore.js";
+import {
+  AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+  useAutomationManagementStore,
+} from "@/store/automationManagementStore.js";
 
 const FUTURE_DEADLINE_MS = 1_893_456_000_000;
 
@@ -29,7 +32,19 @@ function makeAgentService() {
   return {
     createAutomation: vi.fn(async () => ({ automationId: "automation-2" })),
     updateAutomation: vi.fn(async () => ({})),
+    listAllAutomations: vi.fn(async () => []),
   } as unknown as IZCodeAgentService;
+}
+
+function localEnvironment(agentService: IZCodeAgentService) {
+  return [
+    {
+      key: AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+      label: "Local",
+      online: true,
+      agentService,
+    },
+  ];
 }
 
 describe("automationManagementStore goal fields passthrough", () => {
@@ -43,6 +58,15 @@ describe("automationManagementStore goal fields passthrough", () => {
       workspacePath: "/tmp/ws",
       workspaceIdentity: null,
       automations: [],
+      originByAutomationId: {},
+      environments: localEnvironment(agentService),
+      environmentStatus: {
+        [AUTOMATION_LOCAL_ENVIRONMENT_KEY]: {
+          key: AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+          online: true,
+          error: null,
+        },
+      },
     });
 
     await useAutomationManagementStore.getState().createAutomation(
@@ -54,7 +78,7 @@ describe("automationManagementStore goal fields passthrough", () => {
         deadlineMs: FUTURE_DEADLINE_MS,
         targetTaskId: "session-1",
       },
-      agentService,
+      AUTOMATION_LOCAL_ENVIRONMENT_KEY,
     );
 
     expect(agentService.createAutomation).toHaveBeenCalledWith({
@@ -74,17 +98,22 @@ describe("automationManagementStore goal fields passthrough", () => {
       workspacePath: "/tmp/ws",
       workspaceIdentity: null,
       automations: [makeAutomation()],
+      originByAutomationId: { "automation-1": AUTOMATION_LOCAL_ENVIRONMENT_KEY },
+      environments: localEnvironment(agentService),
+      environmentStatus: {
+        [AUTOMATION_LOCAL_ENVIRONMENT_KEY]: {
+          key: AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+          online: true,
+          error: null,
+        },
+      },
     });
 
-    await useAutomationManagementStore.getState().updateAutomation(
-      "automation-1",
-      {
-        objective: null,
-        deadlineMs: FUTURE_DEADLINE_MS,
-        targetTaskId: null,
-      },
-      agentService,
-    );
+    await useAutomationManagementStore.getState().updateAutomation("automation-1", {
+      objective: null,
+      deadlineMs: FUTURE_DEADLINE_MS,
+      targetTaskId: null,
+    });
 
     expect(agentService.updateAutomation).toHaveBeenCalledWith(
       expect.objectContaining({

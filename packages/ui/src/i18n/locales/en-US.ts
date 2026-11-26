@@ -9294,6 +9294,24 @@ const enUS: Record<string, string> = {
   "automations.runNowAlreadyRunning": "A run is already in progress",
   "automations.runNowFailed": "Could not trigger run",
   "automations.runNowHostMismatch": "This task belongs to a different device and can't run here",
+  "automations.runNowEnvironmentOffline":
+    "The target environment is not connected, so it can't run right now",
+  "automations.environment.local": "This device",
+  "automations.environment.chipTitle": "Runs on: {name}",
+  "automations.environment.offlineHint":
+    "{count} environment(s) not connected — their scheduled tasks are hidden.",
+  "automations.environment.offlineActions":
+    "{name} is not connected; its tasks can't be changed right now",
+  "automations.environment.legacyRow": "Legacy row · runs on this device",
+  "automations.environment.legacyMigrationHint":
+    "This task still runs on this device. Saving moves it to {device}.",
+  "automations.environment.targetOfflineHint":
+    "{name} is not connected, so it can't be saved right now.",
+  "automations.error.environmentOffline":
+    "The target environment is not connected, so the task was not saved",
+  "automations.error.environmentUnknown": "The task's target environment could not be found",
+  "automations.form.submit.environmentOffline": "The target device is not connected",
+  "automations.form.submit.createLimit": "This device has reached its scheduled-task limit",
   "automations.error.create": "Could not create the task. Try again.",
   "automations.error.createLimit":
     "You can keep up to {limit} scheduled tasks, including paused, completed, and failed tasks. Delete one before creating another.",

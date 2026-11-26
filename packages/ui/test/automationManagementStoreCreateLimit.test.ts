@@ -5,7 +5,10 @@ import {
   AUTOMATION_CREATE_LIMIT_ERROR_CODE,
   type ZCodeAutomation,
 } from "@zcode/shared";
-import { useAutomationManagementStore } from "@/store/automationManagementStore.js";
+import {
+  AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+  useAutomationManagementStore,
+} from "@/store/automationManagementStore.js";
 
 function makeAutomation(index: number): ZCodeAutomation {
   const statuses = ["active", "paused", "completed", "failed"] as const;
@@ -37,12 +40,34 @@ describe("automationManagementStore create limit", () => {
     const agentService = {
       createAutomation: vi.fn(),
     } as unknown as IZCodeAgentService;
+    const automations = Array.from({ length: AUTOMATION_CREATE_LIMIT }, (_, index) =>
+      makeAutomation(index),
+    );
     useAutomationManagementStore.setState({
       workspacePath: "/tmp/ws",
       workspaceIdentity: null,
-      automations: Array.from({ length: AUTOMATION_CREATE_LIMIT }, (_, index) =>
-        makeAutomation(index),
+      environments: [
+        {
+          key: AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+          label: "Local",
+          online: true,
+          agentService,
+        },
+      ],
+      environmentStatus: {
+        [AUTOMATION_LOCAL_ENVIRONMENT_KEY]: {
+          key: AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+          online: true,
+          error: null,
+        },
+      },
+      originByAutomationId: Object.fromEntries(
+        automations.map((automation) => [
+          automation.automationId,
+          AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+        ]),
       ),
+      automations,
     });
 
     await expect(
@@ -52,7 +77,7 @@ describe("automationManagementStore create limit", () => {
           cronExpr: "0 10 * * *",
           prompt: "check limits",
         },
-        agentService,
+        AUTOMATION_LOCAL_ENVIRONMENT_KEY,
       ),
     ).resolves.toBeNull();
 

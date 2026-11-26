@@ -17,46 +17,52 @@ const read = (relative: string) =>
 
 const automationsSectionSource = read("../src/settings/AutomationsSection.tsx");
 const automationEditViewSource = read("../src/settings/AutomationEditView.tsx");
+const automationManagementStoreSource = read("../src/store/automationManagementStore.ts");
 const automationWorkspaceOptionsSource = read("../src/settings/automationWorkspaceOptions.ts");
 const offPeakEditViewSource = read("../src/settings/OffPeakEditView.tsx");
 const goalEditViewSource = read("../src/app-shell/GoalEditView.tsx");
 const goalSessionFieldSource = read("../src/app-shell/GoalSessionField.tsx");
 const compactionSectionSource = read("../src/settings/ContextCompactionSection.tsx");
 
-describe("automation CRUD runs on the local-authority channel", () => {
-  it("takes zcodeAgentService from useBaseWorkspaceServices, not from the current tab", () => {
-    expect(automationsSectionSource).toContain("const baseServices = useBaseWorkspaceServices();");
+describe("automation writes follow the row's environment, not the current tab", () => {
+  it("builds known environments from the shared endpoint hook instead of a fixed local channel", () => {
     expect(automationsSectionSource).toContain(
-      "const automationAgentService = baseServices.zcodeAgentService;",
+      "const environments = useAutomationEnvironments({ workspacePath, workspaceIdentity });",
     );
-    // 只剩两处属性读取（automation 权威通道 + goal 目标通道）；
-    // 一旦有人再写出「当前 tab 的 zcodeAgentService」，数量就会变。
-    expect(automationsSectionSource.match(/\bzcodeAgentService\b/g)).toHaveLength(2);
+    expect(automationsSectionSource).not.toContain("automationAgentService");
+    // 只剩 goal 一处按目标环境取通道；automation 的写通道由 store 按行来源解析。
+    expect(automationsSectionSource.match(/\bzcodeAgentService\b/g)).toHaveLength(1);
     expect(automationsSectionSource).not.toMatch(
       /const \{[^}]*\bzcodeAgentService\b[^}]*\} = useServices\(\)/,
     );
   });
 
-  it("passes the local-authority service to every automation store action", () => {
-    expect(automationsSectionSource).toMatch(
-      /createAutomation\([\s\S]{0,400}?automationAgentService,/,
-    );
-    for (const call of [
-      "refresh(automationAgentService)",
-      "updateAutomation(\n          view.automation.automationId,\n          input,\n          automationAgentService,\n        )",
-      "setEnabled(automation.automationId, enabled, automationAgentService)",
-      "restartAutomation(automation.automationId, automationAgentService)",
-      "runAutomationNow(automation.automationId, automationAgentService)",
-      "loadRuns(automation.automationId, automationAgentService, true)",
-      "deleteAutomation(automation.automationId, automationAgentService)",
-      "deleteRun(view.automation.automationId, runId, automationAgentService)",
-    ]) {
-      expect(automationsSectionSource).toContain(call);
-    }
-    expect(automationsSectionSource).toContain("agentService: automationAgentService");
+  it("initializes the list from all known environments (multi-source merge)", () => {
+    expect(automationsSectionSource).toContain("initialize({");
+    expect(automationsSectionSource).toContain("environments,");
+    expect(automationsSectionSource).not.toContain("agentService: automationAgentService");
   });
 
-  it("keeps goal data on the target environment's channel (goals follow the target, unlike automation)", () => {
+  it("creates on the target project's environment and routes other actions by row origin", () => {
+    expect(automationsSectionSource).toContain("resolveAutomationEnvironmentKey({");
+    expect(automationsSectionSource).toContain(
+      "updateAutomation(view.automation.automationId, input)",
+    );
+    expect(automationsSectionSource).toContain("setEnabled(automation.automationId, enabled)");
+    expect(automationsSectionSource).toContain("restartAutomation(automation.automationId)");
+    expect(automationsSectionSource).toContain("runAutomationNow(automation.automationId)");
+    expect(automationsSectionSource).toContain("deleteAutomation(automation.automationId)");
+    expect(automationsSectionSource).toContain("refresh(),");
+    // 行来源是唯一路由依据；单源失败只标记该源，不清空整张列表。
+    expect(automationManagementStoreSource).toContain("originByAutomationId");
+    expect(automationManagementStoreSource).toContain("resolveUsableAgentService");
+    expect(automationManagementStoreSource).toContain("Promise.allSettled");
+    // 旧行先写目标环境、成功后才删本机行。
+    expect(automationManagementStoreSource).toContain("migrateLocalAutomationToEnvironment");
+    expect(automationManagementStoreSource).toContain("buildAutomationMigrationCreateInput");
+  });
+
+  it("keeps goal data on the target environment's channel (goals follow the target, unlike rows)", () => {
     expect(automationsSectionSource).toContain("agentService: goalAgentService");
     expect(automationsSectionSource).toContain("refreshGoals(goalAgentService)");
     expect(automationsSectionSource).toContain("clearGoal(entry.sessionId, goalAgentService)");
@@ -94,6 +100,15 @@ describe("automation form target resolution", () => {
     const sessionsIndex = automationEditViewSource.indexOf("targetAgentService.listSessions({");
     expect(ownerIndex).toBeGreaterThanOrEqual(0);
     expect(sessionsIndex).toBeGreaterThan(ownerIndex);
+  });
+
+  it("blocks submit when the target environment is offline and explains legacy-row migration", () => {
+    // 目标环境先定、再按它取通道：离线时禁用提交并说明原因（D7）；
+    // 本机旧行提示「保存后迁移」，不把跨库迁移做成静默行为。
+    expect(automationEditViewSource).toContain("useAutomationEnvironments({");
+    expect(automationEditViewSource).toContain("workspacePath: defaultWorkspacePath");
+    expect(automationEditViewSource).toContain("targetEnvironmentOffline");
+    expect(automationEditViewSource).toContain("automation-legacy-migration-hint");
   });
 
   it("binds the selected project for both local and remote targets", () => {

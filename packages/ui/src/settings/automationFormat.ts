@@ -578,6 +578,13 @@ export function resolveAutomationActionErrorToastId(
   }
   if (message.includes("project.bound-task")) return "automations.error.projectBoundTask";
   if (message.includes("Automation 不存在")) return "automations.error.automationMissing";
+  // 多源列表后，行/目标的写通道可能是某个远端环境；断连时按可恢复文案提示，不落到动作兜底。
+  if (message.includes("automation.environment-offline")) {
+    return "automations.error.environmentOffline";
+  }
+  if (message.includes("automation.environment-unknown")) {
+    return "automations.error.environmentUnknown";
+  }
   return `automations.error.${action}`;
 }
 
@@ -594,6 +601,10 @@ export interface AutomationSubmitDisabledReasonInput {
   workspaceTargetRequired: boolean;
   /** Boolean(editing) || Boolean(selectedWorkspace)。 */
   hasWorkspace: boolean;
+  /** 目标项目所属环境当前不可用；离线时禁止提交并说明原因。 */
+  environmentOffline: boolean;
+  /** 目标环境（按库计数）已达到 20 条创建上限。 */
+  createLimitReached: boolean;
   modelStatus: "loading" | "ready" | "unavailable" | "error";
   unavailableReason?: "remote-waiting" | "missing-target";
   /** 已保存的选择在目录里失效（selectionIssue）。 */
@@ -611,6 +622,9 @@ export function resolveAutomationSubmitDisabledReason(
   input: AutomationSubmitDisabledReasonInput,
 ): { id: string } | null {
   if (input.workspaceTargetRequired || !input.hasWorkspace) return null;
+  // 环境/上限是提交的硬阻断：即使模型目录已就绪也要先告诉用户，而不是等提交失败。
+  if (input.environmentOffline) return { id: "automations.form.submit.environmentOffline" };
+  if (input.createLimitReached) return { id: "automations.form.submit.createLimit" };
   if (input.modelStatus === "unavailable" && input.unavailableReason === "remote-waiting") {
     return { id: "automations.form.submit.remoteWaiting" };
   }

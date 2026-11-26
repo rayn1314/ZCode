@@ -8,7 +8,7 @@ import {
   type ComponentType,
   type SVGProps,
 } from "react";
-import { CircleCheck, FolderOpen, RotateCcw, TriangleAlert } from "lucide-react";
+import { CircleCheck, FolderOpen, Laptop, RotateCcw, Server, TriangleAlert } from "lucide-react";
 import {
   AUTOMATION_CREATE_LIMIT,
   BUILTIN_MODEL_PROVIDER_IDS,
@@ -60,9 +60,17 @@ import {
   resolveCodingPlanEntryPlanStateFromProviderSettings,
 } from "@/lib/codingPlanFunnelTelemetry.js";
 import {
+  countAutomationsByEnvironment,
   useAutomationManagementStore,
   type AutomationRunNowResult,
 } from "@/store/automationManagementStore.js";
+import {
+  AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+  isLegacyLocalAutomationRow,
+  resolveAutomationEnvironmentForWorkspace,
+  resolveAutomationEnvironmentKey,
+  useAutomationEnvironments,
+} from "@/settings/automationEnvironments.js";
 import {
   isCurrentOffPeakCodingPlanSupported,
   resolveOffPeakCreateErrorMessageId,
@@ -358,10 +366,12 @@ export function getAutomationRunNowToastId(
   | "automations.runNowQueued"
   | "automations.runNowAlreadyRunning"
   | "automations.runNowHostMismatch"
+  | "automations.runNowEnvironmentOffline"
   | "automations.runNowFailed" {
   if (result === "queued") return "automations.runNowQueued";
   if (result === "duplicate") return "automations.runNowAlreadyRunning";
   if (result === "hostMismatch") return "automations.runNowHostMismatch";
+  if (result === "environmentOffline") return "automations.runNowEnvironmentOffline";
   return "automations.runNowFailed";
 }
 
@@ -422,6 +432,8 @@ export function resolveOffPeakDetailNavigation(
 interface AutomationActionsMenuProps {
   automation: ZCodeAutomation;
   busy: boolean;
+  /** 行来源环境不可用时给出原因：按钮禁用并把原因放在 title 上，解释了为什么点不动。 */
+  disabledReason?: string | null;
   canRestart: boolean;
   canToggle: boolean;
   onRunNow: (automation: ZCodeAutomation) => void;
@@ -434,6 +446,7 @@ interface AutomationActionsMenuProps {
 function AutomationActionsMenu({
   automation,
   busy,
+  disabledReason,
   canRestart,
   canToggle,
   onRunNow,
@@ -443,6 +456,7 @@ function AutomationActionsMenu({
   onDelete,
 }: AutomationActionsMenuProps) {
   const { intl } = useZCodeIntl();
+  const disabled = busy || Boolean(disabledReason);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -451,7 +465,8 @@ function AutomationActionsMenu({
           className="flex size-6 items-center justify-center rounded-md opacity-100 transition-colors hover:bg-hover md:opacity-0 md:group-hover:opacity-100 data-[state=open]:bg-hover data-[state=open]:opacity-100"
           data-testid={TID_AUTOMATION_CARD_MENU}
           aria-label={intl.formatMessage({ id: "automations.moreActions" })}
-          disabled={busy}
+          title={disabledReason ?? undefined}
+          disabled={disabled}
           // 卡片可点进编辑;菜单点击不冒泡到卡片。
           onClick={(event) => event.stopPropagation()}
         >
@@ -470,7 +485,7 @@ function AutomationActionsMenu({
         {/* 立即运行：当前 RPC 期间用 busy 防重，返回后恢复入口；活动 run 由 host single-flight 判重。 */}
         <DropdownMenuItem
           className="gap-1"
-          disabled={busy}
+          disabled={disabled}
           onSelect={() => void onRunNow(automation)}
         >
           <span className="flex size-5 items-center justify-center">
@@ -481,7 +496,7 @@ function AutomationActionsMenu({
         {canRestart ? (
           <DropdownMenuItem
             className="gap-1"
-            disabled={busy}
+            disabled={disabled}
             onSelect={() => void onRestart(automation)}
           >
             <span className="flex size-5 items-center justify-center">
@@ -495,7 +510,7 @@ function AutomationActionsMenu({
           <DropdownMenuItem
             data-testid={TID_AUTOMATION_ACTION_TOGGLE}
             className="gap-1"
-            disabled={busy}
+            disabled={disabled}
             onSelect={() => void onToggle(automation, !automation.enabled)}
           >
             {automation.enabled ? (
@@ -514,7 +529,7 @@ function AutomationActionsMenu({
         ) : null}
         <DropdownMenuItem
           className="gap-1"
-          disabled={busy}
+          disabled={disabled}
           onSelect={() => void onEdit(automation)}
         >
           <span className="flex size-5 items-center justify-center">
@@ -526,7 +541,7 @@ function AutomationActionsMenu({
         <DropdownMenuItem
           data-testid={TID_AUTOMATION_ACTION_DELETE}
           className="gap-1 !text-destructive data-[highlighted]:!bg-menu-hover data-[highlighted]:!text-destructive focus:!text-destructive [&_svg]:!text-destructive"
-          disabled={busy}
+          disabled={disabled}
           onSelect={() => void onDelete(automation)}
         >
           <AutomationTrashIcon />
@@ -565,11 +580,12 @@ export function AutomationsSection({
   const { intl, locale } = useZCodeIntl();
   const platform = usePlatform();
   const { clientScenesService, offPeakTaskService } = useServices();
-  // automation 行必须落在调度器所在的本机库：全仓 claimDue 只在桌面 scheduler，
-  // 目标 workspace 只是数据承载。远端 tab 下若用 useServices() 就会把行写进云机库，
-  // 而云机上没有任何消费者 —— 任务存得下、到点永不触发。因此这里固定本机权威通道。
+  // 列表 = 本机库 ∪ 各在线远端库；每行的写通道按「行所在环境」路由（see 环境端点 hook）。
+  // 这里显式传入当前 tab，只是让目录尚未收录的远端目标也能被识别为已知环境，
+  // 不是「只看当前 tab」：环境清单的主来源仍是项目目录。
+  const environments = useAutomationEnvironments({ workspacePath, workspaceIdentity });
+  // keep-awake 与 provider 家庭域都是这台机器的偏好，始终读本机。
   const baseServices = useBaseWorkspaceServices();
-  const automationAgentService = baseServices.zcodeAgentService;
   // goal 与 automation 相反，是执行期事实：跟随当前 tab 的目标环境。
   const goalAgentService = useWorkspaceServices(
     workspacePath,
@@ -589,6 +605,8 @@ export function AutomationsSection({
   useOffPeakEligibility(sharedSettings, providerSettingsView?.revision);
 
   const automations = useAutomationManagementStore((state) => state.automations);
+  const originByAutomationId = useAutomationManagementStore((state) => state.originByAutomationId);
+  const environmentStatus = useAutomationManagementStore((state) => state.environmentStatus);
   // 列表作用域：默认跟随当前 workspace（本机是遥控器，进哪个环境就看哪个环境的任务），
   // 顶部开关可切到「全部项目」保住全局总览。开关是列表视图偏好，只存组件本地状态，不落盘。
   const hasWorkspaceContext = hasAutomationWorkspaceContext({ workspacePath, workspaceIdentity });
@@ -599,8 +617,22 @@ export function AutomationsSection({
   // 当前项目视图里所有行同属一个项目，不重复显示标签。
   const resolveProjectDisplay = useAutomationProjectDisplayResolver();
   const showProjectBadge = effectiveListScope === "all";
-  // 创建上限是跨项目总量，必须按全量行判断，不受视图作用域影响。
-  const automationCreateLimitReached = automations.length >= AUTOMATION_CREATE_LIMIT;
+  // 环境 key → 端点；行来源与目标项目都按它解析展示名与可用性。
+  const environmentByKey = useMemo(
+    () => new Map(environments.map((environment) => [environment.key, environment])),
+    [environments],
+  );
+  // 创建上限按库（来源）计数：合并后的总数不能用来卡某一个环境。
+  const automationCountsByEnvironment = useMemo(
+    () => countAutomationsByEnvironment(automations, originByAutomationId),
+    [automations, originByAutomationId],
+  );
+  // 离线环境：端点已判定不可用，或最近一次读取把它标成失败。只给一行提示，不弹框、不伪造空列表。
+  const offlineEnvironmentCount = environments.filter(
+    (environment) =>
+      environment.kind === "remote" &&
+      (!environment.online || environmentStatus[environment.key]?.online === false),
+  ).length;
   const loading = useAutomationManagementStore((state) => state.loading);
   const operationId = useAutomationManagementStore((state) => state.operationId);
   const runsCache = useAutomationManagementStore((state) => state.runsCache);
@@ -836,15 +868,14 @@ export function AutomationsSection({
     void initialize({
       workspacePath: listScopeWorkspacePath,
       workspaceIdentity,
-      // 列表/CRUD 一律本机权威：远端 tab 只是把 workspaceIdentity 当作数据目标。
-      agentService: automationAgentService,
+      environments,
     }).then(() => {
       if (!disposed) setLoadedWorkspaceKey(workspaceKey);
     });
     return () => {
       disposed = true;
     };
-  }, [listScopeWorkspacePath, workspaceIdentity, automationAgentService, initialize]);
+  }, [listScopeWorkspacePath, workspaceIdentity, environments, initialize]);
 
   // 目标列表与 automation 列表共用 workspace 生命周期：切换/进入时初始化一次，
   // 刷新跟随列表手动刷新；与 GoalsPanel 一样只读投影，不做乐观更新。
@@ -950,7 +981,7 @@ export function AutomationsSection({
     setRefreshing(true);
     try {
       await Promise.all([
-        refresh(automationAgentService),
+        refresh(),
         refreshGoals(goalAgentService),
         offPeakRefresh(offPeakTaskService),
         ...(offPeakGrayEnabled ? [offPeakRefreshCodingPlanSupport(offPeakTaskService)] : []),
@@ -966,7 +997,6 @@ export function AutomationsSection({
     offPeakTaskService,
     refresh,
     refreshGoals,
-    automationAgentService,
     goalAgentService,
   ]);
 
@@ -1027,15 +1057,6 @@ export function AutomationsSection({
       dismissLabel: intl.formatMessage({ id: "common.close" }),
     });
   }, [handleOpenCodingPlanUpgrade, intl, entryStatus, entryLabel, retryEntry]);
-
-  const showAutomationCreateLimitToast = useCallback(() => {
-    toast(
-      intl.formatMessage(
-        { id: "automations.error.createLimit" },
-        { limit: String(AUTOMATION_CREATE_LIMIT) },
-      ),
-    );
-  }, [intl]);
 
   // 会话内 OffPeakCreate 由 agent 直接落库，不经过 UI store；store 的 loading 初值也
   // 是 false（"未加载"与"已加载"不可分）。因此每次 offpeak 导航都强制刷新列表，并以
@@ -1113,19 +1134,12 @@ export function AutomationsSection({
   ]);
 
   const handleCreateManually = useCallback(() => {
-    if (automationCreateLimitReached) {
-      showAutomationCreateLimitToast();
-      return;
-    }
+    // 创建上限按库校验：欢迎页还不知道目标环境，交给表单按选中项目所属环境判断并禁用提交。
     setView({ mode: "create", draft: null });
-  }, [automationCreateLimitReached, showAutomationCreateLimitToast]);
+  }, []);
 
   // 「Create via chat」:交给 parent 切到会话视图;未提供则回退到手动创建整页。
   const handleCreateViaChat = useCallback(() => {
-    if (automationCreateLimitReached) {
-      showAutomationCreateLimitToast();
-      return;
-    }
     if (currentWorkspaceIsRemote) {
       // 远端当前会话可以是数据目标，但「通过对话创建」会把当前会话隐式当成目标；
       // 收敛到带项目选择器的表单，让用户显式选本机或已登记的远端项目。
@@ -1135,27 +1149,17 @@ export function AutomationsSection({
     if (onCreateViaChat) {
       onCreateViaChat(intl.formatMessage({ id: "automations.createViaChat.prompt" }));
     } else setView({ mode: "create", draft: null });
-  }, [
-    automationCreateLimitReached,
-    currentWorkspaceIsRemote,
-    intl,
-    onCreateViaChat,
-    showAutomationCreateLimitToast,
-  ]);
+  }, [currentWorkspaceIsRemote, intl, onCreateViaChat]);
 
   const handleUseTemplate = useCallback(
     (template: ScheduledAutomationTemplate) => {
-      if (automationCreateLimitReached) {
-        showAutomationCreateLimitToast();
-        return;
-      }
       const draft = materializeScheduledTemplateDraft(template, locale);
       setView({
         mode: "create",
         draft,
       });
     },
-    [automationCreateLimitReached, locale, showAutomationCreateLimitToast],
+    [locale],
   );
 
   // 创建/编辑整页提交:创建可指定目标项目;编辑锁定原项目。
@@ -1167,11 +1171,8 @@ export function AutomationsSection({
     }: AutomationEditSubmit) => {
       if (view.mode === "edit") {
         const previousLifecycleStatus = view.automation.lifecycleStatus;
-        const ok = await updateAutomation(
-          view.automation.automationId,
-          input,
-          automationAgentService,
-        );
+        // 写通道由 store 按「行的来源环境」选择；这里只提交变更，不绑定某条固定通道。
+        const ok = await updateAutomation(view.automation.automationId, input);
         if (!ok) {
           toast(
             intl.formatMessage({
@@ -1203,17 +1204,17 @@ export function AutomationsSection({
         }
         return ok;
       }
-      if (automationCreateLimitReached) {
-        showAutomationCreateLimitToast();
-        return false;
-      }
+      // 目标环境由「选中项目所属环境」决定（表单已给出 path + identity），不看当前 tab。
       const created = await createAutomation(
         {
           ...(input as Parameters<typeof createAutomation>[0]),
           workspacePath: targetPath,
           workspaceIdentity: targetIdentity,
         },
-        automationAgentService,
+        resolveAutomationEnvironmentKey({
+          workspacePath: targetPath,
+          workspaceIdentity: targetIdentity,
+        }),
       );
       void reportAutomationCreateResult(platform, {
         automationId: created?.automationId,
@@ -1245,22 +1246,12 @@ export function AutomationsSection({
       setNow(Date.now());
       return true;
     },
-    [
-      automationCreateLimitReached,
-      createAutomation,
-      intl,
-      platform,
-      providerSettingsView,
-      showAutomationCreateLimitToast,
-      updateAutomation,
-      view,
-      automationAgentService,
-    ],
+    [createAutomation, intl, platform, providerSettingsView, updateAutomation, view],
   );
 
   const handleToggle = useCallback(
     async (automation: ZCodeAutomation, enabled: boolean) => {
-      await setEnabled(automation.automationId, enabled, automationAgentService);
+      await setEnabled(automation.automationId, enabled);
       const message = useAutomationManagementStore.getState().error;
       if (message) toast(intl.formatMessage({ id: getAutomationActionErrorToastId("toggle") }));
       else {
@@ -1281,12 +1272,12 @@ export function AutomationsSection({
         setNow(Date.now());
       }
     },
-    [intl, setEnabled, automationAgentService],
+    [intl, setEnabled],
   );
 
   const handleRestart = useCallback(
     async (automation: ZCodeAutomation) => {
-      await restartAutomation(automation.automationId, automationAgentService);
+      await restartAutomation(automation.automationId);
       const message = useAutomationManagementStore.getState().error;
       if (message)
         toast(
@@ -1296,7 +1287,7 @@ export function AutomationsSection({
         );
       else setNow(Date.now());
     },
-    [intl, restartAutomation, automationAgentService],
+    [intl, restartAutomation],
   );
 
   const handleRunNow = useCallback(
@@ -1311,14 +1302,14 @@ export function AutomationsSection({
         automation,
         providerSettingsView,
       });
-      const result = await runAutomationNow(automation.automationId, automationAgentService);
+      const result = await runAutomationNow(automation.automationId);
       logger.debug("[automations] 立即运行交互结束", {
         automationId: automation.automationId,
         source,
         result,
       });
       if (result === "queued") {
-        await loadRuns(automation.automationId, automationAgentService, true);
+        await loadRuns(automation.automationId, true);
         const latestSessionId = useAutomationManagementStore
           .getState()
           .runsCache[automation.automationId]?.runs?.find(
@@ -1351,19 +1342,11 @@ export function AutomationsSection({
       } else {
         // duplicate：连续点击或上一条 manual run 仍在执行时，store/host 会返回 duplicate，
         // 这里必须给出可见反馈，否则用户会以为按钮没响应。
-        // hostMismatch / failed：失败原因不同，提示文案由 getAutomationRunNowToastId 区分。
+        // environmentOffline / hostMismatch / failed：失败原因不同，提示文案按结果分开。
         toast(intl.formatMessage({ id: getAutomationRunNowToastId(result) }));
       }
     },
-    [
-      intl,
-      loadRuns,
-      onOpenSession,
-      platform,
-      providerSettingsView,
-      runAutomationNow,
-      automationAgentService,
-    ],
+    [intl, loadRuns, onOpenSession, platform, providerSettingsView, runAutomationNow],
   );
 
   const handleDelete = useCallback(
@@ -1388,7 +1371,7 @@ export function AutomationsSection({
         automation,
         providerSettingsView,
       });
-      await deleteAutomation(automation.automationId, automationAgentService);
+      await deleteAutomation(automation.automationId);
       const message = useAutomationManagementStore.getState().error;
       if (message) toast(intl.formatMessage({ id: getAutomationActionErrorToastId("delete") }));
       // 若在编辑该任务的整页,删除后回列表。
@@ -1398,7 +1381,7 @@ export function AutomationsSection({
           : prev,
       );
     },
-    [confirmDialog, deleteAutomation, intl, platform, providerSettingsView, automationAgentService],
+    [confirmDialog, deleteAutomation, intl, platform, providerSettingsView],
   );
 
   const handleOffPeakOpenSession = useCallback(
@@ -1627,6 +1610,10 @@ export function AutomationsSection({
           initialDraft={view.mode === "create" ? view.draft : null}
           defaultWorkspacePath={editorWorkspacePath}
           defaultWorkspaceIdentity={workspaceIdentity}
+          editingOriginKey={
+            view.mode === "edit" ? originByAutomationId[view.automation.automationId] : undefined
+          }
+          automationCountsByEnvironment={automationCountsByEnvironment}
           saving={
             operationId?.startsWith("automation:create") ||
             operationId?.startsWith("automation:update") ||
@@ -1639,12 +1626,11 @@ export function AutomationsSection({
           onDelete={(automation) => handleDelete(automation, "editor")}
           runsEntry={view.mode === "edit" ? runsCache[view.automation.automationId] : undefined}
           onLoadRuns={() => {
-            if (view.mode === "edit")
-              void loadRuns(view.automation.automationId, automationAgentService, true);
+            if (view.mode === "edit") void loadRuns(view.automation.automationId, true);
           }}
           onDeleteRun={(runId) => {
             if (view.mode === "edit") {
-              void deleteRun(view.automation.automationId, runId, automationAgentService);
+              void deleteRun(view.automation.automationId, runId);
             }
           }}
           onOpenSession={
@@ -1726,6 +1712,22 @@ export function AutomationsSection({
             onValueChange={setListScope}
           />
         </div>
+      ) : null}
+
+      {/* 离线环境只给一行紧凑提示：行本来就不可见，不伪造空列表、不弹错误框。 */}
+      {offlineEnvironmentCount > 0 ? (
+        <p
+          data-testid="automation-environments-offline"
+          className="mt-3 flex items-center gap-1.5 text-ui-sm leading-4 text-foreground-subtle"
+        >
+          <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            {intl.formatMessage(
+              { id: "automations.environment.offlineHint" },
+              { count: String(offlineEnvironmentCount) },
+            )}
+          </span>
+        </p>
       ) : null}
 
       {/* Tab：Scheduled 常驻；Idle 仅在灰度命中或有闲时存量时出现（D31），不再提供 All 混排视图。
@@ -1974,6 +1976,33 @@ export function AutomationsSection({
                           showProjectBadge || resolveAutomationProjectHostId(automation) !== "local"
                             ? resolveProjectDisplay(automation)
                             : null;
+                        // 执行环境 = 行所在的库/点火者；行操作一律按它路由，不按当前 tab。
+                        const originKey =
+                          originByAutomationId[automation.automationId] ??
+                          AUTOMATION_LOCAL_ENVIRONMENT_KEY;
+                        const originEnvironment = environmentByKey.get(originKey);
+                        const environmentOnline =
+                          Boolean(originEnvironment?.agentService) &&
+                          originEnvironment?.online !== false &&
+                          environmentStatus[originKey]?.online !== false;
+                        const environmentLabel =
+                          originEnvironment?.kind === "local"
+                            ? intl.formatMessage({ id: "automations.environment.local" })
+                            : (originEnvironment?.label ?? originKey);
+                        const legacyLocalRow = isLegacyLocalAutomationRow(originKey, automation);
+                        const migrationTarget = legacyLocalRow
+                          ? resolveAutomationEnvironmentForWorkspace(environments, automation)
+                          : undefined;
+                        const legacyMigrationLabel =
+                          migrationTarget?.kind === "local"
+                            ? intl.formatMessage({ id: "automations.environment.local" })
+                            : (migrationTarget?.label ?? automation.workspacePath);
+                        const offlineActionsTitle = environmentOnline
+                          ? null
+                          : intl.formatMessage(
+                              { id: "automations.environment.offlineActions" },
+                              { name: environmentLabel },
+                            );
                         return (
                           <div
                             key={automation.automationId}
@@ -2010,12 +2039,31 @@ export function AutomationsSection({
                                 <span className="min-w-0 flex-1 truncate text-ui-base font-medium leading-5 text-foreground">
                                   {automation.title}
                                 </span>
+                                {/* 执行环境徽标：一眼看出这行由本机还是某台远端设备点火。 */}
+                                <span
+                                  data-testid="automation-environment-chip"
+                                  title={intl.formatMessage(
+                                    { id: "automations.environment.chipTitle" },
+                                    { name: environmentLabel },
+                                  )}
+                                  className={cn(
+                                    "inline-flex min-w-0 max-w-[35%] shrink-0 items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-ui-base font-normal text-foreground-subtle",
+                                    !environmentOnline && "opacity-60",
+                                  )}
+                                >
+                                  {originEnvironment?.kind === "remote" ? (
+                                    <Server className="size-3 shrink-0" aria-hidden="true" />
+                                  ) : (
+                                    <Laptop className="size-3 shrink-0" aria-hidden="true" />
+                                  )}
+                                  <span className="truncate">{environmentLabel}</span>
+                                </span>
                                 {projectDisplay?.label ? (
                                   <span
                                     data-testid="automation-project-chip"
                                     data-project-resolved={projectDisplay.resolved}
                                     title={projectDisplay.tooltip}
-                                    className="inline-flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-ui-base font-normal text-foreground-subtle"
+                                    className="inline-flex min-w-0 max-w-[35%] shrink-0 items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-ui-base font-normal text-foreground-subtle"
                                   >
                                     <FolderOpen className="size-3 shrink-0" aria-hidden="true" />
                                     <span className="truncate">{projectDisplay.label}</span>
@@ -2041,6 +2089,23 @@ export function AutomationsSection({
                               </p>
                               <div className="mt-auto flex h-6 min-w-0 items-center gap-2 text-ui-base leading-5">
                                 <div className="flex min-w-0 flex-1 items-center gap-2">
+                                  {/* 旧行来自本机库、目标却是远端：仍由本机点火，保存后迁到目标设备。 */}
+                                  {legacyLocalRow ? (
+                                    <span
+                                      data-testid="automation-legacy-row"
+                                      title={intl.formatMessage(
+                                        { id: "automations.environment.legacyMigrationHint" },
+                                        { device: legacyMigrationLabel },
+                                      )}
+                                      className="inline-flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 truncate font-normal text-foreground-subtle"
+                                    >
+                                      <span className="truncate">
+                                        {intl.formatMessage({
+                                          id: "automations.environment.legacyRow",
+                                        })}
+                                      </span>
+                                    </span>
+                                  ) : null}
                                   {goalEntry ? (
                                     /* 目标形态卡片：展示承载会话的当前执行状态徽标。 */
                                     <AutomationGoalBadge goal={goalEntry.goal} now={now} />
@@ -2147,6 +2212,7 @@ export function AutomationsSection({
                                 <AutomationActionsMenu
                                   automation={automation}
                                   busy={busy}
+                                  disabledReason={offlineActionsTitle}
                                   canRestart={canRestart}
                                   canToggle={canToggle}
                                   onRunNow={handleRunNow}

@@ -100,11 +100,14 @@ Host 的装配层（`packages/services/src/node.ts`）据此决定解析范围�
 
 ## 所有权与不变式
 
-- **唯一所有者**：`automations` 表行（本机权威库）持有 `(hostId, projectId, workspacePath, workspaceIdentity)`；
-  UI 不缓存第二份归属，展示与编辑都从行派生。
+- **唯一所有者**：`automations` 表行持有 `(hostId, projectId, workspacePath, workspaceIdentity)`；
+  行落在哪个库由目标环境决定（本机目标进本机库，远端目标进远端库，见
+  [services 侧 spec](../../services/spec/automation-remote-ownership.md) D5）。UI 不缓存第二份归属，
+  展示与编辑都从行派生，写操作按行来源环境路由。
 - **解析口径唯一**：Host 归属只由 `hostId` 或 `workspaceIdentity` 推导；`projectId` 只在其宿主目录里解析。
 - **派发不跨环境回落**：远端身份找不到 logical session 必须报错（`resolveAutomationTargetServices` 既有语义）。
-- **上限口径不变**：`AUTOMATION_CREATE_LIMIT` 仍是本机权威库的总量。
+- **上限口径按库**：`AUTOMATION_CREATE_LIMIT` 是**每个库** 20 条；表单按目标项目所属环境计数，
+  store 与服务端事务做最终校验（不拿合并后总数卡某一来源）。
 
 ## 失败语义
 

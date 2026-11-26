@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  AUTOMATION_CREATE_LIMIT,
   ZCODE_AGENT_PROVIDER,
   type ZCodeAutomation,
   type ZCodeAutomationRun,
@@ -129,6 +130,12 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useConfirmDialog, useYoloModeConfirmation } from "@/hooks/useConfirmDialog.js";
 import { useAutomationProjectOptions } from "@/hooks/useAutomationProjectOptions.js";
 import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js";
+import {
+  AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+  resolveAutomationEnvironmentForWorkspace,
+  resolveAutomationEnvironmentKey,
+  useAutomationEnvironments,
+} from "@/settings/automationEnvironments.js";
 import { useModelSelectionServiceView } from "@/hooks/useModelSelectionView.js";
 import { resolveModelThoughtOption } from "@/lib/modelThoughtOption.js";
 import { decodeCustomModelValue, encodeCustomModelValue } from "@/lib/zcodeCustomModelValue.js";
@@ -947,6 +954,10 @@ export interface AutomationEditViewProps {
   /** 当前列表所在项目,作为新建的默认目标项目。 */
   defaultWorkspacePath: string;
   defaultWorkspaceIdentity?: string;
+  /** 编辑态行的来源环境 key；local 且目标为远端 = 旧版行（保存后迁移）。 */
+  editingOriginKey?: string | null;
+  /** 各环境当前行数（按库计数）：新建上限按目标环境判断，不用合并总数。 */
+  automationCountsByEnvironment?: Readonly<Record<string, number>>;
   onManageModels?: () => void;
   saving: boolean;
   onSubmit: (params: AutomationEditSubmit) => Promise<boolean>;
@@ -1092,6 +1103,8 @@ export function AutomationEditView({
   initialDraft,
   defaultWorkspacePath,
   defaultWorkspaceIdentity,
+  editingOriginKey,
+  automationCountsByEnvironment,
   onManageModels,
   saving,
   onSubmit,
@@ -1106,6 +1119,12 @@ export function AutomationEditView({
 }: AutomationEditViewProps) {
   const { intl } = useZCodeIntl();
   const confirmDialog = useConfirmDialog();
+  // 已知环境端点复用面板同一来源（含当前 tab 的补充端点）：目标环境离线时禁止提交，
+  // 旧版行给出迁移说明。
+  const environments = useAutomationEnvironments({
+    workspacePath: defaultWorkspacePath,
+    workspaceIdentity: defaultWorkspaceIdentity,
+  });
   const [tab, setTab] = useState<AutomationSettingsHistoryTab>("settings");
   const [runsPage, setRunsPage] = useState(1);
   const onLoadRunsRef = useRef(onLoadRuns);
@@ -1168,8 +1187,8 @@ export function AutomationEditView({
   // 目标项目 key(仅新建时可改;编辑锁定为 automation 所属项目)。
   const [workspaceKey, setWorkspaceKey] = useState<string | null>(null);
 
-  // 目标候选 = 本机项目 + 在线远端项目（带 workspaceIdentity）。automation 行落在本机权威库，
-  // 远端项目是合法的数据承载目标；离线的远端项目不进候选，避免必然失败的派发。
+  // 目标候选 = 本机项目 + 在线远端项目（带 workspaceIdentity）。行跟着目标环境走：
+  // 选中远端项目就会写远端库；离线远端项目不进候选，避免提交到必然写作失败的环境。
   const selectableWorkspaceOptions = useAutomationProjectOptions({ includeRemote: true });
   const resolveProjectDisplay = useAutomationProjectDisplayResolver();
   const editingWorkspaceOption = editing
@@ -1425,6 +1444,49 @@ export function AutomationEditView({
   const selectedWorkspacePath = selectedWorkspace?.workspacePath ?? "";
   const selectedWorkspaceIdentity = selectedWorkspace?.workspaceIdentity;
 
+  // 目标项目所属环境：离线时禁止提交并说明原因（D7）。环境 key 由 identity 的 host 段决定。
+  const selectedEnvironmentKey = selectedWorkspace
+    ? resolveAutomationEnvironmentKey({
+        workspacePath: selectedWorkspacePath,
+        workspaceIdentity: selectedWorkspaceIdentity,
+      })
+    : null;
+  const selectedEnvironment = selectedWorkspace
+    ? resolveAutomationEnvironmentForWorkspace(environments, {
+        workspacePath: selectedWorkspacePath,
+        workspaceIdentity: selectedWorkspaceIdentity,
+      })
+    : undefined;
+  const selectedEnvironmentLabel = selectedEnvironment
+    ? selectedEnvironment.kind === "local"
+      ? intl.formatMessage({ id: "automations.environment.local" })
+      : selectedEnvironment.label
+    : (selectedWorkspaceIdentity ?? selectedWorkspacePath);
+  // 远端目标没有对应端点（项目已从目录移除/尚未收录）同样视为不可用，不伪造在线。
+  const targetEnvironmentOffline =
+    Boolean(selectedWorkspace) &&
+    (selectedWorkspaceIdentity ? !selectedEnvironment || !selectedEnvironment.online : false);
+  const targetEnvironmentCount = selectedEnvironmentKey
+    ? (automationCountsByEnvironment?.[selectedEnvironmentKey] ?? 0)
+    : 0;
+  const targetCreateLimitReached =
+    !editing && Boolean(selectedWorkspace) && targetEnvironmentCount >= AUTOMATION_CREATE_LIMIT;
+  // 旧版行：行在本机库、目标已是远端环境；保存时由 store 先写目标环境、成功后再删本机旧行。
+  const editingTargetEnvironmentKey = editing
+    ? resolveAutomationEnvironmentKey(editing)
+    : AUTOMATION_LOCAL_ENVIRONMENT_KEY;
+  const legacyMigrationTarget =
+    Boolean(editing) &&
+    editingOriginKey === AUTOMATION_LOCAL_ENVIRONMENT_KEY &&
+    editingTargetEnvironmentKey !== AUTOMATION_LOCAL_ENVIRONMENT_KEY;
+  const legacyMigrationEnvironment = legacyMigrationTarget
+    ? environments.find((environment) => environment.key === editingTargetEnvironmentKey)
+    : undefined;
+  const legacyMigrationDeviceLabel =
+    legacyMigrationEnvironment?.kind === "local"
+      ? intl.formatMessage({ id: "automations.environment.local" })
+      : (legacyMigrationEnvironment?.label ?? editing?.workspacePath ?? "");
+
   // 模型目录、会话候选属于「目标项目所在 Host」的执行事实：先定 target，再按 target 取通道。
   // 禁止「当前 tab 的 services + 参数里塞别的 workspacePath」——远端 tab 里选本机项目时，
   // 那会把本机路径发给云机 host（ADR 0005 第 2 条）。
@@ -1666,6 +1728,8 @@ export function AutomationEditView({
   const hasValidWorkspace = Boolean(editing || selectedWorkspace);
   // 有候选却没选中任何目标：新建时必须明确提示并禁用提交，而不是悄悄落到某个项目上。
   const workspaceTargetRequired = !editing && workspaceOptions.length > 0 && !selectedWorkspace;
+  // 目标环境离线 / 该库已满 20 条：硬阻断，先于模型就绪判定。
+  const submissionEnvironmentBlocked = targetEnvironmentOffline || targetCreateLimitReached;
   const submissionContextReady =
     hasValidWorkspace &&
     (Boolean(editing) || selectedWorkspace !== null) &&
@@ -1675,16 +1739,19 @@ export function AutomationEditView({
     !modelSelectionView?.selectionIssue;
   const canSubmit =
     submissionContextReady &&
+    !submissionEnvironmentBlocked &&
     requiredFieldErrors.length === 0 &&
     !deadlineInvalid &&
     !oneShotScheduleInvalid;
   // 按钮置灰时在左侧说明原因；判定逻辑放在纯函数里，视图只传原始事实。
   const submitDisabledReason = useMemo(() => {
-    if (submissionContextReady || saving) return null;
+    if (saving) return null;
     const modelState = modelSelectionRead.state;
     return resolveAutomationSubmitDisabledReason({
       workspaceTargetRequired,
       hasWorkspace: hasValidWorkspace,
+      environmentOffline: targetEnvironmentOffline,
+      createLimitReached: targetCreateLimitReached,
       modelStatus: modelState.status,
       unavailableReason: modelState.status === "unavailable" ? modelState.reason : undefined,
       selectionInvalid: Boolean(modelSelectionView?.selectionIssue),
@@ -1698,7 +1765,8 @@ export function AutomationEditView({
     modelSelectionView,
     saving,
     selectedModelItem,
-    submissionContextReady,
+    targetCreateLimitReached,
+    targetEnvironmentOffline,
     workspaceTargetRequired,
   ]);
 
@@ -1913,7 +1981,8 @@ export function AutomationEditView({
       // 防止刚改选择尚未取得对应 View 时，快速保存采用上一个输入的有效结果。
       if (modelSelection.current !== model || thoughtLevelRef.current !== thoughtLevel)
         return false;
-      // 归属判据：automation 的 CRUD 一律打本机权威库（唯一调度器所在），目标项目只是数据承载。
+      // 归属判据：行跟着目标环境走（spec D5）。表单只负责先定 target，再由父层按 target
+      // 所属环境取写通道；不能拿当前 tab 的 services 去写别的 workspace。
       // projectId 属于「目标 Host 的项目表」：本机目标在本机表解析，远端目标由 Host 按
       // workspaceIdentity 路由到目标 Host 解析（见 packages/ui/spec/automation-target-project-binding.md）。
       // 因此远端目标也要写 projectId，否则列表与编辑页无法按项目归组/回填。
@@ -1928,8 +1997,7 @@ export function AutomationEditView({
           modeValue: modeRef.current,
         }),
       };
-      // target 只描述「数据落在哪个 workspace/环境」；请求通道由调用方固定为本机权威通道。
-      // 两者必须分开看：目标可以是远端，但行必须写进本机库，派发时才按 target 解析远端执行服务。
+      // target 同时决定「数据落在哪个环境」；父层据此解析该环境的通道，不按当前 tab。
       const target = editing
         ? {
             workspacePath: editing.workspacePath,
@@ -2115,6 +2183,29 @@ export function AutomationEditView({
               id: editing ? "automations.edit.editSubtitle" : "automations.edit.createSubtitle",
             })}
           </p>
+          {/* 旧版行只说明「保存会发生什么」，不把迁移做成额外确认：用户已经点过保存。 */}
+          {legacyMigrationTarget ? (
+            <p
+              data-testid="automation-legacy-migration-hint"
+              className="text-ui-sm leading-4 text-foreground-subtle"
+            >
+              {intl.formatMessage(
+                { id: "automations.environment.legacyMigrationHint" },
+                { device: legacyMigrationDeviceLabel },
+              )}
+            </p>
+          ) : null}
+          {targetEnvironmentOffline ? (
+            <p
+              data-testid="automation-target-environment-offline"
+              className="text-ui-sm leading-4 text-foreground-subtle"
+            >
+              {intl.formatMessage(
+                { id: "automations.environment.targetOfflineHint" },
+                { name: selectedEnvironmentLabel },
+              )}
+            </p>
+          ) : null}
         </div>
 
         {/* tab + 右侧操作 */}
@@ -2144,7 +2235,7 @@ export function AutomationEditView({
                     form="automation-edit-form"
                     data-testid={TID_AUTOMATION_FORM_SUBMIT}
                     className="inline-flex h-8 items-center rounded-lg border-0 bg-white px-3 text-ui-base font-medium text-black shadow-none outline-none transition-colors hover:bg-white/90 focus-visible:ring-0 disabled:pointer-events-none disabled:opacity-40"
-                    disabled={!submissionContextReady || saving}
+                    disabled={!submissionContextReady || submissionEnvironmentBlocked || saving}
                   >
                     {intl.formatMessage({
                       id: saving ? "automations.form.saving" : "automations.form.save",
@@ -2156,7 +2247,12 @@ export function AutomationEditView({
                     type="button"
                     data-testid={TID_AUTOMATION_RUN_NOW}
                     className="inline-flex h-8 items-center gap-1.5 rounded-lg border-0 bg-white/[0.06] px-3 text-ui-base font-medium text-foreground shadow-none outline-none transition-colors hover:bg-white/10 focus-visible:ring-0 disabled:pointer-events-none disabled:cursor-not-allowed disabled:text-foreground-subtlest disabled:opacity-40"
-                    disabled={!submissionContextReady || saving || saveAndRunPending}
+                    disabled={
+                      !submissionContextReady ||
+                      submissionEnvironmentBlocked ||
+                      saving ||
+                      saveAndRunPending
+                    }
                     onClick={() => void handleSaveAndRun()}
                   >
                     <AutomationRunNowIcon className="size-4" aria-hidden="true" />

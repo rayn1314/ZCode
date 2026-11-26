@@ -1,7 +1,8 @@
 # 定时任务列表跟随当前 workspace，并保留「全部项目」总览
 
 - 主责包：`packages/ui`
-- 跨包影响：无（`packages/services`、`packages/shared` 均未改动；列表数据源仍是本机权威的 `listAllAutomations()`，不新增服务端参数）
+- 跨包影响：无协议改动。行归属切换（多源合并、按行来源路由）见
+  [services 侧 spec](../../services/spec/automation-remote-ownership.md) D5–D7；本 spec 只描述视图作用域。
 
 ## 背景与问题
 
@@ -13,9 +14,10 @@
 第一性原则是「本机是遥控器，执行在远端计算机上」：进了哪个环境，就看哪个环境的定时任务。
 但旧行为是**反过来的**——
 
-- `automationManagementStore` 的 `loadInto` 调 `listAllAutomations()`，把**所有项目**的行灌进
-  `state.automations`（本机权威库是正确的，问题在视图层）；
-- `AutomationsSection` 直接渲染这份全量列表，于是站在项目 A 的 tab 里，会看到项目 B、C 的任务，
+- `automationManagementStore` 的 `loadInto` 并行读取**本机库 ∪ 各在线远端库**的
+  `listAllAutomations()`，把合并后的行灌进 `state.automations`（来源随行记在 `originByAutomationId`）；
+  视图作用域只决定展示哪些行，不改变行归属。
+- `AutomationsSection` 直接渲染这份（按作用域过滤后的）列表，于是站在项目 A 的 tab 里，会看到项目 B、C 的任务，
   还能点开编辑；远端项目与本地项目的行混在一起，用户无法从列表判断「现在这个环境有哪些任务」；
 - 无 workspace 上下文的挂载点（未打开项目的全局设置页）只落一张「打开一个工作区以管理它的定时任务」
   提示卡，连全局总览都看不到。
@@ -24,10 +26,10 @@
 
 ## 设计决策
 
-1. **过滤在视图层，数据源不动。** 仍然 `listAllAutomations()` 取全量、前端过滤；不新增服务端参数，
-   不改 `packages/services`、`packages/shared`，也不改 `automationManagementStore`。
-   理由：列表读的是**本机权威库**（唯一 dispatcher 所在库），行自带 `workspacePath` + `workspaceIdentity`
-   标明数据承载目标；过滤只是同一份数据的视图投影，下沉到服务层会让「跨项目总览」变成两次请求。
+1. **过滤在视图层。** 数据源是各来源环境的 `listAllAutomations()`（并行、`Promise.allSettled` 合并），
+   过滤只做前端投影，不新增服务端参数。行携带 `workspacePath` + `workspaceIdentity` 标明目标 workspace；
+   行的**归属环境**另由 `originByAutomationId` 记录，写操作按归属路由，与当前 tab 无关。
+   单源失败只把该源标成离线并在面板提示，不清空其它来源的行。
 2. **匹配口径沿用全仓唯一的 workspace 身份 key：`workspaceIdentity?.trim() || workspacePath`。**
    直接调用 `@zcode/shared` 的 `resolveWorkspaceKey`，不另发明比较方式，也不只按 path 匹配：
    远端行（如 `remote:ssh:<host>:<port>:<user>:<path>`）与同一个远端 tab 的 `workspaceIdentity` 必须能对上，
@@ -75,14 +77,15 @@
 
 其它约束：
 
-- 创建数量上限仍按**全量**行数判断（`AUTOMATION_CREATE_LIMIT` 是跨项目总量，不是当前项目内的数量）；
+- 创建数量上限按**库（来源环境）**判断（`AUTOMATION_CREATE_LIMIT` 是每个库 20 条），
+  不能拿合并后的总数去卡某一来源；表单按目标项目所属环境计数，store 与服务端事务做最终校验；
 - 深链定位（`openAutomationId`）仍对全量行解析，不受视图作用域影响；
 - 遗留目标（`legacyGoals`）只属于当前 workspace，无上下文时整段不渲染。
 
 ## 所有权与不变式
 
-- **数据源所有者不变**：`automationManagementStore` 持有全量行（本机权威库），`AutomationsSection`
-  只读投影；不新增第二份列表状态、不新增服务端查询参数。
+- **数据源所有者不变**：`automationManagementStore` 持有合并后的全量行与每行来源环境，
+  `AutomationsSection` 只读投影；不新增第二份列表状态、不新增服务端查询参数。
 - **身份比较只有一个口径**：视图过滤与全仓其它 workspace 作用域逻辑共用 `resolveWorkspaceKey`；
   禁止在这里出现「按 path 前缀比较」「按 host 比较」等第二套判定。
 - **作用域状态的所有者是组件本体**：`useState` 本地状态，跟随传入 workspace 变化时保持用户选择，
@@ -92,8 +95,8 @@
 
 ## 失败语义
 
-- `listAllAutomations()` 失败：沿用 `automationManagementStore` 既有语义——`error` 落 store、
-  列表保持上一次数据（首次加载则为空）。视图层不因过滤而改变失败展示；无上下文挂载同样只依赖这一条通道。
+- 某个来源的 `listAllAutomations()` 失败：只把该环境标成离线（`environmentStatus` + 面板「未连接」提示），
+  其它来源的行照常展示；不允许因一个来源失败清空整张列表。本机来源失败同样按此处理。
 - 行缺少 `workspacePath`（历史数据脏行）：`resolveAutomationRowWorkspaceKey` 得到空串，
   「当前项目」视图不会把它算到任何项目下；「全部项目」视图仍能看到它——宁可让用户在总览里发现脏数据，
   也不要静默丢弃。

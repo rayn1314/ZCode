@@ -23,9 +23,9 @@ export function isRemoteAutomationWorkspace(tab: WorkspaceTabState | undefined):
 
 export interface AutomationProjectOptionsScope {
   /**
-   * true = 候选并入「在线远端项目」。automation 行落在本机权威库、派发时才按 target
-   * 解析远端执行服务，所以远端项目也是一个合法目标；off-peak 只在本机调度与执行，
-   * 必须保持默认的仅本机候选。
+   * true = 候选并入「在线远端项目」。automation 行跟着目标环境走：选中远端项目就写远端库、
+   * 由该环境的循环点火；离线远端项目不进候选，避免提交到必然写作失败的环境。
+   * off-peak 只在本机调度与执行，必须保持默认的仅本机候选。
    */
   includeRemote?: boolean;
 }

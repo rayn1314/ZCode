@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IZCodeAgentService, ZCodeAgentRunAutomationNowResult } from "@zcode/services";
 import type { ZCodeAutomation } from "@zcode/shared";
-import { useAutomationManagementStore } from "@/store/automationManagementStore.js";
+import {
+  AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+  useAutomationManagementStore,
+} from "@/store/automationManagementStore.js";
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -13,6 +16,48 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const AUTOMATION: ZCodeAutomation = {
+  automationId: "automation-1",
+  title: "task",
+  cronExpr: "0 9 * * *",
+  prompt: "run",
+  workspaceKey: "/tmp/ws",
+  workspacePath: "/tmp/ws",
+  locationKind: "local",
+  recurring: true,
+  runCount: 0,
+  enabled: true,
+  lifecycleStatus: "active",
+  dispatchStatus: "idle",
+  dispatchAttempts: 0,
+  createdAt: 1,
+  updatedAt: 1,
+};
+
+function seedLocal(
+  agentService: IZCodeAgentService,
+  automations: ZCodeAutomation[] = [AUTOMATION],
+) {
+  useAutomationManagementStore.setState({
+    workspacePath: "/tmp/ws",
+    workspaceIdentity: null,
+    environments: [
+      { key: AUTOMATION_LOCAL_ENVIRONMENT_KEY, label: "Local", online: true, agentService },
+    ],
+    environmentStatus: {
+      [AUTOMATION_LOCAL_ENVIRONMENT_KEY]: {
+        key: AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+        online: true,
+        error: null,
+      },
+    },
+    originByAutomationId: Object.fromEntries(
+      automations.map((automation) => [automation.automationId, AUTOMATION_LOCAL_ENVIRONMENT_KEY]),
+    ),
+    automations,
+  });
+}
+
 describe("automationManagementStore runAutomationNow", () => {
   afterEach(() => {
     useAutomationManagementStore.setState(useAutomationManagementStore.getInitialState(), true);
@@ -22,20 +67,15 @@ describe("automationManagementStore runAutomationNow", () => {
     const pendingRun = deferred<ZCodeAgentRunAutomationNowResult>();
     const agentService = {
       runAutomationNow: vi.fn(() => pendingRun.promise),
-      listAllAutomations: vi.fn(async () => []),
+      listAllAutomations: vi.fn(async () => [AUTOMATION]),
     } as unknown as IZCodeAgentService;
 
-    useAutomationManagementStore.setState({
-      workspacePath: "/tmp/ws",
-      workspaceIdentity: null,
-    });
+    seedLocal(agentService);
 
-    const first = useAutomationManagementStore
-      .getState()
-      .runAutomationNow("automation-1", agentService);
+    const first = useAutomationManagementStore.getState().runAutomationNow("automation-1");
     const duplicate = await useAutomationManagementStore
       .getState()
-      .runAutomationNow("automation-1", agentService);
+      .runAutomationNow("automation-1");
 
     expect(duplicate).toBe("duplicate");
     expect(agentService.runAutomationNow).toHaveBeenCalledTimes(1);
@@ -52,13 +92,10 @@ describe("automationManagementStore runAutomationNow", () => {
       listAllAutomations: vi.fn(async () => []),
     } as unknown as IZCodeAgentService;
 
-    useAutomationManagementStore.setState({
-      workspacePath: "/tmp/ws",
-      workspaceIdentity: null,
-    });
+    seedLocal(agentService);
 
     await expect(
-      useAutomationManagementStore.getState().runAutomationNow("automation-1", agentService),
+      useAutomationManagementStore.getState().runAutomationNow("automation-1"),
     ).resolves.toBe("duplicate");
     expect(agentService.runAutomationNow).toHaveBeenCalledTimes(1);
     expect(agentService.listAllAutomations).not.toHaveBeenCalled();
@@ -70,19 +107,16 @@ describe("automationManagementStore runAutomationNow", () => {
         .fn()
         .mockResolvedValueOnce({ status: "queued" as const })
         .mockResolvedValueOnce({ status: "duplicate" as const }),
-      listAllAutomations: vi.fn(async () => []),
+      listAllAutomations: vi.fn(async () => [AUTOMATION]),
     } as unknown as IZCodeAgentService;
 
-    useAutomationManagementStore.setState({
-      workspacePath: "/tmp/ws",
-      workspaceIdentity: null,
-    });
+    seedLocal(agentService);
 
     await expect(
-      useAutomationManagementStore.getState().runAutomationNow("automation-1", agentService),
+      useAutomationManagementStore.getState().runAutomationNow("automation-1"),
     ).resolves.toBe("queued");
     await expect(
-      useAutomationManagementStore.getState().runAutomationNow("automation-1", agentService),
+      useAutomationManagementStore.getState().runAutomationNow("automation-1"),
     ).resolves.toBe("duplicate");
     expect(agentService.runAutomationNow).toHaveBeenCalledTimes(2);
   });
@@ -110,15 +144,9 @@ describe("automationManagementStore runAutomationNow", () => {
       ]),
     } as unknown as IZCodeAgentService;
 
-    useAutomationManagementStore.setState({
-      workspacePath: "/tmp/current",
-      workspaceIdentity: null,
-      automations: [automation],
-    });
+    seedLocal(agentService, [automation]);
 
-    await useAutomationManagementStore
-      .getState()
-      .setEnabled("automation-remote", false, agentService);
+    await useAutomationManagementStore.getState().setEnabled("automation-remote", false);
 
     expect(agentService.setAutomationEnabled).toHaveBeenCalledWith({
       workspacePath: "/tmp/remote",

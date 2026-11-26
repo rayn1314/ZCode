@@ -1,6 +1,7 @@
 /* 定时任务列表的 workspace 作用域（见 packages/ui/spec/automation-list-workspace-scope.md）。
-   列表数据仍是本机权威的全量 listAllAutomations()，这里只决定「当前项目」视图展示哪些行。
-   身份 key 沿用全仓唯一口径 workspaceIdentity?.trim() || workspacePath，不另发明比较方式。 */
+   列表数据是按来源合并后的全量行（本机 + 在线远端，来源随行携带），这里只决定「当前项目」视图展示哪些行；
+   写通道由 automationManagementStore 按行的来源环境选择。身份 key 沿用全仓唯一口径
+   workspaceIdentity?.trim() || workspacePath，不另发明比较方式。 */
 import { resolveWorkspaceKey, type ZCodeAutomation } from "@zcode/shared";
 
 export type AutomationListScope = "current" | "all";

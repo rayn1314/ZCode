@@ -52,10 +52,9 @@ P1 之后「什么时候该跑」已经是进程无关的实现，但还有三�
 导出 `start()` / `dispose()`。在 `createLocalServices` 里、`taskAutoArchiveScheduler` 同一位置装配：
 
 ```ts
-if (options?.serviceAuthorityMode === "standalone-server") {
-  automationRuntime = createServerAutomationRuntime({ services, log });
-  void automationRuntime.start();
-}
+// automationSchedulerEnabled 缺省由 authority mode 推导：只有 standalone-server 为 true。
+const automationSchedulerEnabled =
+  options?.automationSchedulerEnabled ?? options?.serviceAuthorityMode === "standalone-server";
 ```
 
 **为什么不放在 `core.ts`**：`onAutomationManualRunRequested` 必须在 `createZCodeAgentService`
@@ -64,8 +63,10 @@ if (options?.serviceAuthorityMode === "standalone-server") {
 把内部 repo/task service 暴露给包外。放在 `createLocalServices` 还天然复用了 autoArchive 的
 「按 authority mode 决定谁跑后台循环」这一既有模式，并同时覆盖 `entry-http` 形态。
 
-门控只看 `standalone-server`：`desktop-local`（桌面 Host）与 `desktop-attached-remote`
+门控缺省只看 `standalone-server`：`desktop-local`（桌面 Host）与 `desktop-attached-remote`
 （远端附着 Host）都不启动，桌面侧的循环仍由 scheduler utility process 装配。
+stdio 入口（`packages/server/src/stdioServices.ts`）显式传 `automationSchedulerEnabled: false`：
+它随桌面连接存亡，循环跟着停没有意义。
 
 ### D3｜派发执行器下沉为共享实现，桌面 host 退化为适配层
 
@@ -142,9 +143,9 @@ Bot 终态订阅、`onDynamicTaskTerminalOutcome` 终态回写、goal 桥接、`
 
 - 启动：`createLocalServices` 装配 → `ensureReady()` 建表/迁移 → off-peak 恢复跳过 →
   首轮 tick → 20 秒轮询。重复启动无副作用（循环自带幂等）。
-- 停机：`disposeServiceResourcesAndWait` 之前调用运行时 `dispose()`：停轮询、释放在途认领、关 repo。
-  与 Core 的 `shutdown`（stop HTTP → dispose services）顺序一致；Windows 上先关 repo 再让进程退出，
-  避免 EBUSY。
+- 停机：`disposeServiceResourcesAndWait` 之前调用运行时 `dispose()`：停轮询、释放在途认领、停终态订阅。
+  repo 归 agent service 所有（运行时装配时经 `onAutomationRepoReady` 复用同一实例），这里**不关闭**共享 repo，
+  由服务资源释放链路统一关闭，避免二次 close 与「先关库后派发」的窗口。
 - 派发失败：`transient` 退避（30s 起、15 分钟上限、5 次），`permanent` 直接终态并停用，
   与桌面一致。云机 executor 的失败分类依据错误语义：配置/凭据/模型不可用为 `permanent`，
   目标会话或服务暂不可用为 `transient`。

@@ -1,5 +1,6 @@
 import type { IServiceAccessor } from "@zcode/services";
 import { Event, ProxyChannel, type IChannel } from "@zcode/rpc";
+import { remoteHostIdFromWorkspaceIdentity } from "@zcode/shared";
 import { useMemo } from "react";
 import { useOptionalServices, useServices } from "@/hooks/useServices.js";
 import {
@@ -218,6 +219,26 @@ export function useWorkspaceServicesResolution(
     }),
     [connectionKind, effectiveRemoteSessionId, isRemoteTarget, resolvedServices],
   );
+}
+
+/**
+ * 在册远端 host → services 的整表快照（一次订阅，不随环境数量增减 hook）。
+ * 需要「一次看所有已知远端」的列表（定时任务多源合并）用它按 hostId 查表；
+ * 单个目标仍走 useWorkspaceServices/useWorkspaceServicesResolution，避免另造解析器。
+ */
+export function useRemoteWorkspaceServicesByHostId(): ReadonlyMap<string, IServiceAccessor> {
+  const sessionsById = useRemoteWorkspaceSessionStore((state) => state.sessionsById);
+  return useMemo(() => {
+    const byHostId = new Map<string, IServiceAccessor>();
+    for (const session of Object.values(sessionsById)) {
+      const identity = session.workspaceIdentity?.trim();
+      if (!identity) continue;
+      const hostId = remoteHostIdFromWorkspaceIdentity(identity);
+      if (!hostId || byHostId.has(hostId)) continue;
+      byHostId.set(hostId, session.services);
+    }
+    return byHostId;
+  }, [sessionsById]);
 }
 
 export function useWorkspaceServices(

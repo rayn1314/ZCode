@@ -58,6 +58,8 @@ describe("resolveAutomationActionErrorToastId", () => {
 const readyInput: AutomationSubmitDisabledReasonInput = {
   workspaceTargetRequired: false,
   hasWorkspace: true,
+  environmentOffline: false,
+  createLimitReached: false,
   modelStatus: "ready",
   selectionInvalid: false,
   modelMissing: false,
@@ -139,6 +141,19 @@ describe("resolveAutomationSubmitDisabledReason", () => {
         reasoningLevel: "",
       }),
     ).toEqual({ id: "automations.form.submit.modelNotInCatalog" });
+  });
+
+  it("目标环境离线或该库已满时先于模型侧原因提示", () => {
+    expect(
+      resolveAutomationSubmitDisabledReason({
+        ...readyInput,
+        environmentOffline: true,
+        selectionInvalid: true,
+      }),
+    ).toEqual({ id: "automations.form.submit.environmentOffline" });
+    expect(
+      resolveAutomationSubmitDisabledReason({ ...readyInput, createLimitReached: true }),
+    ).toEqual({ id: "automations.form.submit.createLimit" });
   });
 
   it("档位缺失单独提示，全部就绪返回 null", () => {
