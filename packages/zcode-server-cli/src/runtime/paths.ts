@@ -1,12 +1,26 @@
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import {
+  SESSION_MAILBOX_DIR_NAME,
+  SESSION_MAILBOX_ROOT_ENV,
+  ZCODE_DATA_ROOT_ENV,
+} from "@zcode/shared";
 import { ZCODE_DATA_ROOT_SUFFIX } from "@zcode/shared";
 import { getIdentityDataRootForBaseDir } from "@zcode/shared/identity-paths-node";
 
 export interface ServerLayout {
   readonly dataBaseDir: string;
   readonly serverRoot: string;
+  /**
+   * root 形态反推的身份数据根（`{dataBaseDir}/.zcode<suffix>`）；root 不呈标准形态时为 null。
+   *
+   * 远端数据根的推导基准是 serverRoot 形态而非被启动 bundle 的编译期后缀：fork 构建漏
+   * define 或资产来源混用都会产出无身份后缀的 bundle，若由它推导数据根，自建远端会把
+   * 业务数据写进 serverRoot 下的空目录（2026-11-26 云机事故，连接成功但项目/任务/会话
+   * 全不可见）。spec：packages/server/spec/remote-runtime-isolation.md。
+   */
+  readonly identityDataRoot: string | null;
   readonly releasesDir: string;
   readonly runDir: string;
   readonly currentFile: string;
@@ -42,9 +56,12 @@ export function resolveServerLayout(serverRoot = getDefaultServerDataRoot()): Se
   const root = resolve(serverRoot);
   const runDir = join(root, "run");
   const dataBaseDir = inferDataBaseDir(root);
+  const rootSuffix = inferServerRootIdentitySuffix(root);
   return {
     dataBaseDir,
     serverRoot: root,
+    // root 形态可解析时才给出身份数据根；怪异显式 root 不猜，由调用方保持既有隔离语义。
+    identityDataRoot: rootSuffix === null ? null : join(dataBaseDir, `.zcode${rootSuffix}`),
     releasesDir: join(root, "releases"),
     runDir,
     currentFile: join(root, "current.json"),
@@ -97,20 +114,62 @@ export async function resolveCanonicalServerLayout(
   return resolveServerLayout(await resolveCanonicalServerRoot(serverRoot));
 }
 
-function inferDataBaseDir(serverRoot: string): string {
-  const parent = dirname(serverRoot);
-  const serverName = basename(serverRoot);
-  const parentName = basename(parent);
-  // 两种身份布局都要认，否则显式 root 的 baseDir 推断会退化成 serverRoot 本身：
-  // 本地默认 `{base}/.zcode{suffix}/server`（后缀在 .zcode 段），远端沿用 `{base}/.zcode/server{suffix}`（后缀在 server 段）。
+/**
+ * serverRoot 形态反推的数据根身份后缀；不呈标准形态返回 null。
+ *
+ * 认两种形态，`<suffix>` 不要求等于编译期后缀——远端显式 root 的历史形态优先：
+ * - `{base}/.zcode/server<suffix>`（远端部署形态，如 `server-rayn`）；
+ * - `{base}/.zcode<suffix>/server`（本地默认形态，自建如 `.zcode-rayn/server`）。
+ */
+export function inferServerRootIdentitySuffix(serverRoot: string): string | null {
+  const root = resolve(serverRoot);
+  const serverName = basename(root);
+  const parentName = basename(dirname(root));
   if (serverName === "server" && parentName === `.zcode${ZCODE_DATA_ROOT_SUFFIX}`) {
-    return dirname(parent);
+    return ZCODE_DATA_ROOT_SUFFIX;
   }
-  if (serverName === `server${ZCODE_DATA_ROOT_SUFFIX}` && parentName === ".zcode") {
-    return dirname(parent);
-  }
-  // 非标准的显式 server root 仍保持隔离，不向其父目录扩散 Agent/SQLite 数据。
-  return serverRoot;
+  // 远端显式 root：后缀段不再要求与编译期常量相等。root 的形态是部署方给出的事实，优先于
+  // 被启动 bundle 的构建 define——2026-11-26 事故即无身份 bundle 连 server-rayn root，由
+  // bundle 后缀推出空数据根，业务数据写进 serverRoot 下的空目录。
+  if (parentName !== ".zcode") return null;
+  if (serverName === "server") return "";
+  return serverName.startsWith("server-") ? serverName.slice("server".length) : null;
+}
+
+function inferDataBaseDir(serverRoot: string): string {
+  // 两种标准形态的 baseDir 都是 root 的祖父目录（本地 `{base}/.zcode<suffix>/server` 与远端
+  // `{base}/.zcode/server<suffix>` 同构）；其余显式 root 保持隔离，不向父目录扩散。
+  return inferServerRootIdentitySuffix(serverRoot) === null
+    ? resolve(serverRoot)
+    : dirname(dirname(resolve(serverRoot)));
+}
+
+/** env key 定义在 @zcode/shared；server 远端启动命令与本地 spawn env 同源拼写。 */
+const ZCODE_DATA_ROOT_ENV_KEY = ZCODE_DATA_ROOT_ENV;
+
+/**
+ * server-core 的启动 env：在宿主 env 之上锚定数据根与 mailbox 根。
+ *
+ * 数据根按 serverRoot 形态显式注入，不依赖被启动 bundle 的编译期后缀（见 identityDataRoot
+ * 注释）。官方形态（后缀为空串）不注入，启动命令与历史逐字节一致；root 形态带后缀时注入
+ * `ZCODE_DATA_ROOT` / `ZCODE_MAILBOX_ROOT`——server-core 的 paths 以 env 优先，注入即全覆盖。
+ *
+ * server-core 只由 server-cli 拉起（systemd unit / detached fallback / update handoff 三条
+ * 路径都汇聚到 Supervisor 的 fork），因此这里是数据根注入的唯一单点。
+ */
+export function buildServerCoreLaunchEnv(
+  layout: ServerLayout,
+  baseEnv: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  if (!layout.identityDataRoot) return baseEnv;
+  // 官方形态（后缀为空串）不注入：远端启动命令与历史逐字节一致，零行为变更。
+  // 仅 root 形态带身份后缀时锚定——那正是自建远端，也是 2026-11-26 漂移事故的修复点。
+  if (!inferServerRootIdentitySuffix(layout.serverRoot)) return baseEnv;
+  return {
+    ...baseEnv,
+    [ZCODE_DATA_ROOT_ENV_KEY]: layout.identityDataRoot,
+    [SESSION_MAILBOX_ROOT_ENV]: join(layout.identityDataRoot, SESSION_MAILBOX_DIR_NAME),
+  };
 }
 
 export function stablePathId(pathValue: string): string {

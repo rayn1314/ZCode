@@ -22,6 +22,7 @@ import {
 import { requestControl } from "./ipc/controlClient.js";
 import type { ServiceDescriptor } from "./platform/serviceManager.js";
 import {
+  buildServerCoreLaunchEnv,
   resolveCanonicalServerLayout,
   resolveServerLayout,
   validateUninstallTarget,
@@ -502,11 +503,16 @@ async function runServe(
         const runtimeNode = runtimeRoot
           ? join(runtimeRoot, process.platform === "win32" ? "node.exe" : "node")
           : process.execPath;
-        const inheritedEnv = {
+        // 数据根按 serverRoot 形态显式锚定，不依赖被启动 bundle 的编译期后缀：fork 构建漏
+        // define 或资产混用会产出无身份 bundle，由它推导会把业务数据写进 serverRoot 下的空
+        // 目录（2026-11-26 云机事故：连接成功但项目 / 任务 / 会话全不可见）。
+        // 该注入点是 systemd unit / detached fallback / update handoff 三条远端启动路径的
+        // 唯一汇聚点，注入一次即全覆盖。
+        const inheritedEnv = buildServerCoreLaunchEnv(layout, {
           ...process.env,
           ZCODE_DATA_BASE_DIR: layout.dataBaseDir,
           ZCODE_SERVER_ROOT: layout.serverRoot,
-        };
+        });
         const releaseWiring = runtimeRoot
           ? createReleaseAgentWiring(runtimeRoot, runtimeNode, inheritedEnv)
           : runtimeOptions.bundledAgentWiring;

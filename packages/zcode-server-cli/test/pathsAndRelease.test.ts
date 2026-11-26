@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, readdir, realpath, symlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { SESSION_MAILBOX_ROOT_ENV, ZCODE_DATA_ROOT_ENV } from "@zcode/shared";
 import { createDaemonServiceDescriptor } from "../src/platform/serviceManager.js";
 import {
+  buildServerCoreLaunchEnv,
+  inferServerRootIdentitySuffix,
   resolveCanonicalServerLayout,
   resolveCredentialsFilePathForDataBaseDir,
   resolveServerLayout,
@@ -125,5 +128,49 @@ describe("server credential path", () => {
     expect(resolveCredentialsFilePathForDataBaseDir("/base")).toBe(
       join("/base", ".zcode", "v2", "credentials.json"),
     );
+  });
+});
+
+describe("server root identity inference", () => {
+  // 2026-11-26 事故回归：无身份 bundle 连 `server-rayn` root 时，若后缀只认编译期常量，
+  // baseDir 会退化成 serverRoot 自身，数据根漂进 serverRoot 下的空目录（连接成功但业务
+  // 数据全不可见）。root 的形态是部署事实，必须优先于 bundle 的构建 define。
+  it("reads the identity suffix from the remote explicit root shape", () => {
+    expect(inferServerRootIdentitySuffix("/root/.zcode/server-rayn")).toBe("-rayn");
+    expect(inferServerRootIdentitySuffix("/root/.zcode/server")).toBe("");
+  });
+
+  it("returns null for roots that do not follow either standard shape", () => {
+    expect(inferServerRootIdentitySuffix("/root/.zcode/server-rayn/nested")).toBeNull();
+    expect(inferServerRootIdentitySuffix("/opt/zcode")).toBeNull();
+  });
+
+  it("derives base dir and identity data root from the remote explicit root", () => {
+    const layout = resolveServerLayout("/root/.zcode/server-rayn");
+    expect(basename(layout.dataBaseDir)).toBe("root");
+    expect(basename(layout.identityDataRoot ?? "")).toBe(".zcode-rayn");
+  });
+
+  it("keeps the official shape untouched: no launch env injection", () => {
+    const layout = resolveServerLayout("/root/.zcode/server");
+    expect(basename(layout.identityDataRoot ?? "")).toBe(".zcode");
+    // 官方形态后缀为空串：不注入任何数据根 env，启动命令与历史逐字节一致。
+    expect(buildServerCoreLaunchEnv(layout, { PATH: "/usr/bin" })).toEqual({ PATH: "/usr/bin" });
+  });
+
+  it("anchors data root and mailbox root for a suffixed remote root", () => {
+    const layout = resolveServerLayout("/root/.zcode/server-rayn");
+    const identityDataRoot = layout.identityDataRoot ?? "";
+    expect(buildServerCoreLaunchEnv(layout, { PATH: "/usr/bin" })).toEqual({
+      PATH: "/usr/bin",
+      [ZCODE_DATA_ROOT_ENV]: identityDataRoot,
+      [SESSION_MAILBOX_ROOT_ENV]: join(identityDataRoot, "mailbox"),
+    });
+  });
+
+  it("does not leak data root env for a non-standard explicit root", () => {
+    const layout = resolveServerLayout("/opt/zcode-runtime");
+    expect(layout.identityDataRoot).toBeNull();
+    expect(buildServerCoreLaunchEnv(layout, { PATH: "/usr/bin" })).toEqual({ PATH: "/usr/bin" });
   });
 });

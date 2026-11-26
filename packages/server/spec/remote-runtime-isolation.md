@@ -90,3 +90,52 @@ schema 兼容性：上游官方只有一套代码，production / preview 共享 
 - 手工 SSH 部署 / `zcode-server-cli` 直启远端 server 的场景不经 `buildRemoteServerCommand`，
   需要自设 `ZCODE_DATA_ROOT`（文档行为，不在本轮代码范围）。
 - agent wrapper 模板文本变化会触发一次远端 agent 重传（官方与自建各一次），语义不变。
+
+## 2026-11-26 事故：无身份后缀的远端 bundle 把数据根漂进空目录
+
+现场（SSH 云机 115.190.152.164，自建版 `sourceServerId` 92424677，桌面显示「连接成功、
+左侧导航栏打不开」）：
+
+1. 11-01 首装时远端启动命令带 `ZCODE_DATA_ROOT="$HOME/.zcode-rayn"`（当时 bundle 与
+   root 均带 `-rayn` 身份），业务数据全部落在 `/root/.zcode-rayn`（1510 会话 / 402 任务 /
+   provider 配置）。
+2. 11-26 18:32 重新部署的远端 release 是**无身份后缀**的 fork 构建（bundle 内
+   `ZCODE_DATA_ROOT_SUFFIX` 为空串，`.zcode-rayn` 字样 0 次；构建漏 define 或资产来源
+   混用均可产生该产物）。server-cli 的 `inferDataBaseDir` 不认 `server-rayn` 这种 root
+   形态（只认编译期后缀拼出的名字），`dataBaseDir` 退化为 serverRoot 自身，fork
+   server-core 时注入 `ZCODE_DATA_BASE_DIR=/root/.zcode/server-rayn`。
+3. server-core 数据根 = `join(dataBaseDir, ".zcode" + suffix)` = 空目录
+   `/root/.zcode/server-rayn/.zcode`。连接层全绿（server ready、attachment online、
+   workspace 绑定成功、Environment sync applied），业务层 `project.not-found` 反复失败、
+   任务与会话全不可见。数据零丢失，全部历史仍在 `/root/.zcode-rayn`。
+
+根因不是「漏注一个 env」，而是**数据根推导基准错了**：server-core 按被启动 bundle 的
+编译期后缀推导，而 bundle 与 root 形态可能不一致（fork 构建漏 define、本地资产缺失回落
+官方产物）。推导基准必须是 serverRoot 形态——它由部署方显式给出，是这一侧唯一可靠的事实。
+
+## 设计增量：数据根由 serverRoot 形态唯一决定（2026-11-26 起）
+
+- `inferDataBaseDir` 扩展为同时认 `{base}/.zcode/server<suffix>` 与
+  `{base}/.zcode<suffix>/server` 两种形态；`<suffix>` 不再要求等于编译期后缀，
+  远端显式 root 的历史形态优先。
+- `resolveServerLayout` 派生 `identityDataRoot`：root 形态可解析时为
+  `{dataBaseDir}/.zcode<suffix>`，无法解析时为 null（怪异显式 root 保持既有隔离语义）。
+- server-cli fork server-core 时，**root 形态带后缀即显式注入** `ZCODE_DATA_ROOT` 与
+  `ZCODE_MAILBOX_ROOT`（值取自 `identityDataRoot`）。server-core 的数据根由启动方锚定，
+  不再依赖被启动 bundle 的编译期后缀：
+  - 官方形态（`~/.zcode/server`，后缀为空串）不注入，远端启动命令与历史逐字节一致；
+  - 该注入点是所有远端启动路径（systemd unit / detached fallback / update handoff）的
+    唯一汇聚点——server-core 只由 server-cli 拉起，注入一次即全覆盖。
+- `transportAdapter` 的 `serve --daemon` 环境只携带 runtimeEnv 与网络边界；数据根不在此
+  第三处重复拼写，由 server-cli 的 root 形态注入覆盖（注释不再声称与
+  `buildRemoteServerCommand` 同语义）。
+
+## 所有权与不变式（增量）
+
+- **数据根单一事实源**：远端 server 数据根 = serverRoot 形态反推的身份根，不由 bundle
+  编译期后缀决定，也不由桌面侧构建后缀决定。三者不一致时以 serverRoot 为准。
+- **自愈方向**：root 形态带后缀而 bundle 不带时，按 root 形态显式修正；root 形态与
+  bundle 均不带时保持官方共享根语义。任何一侧都不静默使用空目录。
+- **部署资产同构要求**：进入远端部署链的 release 必须与客户端身份同构（fork 客户端不得
+  部署无身份后缀的产物）；该约束由资产生成链保证，运行时注入只兜底形态不一致，
+  不替代资产侧修复。

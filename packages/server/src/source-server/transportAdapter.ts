@@ -607,7 +607,14 @@ class BackendSourceServerTransportAdapter implements SourceServerTransportAdapte
     return await collectCommand(await backend.exec(command));
   }
 
-  /** `serve --daemon` 的环境赋值；语义与 v3.15.1 `buildRemoteServerCommand` 一致。 */
+  /**
+   * `serve --daemon` 的环境赋值：只携带 runtimeEnv 与网络边界。
+   *
+   * 数据根不在此处拼写：server-core 由 server-cli 拉起，其数据根按 serverRoot 形态在
+   * server-cli 单点注入（`buildServerCoreLaunchEnv`）。此处再拼一份会形成第三处派生，
+   * 与 v3.15.1 `buildRemoteServerCommand` 的全量 env 段不是同一职责——历史注释声称的
+   * 「语义一致」在 2026-11-26 数据根漂移事故后不再成立，特此更正。
+   */
   private async buildDaemonEnvironment(
     backend: IRemoteBackend,
     context: TransportContext,
