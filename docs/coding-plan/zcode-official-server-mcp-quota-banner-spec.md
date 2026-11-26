@@ -1,6 +1,6 @@
 # ZCode 官方 Server MCP：不可用时的输入框提示（额度耗尽 / 无 Coding Plan 权益）规格
 
-- 状态：T1（服务端错误码 → 输入框提示）已实现；T2（退登换 API Key 的本地分类）未实现，见 §10.2
+- 状态：T1（服务端错误码 → 输入框提示）已实现；T2（退登换 API Key 的本地分类）未实现，见 §10.2。2026-11-27 复核确认 §2.3 原“一个字节都不会发出”的前提已过时，当前代码以匿名请求交给服务端判定的路径为准。
 - 当前统一鉴权与 scope 事实见 `zcode-official-server-mcp-auth-spec.md`；本文只维护 quota/banner 产品行为。
 - 前置：`zcode-official-server-mcp-client-phase-1-spec.md`（下称 "phase-1"）。信任判定口径、身份头集合、
   凭证解析与失败分类全部沿用 phase-1，本文不重复
@@ -8,7 +8,7 @@
 - 驱动需求：官方 Server MCP 有权益门槛与每日配额。两者任一不通过时，用户在界面上得不到任何解释，
   只能看到模型"工具调用失败了"然后自行猜测
 - 文中行号取自 2026-08-20 的 staging，仅用于定位，会随代码漂移；§4 的契约以服务端
-  `internal/domain/servermcp/toolerror.go` 为准
+  `internal/domain/servermcp/toolerror.go` 为准。2026-11-27 的客户端复核位置另在 §2.3、§10.2 标注。
 
 ## 1. 目标
 
@@ -44,17 +44,45 @@ MCP 的 in-band `isError: true` 在 CLI 侧算**成功执行**：`turn-tools.ts:
 
 ⇒ 提示不能依赖 row 的错误态，只能靠**工具结果自身携带结构化标识**。
 
-### 2.3 "退登换 API Key" 这条路径根本不会发请求
+### 2.3 "退登换 API Key" 会匿名请求，HTTP 连接状态链已存在
 
 这是本次要覆盖的第二个场景，也是最容易被漏掉的一个：
 
 用户先以 Coding Plan 登录、配好了官方 MCP，之后退出登录改用 API Key。此时
 `resolveOfficialMcpCredentials`（`packages/services/src/official-mcp/officialMcpCredentials.ts:173`）
-判定为 `official_auth_plan_required`，按 phase-1 §6.3.3 **一个字节都不会发出**；官方 MCP 连接失败，
-工具不进注册表，模型也就无从调用。
+可能判定为 `official_auth_plan_required`，但**这不等于“一个字节都不会发出”**。
 
-⇒ 服务端的权益错误码在这条路径上**永远到不了客户端**。而该失败分类目前只写进日志
-（`apps/zcode-cli/packages/adapters/src/mcp/index.ts:898`），没有进入 `McpServerStatus`，UI 取不到。
+2026-11-27 源码复核（main@2de173d8）确认的当前链路：
+
+- HTTP：`apps/zcode-cli/packages/adapters/src/mcp/official-auth.ts:170-183` 身份头解析失败时只记
+  `fallback: "anonymous"` 日志，**不抛错**；`:223-230` 继续用 `baseFetch` 发出无身份请求。
+- 服务端可能返回 JSON-RPC 3101 `coding_plan_required`；HTTP 响应分类在
+  `apps/zcode-cli/packages/adapters/src/mcp/official-auth.ts:342-375` 已能识别该码。
+- **HTTP 连接/initialize 阶段的状态链已经存在**：`official-auth.ts:234-249` 对
+  `tools/call` 以外的响应上报诊断；`index.ts:1341-1365` 的 `rememberServerResponse` 只把
+  无 span 且当前仍在 `connecting` 的响应按 server 保存，明确排除 `tools/call`。连接失败时，
+  `index.ts:2235-2313` 的 `failConnection` 用该诊断确定 `failureKind` 并写入
+  `McpServerStatus`，因此此阶段的 3101 会成为 `coding_plan_required`，不是只写日志。
+- shared 协议也已有这个分类：`packages/shared/src/zcode-protocol/index.ts:861-883` 的
+  `MCP_SERVER_FAILURE_KINDS` 包含 `coding_plan_required`。这里的稳定分类是
+  `coding_plan_required`，不是 `official_auth_plan_required`；后者仍是本地身份解析失败原因。
+- stdio：`apps/zcode-cli/packages/adapters/src/mcp/index.ts:1401-1411` 把
+  `official_auth_plan_required` 作为 `_meta` 失败原因下发给插件，并写日志；它**不写入连接失败状态**
+  （`lastOfficialAuthKind` 也不记录 stdio 的这次缺失），所以 stdio 路径不能照搬 HTTP 的连接状态结论。
+
+⇒ 因此，“服务端的权益错误码在这条路径上永远到不了客户端”只对**本地阻断零请求**的旧假设成立，
+对当前 HTTP 实现不成立。HTTP 连接诊断、`failureKind` 与协议枚举已经接通；T2 仍未实现，
+剩余缺口按路径分别是：
+
+- **`tools/call`**：响应诊断被 `official-auth.ts:236-237` 和 `index.ts:1348` 排除在连接状态提升之外，
+  仍只走工具结果/span 通道；
+- **stdio 身份缺失**：只写日志和 `_meta`，没有进入 MCP 连接状态；
+- **banner**：当前只从 tool row 的 `display.unavailable` 取事实，不消费已有的 MCP status；
+  因而 HTTP 连接/initialize 失败即使已经写入状态，也仍没有提示。
+
+T2 应补齐的是「`tools/call` / stdio 失败 → MCP 状态 → banner」的剩余接线，同时让 banner 消费
+已存在的 HTTP 连接状态，而不是继续假设请求不会发出或连接状态尚未存在。
+具体状态来源选 A 还是 B，见 §10.2；无论选哪种，UI 都不能只依赖 tool row。
 
 ### 2.4 MCP 路由不验套餐
 
@@ -73,7 +101,7 @@ MCP 的 in-band `isError: true` 在 CLI 侧算**成功执行**：`turn-tools.ts:
 
 - 服务端把两类失败类型化，并在 tool result 上带出结构化标识；
 - 客户端解析该标识，经 tool result display → v4 row → banner；
-- 客户端把本地 `official_auth_plan_required` 分类提升进 MCP 状态，覆盖 2.3 的场景；
+- 客户端把 `official_auth_plan_required` 提升进 MCP 状态，覆盖 2.3 的场景；具体来源待 §10.2 裁决；
 - 双语文案、去重与优先级规则、相应测试。
 
 ### 3.2 范围外
@@ -156,10 +184,10 @@ tool error 的 text content 下发（`IsError: true`）：
 
 ## 6. 客户端实现（`z-code`，已完成 T1）
 
-| 触发源 | 场景                                    | 信号                               | 状态             |
-| ------ | --------------------------------------- | ---------------------------------- | ---------------- |
-| T1     | 有凭证、请求已发出：配额耗尽 / 套餐失效 | tool error content 的 `error_code` | 已实现           |
-| T2     | 退登换 API Key、未登录：请求不发出      | 本地 `official_auth_plan_required` | 未实现，见 §10.2 |
+| 触发源 | 场景                                                   | 信号                                                                    | 状态             |
+| ------ | ------------------------------------------------------ | ----------------------------------------------------------------------- | ---------------- |
+| T1     | 有凭证、请求已发出：配额耗尽 / 套餐失效                | tool error content 的 `error_code`                                      | 已实现           |
+| T2     | 退登换 API Key、未登录：HTTP 匿名请求或 stdio 身份缺失 | 本地 `official_auth_plan_required` 或服务端 3101 `coding_plan_required` | 未实现，见 §10.2 |
 
 ### 6.1 契约单一声明处
 
@@ -275,9 +303,13 @@ i18n key 已补 en-US / zh-CN 双份。
 
 1. **`rows.window` 是窗口视图**：会话滚动很远后旧标识可能不在窗口内，banner 随之消失。
    刚发生的调用一定在窗口内，可接受；若要严格保留，需把它提升为会话级 state 而不是 row 字段。
-2. **T2（退登换 API Key）未实现**。那条路径上客户端本地就判 `official_auth_plan_required`、
-   请求根本不发出，服务端 code 永远到不了客户端；要覆盖它需把该分类从日志提升进 `McpServerStatus`
-   并让 UI 回落到它。代价是 API Key 模式下每个新会话都会提示一次（可关闭），是否要做由产品定。
+2. **T2（退登换 API Key）未实现，但 HTTP 连接状态链已存在**。当前 HTTP 会匿名发请求，服务端可用
+   3101 `coding_plan_required` 给出权威判定；连接/initialize 阶段的响应诊断会经 `rememberServerResponse`
+   与 `failConnection` 写入 `McpServerStatus.failureKind = "coding_plan_required"`，shared 协议枚举也已包含
+   该值。尚缺的是三段接线：`tools/call` 响应不提升为连接诊断；stdio 身份缺失只写日志和 `_meta`；
+   banner 不消费 MCP status，仍只读 tool row 的 `display.unavailable`。因此连接/initialize 失败虽已有状态，
+   没有 tool row 时仍无提示；必须按 §10.2 选定唯一状态来源，并同时覆盖「有 tool row」和
+   「无 tool row」两条展示路径。
 3. **MCP in-band `isError` 仍保持 row `status: "success"`**（未改现状），banner 也不接管
    composer error——两者是独立的信息通道。
 4. **`internal_error` 不弹提示**。它是服务端对其它一切失败的兜底掩码，用户无法自助解决。
@@ -285,3 +317,22 @@ i18n key 已补 en-US / zh-CN 双份。
    输入框浮层的 MCP 额度那一格里可看。
 6. **official 标记必须全链路不丢**：Plugin 配置 → descriptor → `mcpPresentation` → display 构造点，
    任何一环丢掉，就退化为"任何 MCP 都能伪造 Coding Plan 提示"。改动这几处时需保持该不变量。
+
+### 10.2 待裁决的唯一状态来源（2026-11-27）
+
+T2 不是“是否提示”的问题，而是“由谁判定并写入状态”。必须二选一，不能两套都写、再在 UI 合并：
+
+- **A：本地阻断、零请求。** 身份解析为 `official_auth_plan_required` 时直接不调用 `baseFetch`，把
+  `official_auth_plan_required` 提升为 MCP 连接失败状态，再进 banner。好处是不会把无身份请求发到服务端；
+  代价是改变当前 HTTP 行为，客户端要承担权益判定，stdio 仍需明确如何把身份缺失映射为连接失败。
+- **B（推荐）：保留匿名请求，服务端权威判定。** 延续 `official-auth.ts:170-183,223-230` 的现状，
+  由服务端 3101 产生 `coding_plan_required`；沿用 HTTP 连接/initialize 阶段已经写入 MCP 状态的链路，
+  再补 `tools/call`、stdio 身份缺失到状态的映射和 banner 消费。stdio 的身份缺失目前只作为
+  `_meta` 原因交给插件，不伪造 HTTP 连接失败；若纳入本方案，需明确映射为同一稳定状态分类。
+  好处是与当前实现一致、服务端是权益事实 owner；代价是无身份请求仍会发出，且无 tool row 时
+  （initialize/连接阶段失败）必须由已有 MCP 状态补提示。
+
+推荐 B，但这是**需要用户裁决的产品／安全取舍**，本文不擅自改代码。现有 HTTP 连接状态链是事实，
+不代表 B 已完整实现；裁决前不得把剩余的 `tools/call`、stdio 或 banner 接线写成已完成。
+无论选哪种，banner 的唯一入口都必须同时消费 MCP 状态与 tool row 的 `display.unavailable`；去重仍按
+server + 调用／状态标识，模型额度优先级、可关闭、不阻断输入等现有合同不变。

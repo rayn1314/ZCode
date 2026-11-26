@@ -2,6 +2,10 @@
 
 状态：2026-10-23 版本已实施，验证范围见[覆盖矩阵 SCT 节](../testing/conversation-session-e2e-coverage-matrix.md)。源码基线：`staging@a06fccd0db`。第 0 节为 2026-11-02 修订，验证范围同样见覆盖矩阵。
 
+2026-11-27 复核更新：4.0 后独立 CLI 的 send 回执新增可选 `sessionTitle` 展示字段。`apps/zcode-cli/packages/bootstrap/src/cli-session-control/module.ts:126-138` 从 session store 读取标题；`:333-345` 把它放进 `operation`；`:382-445` 把它带进 send 结果。**仅展示，不参与路由、去重、owner 判定或请求摘要**，因此不改变本文的幂等与 owner 合同。
+
+当前复核源码基线为 `main@2de173d8`；旧 `staging@a06fccd0db` 是历史实施基线，仍保留作为实现证据。跨进程 owner 仍未实现：`apps/zcode-cli/packages/bootstrap/src/cli-session-control/contract.ts:15-23` 仍明确“当前 adapter 不拥有跨进程 owner 路由”。本进程 epoch、roots Map、receipts Map 和只读观察不变，`sessionTitle` 不新增第二份 owner 状态。
+
 用户已批准按本设计实施：独立 CLI 和 App 两种运行位置、独立核心包、端口注入和独立单测；对外 MCP 不在本期范围。以下合同对应本期实现，具体运行证据和未验证范围已登记到覆盖矩阵，不把实现完成等同于发布。后台 CLI 先采用本文的发起 runtime 托管及退出收口策略；跨进程目标无法确认 owner 时拒绝写入，禁止静默另起同一历史。
 
 ## 0. 统一工具名与会话 ID 参数（2026-11-02 修订）

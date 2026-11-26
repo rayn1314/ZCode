@@ -1,12 +1,12 @@
 # Model Switch Context Window Guard Implementation Plan
 
-> 状态（2026-07-15）：历史方案，已被 V4 composer 迁移裁决取代，当前尚未恢复“切换模型前自动压缩”守卫。
+> 状态（2026-11-27 复核；最后实质更新 2026-07-15）：旧 `ChatInputToolbar` / `useToolbarModelChange` 实施路径已随 V4 退役，本文旧 Task 仅供追溯；产品守卫仍未实现，需按 V4 重写施工计划。
 > 待实施的 V4 产品语义以
 > `docs/superpowers/specs/2026-06-10-model-switch-context-window-guard-design.md` 为准；迁移事实见
 > `docs/v4-refactor/m5-composer-parity.md` 与 `docs/v4-refactor/m6-model-selection-parity.md`。
-> 下文旧 `ChatView` / `ChatInputToolbar` 路径仅供追溯。
+> 下文旧 `ChatView` / `ChatInputToolbar` 路径及 Task 1–6 均不要再执行。
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** 旧 Task 已冻结，仅供追溯。实施前先按本文「V4 修订施工合同」重写计划，不要从旧 Task 1 开始。
 
 **Goal:** Prevent active-task model switches when the target model context window is smaller than the current session context, offering compression first and switching only if compression brings usage under the target window.
 
@@ -15,6 +15,32 @@
 **Tech Stack:** React 19, Zustand, Vitest, TypeScript, existing ZCode UI components, existing model provider metadata helpers.
 
 ---
+
+## V4 修订施工合同（2026-11-27）
+
+旧计划的文件结构（`packages/ui/src/chat-input-toolbar/**`、`ChatView.tsx`、`ChatInputToolbar.tsx`）已随 V4 退役，实施时按下面重写，不要沿用旧 Task。
+
+当前 V4 接线点（源码基线 main@2de173d8）：
+
+- `packages/ui/src/v4/SessionPane.tsx:5226-5328` `handleSelectModel`：走 `configCommandBarrier.enqueue` + `dispatchConfigCas("switchModelConfig", …, { targetSessionId })`，只在 ACK 为 `accepted` / `noop` / `duplicate` 后确认草稿；已有按会话归属的 single-flight（`modelSelectionFlightsRef`）与 Highspeed 模型锁。守卫需要挂在确认草稿之前、ACK 之后。
+- `packages/ui/src/v4/SessionPane.tsx:5445-5463` `handleSendCompressionCommand`：目前 `void dispatchSlashCommand(...)`，**没有返回 Promise，也没有完成回执**。守卫要真正等压缩完成，必须先给这条路补上可 await 的完成信号，不能拿“命令已发出”当压缩完成。
+
+目标行为（顺序不可颠倒）：
+
+1. 解析目标模型的 context window；
+2. 读取当前会话 usage；
+3. 超限时先弹确认（warning 对话框）；
+4. 用户确认后，**真正等到压缩完成**再继续；
+5. 压缩完成后重读 usage；
+6. 仍超目标窗口则取消切换并给出提示，绝不静默切换。
+
+必须保留的既有约束：busy 任务不得触发压缩（`isTaskRuntimeBusy`）；沿用每个会话的 single-flight；保持 Highspeed 模型锁；`desktop-continuous` 与 `web-replayable` 都复用同一条 `/compact` 路径。
+
+验收口径：pending E2E 不算通过；必须给出桌面端可复现的运行证据，且压缩完成与 usage 重读都要有实际观测，不能靠 sleep 或“已发出”推断。
+
+---
+
+以下为冻结的历史计划（2026-06-10 / 2026-07-15），仅作追溯。
 
 ### File Structure
 

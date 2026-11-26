@@ -1,5 +1,15 @@
 # 工作区独立面板布局
 
+## 4.0 复核边界（2026-11-27）
+
+4.0 只改了历史辅助对话／子会话导航：Side Pane launcher 新增「历史辅助对话」一次性列表，选中历史项仍按既有路径激活 child tab；这不改变面板尺寸、3px 间距、Snap 结论或下文布局合同。相关代码在 `packages/ui/src/app-shell/AnimatedSidePanePanel.tsx` 与 `packages/ui/src/v4/SessionPane.tsx`，不是新的独立面板实现。
+
+Snap 相关缺口（2026-11-27 复核）：
+
+- **Snap 不属于自绘窗控／独立面板方案的承诺**。本文及既有 Windows E2E 只验证自绘最小化／最大化／关闭，以及系统原生最大化按钮自身的 Snap Layout；自绘 Header 拖到屏幕边缘触发 Snap、自绘最大化按钮弹出 Snap Layout，均不属于当前验收范围，不能把系统按钮的既有行为记成自绘窗控已经支持 Snap。
+- 4.0 **未引入** `WM_NCHITTEST`、`HTMAXBUTTON` 或 Snap Layout 相关实现；不要把 Snap 缺失记成 4.0 回归，也不要把「自绘窗控」扩大成「自绘 Snap」。
+- 若产品需要 Snap 可用性（例如自绘 Header 拖到屏幕边缘触发 Snap，或自绘最大化按钮提供 Snap Layout），应另立 **Windows 原生窗口能力任务**，明确命中测试与系统行为边界，不在本文的 React 布局方案里补实现。
+
 ## 目标
 
 桌面和宽屏 Web 保持侧栏，将原本共用外框的会话与 Side Pane 拆成独立面板；窗口根背景、侧栏保持原语义。
@@ -75,7 +85,7 @@ Windows/Linux 复用同一内联窗控组件，28px 按钮、16px 图标、2px �
 
 - macOS Sequoia（15）及更早版本的工作区面板使用 6px 圆角；Tahoe（26）及更高版本使用 12px。版本未知先使用 6px。会话、Side Pane、底部 Terminal 共用该版本选择。Windows、Linux、Web 的现有半径不变。
 
-- 设置页主内容面板在 Windows 使用 5px 圆角，与 Windows 主工作区一致；macOS 和 Linux 暂时保持既有 12px。圆角仅作用于有 4px 外层留白的内容面板，不改变窗口原生外沿。
+- 设置页主内容面板在 Windows 使用 6px 圆角，与 Windows 主工作区一致；macOS 和 Linux 暂时保持既有 12px。圆角仅作用于有 4px 外层留白的内容面板，不改变窗口原生外沿。
 - 设置页 Sidebar 比原尺寸增加 4px：紧凑宽度 68px，桌面宽度 268px。Sidebar 与主内容不额外增加间距，内容框左侧保持原有连接方式。
 
 - 设置页在 Windows/Linux 移除独立 caption 下箭头，复用 macOS 的问号帮助入口；问号与内联窗控组成同一右侧操作组，窗控行为、关闭 hover 和 8px 右边距保持不变。macOS 继续使用原生窗控，Web 继续只显示问号。
@@ -191,6 +201,6 @@ Windows 和旧版本 macOS 的 6px 面板圆角使用 `rounded-md`，Windows 非
 
 ## 2026-10-29 Side Pane 间距调整
 
-对话面板与 Side Pane 之间的竖向分隔区域由 2px 调整为 3px，让两个面板之间保留稍多留白。当前尺寸以本文上方布局规则为准；Sidebar 和底部 Terminal 的分隔尺寸不变。Side Pane 关闭或全屏时不保留此间距，手机堆叠布局继续隐藏该拖动条。
+对话面板与 Side Pane 之间的竖向分隔区域由 2px 调整为 3px，让两个面板之间保留稍多留白。当前尺寸以本文上方布局规则为准；Sidebar 和底部 Terminal 的分隔尺寸不变。Side Pane 关闭或全屏时不保留此间距，手机堆叠布局继续隐藏该拖动条。2026-11-27 复核确认 4.0 未改动此 3px 结论。
 
-Side Pane 的 2px 指示线固定距拖动条左边 1px，避免 3px 容器内居中引入半像素偏移。SPT-E2E-000 宽度断言同步为 3px；本次未重新运行该 E2E，旧运行记录不代表新断言已验证。
+Side Pane 的 2px 指示线固定距拖动条左边 1px，避免 3px 容器内居中引入半像素偏移。SPT-E2E-000 宽度断言同步为 3px；本次未重新运行该 E2E，旧运行记录不代表新断言已验证。该历史说明与上方 2026-10-09「严格居中、左右各 0.5px」表述并存，属于旧实现记录；当前合同以上方严格居中规则为准，4.0 未再改动。

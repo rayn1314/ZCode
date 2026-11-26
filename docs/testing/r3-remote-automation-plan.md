@@ -1,13 +1,14 @@
 # R3 合并后远程自动化实际测试方案
 
-导出边界：`harness/remote/**` 是内部远程测试部署设施，不进入开源树；直接依赖它的 `r3RemoteMobileSite`、`r3RemoteProcess`、`r3RemoteProfiles`、`r3RemoteScheduler`、`r3RemoteSource`、`r3RemoteVpn` 单测同步排除。公共远程实现与独立 E2E 保留，排除合同见 `opensource/README.md`。
+导出边界（2026-11-27 复核）：`harness/remote/**` 是**内部远程测试部署设施，不在当前开源树**。当前检出中不存在 `harness/` 与 `opensource/` 目录，因此本方案里凡以 `harness/` 为前提的命令都**不是**可直接运行的公开入口，不得伪造可运行命令。公共部分仍随仓库发布：`packages/desktop/test/e2e/helpers/` 下的 WDIO/SSH helper（`ssh-remote-lifecycle.ts`、`ssh-remote-p0.ts`、`remote-project-actions.ts`、`mobile-pairing.ts` 等）与 `packages/desktop/test/e2e/conversation-session/remote/**` 的用例。内部 harness 负责环境编排（容器、隧道、source/agent 供给），公共 helper 负责在已就绪环境里驱动 UI；两者关系是「内部设施准备环境，公开 helper 跑用例」，未接入内部设施时公开 helper 仍可编译，但真实 SSH/Docker/Mobile 用例会因缺环境而不执行。内部设施与依赖它的 `r3RemoteMobileSite`、`r3RemoteProcess`、`r3RemoteProfiles`、`r3RemoteScheduler`、`r3RemoteSource`、`r3RemoteVpn` 单测一并排除；排除合同原文在内部设施的 `opensource/README.md`，该文件不在开源树内，无法在此引用。
 
-当前范围与验收标准。2026-09-07 确认的完整验收目标继续保留；早期分支名、环境准备过程和执行缺口属于历史记录，不能作为当前运行结果。
-执行命令、环境准入和资源隔离由 [harness README](../../harness/remote/README.md)维护；
+当前范围与验收标准。2026-09-07 确认的完整验收目标继续保留；2026-10-30 复核后更新了 soak 默认档位，早期分支名、环境准备过程和执行缺口属于历史记录，不能作为当前运行结果。
+执行命令、环境准入和资源隔离由内部 `harness/remote/README.md`维护（不在开源树）；
 用例定义见[矩阵](r3-remote-automation-case-matrix.md)，阶段结果见[桌面 SSH 指南回归](desktop-ssh-guide-regression.md)和各日期报告。
 
-完整验收要求 50 次恢复循环、2 小时长稳；当前 harness 的 soak-reconnect 为 10 轮、soak-dual 为 10 分钟。
-两者不能互相替代。补足完整档位及其运行证据仍是覆盖差距，本次不降低要求、不改编排、不宣称完成。
+完整验收要求 50 次恢复循环、2 小时长稳。**该目标未变**；下方是当前用例默认档位，默认值变更不等于验收完成。
+当前 harness 的 soak-reconnect 默认 50 轮（`packages/desktop/test/e2e/conversation-session/remote/connection/conversation-session-r3-soak-reconnect.test.ts:41`，`R3_SOAK_ROUNDS` 覆盖，默认 `"50"`，与完整目标一致），soak-dual 默认 25 分钟（`.../conversation-session-r3-soak-dual.test.ts:144`，`R3_SOAK2_MINUTES` 覆盖，默认 `"25"`，只到完整目标 2 小时的一小部分）。
+两者不能互相替代。**dual 档位从 10 分钟上调到 25 分钟仍低于 2 小时验收要求**；补足完整档位及其运行证据仍是覆盖差距，本次不降低要求、不改编排、不宣称完成。
 
 ## 1. 已确认决策
 
@@ -27,15 +28,15 @@
 
 ## 2. Feature Summary 与范围发现
 
-| 字段             | 内容                                                                                                              |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Operating mode   | implementation-handoff：交付可实施方案与已接受用例，历史规划阶段；当前实现清单由 harness inventory 和覆盖矩阵维护 |
-| Change layers    | presentation、option-source、draft-default、validation、commit-effect、persistence、recovery                      |
-| 主要领域         | 连接/部署/身份；Provider 配置与执行；工作区/对话/设置；跨端恢复                                                   |
-| 必须检查         | 首连屏障、重连换代、全转发 RPC、Source 写路由、旧配置与身份迁移、构建实际身份                                     |
-| 条件检查         | SSH 平台能力、Docker/WSL、浏览器 relay、模型账号与真实请求、旧版运行与回退                                        |
-| 不变量检查       | 本地流程、单 Window Host、CLI 单队列、continuous/replayable、不同 Source 隔离、日志无 secret                      |
-| 不扩展的产品范围 | 远端 cron automation、Direct URL 新产品入口、R4 全量 key 清洗、崩溃后自动续跑、任意多窗口角色切换                 |
+| 字段             | 内容                                                                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Operating mode   | implementation-handoff：交付可实施方案与已接受用例，历史规划阶段；当前实现清单由公开 E2E helper inventory 和覆盖矩阵维护；内部 harness 不在开源树 |
+| Change layers    | presentation、option-source、draft-default、validation、commit-effect、persistence、recovery                                                      |
+| 主要领域         | 连接/部署/身份；Provider 配置与执行；工作区/对话/设置；跨端恢复                                                                                   |
+| 必须检查         | 首连屏障、重连换代、全转发 RPC、Source 写路由、旧配置与身份迁移、构建实际身份                                                                     |
+| 条件检查         | SSH 平台能力、Docker/WSL、浏览器 relay、模型账号与真实请求、旧版运行与回退                                                                        |
+| 不变量检查       | 本地流程、单 Window Host、CLI 单队列、continuous/replayable、不同 Source 隔离、日志无 secret                                                      |
+| 不扩展的产品范围 | 远端 cron automation、Direct URL 新产品入口、R4 全量 key 清洗、崩溃后自动续跑、任意多窗口角色切换                                                 |
 
 实施第一个 gate 必须生成 `change-map.json`：分别扫描 R3 主线、合并增量和后续修复的改动，记录文件/符号、命名的语义关系、权威规格、相关用例 ID。非远程改动填写排除理由；共享 facade、协议、构建和状态 owner 不得因路径未包含 remote/ssh 而排除。未解释的远程相关改动标 `unmapped`，完整覆盖不能验收。静态可达性只提供线索，不把所有 staging 文件机械纳入远程用例。
 
@@ -147,11 +148,11 @@ node scripts/check-workspace-freshness.mjs
 pnpm bootstrap:with-remote
 pnpm dev:desktop
 
-# 单项 pending 的现有 WDIO 入口；SSH 凭据在受控运行环境注入。
-ZCODE_E2E_MANUAL_REVIEW=1 pnpm --filter @zcode/desktop test:e2e -- --spec './test/e2e/conversation-session/manual-review/pending/<case>.test.ts'
+# 单项 pending 的现有公开 WDIO 入口；真实 SSH 环境与凭据仍须由内部 harness 在受控环境注入。
+ZCODE_E2E_MANUAL_REVIEW=1 pnpm --filter @zcode/desktop test:e2e -- --spec './test/e2e/conversation-session/remote/connection/manual-review/pending/<case>.test.ts'
 ```
 
-`bootstrap:with-remote` 最后重新 stage remote archives，但不构建 Desktop bundle。WDIO 自身构建 E2E Desktop；开发入口验收另用 `pnpm dev:desktop`。两者必须从同一确定源码状态准备，不能将 WDIO PASS 写成已验证开发启动方式。跳过构建仅在 build receipt 的源码/配置/产物摘要匹配时允许。
+`pnpm bootstrap:with-remote` 是仓库现有的公开引导命令，负责准备 remote assets 与本地 runtime；它**不等于**内部 `harness/remote` 的环境编排，不能单独证明 SSH/Docker/Mobile 拓扑已就绪。需要完整 R3 拓扑时，仍须由内部 harness 注入目标设备、隧道与账号材料。WDIO 自身构建 E2E Desktop；开发入口验收另用 `pnpm dev:desktop`。两者必须从同一确定源码状态准备，不能将 WDIO PASS 写成已验证开发启动方式。跳过构建仅在 build receipt 的源码/配置/产物摘要匹配时允许。
 
 **统一 `preflight/smoke/full/soak` runner 尚未实现**；这些是待实施 subcommand，本文不伪造已可运行的 pnpm script。最少需要五项能力：
 
@@ -184,7 +185,7 @@ Git HEAD + 工作树变更摘要 + Node/pnpm/构建配置
 
 旧材料分为：
 
-- 本轮用户指定旧端：`/Applications/ZCode.app`，实际版本 `3.11.2`、包内 build commit `89817f5b`；保留原安装，仅用隔离 profile 启动。新端当前源码声明 `3.11.1`，验证基线为 `e31f76568f`。这是旧代码/新代码角色，不是按版本号大小排序；不得为了满足“同版本”假设修改版本元数据。先前 Downloads 3.10.0 探针保留为历史，不再作为默认旧端。精确同版本异 SHA 分支仍需单独证明，不能把这个实际版本不相等的组合计为通过。
+- 本轮用户指定旧端：`/Applications/ZCode.app`，实际版本 `3.11.2`、包内 build commit `89817f5b`；保留原安装，仅用隔离 profile 启动。该轮测试时的新端源码为 `3.11.1`，验证基线为 `e31f76568f`；这是历史快照，不表示当前 4.0 版本。这是旧代码/新代码角色，不是按版本号大小排序；不得为了满足“同版本”假设修改版本元数据。先前 Downloads 3.10.0 探针保留为历史，不再作为默认旧端。精确同版本异 SHA 分支仍需单独证明，不能把这个实际版本不相等的组合计为通过。
 - 合并前 R3：固定 `8009d8cd08`，可在隔离 checkout 重建旧 Desktop/Server；版本相同不代表提交相同。
 - 支持的旧版本：选用经过来源、SHA、平台/包内 manifest 及实际启动验证的 App/Server 组合。现有旧包首先是候选，不把“文件存在/校验匹配”写成可运行或正式发行认证。
 - 旧数据：由对应旧程序在专属环境创建项目、对话、选中模型、账号窄状态，再备份并在当前版迁移；数据库异常分支可用有明确 schema 来源的合成 fixture，报告标注 synthetic。

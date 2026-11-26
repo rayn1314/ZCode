@@ -2,88 +2,103 @@
 
 ## 状态
 
-- 文档状态：架构草案，等待产品裁决。
+- 文档状态：架构草案，仍等待产品裁决；本文没有宣称已批准或已实现。
+- 复核基线：2026-11-27；4.0 同步 `a4b44451`、fork 合入 `ae3475cf`，当前代码 `main@2de173d8`，工作分支 `docs/4.0-plan-reassessment-20261127`
 - 范围：同一 Desktop 或 Browser Web 同时管理本机与多个 ZCode Lite / Server Node。
 - 本文规划统一进程模型、通信栈、状态权威、任务聚合、扩展能力和旧数据迁移；不修改现有产品代码。
 - 已确认的上层架构边界：
   - Desktop UI 和 Browser Web 都是统一 UI。
   - TUI 是 Node 本地能力，不作为跨远端 UI。
   - SSH / WSL / Docker 负责 bootstrap、发现和 transport；业务协议最终连接同一个 Node Runtime。
-  - 手机 `/remote` 是现有 Hub 的远程 UI attachment，不独立创建 Node runtime。
-  - Desktop `desktop-continuous` 与 Browser / 手机 replayable 继续保持不同 delivery 语义；
-    目标态再把 Browser 与手机拆成不同的可信连接角色。
+  - 手机 `/remote` 附着已有 Desktop Host；未来若引入 Hub，只能附着该 Hub 的 logical attachment，不独立创建 Node runtime。
+  - Desktop `desktop-continuous` 与手机 `web-remote-replayable` 保持不同 delivery 语义；Browser 目标角色仍需单独裁决。
+
+### 2026-11-27 复核结论
+
+目标仍是草案，但现状必须按 4.0 后代码重写。当前不是“renderer 把各 endpoint 全量拉回后再聚合”的旧世界：
+
+- Desktop 已有 per-window Controller：`packages/desktop/src/host/windowHostControllerService.ts` 导出
+  `createWindowHostControllerRuntime`，`packages/desktop/src/host/index.ts:2583` 在 window-scoped
+  Local Host 内创建实例 `windowHostControllerRuntime`；该实例聚合 local/remote Source，按 Source
+  重建投影，离线时冻结最后成功快照，重连成功后替换旧投影，任务动作回原 Source。
+- 这个 Controller 不是 app-wide Hub。每个窗口有自己的 source 注册表、连接 owner 和 attachment；未来 Hub 要跨窗口共享，必须另立 owner 与生命周期合同。
+- Source Server 已有稳定 `serverId`、workspace alias 和七阶段迁移 ledger；它们目前只解决单 Server 内的身份与历史 key 归并，不是 Hub 级 `NodeId/WorkspaceId` registry。
+- SSH 生产链已是 probe `status.json` → 必要时 `serve --daemon`；常驻 daemon、Supervisor 和 Core 已存在。
+- 普通 Browser Web 仍直连同源 `/ws`，没有 Lite Controller。手机 `/remote` 则已经附着 Desktop 窗口已有 Host，relay/main 只透传。
+- 仍缺 Hub/Node 协议、Hub 级 registry、持久离线 catalog、Node keyset 分页、Hub k-way merge、Account Control Plane 和附件 Resource Store。
+
+因此，本文后续把工作分为“复用现有领域内核、扩展现有 Source 身份与迁移、新建 Hub/账户/资源能力”。Secret、Group、离线策略等产品选择不能被工程默认值偷偷替代。
 
 ## Feature Impact Brief
 
 ### 变更层
 
-| 层            | 本规划的变化                                                                       |
-| ------------- | ---------------------------------------------------------------------------------- |
-| option-source | 模型目录改为账户级期望配置；Skill / Plugin / Subagent 候选改为目标 Node 实际能力。 |
-| draft-default | 新任务模型默认值来自账户级模型 Profile；已有 Session 继续使用自己的运行时配置。    |
-| validation    | 创建和发送前校验目标 Node 的模型与凭据 readiness；扩展操作校验目标 Node 能力。     |
-| commit-effect | Task / Session 命令只路由到任务来源 Node；Hub 不执行业务命令。                     |
-| persistence   | 引入稳定 Node / Workspace 身份、跨节点视图配置、Hub 目录缓存和迁移 ledger。        |
-| recovery      | 多 Node 游标、节点离线、拓扑变化、双数据库迁移和旧 identity alias 都需要恢复协议。 |
+| 层            | 本规划的变化                                                                         |
+| ------------- | ------------------------------------------------------------------------------------ |
+| option-source | 模型目录改为账户级期望配置；Skill / Plugin / Subagent 候选改为目标 Node 实际能力。   |
+| draft-default | 新任务模型默认值来自账户级模型 Profile；已有 Session 继续使用自己的运行时配置。      |
+| validation    | 创建和发送前校验目标 Node 的模型与凭据 readiness；扩展操作校验目标 Node 能力。       |
+| commit-effect | Task / Session 命令只路由到任务来源 Node；Hub 不执行业务命令。                       |
+| persistence   | 扩展现有稳定 Source 身份与迁移 ledger；新建 Hub registry、跨节点视图配置和目录缓存。 |
+| recovery      | 多 Node 游标、节点离线、拓扑变化、双数据库迁移和旧 identity alias 都需要恢复协议。   |
 
 ### 当前事实
 
-1. Task 列表持久行来自各 endpoint 的 `tasks-index.sqlite`，Session runtime 和正文仍由 CLI
-   Session Store 权威持有。当前 UI 会把每个 endpoint 的 active / pinned / archived 全量拉回，
-   再在 renderer 合并、排序和裁剪。
-2. `ZCodeTaskListQuery` 只有 `limit`，没有 cursor；当前“显示更多”仍会重新读取完整前缀。
-3. 自定义分组当前存于单个 `tasks-index.sqlite` 的
-   `task_groups / task_group_members / task_group_view_node_orders`，排序是用户显式顺序，
-   不是时间排序；当前 Grouped 视图明确不聚合 remote endpoint。
-4. App 模型配置权威文件为 `~/.zcode/v2/config.json`。当前 Provider metadata、Base URL 和
-   自定义 API Key 仍混在同一配置 / registry snapshot 中。
-5. SSH / WSL 当前是混合权威：
-   - 文件、Git、Terminal、Agent、Task、Skills、Plugins 在远端；
-   - Settings、Credential、Model Provider 在 Desktop；
-   - Subagent 设置服务仍在 Desktop，但远端 CLI runtime 实际读取远端定义和状态，存在事实源分裂。
-6. 旧 SSH Task 数据实际同时落在目标机的两套数据库：
-   - `~/.zcode/v2/tasks-index.sqlite`
-   - `~/.zcode/cli/db/db.sqlite`
-7. 旧 SSH workspace key 的格式为：
+以下事实以 `main@2de173d8` 为准；描述的是已存在能力，不是目标态。
 
-```text
-remote:ssh:<host>:<port>:<username>:<workspacePath>
-```
-
-同一目标机经不同 hostname、端口、用户名或 SSH alias 连接，会形成不同 key。
-
-8. 当前 SSH / WSL / Docker 虽已复用
-   `IRemoteBackend -> deployServer -> connectRemote -> zcode-server`，进程复用和回收仍不一致：
-   - SSH：同窗口、同 SSH 身份共享 Host，通常留到窗口关闭；
-   - WSL：同窗口、同 distro / user 共享 Host，使用 workspace generation 和 60 秒 idle TTL；
-   - Docker：每个 remote session 独立 Host，session 关闭即回收整套 runtime。
-9. 当前 SSH / WSL / Docker 启动的是前台 stdio `zcode-server`。它由 Desktop Host 持有生命周期，
-   不监听长期端口；连接 EOF 或 Host 退出会触发 Server 和 Agent 清理。
-10. 当前 ZCode Lite 使用 `entry-http.js` 创建另一种长期 HTTP / WebSocket Server；它与 stdio Server
-    都调用 `createLocalServices()`，但入口、认证、连接复用和生命周期仍是两套。
-11. 当前手机 `/remote` 经 relay 附着 Desktop 窗口已有 Local / Remote Host；relay 和 Desktop main
-    只透传 `rpc-frame` 与 attachment 控制，不拥有 task / session / stream / queue / snapshot。
+1. Desktop 已有窗口级多 Source Controller。`packages/desktop/src/host/windowHostControllerService.ts` 与 `windowHostControllerProjection.ts` 在 Local Host 内维护每个 Source 的任务投影：
+   - 在线查询按 Source 读取 active/pinned/archived，重建该 Source 的 membership 与 live overlay；
+   - 一个 Source 读取失败不会清空其他 Source；
+   - Source 离线时冻结最后一次成功的内存快照，并标记 offline；
+   - 重连必须等新 Source 首份快照成功，再在一个 delta frame 中替换旧 scope；失败时继续展示上一代可信投影；
+   - rename/pin/archive/delete/open/resume 等动作按完整 Source address 回源。
+     它由 `packages/desktop/src/host/index.ts` 在每个窗口的 Local Host 中装配，不是 renderer 聚合，也不是 app-wide Hub。
+2. Desktop Controller 当前仍拉取 Source 的列表并在窗口内排序、筛选、裁剪；`ZCodeTaskListQuery` 没有 Node keyset cursor。Hub k-way merge、拓扑 epoch 和持久离线 catalog 均未实现。窗口内冻结快照不能解决 App 重启后的离线浏览。
+3. Source Server 已有稳定 `serverId`：生产 Core 从安装 ownership 的 `installationId` 读取身份，HTTP server-info 暴露该值。URL、hostname、SSH alias、端口和用户不是永久身份。
+4. Source Server 已有 workspace alias 与迁移 ledger：
+   - `packages/services/src/session/tasksDatabase/source-server-schema-v5.ts:21-78` 定义 `workspace_alias`、`workspace_migration_ledger`、冲突表与版本；
+   - `packages/services/src/session/sourceServerWorkspaceAliasRepo.ts:34-44` 定义七阶段顺序；
+   - 同文件 `:559-609` 写冻结 ledger 与 preflight，`:693-866` 执行可恢复迁移，`:1008-1029` 维护 session database generation 和阶段提交。
+     这些实现解决**单 Server 内**多个历史 workspace key 的 alias 解析、双库合并、备份、冲突与幂等恢复，不是跨 Node registry。
+5. Task 列表持久行来自各 Server 的 `tasks-index.sqlite`，Session runtime 和正文仍由 CLI Session Store 权威持有。普通 Browser Web 只读取一个初始 workspace，没有多 Source Controller。
+6. 自定义分组当前存于单个 `tasks-index.sqlite` 的 `task_groups / task_group_members / task_group_view_node_orders`，排序是用户显式顺序；当前 Grouped 视图不聚合 remote endpoint。账户级 Group 尚未实现。
+7. App 模型配置仍由各 Environment/Server 自己持有。远端 daemon 以 `standalone-server` 运行，已有首连/重连时的单向 Provider Provisioning；Account Model Profile 与 Credential Binding/Lease 尚未实现。
+8. SSH / WSL / Docker 的当前生产连接已复用 `IRemoteBackend` 与 Source Server Adapter，先 probe `status.json`，必要时执行 `serve --daemon`。SSH 优先 direct-tcpip，失败时 `proxy-stdio` 只连接 daemon 端口并转发字节；Desktop 不再持有前台 stdio 业务 Server。
+9. `packages/zcode-server-cli` 已有稳定 `bin/zcode` CLI、Supervisor、`server-core/core.ts`、单实例锁、release/update 与崩溃恢复。`packages/server/src/entry-http.ts` 和 `entry-stdio.ts` 仍各自创建单 Source services，尚未收敛为同一组合根。
+10. 旧 SSH workspace key 仍可能是 `remote:ssh:<host>:<port>:<username>:<workspacePath>`。同一目标机经不同地址连接会产生多个历史 key；现有 Server alias/ledger 负责在目标 Server 内归并，而不是在 renderer 中重新合并。
+11. 当前手机 `/remote` 经 relay 附着 Desktop 窗口已有 Local/Remote Host。relay 和 Desktop main 只透传 `rpc-frame` 与 attachment 控制，不拥有 task/session/stream/queue/snapshot。手机使用 `web-remote-replayable`；Desktop 保持 `desktop-continuous`，两者不能混用恢复语义。
+12. 附件仍走现有 prompt attachment transfer/eager stage 链路；Source Server Resource Store 与 `resourceId` 协议尚未实现。
 
 ### 必须保留的不变量
 
-1. Task / Session / Stream / Queue / Snapshot 的业务真相只在任务来源 Node。
+1. Task / Session / Stream / Queue / Snapshot 的业务真相只在任务来源 Node；Controller/Hub 只持有投影、目录与路由。
 2. Hub、relay 和 Desktop main 不持有 conversation 业务状态。
-3. 全局 Task 身份不能再只用 `taskId`，至少使用：
+3. 全局 Task 身份不能只用 `taskId`。现有 Desktop Controller 使用
+   `sourceServerId + workspaceIdentity + taskId` 做 Source 隔离；本文目标使用：
 
 ```text
 GlobalTaskRef = { nodeId, workspaceId, taskId }
 ```
 
-4. `workspacePath` 只用于目标 Node 上的 IO 和展示，不能继续承担跨机器永久身份。
-5. 已有 Session 的 provider / model / thought 仍由该 Session runtime 权威持有；账户模型配置只提供
-   目录、默认值和新 Session 种子，不能批量改写历史 Session。
-6. Node 本地 Skill / Plugin / Subagent 不得被多个节点的候选并集伪装成“当前任务可用”。
-7. 手机 `/remote` 只看到已配对 Hub 已连接或已缓存的 Node；不能绕过 Hub attachment 直接创建
-   Node runtime。
-8. UI 不得自行声明可信 `clientMode`；Desktop continuous、Browser / Mobile replayable 都必须由
-   Hub / Node attachment 依据已认证的连接角色注入。
-9. SSH / WSL / Docker bootstrap 只负责“到达 Node”，不得拥有 workspace、Agent 或 conversation
-   生命周期。
+未来映射到 Hub 身份时必须保持一对一，不能重新按路径去重。
+
+4. 现有 per-window Controller 与未来 app-wide Hub 是两个不同 owner：
+
+- per-window Controller 的生命周期、source 注册表和 attachment 跟随窗口 Local Host；
+- app-wide Hub 若被采用，必须由 Electron Main 监督，跨窗口共享连接池，但每个 UI/logical attachment 仍有独立订阅与 delivery buffer；
+- 不能把现有窗口级单例直接提升为全局单例，也不能让两个 owner 同时写同一连接目录或投影。
+
+5. 现有 Source Server alias/ledger 不等于 Node registry：
+   - `serverId` 可以复安装级身份作为 NodeId 的候选；
+   - `workspace_alias` 只记录单 Server 内历史 key 到 canonical key 的映射；
+   - Hub registry 还要保存跨 Node catalog、连接状态、topology、WorkspaceId 与 tombstone，不能塞进 alias 表或迁移 ledger。
+6. `workspacePath` 只用于目标 Node 上的 IO 和展示，不能继续承担跨机器永久身份。
+7. 已有 Session 的 provider / model / thought 仍由该 Session runtime 权威持有；账户模型配置只提供目录、默认值和新 Session 种子，不能批量改写历史 Session。
+8. Node 本地 Skill / Plugin / Subagent 不得被多个节点的候选并集伪装成“当前任务可用”。
+9. 手机 `/remote` 只看到已配对控制端已连接或已缓存的 Node；不能绕过 Hub/Controller attachment 直接创建 Node runtime。
+10. UI 不得自行声明可信 `clientMode`；Desktop continuous、Browser/Mobile replayable 都必须由已认证的 attachment 角色注入。当前 Browser 仍使用既有 Web delivery profile，不能提前宣称已拆分。
+11. SSH / WSL / Docker bootstrap 只负责“到达 Node”，不得拥有 workspace、Agent 或 conversation 生命周期。
+12. Secret 不进入日志、任务事件、snapshot、迁移报告或离线 catalog；Hub 只保存凭据引用。
 
 ## 目标架构
 
@@ -115,6 +130,7 @@ Mobile /remote
 
 约束：
 
+- 本节的 Hub 与 Account Control Plane 都是**目标草案**，尚未实现或批准。
 - Hub 只连接 Node plane，不递归连接另一个 Hub，避免环路、重复聚合和身份歧义。
 - Browser Web 的 Hub 位于它所连接的 Lite / Server 进程；Desktop 的 Hub 是由 Electron Main 监督、
   供多个窗口共享的 app-wide 独立进程，不属于任一 per-window Host。
@@ -135,7 +151,7 @@ Node 按 workspaceKey 懒启动 ZCode Agent
 SSH / WSL / Docker 只是 bootstrap + tunnel adapter
 ```
 
-目标不是把所有东西塞进一个进程，而是让不同部署形态复用同一组逻辑角色和协议合同。
+目标不是把所有东西塞进一个进程，而是让不同部署形态复用同一组逻辑角色和协议合同。当前 Desktop 只有 per-window Controller，Lite 只有单 Source HTTP/WS Server；下面的 Hub/Node 拆分是待建设目标。
 
 ### 逻辑角色
 
@@ -228,14 +244,14 @@ MVP 可以让 Node Core、Hub Core 和 HTTP Gateway 同处一个 Node.js 进程�
 
 ### 当前入口到目标入口的映射
 
-| 当前实现                                  | 当前语义                                        | 目标迁移                                                  |
-| ----------------------------------------- | ----------------------------------------------- | --------------------------------------------------------- |
-| `entry-http.ts -> createLocalServices()`  | Lite HTTP 进程直接持有 Node services            | 抽出 Node Core；同 listener 增加独立 Hub Gateway          |
-| `/ws`                                     | Browser 直接连接 Node services，固定 replayable | Browser 改连 Hub endpoint；Hub 再路由 local / remote Node |
-| `/ws/host`                                | Desktop Node Host 以一次性 capability 直连 Node | 保留为 Hub-to-Node trusted endpoint，并扩展稳定身份与重连 |
-| `entry-stdio.ts -> createLocalServices()` | SSH / WSL / Docker 每次连接启动一套业务 Server  | 迁为 bootstrap / tunnel shim；业务只在稳定 Node daemon    |
-| per-window Remote Host                    | 窗口级 SSH / WSL pool，Docker dedicated         | app-wide Hub connector pool                               |
-| Desktop Main mobile bridge                | relay frame 接到某个窗口已有 Host               | relay device transport 接到 Hub logical attachment        |
+| 当前实现                                      | 当前语义                                                                                      | 目标迁移                                                                            |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `entry-http.ts -> createServerHostServices()` | Lite HTTP 进程直接持有单 Source Node services                                                 | 以现有 `server-core/core.ts` 为起点抽出 Node Core；同 listener 增加独立 Hub Gateway |
+| `/ws`                                         | 普通 Browser 直接连接 Node services，使用既有 Web delivery                                    | Browser 改连 Hub endpoint；Hub 再路由 local / remote Node                           |
+| `server-core/core.ts`                         | 生产 SSH 链的常驻 Core，已有稳定 serverId、Supervisor 与 HTTP/WS ingress                      | 复用为 Node Core；补 Hub-to-Node trusted endpoint、稳定身份与重连                   |
+| `entry-stdio.ts -> createStdioServices()`     | 旧源码仍可启动单 Source stdio 业务 Server；生产 SSH 已不走这条主链                            | 只保留 transport 兼容或删除，不再作为 Node daemon 起点                              |
+| per-window `windowHostControllerRuntime`      | `createWindowHostControllerRuntime` 在窗口级 Local Host 内聚合多个 Source，冻结离线投影并回源 | 复用 Controller 内核；app-wide Hub 需另立 owner 与 connection pool                  |
+| Desktop Main mobile bridge                    | relay frame 接到某个窗口已有 Host                                                             | relay device transport 接到 Hub logical attachment                                  |
 
 当前 Browser Web 只读取一个 `ZCODE_SERVER_WORKSPACE`，不能管理动态 workspace catalog；普通 Web
 也不能完整处理长文本临时附件。目标 Hub / Workspace Registry 和 Resource Store 必须先补齐这些合同，
@@ -266,8 +282,7 @@ zcode lite serve       # 监督 local Node + Hub + Web 静态入口
 zcode tui              # 本机 UI，直接连接 local Node
 ```
 
-`zcode node connect` 不调用 `createLocalServices()`，也不启动 Agent；它只是 SSH / WSL / Docker
-无法直接转发本地 socket 时的 transport shim。
+`zcode node connect` 不调用 `createLocalServices()`，也不启动 Agent；它只是 SSH / WSL / Docker 无法直接转发本地 socket 时的 transport shim。当前生产实现对应 `packages/zcode-server-cli/src/server-core/proxyStdio.ts`，读取 daemon `status.json` 后转发到 Core 端口；目标命令名可以调整，但这层职责已经存在。
 
 ### Authority 与 Transport 正交
 
@@ -435,8 +450,7 @@ ssh2
   5. tunnel 上运行与 direct WSS 相同的 Node frame
 ```
 
-若目标环境无法使用 direct-tcpip，则执行 `zcode node connect`，把 SSH stdio 纯转发到 Node local
-socket。旧 `entry-stdio.ts -> createLocalServices()` 只保留一个迁移周期，不作为长期架构。
+若目标环境无法使用 direct-tcpip，则执行 transport shim（当前为 `zcode server proxy-stdio`），把 SSH stdio 纯转发到已存在的 Node daemon 端口。旧 `entry-stdio.ts -> createStdioServices()` 只保留一个迁移周期，不作为长期架构，也不再是 SSH 生产起点。
 
 ### WSL
 
@@ -515,19 +529,19 @@ Prompt 只携带 ResourceRef
 
 ### 架构位置
 
-手机是 Hub 的远程 UI attachment：
+手机是控制端的远程 UI attachment。当前它附着 Desktop 窗口已有 Local/Remote Host；目标态再附着 Hub：
 
 ```text
 Mobile Browser
   -> external relay
-  -> selected Hub device transport
-  -> Hub node registry / router
-  -> existing Node logical attachment
+  -> selected Desktop Host（当前）或 Hub device transport（目标）
+  -> 现有 Host attachment（当前）或 Hub node registry / router（目标）
   -> source workspace Agent
 ```
 
 目标态把 relay device transport 和 shared attachment manager 收敛到 Hub Gateway。Desktop main
-只保留二维码、窗口和进程调度；Lite Hub 也可以在用户显式开启后注册 relay device role。
+只保留二维码、窗口和进程调度；Lite Hub 也可以在用户显式开启后注册 relay device role。当前不把
+“已有 Host attachment”写成“已有 Hub attachment”。
 
 ### 能力边界
 
@@ -599,8 +613,7 @@ Conversation lifetime        = Agent session store，不等于任何进程连接
 
 ### 目标拆分
 
-历史 `ZCodeProviderRegistrySnapshot` 曾同时包含 metadata 和 raw secret；该快照链已经删除。多 Node
-目标设计仍需把期望配置、Credential Binding 和执行时 Lease 保持为三条独立链：
+历史 `ZCodeProviderRegistrySnapshot` 曾同时包含 metadata 和 raw secret；该快照链已经删除。当前各 Server/Environment 自己持有 Provider 与凭据，并已有单向 Provisioning。多 Node 目标设计仍需把期望配置、Credential Binding 和执行时 Lease 保持为三条独立链；以下是待产品裁决后的目标模型，不是当前实现。
 
 ```text
 Account Model Profile
@@ -652,8 +665,8 @@ interface NodeModelReadiness {
 3. 新建 Session 前，Node 必须先应用目标 Profile revision，再解析默认模型。
 4. 已有 Session 保留自己的 provider / model / thought；打开历史 Session 不反写全局偏好。
 5. 目标 Node 缺凭据时，默认阻止创建 / 发送并给出明确修复入口，不静默切换成另一台机器可用的模型。
-6. 当前 Desktop-attached SSH 的“把完整 registry 和 raw secret 一起下发”只作为迁移期兼容路径；
-   新协议只下发 catalog revision 和 credential binding / lease。
+6. 当前已有的是 Server 自权威与首连/重连时的单向 Provisioning；账户 Model Profile、Secret E2E 同步、
+   Node-local vault 与短期 lease 都尚未实现，不能把任一策略写成默认事实。
 
 ### 待裁决
 
@@ -679,9 +692,8 @@ interface NodeModelReadiness {
 
 ### 当前实现差距
 
-- SSH / WSL 的 Skills / Plugins 已走远端服务。
-- SSH / WSL 的 Subagents 设置服务仍指向 Desktop 本地，而 runtime 读取远端文件；统一架构前必须先消除
-  这条 UI / runtime 分裂。
+- SSH / WSL 的 Skills / Plugins / Subagents 已走目标 Source 的远端服务，设置页在连接恢复前暂停 RPC，
+  不借用其他 Host 的服务；剩余缺口是跨 Source 的一致性、覆盖范围和运行时验证。
 - Plugin 的 `workspace` 字段当前还没有形成完整的 workspace 隔离语义，不能直接当作目标设计已完成。
 
 ## Session / Task 聚合
@@ -773,7 +785,7 @@ ActivityStamp = { physicalMs, logical, nodeId }
 
 ### 离线
 
-当前 renderer cache 不持久化。Federated Hub 需要一个只读 materialized catalog：
+当前 renderer cache 不持久化；Desktop Controller 也没有持久离线 catalog，只在窗口 Host 内冻结最后成功快照。Federated Hub 需要一个只读 materialized catalog：
 
 - key：`GlobalTaskRef`
 - 内容：Task Summary、membership、tombstone、来源 revision、lastSeenAt
@@ -834,9 +846,11 @@ interface FederatedTaskViewProfile {
 
 ### 目标
 
+以下身份是 Hub 目标模型；现有 Source Server 已提供稳定的 `serverId` 与单 Server canonical workspace key，但尚无 Hub registry：
+
 ```text
-NodeId       = Node 数据目录中一次生成并持久化的 UUID
-WorkspaceId  = Node Workspace Registry 中的稳定 UUID
+NodeId       = 复用并核验 Node 安装 ownership 的持久 UUID
+WorkspaceId  = Hub Registry 为 Node 内 canonical workspace 分配的稳定引用
 
 GlobalWorkspaceRef = { nodeId, workspaceId }
 GlobalTaskRef      = { nodeId, workspaceId, taskId }
@@ -853,12 +867,13 @@ GlobalTaskRef      = { nodeId, workspaceId, taskId }
 
 ### Stable NodeId 前置
 
-当前 HTTP serverId 可能回退 hostname，SSH stdio hello 也没有 serverId。迁移前必须：
+当前生产 Core 已能返回安装级稳定 `serverId`，不能再写成“HTTP 回退 hostname、SSH 没有身份”。Hub 化之前仍需补齐以下边界：
 
-1. 在 Node 数据目录生成并持久化 UUID。
-2. HTTP、SSH stdio、WSL、Docker bootstrap handshake 返回同一个 NodeId。
+1. 复用并核验 Node 数据目录/安装 ownership 中的 UUID，不另造第二套永久身份。
+2. 让 HTTP、SSH stdio shim、WSL、Docker bootstrap 与 Hub ingress 返回同一个 NodeId。
 3. Hub 检测重复 NodeId；VM 克隆后不得静默把两台机器当成同一 Node。
 4. 重装时提供“认领旧 Node”流程，不用 hostname 自动合并。
+5. Hub registry 单独保存 NodeId/WorkspaceId 与连接状态；现有 Source alias/ledger 只作为 Node 内迁移内核复用。
 
 ## 旧数据迁移
 
@@ -884,71 +899,103 @@ GlobalTaskRef      = { nodeId, workspaceId, taskId }
 
 ### Alias 与 ledger
 
-先上兼容层，再搬数据：
+**扩展现有 Source Server alias/ledger，不新建第二套表。** 当前已有实现：
+
+- `packages/services/src/session/tasksDatabase/source-server-schema-v5.ts:21-78`：`workspace_alias`、`workspace_migration_ledger`、`workspace_migration_conflicts` 与 schema version；
+- `packages/services/src/session/sourceServerWorkspaceAliasRepo.ts:34-44`：七阶段顺序；
+- 同文件 `:559-609`：冻结 migration plan、写 preflight ledger；
+- 同文件 `:693-866`：备份、task/session 双库合并、config 目录合并、alias 发布、冲突与幂等恢复；
+- 同文件 `:1008-1029`：session database generation 与逐阶段提交。
+
+现有表的核心语义如下；括号里是当前真实列，不是建议另建的字段：
 
 ```text
-workspace_registry(
-  workspace_id,
-  canonical_path,
+workspace_alias(
+  path,                 -- 历史 alias key
+  canonical_key,
+  created_at,
+  updated_at
+)
+
+workspace_migration_ledger(
+  migration_id,
+  path,
+  canonical_key,
+  variant_keys_json,
+  status,               -- running / completed / failed / abandoned
+  phase,                -- preflight / backups-created / task-db-merged /
+                        -- session-db-merged / config-dirs-merged /
+                        -- alias-published / completed
+  task_backup_path,
+  session_backup_path,
+  session_db_generation,
+  error,
+  created_at,
+  updated_at,
   ...
 )
 
-workspace_alias(
-  alias_key,
-  workspace_id,
-  source_kind,
-  verified_node_id,
-  created_at
-)
-
-migration_run(
+workspace_migration_conflicts(
   migration_id,
-  source_alias,
-  workspace_id,
-  phase,
-  error,
-  updated_at
+  path,
+  conflict_kind,
+  conflict_key,
+  source_key,
+  canonical_key,
+  reason,
+  ...
 )
 ```
 
-旧客户端继续传 `remote:ssh:*` 时，ingress alias 必须先把它解析到 canonical workspace；
-否则迁移后旧客户端会再次写出旧 key。
+Hub 化只扩展三处：
+
+1. ingress 继续把旧 `remote:ssh:*` 等 alias 解析到 canonical workspace，避免旧客户端重新写旧 key；
+2. Hub registry 保存 `WorkspaceId <-> serverId + canonical workspace key` 的映射与 tombstone，不把 Hub 目录写进 Source ledger；
+3. 若未来 WorkspaceId 不再是 canonical key，迁移器新增一个显式阶段/schema version，保持旧版本可读与可恢复。
+
+现有 alias/ledger 是单 Server 内的迁移事实；`verified_node_id`、跨 Node catalog 和 Hub topology 不属于这两张表。
 
 ### 幂等 saga
 
-两个 SQLite 不能跨库事务，迁移必须可恢复：
+两个 SQLite 不能跨库事务，迁移必须可恢复。现有 `SourceServerWorkspaceAliasRepo` 已实现七阶段；下面是其真实阶段与目标 saga 的对应关系，不是重新设计一套状态机：
 
 ```text
-prepared
-   -> task_index_done
-   -> session_store_done
-   -> files_and_settings_done
-   -> verified
+preflight
+   -> backups-created
+   -> task-db-merged
+   -> session-db-merged
+   -> config-dirs-merged
+   -> alias-published
+   -> completed
 ```
 
-1. `prepared`
-   - handshake 获取稳定 NodeId；
-   - 只接受能够证明属于当前 Node 的精确 legacy alias；
+1. `preflight`
+   - handshake 获取稳定 `serverId`；
+   - 只接受能够证明属于当前 Server 的精确 legacy alias；
    - 校验 identity path 与行内 workspace path；
-   - 对两个 WAL 数据库分别做一致性备份；
-   - 写 alias 和 migration ledger。
-2. `task_index_done`
+   - 冻结 variant plan，记录 session database generation；
+   - 对两个 WAL 数据库分别做一致性备份，并写 alias/ledger 前置状态。
+2. `backups-created`
+   - 复用现有 task/session 备份目录与 generation 校验；
+   - 备份未完成不得进入数据合并。
+3. `task-db-merged`
    - 合并 `tasks`，同步改标量列与 `meta_json`；
    - 更新 group member；
-   - 解析并重写 top-level `node_key` 的新旧格式；
-   - 更新 bootstrap workspace key，但保留既有 `group_id`、标题、颜色和顺序；
    - 更新 automation / automation run；
-   - 不删除旧 alias。
-3. `session_store_done`
+   - 保留旧 alias 与冲突记录。
+4. `session-db-merged`
    - 只更新迁移清单中的精确 `session.id`；
-   - 同时验证 `directory == canonicalPath` 和 `old workspace_id == source alias`；
-   - 禁止按目录全表更新。
-4. `files_and_settings_done`
-   - legacy hash 目录先 copy / alias 并校验，不移动或删除原目录；
+   - 同时验证 `directory/path == canonicalPath` 和旧 `workspace_id`；
+   - 禁止按目录全表更新；generation 变化时 fail-closed。
+5. `config-dirs-merged`
+   - legacy hash 目录先 copy/alias 并校验，不移动或删除原目录；
    - `lastWorkspaceSession` 改为 GlobalWorkspaceRef；
    - SSH 地址和认证信息迁到 Connection Profile，不再混入 workspace identity；
-   - 不因为 Task identity 迁移而复制、删除或记录明文 secret。
-5. `verified`
+   - 不复制、删除或记录明文 secret。
+6. `alias-published`
+   - 发布 canonical alias，旧客户端再次访问仍解析到同一 workspace；
+   - 新出现的 variant 不能静默并入已完成计划，必须另开可审计的 follow-up migration。
+7. `completed`
    - Task 列表行都能打开对应 Session；
    - Group、pin、archive、deleted、unread、automation 均可对账；
    - 冷启动、本机 Web、TUI、Desktop 远程使用同一 WorkspaceRef；
@@ -985,29 +1032,29 @@ prepared
 
 ### Phase 0：合同、身份和观察能力
 
-- 稳定 NodeId handshake。
-- Workspace Registry / WorkspaceRef / alias schema。
-- 所有 Task key、日志和诊断改为 GlobalTaskRef。
+- 复用稳定 `serverId` handshake，补齐 Hub NodeId/WorkspaceId registry 合同，不重新生成第二套 Server UUID。
+- 扩展现有 Source Server WorkspaceRef/alias schema；Hub registry 单独新建。
+- 所有 Task key、日志和诊断改为 GlobalTaskRef，并保留到现有 Source address 的映射。
 - 定义 Hub Protocol、Node Protocol、Bootstrap Protocol 和 Resource Transfer Protocol。
 - 在协议层引入可信 connection role 与 logical attachment，先不改变现有 transport。
-- 先做只读 inventory 和 migration dry-run。
+- 复用现有 Controller 投影与 Source 迁移 dry-run，先做只读 inventory。
 
 ### Phase 1：Node Core 与 Hub Core
 
-- 从 `entry-http` / `entry-stdio` 抽出唯一 Node Core 组合根。
-- 实现 local Node single-owner lock、daemon discovery 和 embedded fallback。
-- Desktop 改为 app-wide Hub Process，多窗口通过独立 MessagePort attachment 复用。
+- 以 `server-core/core.ts` 为起点抽出唯一 Node Core 组合根，迁入 `entry-http.ts`；旧 stdio 入口只保留 transport 兼容。
+- 复用现有 single-owner lock、daemon discovery 和 embedded fallback。
+- Desktop 若采用 app-wide Hub Process，多窗口通过独立 MessagePort attachment 复用；否则保留 per-window Controller，只共享底层 Node 连接池。
 - Lite 增加逻辑独立的 Hub Core；Browser UI 只连 Hub endpoint。
-- 保留现有 per-window Host 作为兼容路径，先做双栈观测，不立即删除。
+- 复用现有 per-window Controller 内核，先做双栈观测，不立即删除窗口级路径。
 
 ### Phase 2：统一 bootstrap、tunnel 与资源传输
 
-- SSH / WSL / Docker 只负责安装、启动、升级、发现和连接 Node daemon。
+- 复用现有 `status.json -> serve --daemon`、direct-tcpip 与 proxy-stdio；SSH/WSL/Docker Adapter 只负责安装、启动、升级、发现和连接 Node daemon。
 - Direct URL、Browser Web、Desktop 和 TUI 使用同一 Node API。
 - SSH 使用 direct-tcpip，WSL / Docker 使用 `zcode node connect` 到 local socket。
 - 引入统一 `WorkspaceLeaseManager`，消除三种不同 Host / Agent 回收语义。
 - 长文本、图片和外部文件统一进入 Node Resource Store。
-- 旧 stdio business server 保留一个兼容周期；compat shim 只做 transport。
+- 旧 stdio business server 只保留 transport 兼容；生产 SSH 已不依赖它。
 
 ### Phase 3：Node API 与聚合目录
 
@@ -1033,11 +1080,10 @@ prepared
 
 ### Phase 6：旧数据迁移和旧链路退出
 
-- 两库 migration saga。
-- 文件 hash alias。
-- Desktop history / credential route 拆分。
+- 扩展现有 Source Server alias/ledger，只新增 Hub 引用映射与 ingress 适配；不得重建 alias 或 migration_run。
+- 复用现有 task/session 双库 saga 与冲突记录，补文件 hash alias 和 Hub/Desktop history 拆分。
 - 灰度读双写单、校验、回滚和版本期后清理。
-- 删除 `entry-stdio -> createLocalServices()` 远端主路径。
+- 删除 `entry-stdio -> createStdioServices()` 远端旧业务主路径；它已不在生产 SSH 链上。
 - 删除 per-window SSH / Docker business Host；保留 bootstrap / tunnel adapter。
 
 ## Case Planning
@@ -1058,9 +1104,11 @@ prepared
 
 ### 首批候选 cases
 
+图例：`accepted` 仅表示产品语义已接受，不表示代码已实现；`proposed` 表示候选场景仍可调整。
+
 | ID     | Setup                                                | Action                         | Assertion                                                                         | 状态             |
 | ------ | ---------------------------------------------------- | ------------------------------ | --------------------------------------------------------------------------------- | ---------------- |
-| FED-01 | A Web 连接 Node A/B，C Desktop 连接 A/B/C            | 各 Node 创建 Task              | 两个 UI 都以 GlobalTaskRef 展示，不因 taskId / path 相同去重错误                  | accepted         |
+| FED-01 | A Web 连接 Node A/B，C Desktop 连接 A/B/C            | 各 Node 创建 Task              | 两个 UI 都以 GlobalTaskRef 展示，不因 taskId / path 相同去重错误                  | proposed         |
 | FED-02 | 三个 Node 各有多页 terminal Task 和 running Task     | 滚动 timeline                  | running overlay 置顶；历史 k-way merge 不重不漏；不拉正文                         | proposed         |
 | FED-03 | Node B 离线，Hub 有旧目录缓存                        | 打开统一列表                   | B 的 Task 显示 stale/offline；命令被阻止；A/C 可正常操作                          | proposed         |
 | FED-04 | Account Profile revision N，Node B 仍是 N-1          | 在 B 新建 Task                 | 先同步到 N；缺 credential 时明确阻止，不静默换模型                                | proposed         |
@@ -1091,16 +1139,23 @@ prepared
 
 ### must-inspect
 
+- `packages/desktop/src/host/windowHostControllerService.ts`
+- `packages/desktop/src/host/windowHostControllerProjection.ts`
+- `packages/desktop/src/host/index.ts`
+- `packages/desktop/src/host/windowRemoteConnectionRegistry.ts`
+- `packages/services/src/session/tasksDatabase/source-server-schema-v5.ts`
+- `packages/services/src/session/sourceServerWorkspaceAliasRepo.ts`
+- `packages/zcode-server-cli/src/server-core/core.ts`
+- `packages/zcode-server-cli/src/server-core/serverIdentity.ts`
+- `packages/zcode-server-cli/src/server-core/proxyStdio.ts`
 - `packages/shared/src/remote-workspace-identity.ts`
 - `packages/shared/src/remoteTarget.ts`
 - `packages/shared/src/zcode-protocol/index.ts`
 - `packages/services/src/session/taskIndexRepo.ts`
 - `packages/services/src/session/automationRepo.ts`
 - `apps/zcode-cli/packages/adapters/src/storage/session-store/`
-- `packages/ui/src/hooks/useWorkspaceTaskLists.ts`
 - `packages/ui/src/hooks/useGlobalTaskList.ts`
-- `packages/ui/src/hooks/useGroupedTaskView.ts`
-- `packages/ui/src/lib/buildGroupedTaskViewFromSessions.ts`
+- `packages/ui/src/v4/windowControllerTaskListRegistry.ts`
 - `packages/ui/src/lib/taskListMembershipSets.ts`
 - `packages/desktop/src/host/remoteWorkspaceServiceCollection.ts`
 - `packages/desktop/src/main/desktopRemoteSessions.ts`
@@ -1138,9 +1193,40 @@ prepared
 - relay / desktop main 的纯透传边界
 - V4 CommandInbox、command ACK/query、owner/lease 和 connection-scoped subscription
 
+## 仍需产品裁决
+
+以下是产品选择，不是工程默认值。未裁决前，实现只能做可复用的合同与观察能力，不能擅自替用户决定 Secret、Group、离线或连接恢复策略。
+
+1. **Secret 与账户边界**：自定义 API Key 是否跨端 E2E 同步，还是只同步模型 metadata、Secret 保持 Node-local？Account Control Plane 由账户服务、自托管服务还是离线本地 Profile 实现？
+2. **Group 权威**：A Web 与 C Desktop 的自定义 Group/手工顺序是否必须完全一致？若不一致，是 Hub-device-local 还是账户级同步？
+3. **离线目录**：App/UI 重启后是否继续显示上次 Task 摘要，还是只显示“Node 离线”？ stale 摘要允许保留多久？
+4. **冲突产品规则**：同一旧 Task 的 pin/archive/deleted 冲突，是否采用 `deleted > archived > pinned > normal` 的保守优先级？
+5. **克隆身份**：Node 数据目录被克隆导致 NodeId 重复时，是否默认把新发现机器视为克隆并强制生成新 NodeId？
+6. **Node daemon 生命周期**：Lite/手动安装 Node 是否默认长期运行；Desktop embedded fallback 是否随 App 生命周期；无 task/lease 时是否允许 idle 退出？
+7. **手机与 Lite Hub**：Lite Hub 是否允许像 Desktop Hub 一样注册手机 relay device role？是否必须用户显式开启？
+8. **Browser delivery**：Browser Web 是否固定使用 replayable delivery，并与手机使用不同可信角色？
+9. **自动重连**：Hub 是否允许依据预授权 Connection Profile 自动恢复离线 Node？手机 attachment 本身不得创建或修改该策略。
+10. **Controller/Hub owner**：Desktop 是否接受 app-wide Hub 取代 per-window Controller，还是保留每窗口 Controller 仅共享底层连接池？这决定多窗口生命周期与迁移边界。
+
+### 可复用的现有领域内核
+
+以下能力已经存在，Hub 化应复用或扩展，不应重新实现：
+
+| 领域内核                      | 当前位置                                                                                                                                   | 复用方式与边界                                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| 窗口多 Source Controller      | `packages/desktop/src/host/windowHostControllerService.ts`                                                                                 | 复用 Source 解析、投影刷新、离线冻结、重连替换与动作回源；Lite 需要新的宿主装配                  |
+| Controller 投影与 delta       | `packages/desktop/src/host/windowHostControllerProjection.ts`                                                                              | 复用按 Source 的 rows/membership/overlay 模型与订阅；Hub 持久 catalog、keyset merge 另建         |
+| 窗口 Source 连接注册          | `packages/desktop/src/host/index.ts`、`windowRemoteConnectionRegistry.ts`                                                                  | 复用 remoteSession/sourceServerId 路由与 owner/lease 思路；app-wide Hub 不能直接共享窗口级注册表 |
+| 稳定 Server identity          | `packages/zcode-server-cli/src/server-core/serverIdentity.ts`、`core.ts`                                                                   | 复用安装级 `installationId` 作为 NodeId 候选；补 Hub ingress 与克隆检测                          |
+| daemon probe / transport      | `packages/server/src/source-server/sourceServerProbe.ts`、`transportAdapter.ts`、`packages/zcode-server-cli/src/server-core/proxyStdio.ts` | 复用 `status.json -> serve --daemon` 与 direct-tcpip/proxy-stdio；不再实现前台 stdio 业务 Server |
+| Workspace alias schema        | `packages/services/src/session/tasksDatabase/source-server-schema-v5.ts:21-78`                                                             | 扩展单 Server alias/ledger 与 schema version；不把 Hub registry 塞进这张表                       |
+| 七阶段迁移 saga               | `packages/services/src/session/sourceServerWorkspaceAliasRepo.ts:34-44,559-609,693-866,1008-1029`                                          | 复用备份、generation、冲突、幂等恢复与 alias 发布；新增 Hub 引用映射单独设计                     |
+| Provider Server 权威          | 现有 Server Environment / Provider Provisioning 链                                                                                         | 保持 Node 自权威；Account Model Profile、Secret Binding/Lease 是待裁决的新层                     |
+| 手机 attachment 与 replayable | 现有 Desktop Host `/remote`、relay 与 V4 recovery 合同                                                                                     | 扩展现有 attachment 到 Controller/Hub；relay/main 继续只透传                                     |
+
 ## Proposed Feature Graph Delta
 
-在产品语义确认后再更新 feature graph，建议新增：
+在产品语义确认后再更新 feature graph，建议新增或扩展：
 
 - `capability.federated-node-hub`
 - `capability.unified-node-runtime`
@@ -1154,7 +1240,7 @@ prepared
 - `service.logical-attachment-multiplexer`
 - `service.node-workspace-registry`
 - `service.federated-task-query`
-- `persistence.workspace-alias-ledger`
+- `persistence.workspace-alias-ledger`（扩展现有 Source Server 内核，不重复新建）
 - `persistence.hub-task-summary-catalog`
 - `boundary.browser-replayable`
 - `boundary.mobile-remote-replayable`
@@ -1162,11 +1248,12 @@ prepared
 
 ## 待用户裁决
 
+以下清单与“仍需产品裁决”是同一组问题，这里保留原始编号方便评审引用；在裁决前不得把推荐项当成已批准行为。
+
 1. 自定义 API Key 是否跨端 E2E 同步，还是只同步模型 metadata、Secret 保持 Node-local？
 2. A Web 与 C Desktop 的自定义 Group / 手工顺序是否必须完全一致？
 3. Node 离线时，是否要在重启 UI 后继续显示上次 Task 摘要，还是只显示“Node 离线”？
-4. 同一旧 Task 的 pin / archive / deleted 冲突，是否采用 `deleted > archived > pinned > normal`
-   的保守优先级？
+4. 同一旧 Task 的 pin / archive / deleted 冲突，是否采用 `deleted > archived > pinned > normal` 的保守优先级？
 5. Node 数据目录被克隆导致 NodeId 重复时，是否默认把新发现机器视为克隆并强制生成新 NodeId？
 6. Node daemon 是否默认独立于 UI 长期运行：
    - 推荐：Lite / 手动安装 Node 长期运行；Desktop embedded fallback 随 App 生命周期；
@@ -1177,3 +1264,5 @@ prepared
    - 推荐：是；Browser tab 会刷新、休眠和断网，不应伪装成 Desktop continuous。
 9. Hub 是否允许依据预授权 Connection Profile 自动恢复离线 Node：
    - 推荐：Desktop / Lite Hub 可以按设备策略恢复；手机 attachment 本身无权创建或修改该策略。
+10. Controller/Hub owner：Desktop 是否接受 app-wide Hub 取代 per-window Controller，还是保留每窗口
+    Controller 仅共享底层连接池？这决定多窗口生命周期与迁移边界。

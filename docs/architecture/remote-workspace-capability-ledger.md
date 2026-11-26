@@ -4,12 +4,42 @@
 
 - 状态：Open
 - 建立日期：2026-11-09
-- 审阅基线：`main@d7b8006a`
+- 原始审阅基线：`main@d7b8006a`
 - 配套决策：[docs/adr/0005-remote-workspace-execution-ownership.md](../adr/0005-remote-workspace-execution-ownership.md)
 - 用途：记录「云机（远端 workspace）上做不到 / 会做错」的能力缺口，按稳定 ID 修复、验证、关闭
 - 与 R3 台账的关系：[r3-source-server-remote-open-issues.md](r3-source-server-remote-open-issues.md)
   记录远端主链（连接、恢复、身份、生命周期）的问题；本文只记录**能力覆盖面与属主归属**，
   不重复主链问题
+
+## 2026-11-27 4.0 后复核
+
+当前复核基线：`main@2de173d8`；4.0 同步 `a4b44451`（v4.0.0），fork 合入 `ae3475cf`。
+本轮只对照当前 HEAD 的实际代码校正证据路径、行号与 4.0 差异；**静态调用链不等于运行验收**，
+状态定义不因源码核对而升级。
+
+结论：
+
+- 台账**未关闭**。RWS-002 的按 target 选 host、RWS-007～012 的远端通道、RWS-017 的搜索口径
+  仍挂着，门槛未跨过去，不能把「4.0 同步了代码」写成「能力修好了」。
+- RWS-016 从「语义待定」改为**本机权威已定、UI 未落实**：ADR 0005 第 2 条早已列明用量账本
+  属于本机权威，4.0 的合并层也已把远端账本服务显式剥掉；现在只剩固定 `base/localHostServices`
+  的工程动作，不再需要产品裁决。
+- 4.0 没有做跨 host 执行器、reveal / open-with 通道、loopback 代理或插件 UI 沙箱的打通；
+  新增的 Gen UI 远端读取只是把「读端落在执行端」这件事补齐，别把它当成插件面板也能跨 host。
+
+**4.0 变化对照**（只列本台账覆盖的条目，"改"指 `a4b44451..ae3475cf` 的实际 diff）：
+
+| 条目    | 目标文件是否改                  | 影响                                                       | 动作                             |
+| ------- | ------------------------------- | ---------------------------------------------------------- | -------------------------------- |
+| RWS-002 | main/host/卡片都改了            | 新增 `objective` / `deadlineMs` 载荷，选 host 策略没动     | 更新路径和行号，派发策略保持未修 |
+| RWS-007 | 面板改、插件 UI 适配没改        | 新增辅助对话历史等 UI，远端仍不满足插件沙箱条件            | 更新门的行号，不升级状态         |
+| RWS-008 | 产物打开/展示两个文件没改       | 无                                                         | 保持                             |
+| RWS-009 | 文件操作/文件树没改             | 无                                                         | 保持                             |
+| RWS-010 | 编辑器选择逻辑一行括号格式变化  | 无语义变化                                                 | 更新行号                         |
+| RWS-011 | host 文件改，代理判据未改       | 新增子代理同步等逻辑，`server` 仍不启用 loopback 代理      | 更新行号                         |
+| RWS-012 | 录制器、host 上传路径仅格式变化 | 无语义变化                                                 | 更新行号                         |
+| RWS-016 | 设置页、合并层、账本 hook 新增  | 本机权威已定；远端服务端显示 unavailable，不是按 host 分账 | 改口径，归入工程债               |
+| RWS-017 | 搜索弹窗只改打开时加载          | `host` 仍是 host-only，两处口径没统一                      | 更新行号，保持未修               |
 
 ## 状态定义
 
@@ -27,29 +57,29 @@
 
 ## 总览
 
-| ID      | 严重度 | 类别      | 问题摘要                                                                                              | 置信度       | 状态      |
-| ------- | ------ | --------- | ----------------------------------------------------------------------------------------------------- | ------------ | --------- |
-| RWS-001 | P0     | 点火属主  | 远端 tab 创建的 automation 落在云机库，无人消费                                                       | 高风险待复现 | 待验证    |
-| RWS-002 | P1     | 点火属主  | 多窗口派发恒取首个 host，远端会话在别窗即失败                                                         | 已确认       | 修复中    |
-| RWS-003 | P1     | 点火属主  | 无窗口时派发停摆且界面无提示                                                                          | 已确认       | 待验证    |
-| RWS-004 | P2     | 点火属主  | 云机缺打卡循环与进程内执行器（常驻已成立，原「stdio 随连接退出」判断被取证推翻）                      | 已确认       | P1 已实施 |
-| RWS-005 | P2     | 点火属主  | 闲时任务入口隐藏但资格查询仍打到远端 host                                                             | 已确认       | 待验证    |
-| RWS-006 | P2     | UI 专属   | CUA 在远端 workspace 关闭                                                                             | 已确认       | 不修复    |
-| RWS-007 | P2     | UI 专属   | 插件 UI 面板在远端 workspace 整体关闭                                                                 | 已确认       | 待修复    |
-| RWS-008 | P2     | UI 专属   | 工作流产物「在工作区显示 / 浏览器打开」远端不可用                                                     | 已确认       | 待修复    |
-| RWS-009 | P2     | UI 专属   | 「在文件管理器中显示」对 SSH/Docker 关闭（WSL 例外）                                                  | 已确认       | 待修复    |
-| RWS-010 | P2     | UI 专属   | 「打开方式」按远端类型收窄，Docker 全空                                                               | 已确认       | 待修复    |
-| RWS-011 | P2     | UI 专属   | 媒体预览 loopback 代理对 `server` 型远端不启用                                                        | 已确认       | 待修复    |
-| RWS-012 | P2     | UI 专属   | Browser 录制本身在桌面，只有产物上传可走远端                                                          | 已确认       | 待修复    |
-| RWS-013 | P0     | Host 归属 | 自动化创建按「当前 tab」提交，不按「目标项目」（含远端 projectId 归属）                               | 已确认       | 已修复    |
-| RWS-014 | P0     | Host 归属 | Goal 创建同款：本机路径发给远端 host                                                                  | 已确认       | 待验证    |
-| RWS-015 | P1     | Host 归属 | 压缩设置注释称 Local Host，实现随远端漂移                                                             | 已确认       | 待验证    |
-| RWS-016 | P1     | Host 归属 | 用量账本未固定本机 host（语义待定）                                                                   | 高风险待复现 | 待修复    |
-| RWS-017 | P2     | Host 归属 | 命令中心会话搜索 `scope:"host"` 只匹配本机会话                                                        | 已确认       | 待修复    |
-| RWS-018 | P1     | 协议面    | 自动化协议 create/update 丢弃 `catchUpMissed`，回读投影也丢 `objective`/`deadlineMs`                  | 已确认       | 待验证    |
-| RWS-019 | P1     | 协议面    | 协议 create 不接受 `scheduleRule`，手机/协议侧无法表达起始时刻与一次性                                | 已确认       | 已修复    |
-| RWS-020 | P2     | 协议面    | 协议 update 缺 `modelSelection`/`mode`，create/update 都缺 `endAt`                                    | 已确认       | 已修复    |
-| RWS-021 | P2     | 协议面    | CLI `automation-port` 通道比协议 schema 更窄（不发 `catchUpMissed`/`objective`/`deadlineMs`/`endAt`） | 已确认       | 待修复    |
+| ID      | 严重度 | 类别      | 问题摘要                                                                                              | 置信度       | 状态   |
+| ------- | ------ | --------- | ----------------------------------------------------------------------------------------------------- | ------------ | ------ |
+| RWS-001 | P0     | 点火属主  | 远端 tab 创建的 automation 落在云机库，无人消费                                                       | 高风险待复现 | 待验证 |
+| RWS-002 | P1     | 点火属主  | 多窗口派发恒取首个 host，远端会话在别窗即失败                                                         | 已确认       | 修复中 |
+| RWS-003 | P1     | 点火属主  | 无窗口时派发停摆且界面无提示                                                                          | 已确认       | 待验证 |
+| RWS-004 | P2     | 点火属主  | P1 调度循环已下沉到 services，但仅桌面 scheduler 装配；云机仍无循环消费者与进程内执行器               | 已确认       | 修复中 |
+| RWS-005 | P2     | 点火属主  | 闲时任务入口隐藏但资格查询仍打到远端 host                                                             | 已确认       | 待验证 |
+| RWS-006 | P2     | UI 专属   | CUA 在远端 workspace 关闭                                                                             | 已确认       | 不修复 |
+| RWS-007 | P2     | UI 专属   | 插件 UI 面板在远端 workspace 整体关闭                                                                 | 已确认       | 待修复 |
+| RWS-008 | P2     | UI 专属   | 工作流产物「在工作区显示 / 浏览器打开」远端不可用                                                     | 已确认       | 待修复 |
+| RWS-009 | P2     | UI 专属   | 「在文件管理器中显示」对 SSH/Docker 关闭（WSL 例外）                                                  | 已确认       | 待修复 |
+| RWS-010 | P2     | UI 专属   | 「打开方式」按远端类型收窄，Docker 全空                                                               | 已确认       | 待修复 |
+| RWS-011 | P2     | UI 专属   | 媒体预览 loopback 代理对 `server` 型远端不启用                                                        | 已确认       | 待修复 |
+| RWS-012 | P2     | UI 专属   | Browser 录制本身在桌面，只有产物上传可走远端                                                          | 已确认       | 待修复 |
+| RWS-013 | P0     | Host 归属 | 自动化创建按「当前 tab」提交，不按「目标项目」（含远端 projectId 归属）                               | 已确认       | 待验证 |
+| RWS-014 | P0     | Host 归属 | Goal 创建同款：本机路径发给远端 host                                                                  | 已确认       | 待验证 |
+| RWS-015 | P1     | Host 归属 | 压缩设置注释称 Local Host，实现随远端漂移                                                             | 已确认       | 待验证 |
+| RWS-016 | P1     | Host 归属 | 用量账本未固定本机 host（本机权威已定，UI 未落实）                                                    | 已确认       | 待修复 |
+| RWS-017 | P2     | Host 归属 | 命令中心会话搜索 `scope:"host"` 只匹配本机会话                                                        | 已确认       | 待修复 |
+| RWS-018 | P1     | 协议面    | 自动化协议 create/update 丢弃 `catchUpMissed`，回读投影也丢 `objective`/`deadlineMs`                  | 已确认       | 待验证 |
+| RWS-019 | P1     | 协议面    | 历史缺口：协议 create 不接受 `scheduleRule`；当前协议能力已补齐，有回归测试，待运行验证               | 已确认       | 待验证 |
+| RWS-020 | P2     | 协议面    | 历史缺口：协议 update 缺 `modelSelection`/`mode`、create/update 缺 `endAt`；当前已补齐，待运行验证    | 已确认       | 待验证 |
+| RWS-021 | P2     | 协议面    | CLI `automation-port` 通道比协议 schema 更窄（不发 `catchUpMissed`/`objective`/`deadlineMs`/`endAt`） | 已确认       | 待修复 |
 
 ---
 
@@ -66,7 +96,9 @@
 - 云机侧只有 schema 迁移与 `AutomationService` 构造，没有消费者：
   `packages/services/src/node.ts:3334`（`automations.ensureReady()`）、
   `packages/services/src/zcode-agent/zcodeAgentService.ts:1390`。
-- 全仓 `claimDue` 只有两处调用，均在桌面 scheduler：`packages/desktop/src/scheduler/index.ts:95,103`。
+- `claimDue` 的循环本体已下沉到 `packages/services/src/session/automationSchedulerLoop.ts:485,493`
+  （cron / off-peak 两处调用）；当前只有桌面 `packages/desktop/src/scheduler/index.ts:91-118`
+  注入 executor 并装配该循环，云机仍无消费者。
 
 **行为**：远端 tab → 自动化 → 新建，保存成功、列表可见，到点不触发。
 
@@ -80,30 +112,49 @@
 
 ### RWS-002 多窗口派发恒取首个 host
 
-**证据**：`packages/desktop/src/main/index.ts:723` `const first = windowHostProcessMap.values().next();`
-→ `desktopCronScheduler.ts:120-131`；host 侧 `packages/desktop/src/host/index.ts:877-897`
-只在**接收 host 自己的** registry 里 `findSessionForWorkspace`，找不到就抛
-`"Automation 目标 Remote Host 当前不可用"` 并按 transient 退避重试。
+**证据**：派发入口仍是 `packages/desktop/src/main/index.ts:808-811` 的
+`resolveCronDispatchHost()`：取 `windowHostProcessMap.values().next()`，即**恒取首个 host**，
+不按 automation target 选窗口。调度器侧在 `packages/desktop/src/main/desktopCronScheduler.ts:119-130`
+拿不到 host 就回 `no local host available` + `transient`；其中无 host 分支在 `:120-125`。
+同一份载荷现在还会把 `objective` / `deadlineMs` 一起转给 host
+（`desktopCronScheduler.ts:136-147`，host 侧 `packages/desktop/src/host/index.ts:924-928,1210-1227`），
+但**选 host 的策略没变**。host 侧 `resolveAutomationTargetServices`（`host/index.ts:939-958`）仍只在
+**接收 host 自己的** registry 里 `findSessionForWorkspace`，找不到就抛
+`"Automation 目标 Remote Host 当前不可用"` 并按 transient 退避重试。卡片把错误显示出来
+（`packages/ui/src/settings/AutomationsSection.tsx:1929-1930`），但派发目标仍可能选错。
 
 **处置**：派发按 target 选 host（持有该 workspace 的窗口），全部未命中时区分
 「无窗口」与「项目未连接」两种错误并报到 UI；本轮先做错误可观测，选 host 留待 RWS-002 后续。
+2026-11-27 复核：4.0 只扩了载荷，没有补这个策略，状态保持修复中。
+
+### 其他派发证据（2026-11-27 校正）
+
+- 任务循环已从桌面 scheduler 薄壳下沉到 `packages/services/src/session/automationSchedulerLoop.ts:485,493`
+  （cron / off-peak 两处 `claimDue`）；桌面 `packages/desktop/src/scheduler/index.ts` 只负责进程与消息。
+  这与 RWS-002 的「选哪个窗口 host 接收」是两件事：循环有 owner 不等于派发路由正确。
 
 ### RWS-003 无窗口时派发停摆且界面无提示
 
-**证据**：`desktopCronScheduler.ts:121-131` 回执 `no local host available` + transient；
-托盘常驻但窗口全关时 scheduler 仍在跑、`resolveCronDispatchHost()` 返回 `null`。
+**证据**：`desktopCronScheduler.ts:120-130` 回执 `no local host available` + transient；
+托盘常驻但窗口全关时 scheduler 仍在跑、`resolveCronDispatchHost()`（`main/index.ts:808-811`）
+返回 `null`。4.0 未改变这条失败语义，卡片沿用 `last_error` 展示。
 
 **处置**：错误落到 automation 行并显示在卡片上，避免「列表躺着不动」。
 
-### RWS-004 云机上的打卡循环缺失（原题：SSH stdio server 随连接退出）
+### RWS-004 云机接线未完成：循环仅桌面装配（原题：SSH stdio server 随连接退出）
 
-**证据**：`packages/server/src/stdio-lifecycle.ts:100-106`（stdio 形态不按空闲退出，只在
-stdio 关闭/报错时结束）。**但生产连接路径根本不走 stdio**：桌面连接是 probe `status.json`
-→ 必要时 `serve --daemon`（`packages/desktop/src/host/sourceServerConnectionManager.ts:1490`、
+**历史问题与当前进度**：原题“SSH stdio server 随连接退出”已被取证推翻。
+`packages/server/src/stdio-lifecycle.ts:100-106` 表明 stdio 不按空闲退出，且生产连接根本不走前台
+stdio：桌面连接是 probe `status.json` → 必要时 `serve --daemon`
+（`packages/desktop/src/host/sourceServerConnectionManager.ts:1490`、
 `packages/server/src/source-server/transportAdapter.ts:431`），daemon 由 OS 用户服务或脱离式
-supervisor 保活（`zcode-server-cli/src/cli.ts:298-381`）。真正缺的是：`packages/server/src`
-与 `packages/zcode-server-cli/src` 里 automation 相关代码为零（无循环、无进程内执行器），
-行仍写在桌面库。
+supervisor 保活（`zcode-server-cli/src/cli.ts:298-381`）。
+
+P1 调度循环已从桌面进程下沉到 `packages/services/src/session/automationSchedulerLoop.ts:485,493`，
+executor 由宿进程注入；桌面 scheduler 已改为薄壳。**云机接线尚未完成**：当前只有桌面
+`packages/desktop/src/scheduler/index.ts:91-118` 装配循环，`packages/services/src/node.ts` 只导出
+循环工厂，`packages/server/src` 与 `packages/zcode-server-cli/src` 没有 automation 循环消费者或
+进程内执行器。常驻 daemon 不等于会消费任务，云机仍不会自行 claim。
 
 **决策依据**：ADR 第 4 条已更正原判断；终局形态与实施阶段见
 [云机常驻与调度下沉方案](remote-automation-scheduler-sinking-plan.md)。
@@ -131,36 +182,46 @@ supervisor 保活（`zcode-server-cli/src/cli.ts:298-381`）。真正缺的是�
 
 ### RWS-007 插件 UI 面板整体关闭
 
-**证据**：`packages/ui/src/app-shell/AnimatedSidePanePanel.tsx:598-602`、
+**证据**：`packages/ui/src/app-shell/AnimatedSidePanePanel.tsx:604-607`
+（`canOpenSites` 仍要求非 remote session 且非远端 identity）、
 `packages/ui/src/plugin-ui/adapters/usePluginUiHost.ts:20-31`、
 `packages/ui/src/plugin-ui/adapters/pluginUiBackground.ts:20`（远端结果**静默丢弃**）。
 **性质**：沙箱在桌面 main、数据在远端，本是 `hybrid`；静默丢弃尤其不可接受。
+2026-11-27 复核：4.0 给面板加了辅助对话历史等 UI，并增强了 Gen UI 远端文件读取
+（`packages/ui/src/hooks/useGenUiRemoteIdentity.ts`、`packages/desktop/src/renderer/src/remoteWorkspaceSessionServices.ts:40-45`），
+但插件 UI 适配与后台投递的远端分支没改；这两件事不是一回事，不能据此关闭本条。
 
 ### RWS-008 工作流产物「在工作区显示 / 浏览器打开」
 
 **证据**：`packages/ui/src/lib/workflowArtifactOpen.ts:17-30`、
-`packages/ui/src/app-shell/workflow-artifacts/artifactPresentation.tsx:236-250`。
+`packages/ui/src/app-shell/workflow-artifacts/artifactPresentation.tsx:238-248`。
 **性质**：远端路径本机不存在，缺的是「在远端打开」通道，不是必然缺失。
+2026-11-27 复核：4.0 未改这两个文件。
 
 ### RWS-009 「在文件管理器中显示」对 SSH/Docker 关闭
 
-**证据**：`packages/ui/src/hooks/useFileContextActions.ts:46-51`（WSL 例外走 UNC）、
-`packages/ui/src/workspace-file-tree/WorkspaceFileTree.tsx:129-145`。
-**性质**：同 RWS-008，缺远端 reveal 通道。
+**证据**：`packages/ui/src/hooks/useFileContextActions.ts:44-50`（WSL 例外走 UNC）、
+`packages/ui/src/workspace-file-tree/WorkspaceFileTree.tsx:132-151`。
+**性质**：同 RWS-008，缺远端 reveal 通道。2026-11-27 复核：4.0 未改这两个文件。
 
 ### RWS-010 「打开方式」按远端类型收窄
 
-**证据**：`packages/ui/src/lib/workspaceEditorSelection.ts:28-56`（SSH 仅 VS Code、
-Docker 全空）、`packages/ui/src/OpenSplitButton.tsx:107-123`。
+**证据**：`packages/ui/src/lib/workspaceEditorSelection.ts:47-58`（SSH 仅 VS Code、
+Docker 全空）、`packages/ui/src/OpenSplitButton.tsx:103-123`。
+2026-11-27 复核：4.0 只把 :64 的括号表达式换成了带括号格式，过滤逻辑未变。
 
 ### RWS-011 媒体预览 loopback 代理对 `server` 型不启用
 
-**证据**：`packages/desktop/src/host/index.ts:2214-2216`、`host/remoteMediaPreviewProxy.ts:46`。
+**证据**：`packages/desktop/src/host/index.ts:2310-2312`（仍排除 `target.kind === "server"`）、
+`host/remoteMediaPreviewProxy.ts:45`。4.0 给 host 加了子代理配置同步等逻辑，把这段判据整体
+下移，但没有放开 `server`。
 
 ### RWS-012 Browser 录制本身在桌面
 
-**证据**：`packages/desktop/src/main/browserView/electronBrowserWebmRecorder.ts:177`；
-产物上传可走远端（`host/index.ts:344-354` 取 `browserRecordingUploader`）。
+**证据**：`packages/desktop/src/main/browserView/electronBrowserWebmRecorder.ts:274-299` 仍用
+Electron `BrowserWindow` + Chromium 捕获指定 WebFrameMain；产物上传可走远端
+（`packages/desktop/src/host/index.ts:400-419` 从 registry 取 `browserRecordingUploader`）。
+4.0 这两处只有格式变化，没有改执行位置。
 
 ---
 
@@ -190,19 +251,28 @@ off-peak 表单保持仅本机。
 `localHostServices` 包裹。
 **处置（本轮）**：按注释对齐实现。
 
-### RWS-016 用量账本未固定本机 host（P1，语义待定）
+### RWS-016 用量账本未固定本机 host（本机权威已定，UI 未落实）
 
-**证据**：`packages/ui/src/hooks/useUsageStats.ts:83,192,253` 全部 `useServices()`；
-`SettingsPage.tsx:2275-2286` 未包 `localHostServices`，而同类 DataMigrationPanel 包了
-（`:2253-2256`，注释「迁移探测并搬的是本机的其它身份数据根」）。
-**待定**：账本是否按 host 分别记账。倾向「本机权威」，待确认后修。
+**证据**：`packages/ui/src/hooks/useLedgerStats.ts:34`、`useUsageStats.ts:83,192,253`
+仍从当前 tab 的 `useServices()` 取账本/统计服务；`packages/ui/src/SettingsPage.tsx:2317-2324`
+的 Usage 区块没有用 `localHostServices` 包裹，而相邻的数据迁移面板用了
+（`:2282-2287`，注释也写着「与用量账本同一份探测」）。
+`packages/desktop/src/renderer/src/remoteWorkspaceSessionServices.ts:99-107` 已在 4.0 显式剥掉
+远端的 `usageLedgerService`，避免惰性代理落到远端报 `Unknown channel`。
+**已定口径**：这不是「按 host 分账」的待定语义。ADR 0005 第 2 条已把用量账本列为本机权威；
+`packages/services/spec/usage-ledger.md` 与 `contract.ts` 进一步写死「服务只在桌面本地 host 注册，
+远端为空态」。远端显示的是 `unavailable`，不是远端账号自己的账本。
+**修复动作**：把 Usage 区块固定到 `base/localHostServices`，不需要产品再裁决；UI 仍未落实，
+状态保持待修复。
 
 ### RWS-017 命令中心会话搜索 `scope:"host"` 只匹配本机（P2）
 
-**证据**：`packages/ui/src/command-center/CommandCenterDialog.tsx:476-485`（`scope: "host"`）
-对照 `v4/windowControllerTaskListRegistry.ts:60-62`（`host` 只匹配 `!sourceServerId && !remoteSessionId`）；
-空 query 的「最近」列表（`:486-494`）却包含远端任务 —— 前后不一致。
-对照正确做法：`TaskSearchDialog.tsx:108-118` 传真实 workspaceTabs。
+**证据**：`packages/ui/src/command-center/CommandCenterDialog.tsx:476-488`（`scope: "host"`）
+对照 `packages/ui/src/v4/windowControllerTaskListRegistry.ts:69`（`host` 只匹配
+`!sourceServerId && !remoteSessionId`）；空 query 的「最近」列表（`:486-496`）却包含远端任务
+—— 前后不一致。对照正确做法：`packages/ui/src/TaskSearchDialog.tsx:104-115` 传真实 workspaceTabs。
+2026-11-27 复核：4.0 只改了 TaskSearch 打开时才加载列表（`searchWorkspaceTabs`），
+两处对 host 范围的定义没有统一。
 
 ---
 
@@ -221,20 +291,37 @@ off-peak 表单保持仅本机。
 `packages/services/test/automationProtocolCatchUp.test.ts`（3 例，走真实协议入口 + 直接读
 `automations` 行，红绿对照已验证：移除映射即 3 红）。
 
-### RWS-019 协议 create 不接受 `scheduleRule`（P1）
+### RWS-019 协议 create 不接受 `scheduleRule`（P1，历史问题已补齐）
 
-**证据**：`packages/shared/src/zcode-protocol/index.ts:4198-4241`（create params 只有
-`intervalUnit + interval` 长间隔 carrier，无 `scheduleRule`）；update params `:4248-4310` 同。
-**影响**：手机/协议侧无法表达「一次性任务」与「首次触发时刻」，与
+**历史影响**：协议 create 曾经只接受 `intervalUnit + interval` 长间隔 carrier，手机/协议侧
+无法表达「一次性任务」与「首次触发时刻」，与
 `packages/services/spec/automation-schedule-start-and-oneshot.md` 的能力面不一致。
-**待决策**：直接暴露 `scheduleRule` 会把 cron 语义固化进协议；也可只补「一次性」一个能力位。
 
-### RWS-020 协议 update 缺 `modelSelection` / `mode`，create/update 都缺 `endAt`（P2）
+**当前实现**：`packages/shared/src/zcode-protocol/index.ts:4348-4378` 的回读投影已含
+`scheduleRule`，`:4380-4447` 的 create params 已接受该字段，并与 `intervalUnit`、
+`relativeDelayMinutes` 等载体在 schema refine 中互斥校验。服务入口
+`packages/services/src/zcode-agent/zcodeAgentService.ts:3672-3729` 已透传 create 参数并返回
+`toProtocolAutomation` 投影，后者在 `:1320-1346` 输出 `scheduleRule`。
+`packages/services/test/automationProtocolScheduleRule.test.ts` 已有真实协议入口、落库与回读用例，
+覆盖未来 `startAt`、一次性规则、字段保真和冲突载体拒绝。
 
-**证据**：`packages/shared/src/zcode-protocol/index.ts:4248-4310`（update params）与
-`:4198-4241`（create params）对照直接通道 `zcodeAgentService.ts:5863-5910`。
-**影响**：手机/协议侧改不了模型与权限模式，也无法设结束时刻（`endAt` 只能由 UI 直连通道写）。
-**未修原因**：扩大协议面属于能力决策，与 RWS-019 一起判。
+**状态：待验证。** 协议能力和回归测试已补齐，不再需要决定是否暴露 `scheduleRule`；但本次只核对
+源码与测试内容，没有运行该测试或做手机端运行验收，因此不标为“已关闭”。
+
+### RWS-020 协议 update 缺 `modelSelection` / `mode`，create/update 都缺 `endAt`（P2，历史问题已补齐）
+
+**历史影响**：协议 update 曾经改不了模型与权限模式，create/update 也无法设结束时刻，
+`endAt` 只能由 UI 直连通道写。
+
+**当前实现**：`packages/shared/src/zcode-protocol/index.ts:4348-4378` 的回读投影已含
+`modelSelection` / `mode` / `endAt`；create params `:4380-4447` 与 update params `:4449-4539`
+均已声明这些字段，并保留 update 的 `null=清空`、`undefined=不修改` 语义。服务入口
+`zcodeAgentService.ts:3684-3729,3954-3985` 已把字段传给 `automationService` 并返回统一投影。
+同一份 `automationProtocolScheduleRule.test.ts` 已覆盖 update 的 `modelSelection` / `mode` /
+`endAt` 落库与回读，以及 create 侧 `scheduleRule`、legacy `cronExpr` 和参数冲突。
+
+**状态：待验证。** 扩大协议面的决策已在第二轮实施中落地，旧的“尚未修复原因”已不成立；
+当前缺少的是运行验证证据，不能仅凭测试文件存在就记为“已关闭”。
 
 ### RWS-021 CLI `automation-port` 通道比协议更窄（P2）
 
@@ -265,7 +352,8 @@ create/update 从不发送 `catchUpMissed` / `objective` / `deadlineMs` / `endAt
 | RWS-002/003   | 卡片显示派发失败原因（`automation.last_error` 已有，不新增字段），远端未连接/无可用窗口映射成可读文案                                                                       | `automationFailureReason`                                                                      |
 
 **未做（登记如上）**：RWS-002 的「派发按 target 选窗口」仍在 `packages/desktop/src/main/index.ts`，
-本轮只做了错误可观测；RWS-019/020/021 需能力决策。
+本轮只做了错误可观测。RWS-019/020 的协议能力决策已在第二轮实施中落地，不再待决策；
+两者有回归测试但仍待运行验证，RWS-021 的 CLI 通道对齐仍待修复。
 
 **已知取舍（2026-11-09 已解除）**：本轮把 `prepareProjectExecution` 改成 host-scoped
 （`resolveAutomationProjectHostId` 按 `workspaceIdentity` 取归属，路由到目标 Host 的
@@ -279,12 +367,12 @@ create/update 从不发送 `catchUpMissed` / `objective` / `deadlineMs` / `endAt
 
 范围：ADR 0005 决策补充拍定的三项（列表口径、协议面、项目绑定），外加 P1（调度循环下沉）。
 
-| 项            | 落地内容                                                                                                                                                                                                        | 验证                                                                                             |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| 列表口径      | 自动化列表按当前 workspace 过滤（身份 key = `workspaceIdentity?.trim() \|\| workspacePath`），顶部「当前项目 / 全部项目」开关；无 workspace 上下文时只读总览、不渲染开关                                        | `automationWorkspaceScope`（10 例）                                                              |
-| RWS-019 / 020 | 协议 create/update 承载结构化 `scheduleRule`，补 `endAt` / `modelSelection` / `mode` 与回读投影；两种周期载体互斥在 schema refine 直接拒（避免落成 -32603）                                                     | `automationProtocolScheduleRule`（4 例）                                                         |
-| RWS-013       | 远端目标的 automation 写远端 projectId；`prepareProjectExecution` 改 host-scoped（`resolveAutomationProjectHostId`）；卡片与编辑页按 `(hostId, projectId)` 解析项目名，解析不到退化为路径、不上屏 identity 原文 | `automationTargetProjectBinding`、`automationDispatchProjectBinding`、`automationProjectDisplay` |
-| RWS-004（P1） | 调度循环从桌面进程抽到 services，executor 注入；桌面 scheduler 改为薄壳                                                                                                                                         | 见 `packages/services/spec/automation-scheduler-loop.md`                                         |
+| 项                      | 落地内容                                                                                                                                                                                                        | 验证                                                                                             |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| 列表口径                | 自动化列表按当前 workspace 过滤（身份 key = `workspaceIdentity?.trim() \|\| workspacePath`），顶部「当前项目 / 全部项目」开关；无 workspace 上下文时只读总览、不渲染开关                                        | `automationWorkspaceScope`（10 例）                                                              |
+| RWS-019 / 020           | 协议 create/update 承载结构化 `scheduleRule`，补 `endAt` / `modelSelection` / `mode` 与回读投影；两种周期载体互斥在 schema refine 直接拒（避免落成 -32603）                                                     | 已有 `automationProtocolScheduleRule` 回归测试；本次静态核对，未运行验收                         |
+| RWS-013                 | 远端目标的 automation 写远端 projectId；`prepareProjectExecution` 改 host-scoped（`resolveAutomationProjectHostId`）；卡片与编辑页按 `(hostId, projectId)` 解析项目名，解析不到退化为路径、不上屏 identity 原文 | `automationTargetProjectBinding`、`automationDispatchProjectBinding`、`automationProjectDisplay` |
+| RWS-004（原 P1，现 P2） | P1 调度循环已从桌面进程抽到 services，executor 注入；桌面 scheduler 已改为薄壳。当前仅桌面装配循环，云机接线尚未完成                                                                                            | 见 `packages/services/spec/automation-scheduler-loop.md`；云机运行验收仍缺                       |
 
 **仍未做**：RWS-002 多窗口派发选择策略；RWS-021 CLI `automation-port` 对齐；RWS-004 的 P2–P4
 （云机接线、行归属切换，见[下沉方案](remote-automation-scheduler-sinking-plan.md)）。
@@ -313,28 +401,28 @@ create/update 从不发送 `catchUpMissed` / `objective` / `deadlineMs` / `endAt
 **能力缺口，待排期**
 RWS-007 / 008 / 009 / 010 / 011 / 012 都是「缺一条远端通道」，共享同一个前置动作：
 把 `execution` 标签表落地（ADR 第 3 条）。建议作为下一轮，一次做完，不要逐个补判据。
+**但标签表只是统一判据，不是通道本身**：它不能替代 reveal / open-with / loopback proxy /
+browser 执行器 / 插件沙箱这些实际执行面的实现，标签对齐后各条仍需单独验收。
 
 **工程债，待排期**
 
 - RWS-002 的后半段：`resolveCronDispatchHost` 应按 target 选窗口，而不是恒取 Map 首项。
+- RWS-016：Usage 区块固定 `base/localHostServices`（口径已定，只剩工程改动）。
 - RWS-021：CLI `automation-port` 与协议 schema 的能力面已经分叉两处，值得一次对齐。
 - RWS-017：命令中心两处会话来源不一致（host-only 与全 workspace），属独立小修。
 
 **已拍定，待排期**（2026-11-09 决策补充，见 [ADR 0005 文末](../adr/0005-remote-workspace-execution-ownership.md#决策补充2026-11-09)）
 
-- RWS-004：调度器下沉为目标态，下行属主跟数据所在环境（远端行落云机库、云机自 claim）。
-  **常驻前置已成立**（生产连远端走 probe → `serve --daemon`，daemon 由 OS 服务/supervisor 保活），
-  缺的是循环 + 进程内执行器 + 行归属切换，见
-  [下沉方案](remote-automation-scheduler-sinking-plan.md)。凭据沿用现有 Provisioning
-  （用户自己的 key / 登录态），**不存在「谁付费」的产品问题**；执行记录留在执行环境，
-  不回抄本机库。
-
-**需要决策才能动**
-
-- RWS-016：账本按 host 还是本机权威。
+- RWS-004：调度器下沉已决策，P1 循环本体已实现；下行属主跟数据所在环境（远端行落云机库、
+  云机自 claim）。**常驻前置已成立**（生产连远端走 probe → `serve --daemon`，daemon 由 OS 服务/
+  supervisor 保活），但循环目前仅由桌面 scheduler 装配。剩余工程项是云机装配循环、注入进程内
+  executor，以及切换行归属，见[下沉方案](remote-automation-scheduler-sinking-plan.md)。凭据沿用
+  现有 Provisioning（用户自己的 key / 登录态），**不存在「谁付费」的产品问题**；执行记录留在
+  执行环境，不回抄本机库。
 
 **已接受现状**
 
+- RWS-006：CUA 在远端 workspace 关闭 —— 操作的是本机屏幕，无产品意义。
 - 关闭桌面后云机不继续跑任务 —— **过渡期现状**（云机常驻已成立，但云机上没有打卡循环；
   RWS-004 已排期）。
 - off-peak 不支持远端（调度与执行都要求本机资源）。

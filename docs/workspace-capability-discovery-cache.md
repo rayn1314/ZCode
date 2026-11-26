@@ -1,8 +1,20 @@
 # Workspace 外置能力发现缓存
 
-> 状态：2026-10-26 已实现插件 seed/discovery 异步主链；进程准备 owner 与启动预热已实现；插件解析材料缓存已实现。下文完整能力缓存仍为设计草案，不把候选测试记作已覆盖。
+> 状态：2026-10-26 已实现插件 seed/discovery 异步主链；进程准备 owner 与启动预热已实现；插件解析材料缓存已实现。
+> 2026-11-27 复核：4.0 另新增了 `startupInputs` 父子会话显式复用，它**不是**本文设计的进程级缓存（见下节）。
+> 下文完整能力缓存（L1/L2、watcher、LRU）仍是草案，不把候选测试记作已覆盖。
 > 范围：同一 Agent 进程内，新建／冷恢复 session 对外置配置发现、读取和解析结果的复用。
 > 改动层级：option-source、persistence（仅内存缓存）、recovery。运行时执行状态和消息交付协议保持原有归属。
+
+## 4.0 已落地的 startupInputs 复用（2026-11-27 复核）
+
+4.0 新增的是**父子会话之间的显式复用**，与本文描述的进程级能力缓存是两回事，不要混为一谈：
+
+- `apps/zcode-cli/packages/bootstrap/src/app/startup-inputs.ts:1-17,65-69`：文件头明确写「没有进程级缓存，也不该有」，`resolveStartupInputs` **每次都读盘**；复用只由调用方显式传 `ZCodeAppOptions.startupInputs` 表达。
+- `apps/zcode-cli/packages/bootstrap/src/app/create-app.ts:235-254`：默认路径按当前磁盘现状解析一次（`options.startupInputs ?? await resolveStartupInputs(...)`），子代理子会话复用父会话解析好的这一份，不重复做四项磁盘解析。
+- `apps/zcode-cli/packages/bootstrap/src/app/create-app.ts:1418-1431`：父 App 通过 `subagentChildBorrow` 借出 `startupInputs`；子会话不借出（`childScope` 为空）。
+
+因此本文的能力缓存**覆盖范围在 4.0 后仍只到父子启动输入**，以下场景都**未被覆盖**：同一 workspace 新建 session、冷恢复、跨 Runtime 连续命中、watcher、LRU。本文方案对这些场景依然有效，仍为设计草案。
 
 ## 本次实施边界（2026-10-26）
 

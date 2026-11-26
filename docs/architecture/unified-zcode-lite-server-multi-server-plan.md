@@ -2,30 +2,40 @@
 
 ## 状态
 
-- 类型：全新目标架构与实施计划
-- 状态：产品边界已确认，等待分阶段实施
+- 类型：目标架构与实施计划，施工边界按当前实现复核
+- 状态：目标边界保留，等待分阶段实施；本文不是“所有能力从零建设”的清单
 - 范围：Desktop、Browser Web、手机 Remote Controller、本机、SSH、WSL、Docker、Direct URL
+- 复核基线：2026-11-27；4.0 同步 `a4b44451`、fork 合入 `ae3475cf`，当前代码 `main@2de173d8`，工作分支 `docs/4.0-plan-reassessment-20261127`
 - 当前事实依据：
-  - `docs/architecture/zcode-code-architecture-overview.md`
-  - `docs/architecture/message-flow.md`
-  - `docs/architecture/rpc.md`
-  - `docs/web-remote-control/web-remote-control-architecture.md`
-  - `docs/web-remote-control/task-realtime-sync.md`
-  - `docs/web-remote-control-task-command-queue.md`
-  - `docs/remote-prompt-attachment-materialization.md`
-  - `docs/ssh-remote-app-global-state-authority.md`
-  - `docs/task/task-sqlite-index.md`
-  - `docs/working-memory/provider-refactor/design/environment/environment.md`
-  - `docs/working-memory/provider-refactor/design/registry/runtime.md`
+  - `packages/desktop/src/host/windowHostControllerService.ts`、`windowHostControllerProjection.ts`、`index.ts`
+  - `packages/zcode-server-cli/src/server-core/core.ts`、`serverIdentity.ts`
+  - `packages/server/src/source-server/sourceServerProbe.ts`、`transportAdapter.ts`
+  - `packages/services/src/session/tasksDatabase/source-server-schema-v5.ts`、`sourceServerWorkspaceAliasRepo.ts`
+  - `packages/web/src/main.tsx`
+  - `docs/architecture/r2-server-cli-and-daemon.md`、`r3-source-server-remote-architecture.md`
 
-本文重新定义目标架构，不把历史 SSH/Web 实现当成目标模型。实施期间允许保留兼容适配层，但最终必须收敛到本文的进程、身份、状态权威和通信边界。
+### 2026-11-27 复核结论
+
+目标不变，但施工边界必须重评。当前已经有一条可用的 Desktop 多 Source 聚合实现，也已有单 Server 内的稳定身份与迁移内核；不能把这两块重新写成“从零新建”。
+
+- Desktop 已有 per-window Controller：`packages/desktop/src/host/windowHostControllerService.ts` 导出
+  `createWindowHostControllerRuntime`，`packages/desktop/src/host/index.ts:2583` 用它在 window-scoped
+  Local Host 内创建实例 `windowHostControllerRuntime`。该实例已按 Source 聚合任务投影，支持按 Source
+  重建、离线快照冻结、重连成功后的原子替换，以及动作回源；它是**每窗口 Controller**，不是
+  app-wide Hub，也不是普通 Web 已使用的 Lite Controller。
+- Source Server 已有稳定 `serverId`、workspace alias 和七阶段迁移 ledger。`serverId` 来自安装级 `installationId`；alias/ledger 目前解决**一个 Server 内**多个历史 workspace key 的归并，不是跨 Node 的 `NodeId/WorkspaceId` 全局注册表。
+- SSH 生产连接已收口为 probe `status.json`，必要时执行 `serve --daemon`。常驻 Server 前置条件成立，不能再把“Desktop 持有前台 stdio Server”写成现状。
+- 普通 Web 仍未接 Controller。`packages/web/src/main.tsx:447-477` 仍只按同源 `/ws`（或手机 `/ws/remote/...`）建立连接；Lite/Browser 多 Source 尚未实现。
+- 仍缺 Hub 级 Node/Workspace registry、Hub/Node 协议、持久离线 catalog、Node keyset 分页、Hub k-way merge 和 Account Control Plane。附件 Resource Store 也仍未落地。
+
+因此，后续阶段要区分三类工作：**复用现有 Controller 领域内核、扩展现有 Source identity/ledger、新建真正缺失的 Hub/Lite/资源能力**。现有 Desktop Controller 不能直接改名当作 Federated Hub；Hub 若要跨窗口复用，必须先明确连接 owner、生命周期和 attachment 边界。
 
 ### 当前临时产品边界
 
 本文后续的 `Browser Web -> Lite Controller Runtime` 是目标架构，不是当前实现。当前普通 Web（包括开发环境 Web 入口和 `zcode-lite serve`）仍由浏览器直接连接 `@zcode/server` 的 `/ws`，没有 Desktop Window Host Controller。因此，在 Lite / Browser Controller Runtime 落地并完成多端回归前，普通 Web 暂不支持依赖 Window Host Controller 的左侧全局任务列表和多 source 聚合，也不在 renderer 中维护第二套 Controller fallback。
 
 ```text
-当前：Browser Web -> @zcode/server /ws -> createLocalServices()
+当前：Browser Web -> @zcode/server /ws -> 单 Source services
                                       -X-> Window Host Controller
 
 目标：Browser Web -> Lite Controller Runtime -> Local / Remote Server sources
@@ -96,7 +106,9 @@ ZCode Server 是 `Launcher + 当前 Server Core + 数据目录` 组成的逻辑�
 
 ### 3.3 Controller Runtime
 
-Controller Runtime 是 UI 背后的连接管理器，不是中心 Hub，也不拥有远端业务数据。
+Controller Runtime 是 UI 背后的连接管理器，不是中心 Hub，也不拥有远端业务数据。目标中的 Desktop、Lite Controller 应复用同一领域内核，但可以有不同的宿主和生命周期。
+
+2026-11-27 的现状是：Desktop 已有 per-window 实现；Lite/Browser Controller 仍待建设。两者都不能直接视为 Federated Hub。
 
 ```text
 Desktop UI
@@ -175,6 +187,8 @@ Machine B
 
 Desktop 本机也通过统一 Server 合同工作。可保留 MessagePort 或进程内快速通道，但它只是 `IMessagePassingProtocol` 的一种实现，不能形成另一套 Service 语义。
 
+当前 Desktop 的多 Source Controller 由 window-scoped Local Host 持有；每个窗口有自己的 source 注册表、投影和 attachment。未来若要跨窗口共享 Controller，必须把共享 owner 与窗口级 attachment 分开设计，不能只移动一个服务实例。
+
 ### 4.2 Browser Web 管理 A、B
 
 ```text
@@ -184,7 +198,7 @@ Browser
                    └─ SSH/Direct connector -> Server B
 ```
 
-Browser 不直接执行 SSH。浏览器把连接意图提交给 Lite A 的 Controller Runtime，由 A 上的 Node 能力建立 SSH、WSL、Docker 或 Direct URL 连接。
+Browser 不直接执行 SSH。浏览器把连接意图提交给 Lite A 的 Controller Runtime，由 A 上的 Node 能力建立 SSH、WSL、Docker 或 Direct URL 连接。当前普通 Web 尚未经过这一层，需先补齐 Lite Controller Runtime，再开放多 Source 管理。
 
 ### 4.3 手机 Remote Controller
 
@@ -230,7 +244,7 @@ SSH 只负责：
 3. 获取短期设备凭据。
 4. 建立到 Launcher 监听端口的 tunnel。
 
-SSH stdio 不再承载一套不同的业务协议。迁移期可以把当前 stdio RPC 包装成统一 transport adapter。
+SSH stdio 不再承载一套不同的业务协议。当前 SSH 生产链已先连接常驻 daemon，优先 direct-tcpip，必要时由 `proxy-stdio` 只转发字节；`entry-stdio.ts -> createStdioServices()` 是仍留在源码中的旧业务入口，不能继续作为施工起点。
 
 ### 5.2 多层跳板机
 
@@ -252,7 +266,7 @@ Controller
 
 ### 6.1 稳定 Bootstrap Protocol
 
-Launcher 暴露小而稳定的协议：
+当前稳定 `bin/zcode` CLI、Supervisor、`server-core/core.ts`、release/update、单实例锁和 `installationId` 已存在；尚缺的是把这些能力收敛成统一目标里的稳定 Launcher/Connector 协议，而不是再次实现下载器、进程锁和运行时切换。
 
 ```ts
 interface BootstrapHello {
@@ -316,18 +330,18 @@ Direct URL
 
 ## 八、状态权威
 
-| 状态                                | 权威位置                   | 聚合/镜像                           |
-| ----------------------------------- | -------------------------- | ----------------------------------- |
-| Workspace 文件、Git、Terminal       | Workspace 所属 Server      | UI 只投影                           |
-| Session 正文和运行态                | Source Server 的 Agent CLI | UI continuous/replayable projection |
-| Task 列表、标题、pin、archive、分组 | Source Server task index   | Controller 最佳努力聚合             |
-| 定时任务和调度                      | Source Server              | UI 只管理                           |
-| Plugin、Skill、Subagent             | 各自 Server                | 不跨 Server 合并                    |
-| Provider 定义                       | 各自 Server                | 用户显式定向同步                    |
-| OAuth、连接选择、最近模型           | 各自 Server/UI             | 不同步                              |
-| Server 连接列表                     | 各 Controller Runtime      | 不自动同步                          |
-| Theme、locale、草稿、滚动           | UI/Controller              | 不下沉 Server 业务层                |
-| Prompt Resource                     | 消费它的 Source Server     | Controller 只上传                   |
+| 状态                                | 权威位置                                                     | 聚合/镜像                                |
+| ----------------------------------- | ------------------------------------------------------------ | ---------------------------------------- |
+| Workspace 文件、Git、Terminal       | Workspace 所属 Server                                        | UI 只投影                                |
+| Session 正文和运行态                | Source Server 的 Agent CLI                                   | UI continuous/replayable projection      |
+| Task 列表、标题、pin、archive、分组 | Source Server task index                                     | Controller 最佳努力聚合                  |
+| 定时任务和调度                      | Source Server                                                | UI 只管理                                |
+| Plugin、Skill、Subagent             | 各自 Server                                                  | 不跨 Server 合并                         |
+| Provider 定义                       | 各自 Server 自己权威；当前已有首连/重连时的单向 Provisioning | 未来显式 A→B Provisioning 写入目标 Store |
+| OAuth、连接选择、最近模型           | 各自 Server/UI                                               | 不同步                                   |
+| Server 连接列表                     | 各 Controller Runtime                                        | 不自动同步                               |
+| Theme、locale、草稿、滚动           | UI/Controller                                                | 不下沉 Server 业务层                     |
+| Prompt Resource                     | 消费它的 Source Server                                       | Controller 只上传                        |
 
 统一 UI 的设置页必须有明确的 Server 选择器。能力菜单按当前 Task/Workspace 的 Source Server capabilities 构造，禁止把 A、B、C 的 Plugin、Skill 或工具做并集后提交给错误 Server。
 
@@ -414,95 +428,115 @@ interface SessionWorkspaceBinding {
 
 ## 十二、现状差距
 
-| 领域          | 当前实现                                                                              | 目标                                                               |
-| ------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| SSH 生命周期  | Desktop 启动并持有远端 stdio `zcode-server`                                           | 用户级持久 Launcher + 一个 Server                                  |
-| Server 入口   | `entry-stdio.ts` 与 `entry-http.ts` 分离                                              | 共用 Server Core，入口只是 transport adapter                       |
-| Desktop 本机  | 每窗口 Local Host                                                                     | 本机统一 Server，窗口只是客户端                                    |
-| SSH Host      | 窗口级共享 Remote Host                                                                | Controller 连接到目标用户级 Server                                 |
-| 身份          | remote route + workspace path 参与 identity                                           | persistent serverId + server-local workspaceIdentity               |
-| Provider 权威 | 每个当前 Environment 自己持有 Config、Credential 与 Registry；Desktop 不下发 Registry | 每个 Server 继续自己权威，未来显式 A→B Provisioning 写入目标 Store |
-| 附件          | host-local path eager stage 到远端路径                                                | Resource Store + resourceId                                        |
-| Web           | 主要是手机 `/remote` 静态客户端                                                       | Lite 提供完整 Browser Web + 多 Server Controller                   |
-| 手机          | 附着单个已有、承载目标 workspace scope 的 Local/Remote Host                           | 附着 Controller，复用其多 Server 视图                              |
-| 版本          | deploy 当前 Desktop bundle 后直接启动                                                 | 稳定 Launcher + versioned Connector/Server runtime                 |
+2026-11-27 基线下的判断如下。这里说的是“离目标还差什么”，不是把已有实现列为待建功能。
+
+| 领域                                | 当前实现与边界                                                                                                                                                                        | 目标与施工动作                                                                                                                                                       |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SSH 生产连接                        | Desktop 先 probe 目标 `status.json`；不可用时执行 `serve --daemon`，再由 OS 用户服务或 detached Supervisor 持有 Core。SSH 优先 direct-tcpip，`proxy-stdio` 只连 daemon 端口并转发字节 | 常驻 Server 前置已经成立。继续统一 bootstrap、发现、版本协商和连接复用，不再实现“由 Desktop 持有前台 stdio Server”的旧路径                                           |
+| Stable Launcher / Supervisor / Core | `bin/zcode` 稳定入口、用户级服务注册、detached fallback、`server.lock` 单实例锁、Supervisor 崩溃退避、`server-core/core.ts`、immutable release/update 和 installation identity 已存在 | 复用现有 CLI/Supervisor/Core。补统一 BootstrapHello、Connector 版本选择与 capability 协商；不要照抄旧清单重做下载器、锁、服务注册或进程切换                          |
+| Server 入口                         | SSH 生产链使用 `server-core/core.ts`；`packages/server/src/entry-http.ts` 与 `entry-stdio.ts` 仍各自装配单一 Source 的 services。两者不是同一份组合根                                 | 以现有 Core 为起点收敛唯一 Node/Server Core 组合根。stdio 旧业务入口退出前只能保留 transport 兼容，HTTP 旧入口逐步迁到同一 Core                                      |
+| Desktop Controller                  | `WindowHostControllerRuntime` 已有 local/多 remote Source 投影、按 Source 重建、离线冻结、重连替换、动作回源；装配在 `packages/desktop/src/host/index.ts` 的 window-scoped Local Host | 复用其领域内核与协议，抽出可被 Lite 装配的 Controller Runtime。不能把它直接等同 app-wide Hub，也不能把“抽取 Controller”写成“从零实现聚合”                            |
+| Desktop 本机与多窗口                | 每个窗口有自己的 Local Host、source 注册表和投影；同机独立 daemon 与 Local Host 不能共用同一数据目录                                                                                  | 本机统一到一个 Server owner，窗口只持有 attachment。跨窗口共享 Controller/Hub 需另立 owner 与连接池设计，不能悄悄把窗口级状态提升为全局状态                          |
+| Server / Workspace 身份             | 稳定 `serverId` 来自安装的 `installationId`，经 HTTP server-info 暴露；workspace alias 与七阶段 ledger 已能合并单 Server 内多个历史 key                                               | 扩展现有 Source identity/ledger，暴露稳定的 Server/Workspace 引用与 ingress 解析。Hub 级 `NodeId/WorkspaceId` registry 仍是新建能力；现有 alias 不等于跨 Node 注册表 |
+| Provider 权威                       | 当前 Server Environment 自己持有 Config、Credential 与 Registry；远端 daemon 是 `standalone-server`，已有首连/重连时的单向 Provisioning                                               | 保持 Server 自己权威。未来增加用户显式、有方向的 A→B Provisioning，不能让 Desktop 重新变成远端 Provider Registry 的权威                                              |
+| 普通 Web                            | `packages/web/src/main.tsx:447-477` 仍直连同源 `/ws`，只读取一个初始 workspace；没有 Lite Controller，也没有多 Source 聚合                                                            | 新建 Lite Controller 装配与 Browser-to-Controller 协议，复用 Desktop Controller 内核；在 Resource Store、workspace catalog 等前置完成前不开放完整多 Source Web       |
+| 手机 `/remote`                      | 手机已经附着 Desktop 窗口已有的 Local/Remote Host，relay/main 只透传 frame 与 attachment 控制；当前 scope 仍以所附 Host 的 workspace/session 为中心                                   | 扩展现有 attachment 到 Controller 视图，复用其 Source 列表与聚合；保持 `web-remote-replayable`，不让 relay/main 持有任务、资源或连接目录                             |
+| 附件 Resource Store                 | 仍有 host-local path eager stage 和 `IPromptAttachmentTransferService` 兼容链路，没有统一的 begin/chunk/commit/adopt/GC                                                               | 新建 Source Server Resource Store，改为 `resourceId` 引用；保留现有 transfer service 作为迁移 facade，删除 prompt 对 Controller/localPath 的依赖                     |
+| 聚合查询与离线目录                  | Desktop Controller 在线查询会拉 Source 的 active/pinned/archived 列表并在窗口内排序裁剪；离线只冻结最后一次成功的内存投影，没有持久 catalog                                           | 新建 Node keyset 分页、Hub k-way merge、拓扑 epoch 和持久离线 catalog。窗口内存快照可复用为投影语义参考，但不能冒充持久 Hub 目录                                     |
+| 版本与 launcher 核销                | 常驻 daemon、release/update、单实例锁、稳定 `installationId` 和双端 compatibility manifest 已存在；Connector 选择仍嵌在现有连接/兼容链路里                                            | 只补目标缺失的稳定 Bootstrap Protocol、版本矩阵和 Connector 边界。已有能力直接核销，不按旧清单重复建设                                                               |
 
 ## 十三、实施阶段
 
+各阶段只写清“复用什么、扩展什么、新建什么”。依赖按当前代码重排；目标能力不删除，但不再用旧事实阻塞已经具备的前置。
+
 ### Phase 0：测试基线和协议冻结
 
-先补文档和测试，不改默认路径：
+复用现有 Source Server、Desktop Controller 与 V4 delivery 测试，先冻结差异，不改默认路径：
 
-1. 在 conversation case catalog 和 coverage matrix 增加多 Server、资源上传、版本协商和手机 attachment 用例。
-2. 为当前 stdio、HTTP/WS、server-remote、remote prompt attachment 建立契约测试。
-3. 保存 Desktop continuous 与手机 replayable 的现有网络/日志基线。
-4. 建立 Docker SSH 测试拓扑：Controller、Jump 1、Jump 2、Target A、Target B。
+1. 在 conversation case catalog 和 coverage matrix 增加多 Server、资源上传、版本协商和手机 Controller attachment 用例。
+2. 把 `WindowHostControllerRuntime` 的按 Source 重建、离线冻结、重连替换、动作回源固化为可复用契约；覆盖本机与两个 remote Source 同路径任务。
+3. 为当前 HTTP/WS、SSH daemon/probe/proxy、remote prompt attachment 建立契约测试；旧 `entry-stdio.ts` 只记录兼容边界，不再作为生产主链基线。
+4. 保存 Desktop `desktop-continuous` 与手机 `web-remote-replayable` 的网络/日志基线。
+5. 建立 Docker SSH 测试拓扑：Controller、Jump 1、Jump 2、Target A、Target B。
+6. 列出 Stable Launcher/Supervisor/Core 已实现能力与待补协议，避免 Phase 2 重复建设。
 
-退出条件：当前行为在测试中可重复，后续每阶段能证明没有改变 V4 conversation 语义。
+退出条件：现有 Controller 聚合、Source 身份迁移和两种 delivery 语义都有可重复证据；新增协议能证明不改变 V4 conversation 语义。
 
 ### Phase 1：共享身份和连接合同
 
-1. 在 `packages/shared` 增加严格 schema：
-   - `ServerDescriptor`
-   - `ServerRef`
-   - `WorkspaceRef`
-   - `SessionRef`
-   - `ServerCapabilities`
-   - `BootstrapHello`
-2. 新增 Controller 侧 `IServerConnection` / `IServerDirectory` 接口。
-3. 所有全局 UI key 改为至少包含 `serverId`。
-4. 现有连接通过兼容 adapter 生成临时 descriptor，但不立即修改持久化。
+复用现有 `sourceServerId`、`SourceServerRecord`、`ConnectionProfile`、workspace identity 构造与解析工具，只补缺失边界：
 
-退出条件：一个 UI 可同时持有两个相同 `workspacePath`、不同 `serverId` 的任务且不会串状态。
+1. 在 `packages/shared` 增加或整理严格 schema：
+   - `ServerDescriptor` / `ServerRef`（映射现有 `sourceServerId`，不另造第二套 Server 身份）
+   - `WorkspaceRef` / `SessionRef`（保留 `workspaceIdentity?.trim() || workspacePath` 的 Server 内 fallback）
+   - `ServerCapabilities`
+   - 稳定 `BootstrapHello`
+2. 抽取 Controller 侧 `IServerConnection` / `IServerDirectory`，复用 Desktop 的 Source 注册与解析语义。
+3. 所有全局 UI key 改为至少包含 `serverId`；现有连接通过 adapter 映射到统一 descriptor。
+4. 明确 `remoteSessionId` 只是当前 Host/attachment 的短期路由句柄，不进入永久身份。
+5. 为 Hub 级 Node/Workspace registry 单独定义合同，不把 Source Server alias 表当作 registry 使用。
+
+退出条件：一个 UI 可同时持有两个相同 `workspacePath`、不同 `serverId` 的任务且不会串状态；同一 Server 经不同 SSH 地址仍归并为同一身份。
 
 ### Phase 2：Stable Launcher 和版本管理
 
-1. 实现 Launcher 进程、稳定 bootstrap endpoint 和数据根锁。
-2. 实现 runtime manifest、签名校验、下载、缓存和清理。
-3. 实现 Connector 版本选择。
-4. 目标无活动 Server 时选择兼容 Server runtime。
-5. 目标已有活动 Server 时只切换发起端 Connector。
+复用现有稳定 CLI、Supervisor、Core、release/update、单实例锁与 compatibility manifest：
 
-退出条件：版本矩阵中不会启动第二个 Server，也不会用旧 runtime 降级读取新 schema。
+1. 把现有 `status.json` probe、`serve --daemon`、runtime identity 和 release 切换收敛为稳定 Bootstrap Protocol。
+2. 复用现有 runtime manifest、archive 校验、缓存、原子切换和清理，不另写下载器。
+3. 新增 Connector 版本选择与 capability 协商；当前连接链只保留一个版本决策 owner。
+4. 目标无活动 Server 时，由现有 Launcher/Supervisor 选择兼容 Server runtime。
+5. 目标已有活动 Server 时只切换发起端 Connector，不重启或降级目标 Core。
+
+退出条件：版本矩阵中不会启动第二个 Server，也不会用旧 runtime 降级读取新 schema；已有 Launcher/Supervisor 能力有明确核销清单。
 
 ### Phase 3：合并 Server Core 入口
 
-1. 从 `entry-stdio.ts`、`entry-http.ts` 抽出同一个 `createZCodeServerCore()`。
-2. stdio、WS、MessagePort 只负责提供 `IMessagePassingProtocol`。
-3. Server Core 持有 service collection、scheduler、workspace registry、task index 和 Agent supervisor。
-4. UI 断开只释放 attachment，不退出 Server。
-5. Desktop 本机先通过兼容 local connector 接入统一 Server。
+以 `packages/zcode-server-cli/src/server-core/core.ts` 为生产起点，不重新发明 Core：
 
-退出条件：Desktop 退出或 Browser 关闭后，Server 和已安排的定时任务仍存活；用户手动关闭时才退出。
+1. 从现有 Core 抽出所有入口共用的 `createZCodeServerCore()` 或等价组合根。
+2. 把 `entry-http.ts` 接到同一 Core；旧 `entry-stdio.ts` 只保留 transport shim，不继续创建独立业务 ServiceCollection。
+3. Server Core 持有 service collection、scheduler、workspace registry、task index 和 Agent supervisor。
+4. UI 断开只释放 attachment，不退出 Server；本机 Desktop 通过统一 local connector 接入同一 Server。
+5. Desktop Local Host 与同机 daemon 的数据目录竞争必须 fail-closed，由 single-owner lock 裁决。
+
+退出条件：Desktop 退出或 Browser 关闭后，Server 和已安排的定时任务仍存活；用户手动关闭时才退出；HTTP 与 stdio 入口不再形成两套业务装配。
 
 ### Phase 4：Controller 多 Server 连接
 
-1. 抽取 Desktop Controller Runtime。
-2. 在 Lite 中装配同一 Controller Runtime，供 Browser Web 使用。
-3. 实现 direct、SSH、WSL、Docker transport adapters。
-4. SSH 支持 ProxyJump/多跳，但只在 backend 层出现。
-5. 连接列表按 Controller 本地持久化，不自动同步。
-6. UI 查询携带 `serverId`，动作回到 Source Server。
+复用 Desktop Controller 的 Source 投影与路由，补 Lite 宿主和共享边界：
 
-退出条件：A Web 能管理 A/B，C Desktop 能同时管理 A/B/C，且三个 Source Server 的状态不串。
+1. 从 `windowHostControllerService.ts` / `windowHostControllerProjection.ts` 抽出与 Desktop 生命周期解耦的 Controller Runtime。
+2. 保留现有 per-window Desktop Controller 行为；若未来改为 app-wide Hub，另做 owner/lease/connection pool 设计，不能直接提升窗口级单例。
+3. 在 Lite 中装配同一 Controller Runtime，供 Browser Web 使用；Browser 先连 Controller，不再直连 Source `/ws`。
+4. 复用现有 SSH/WSL/Docker transport adapters；统一 direct、SSH、WSL、Docker 的 connector 接口与 ProxyJump 后端边界。
+5. 连接列表按 Controller 本地持久化，不自动同步。
+6. UI 查询携带 `serverId`，动作按 Source 回源；当前离线内存冻结可复用，但持久 catalog 留到 Hub 阶段新建。
+7. 手机扩展现有 Host attachment 到 Controller attachment，复用 Source 列表与聚合，并保持 replayable delivery。
+
+退出条件：一个 Lite Web 能管理 A/B，Desktop 能同时管理 A/B/C，三个 Source Server 的状态不串；Desktop 现有 Controller 行为不退化。
 
 ### Phase 5：Server/Workspace 身份迁移
 
-1. 每个数据根首次启动生成并持久化 `serverId`。
-2. 建立 server-local Workspace registry。
+扩展现有 Source identity、alias 与 ledger，不重建迁移器：
+
+1. 复用安装级 `installationId` 作为稳定 `serverId`，确保 HTTP、SSH、WSL、Docker bootstrap 返回同一身份。
+2. 扩展现有 server-local workspace alias/canonical key 模型，提供稳定 WorkspaceRef；Hub registry 单独新建，不复用 alias 表承担跨 Node 目录。
 3. 扫描旧 `tasks-index.sqlite` 中带 SSH 账号/IP/目标信息的 workspace key。
-4. 按目标 Server 内 `workspace_path` 映射到新 workspace identity。
-5. 无冲突自动合并；标题、分组、pin 或排序冲突写迁移报告。
-6. 写入新 key 后保留一次版本的兼容读路径和迁移完成标记。
-7. 同 serverId 数据目录并发运行时拒绝后启动者；离线备份恢复允许保留 identity。
+4. 复用现有七阶段 ledger：`preflight`、`backups-created`、`task-db-merged`、`session-db-merged`、`config-dirs-merged`、`alias-published`、`completed`。
+5. 沿用现有 alias 发布、双库备份、generation 校验、冲突记录和幂等恢复；只扩展 ingress 解析与 Hub 引用映射。
+6. 无冲突自动合并；标题、分组、pin 或排序冲突写迁移报告，不自动覆盖。
+7. 同 `serverId` 数据目录并发运行时拒绝后启动者；离线备份恢复允许保留 identity，但 Hub 克隆检测需另加确认流程。
 
 退出条件：
 
-- SSH IP、域名、端口或账号变化后，握手得到同一 serverId，历史任务仍存在。
-- Workspace 路径变化时按新 Workspace 处理。
-- 迁移可重复执行且不会产生重复任务。
+- SSH IP、域名、端口或账号变化后，握手得到同一 `serverId`，历史任务仍存在。
+- Workspace 路径变化时按新 Workspace 处理；现有 alias 不把不同路径自动合并。
+- 迁移可重复执行、可恢复且不会产生重复任务；ledger 能解释每次冲突与阶段提交。
 
 ### Phase 6：Resource Store
+
+这是当前明确缺失的新建能力，先补契约再替换旧附件链路：
 
 1. 先为超长粘贴、图片拖拽、普通文件和失败重试补测试。
 2. 增加 resource begin/chunk/commit/abort/adopt API。
@@ -515,12 +549,14 @@ interface SessionWorkspaceBinding {
 
 ### Phase 7：Server 状态权威和 Provider 同步
 
-1. 取消目标架构中的 `desktop-attached-remote` Provider 权威覆盖。
-2. 每个 Server 使用自己的 `modelProviderService`。
-3. 新增 typed `exportProviderDefinitions` / `importProviderDefinitions`。
+保持现有 Server 权威，只补用户显式的跨 Server 镜像能力：
+
+1. 核销并删除残留的 `desktop-attached-remote` Provider 权威兼容路径；生产远端 Core 已按 `standalone-server` 自权威运行。
+2. 继续使用每个 Server 自己的 `modelProviderService`，Desktop 只持有本地 Environment。
+3. 在现有单向 Provisioning 之上新增 typed `exportProviderDefinitions` / `importProviderDefinitions`，作为用户主动发起的 A→B 操作。
 4. 实现 Source→Target 原子镜像、Secret 脱敏日志和失败回滚。
-5. 设置页增加 Server 选择和同步方向确认。
-6. Plugin、Skill、Subagent 只读取选定 Source Server。
+5. 设置页增加 Server 选择和同步方向确认；OAuth、连接选择与最近模型继续隔离。
+6. Plugin、Skill、Subagent 只读取选定 Source Server，不做能力并集。
 
 退出条件：A→B 后用户 Provider 定义一致；B 的 OAuth、本地连接选择和最近模型不变；A/B 的 Plugin、Skill、Subagent 可以不同。
 
@@ -554,9 +590,27 @@ interface SessionWorkspaceBinding {
 - prompt 附件跨机器传 `localPath` 的兼容分支。
 - 每窗口本地业务 Host 作为唯一权威源的路径。
 
-## 十四、验证矩阵
+## 十四、4.0 后已具备 / 仍缺 / 需重评
 
-### 14.1 必测拓扑
+这张表用于施工前分流，避免把“已具备但尚未接入目标路径”误判为“缺失”。
+
+| 能力                         | 已具备                                                                                          | 仍缺                                                | 需重评的施工边界                                                 |
+| ---------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------- |
+| 常驻 Server                  | probe `status.json`、`serve --daemon`、OS 用户服务/detached Supervisor、单实例锁、Core 崩溃恢复 | 统一 BootstrapHello 与 Connector 协商               | Phase 2/3 核销已有 Launcher/Supervisor/Core，只补协议和组合根    |
+| Desktop 多 Source Controller | 多 Source 投影、按 Source 重建、离线冻结、重连替换、动作回源                                    | Lite 宿主、跨窗口/app-wide owner（若产品需要）      | Phase 4 复用窗口 Controller 内核；不把它直接改名为 Hub           |
+| 普通 Web                     | 同源 HTTP/WS 与 `/api/server-info` 初始 workspace                                               | Browser-to-Controller 协议、Lite 多 Source 装配     | `packages/web/src/main.tsx` 当前仍直连 `/ws`，不能按目标态描述   |
+| Source 身份                  | 安装级稳定 `serverId`、Connection Profile、remote workspace identity                            | 稳定的 Hub/Node/Workspace registry 合同             | 复用 `sourceServerId`，不另造第二套 Server 身份                  |
+| Workspace 迁移               | `workspace_alias`、`workspace_migration_ledger`、冲突表、双库备份、七阶段幂等 saga              | Hub 引用映射、跨 Node catalog、克隆/认领产品流程    | 扩展现有 alias/ledger；禁止把单 Server 迁移表当 Node registry    |
+| Provider                     | Server Environment 自权威，已有单向 Provisioning                                                | 用户显式 A→B 镜像的产品入口与原子写                 | 保持 Server 权威，不恢复 Desktop Registry 下发                   |
+| 聚合查询                     | Controller 在线全量读取 Source 列表并在窗口内排序                                               | Node keyset 分页、Hub k-way merge、拓扑 epoch       | 现有 Controller 是窗口投影，不是分布式查询引擎                   |
+| 离线目录                     | Controller 冻结最后一次成功的内存快照                                                           | 持久离线 catalog、revision/tombstone 收敛           | 内存冻结不能解决 App 重启后的离线浏览                            |
+| 附件                         | 现有 prompt attachment transfer 与 eager stage                                                  | Resource Store、chunk/commit/adopt/GC、`resourceId` | Phase 6 新建资源内核，再替换旧 localPath 链路                    |
+| 手机                         | `/remote` 已附着已有 Desktop Host，replayable 恢复可用                                          | Controller 级 Source 视图与 Hub attachment          | 扩展现有 attachment；relay/main 仍不拥有业务状态                 |
+| 账户与分组                   | 当前 Server/设备本地设置与单库 Group                                                            | Account Control Plane、跨 Node Group/Secret 策略    | 属于产品裁决后的新建能力，不能用工程默认值替代 Secret/Group 选择 |
+
+## 十五、验证矩阵
+
+### 15.1 必测拓扑
 
 ```text
 Host C: Desktop + local Server C
@@ -566,7 +620,7 @@ Docker J1 -> Docker J2 -> Docker A: 两层跳板
 Mobile browser: attachment to C 或 A Controller
 ```
 
-### 14.2 核心用例
+### 15.2 核心用例
 
 | ID      | Setup                            | Action         | Assertions                                            |
 | ------- | -------------------------------- | -------------- | ----------------------------------------------------- |
@@ -589,7 +643,7 @@ Mobile browser: attachment to C 或 A Controller
 | UMS-017 | A 路径改名                       | 打开新路径     | 作为新 Workspace，不自动关联旧数据                    |
 | UMS-018 | 两层 Jump Host                   | 连接 A         | 业务 handshake 只暴露 A serverId，不包含跳板 identity |
 
-### 14.3 证据层
+### 15.3 证据层
 
 每个高风险 E2E 至少收集：
 
@@ -600,7 +654,7 @@ Mobile browser: attachment to C 或 A Controller
 - Network：Direct WS 或 SSH tunnel 帧，禁止记录 Secret。
 - Recovery：continuous seq 与 replayable watermark/gap/snapshot。
 
-## 十五、发布和回滚
+## 十六、发布和回滚
 
 1. 先发布新 schema 和只读 handshake，旧路径不变。
 2. 再灰度 Launcher 和 persistent server，但保留 stdio compatibility connector。
@@ -610,7 +664,7 @@ Mobile browser: attachment to C 或 A Controller
 6. 每阶段提供回滚到旧 Connector 的能力，但不得降级已经升级的数据 schema。
 7. 删除兼容代码前至少完成 Desktop、Browser、Mobile、SSH、WSL、Docker 的整套矩阵。
 
-## 十六、必须保持的不变量
+## 十七、必须保持的不变量
 
 1. CLI 仍是 Session 正文和运行态权威。
 2. Task index 不能成为 Session 内容或当前 runtime config 的权威。
@@ -622,8 +676,10 @@ Mobile browser: attachment to C 或 A Controller
 8. 一个 Workspace 最多一个 Agent CLI。
 9. Secret 不进入日志、任务事件、snapshot 或迁移报告。
 10. 文件、模型配置、任务和能力操作始终回到对象所属 Source Server。
+11. 现有 per-window Controller 与未来 app-wide Hub 不共享未经设计的生命周期；attachment 可以有多个，业务 owner 只能有一个。
+12. 现有 Source alias/ledger 只证明单 Server 内的 workspace 归并，不能替代 Hub 级 Node/Workspace registry。
 
-## 十七、完成定义
+## 十八、完成定义
 
 只有同时满足以下条件，统一架构才算完成：
 
