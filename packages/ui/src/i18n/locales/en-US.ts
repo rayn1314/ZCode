@@ -9304,7 +9304,7 @@ const enUS: Record<string, string> = {
     "{name} is not connected; its tasks can't be changed right now",
   "automations.environment.legacyRow": "Legacy row · runs on this device",
   "automations.environment.legacyMigrationHint":
-    "This task still runs on this device. Saving moves it to {device}.",
+    "This task still runs on this device. Saving moves it to {device}; its run history is not carried over.",
   "automations.environment.targetOfflineHint":
     "{name} is not connected, so it can't be saved right now.",
   "automations.error.environmentOffline":

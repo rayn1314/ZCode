@@ -69,6 +69,7 @@ import {
   isLegacyLocalAutomationRow,
   resolveAutomationEnvironmentForWorkspace,
   resolveAutomationEnvironmentKey,
+  shouldShowAutomationEnvironmentChip,
   useAutomationEnvironments,
 } from "@/settings/automationEnvironments.js";
 import {
@@ -749,6 +750,11 @@ export function AutomationsSection({
     [automations, effectiveListScope, workspacePath, workspaceIdentity],
   );
   const hasAnyTasks = scopedAutomations.length > 0 || offPeakTasks.length > 0;
+  // 当前环境 key：行来源徽标只在「它比当前 tab 更有信息量」时出现（见卡片头部注释）。
+  const currentEnvironmentKey = useMemo(
+    () => resolveAutomationEnvironmentKey({ workspacePath, workspaceIdentity }),
+    [workspacePath, workspaceIdentity],
+  );
   const visibleTabs = resolveVisibleAutomationTabs({
     hasAnyTasks,
     offPeakVisible,
@@ -1990,6 +1996,14 @@ export function AutomationsSection({
                             ? intl.formatMessage({ id: "automations.environment.local" })
                             : (originEnvironment?.label ?? originKey);
                         const legacyLocalRow = isLegacyLocalAutomationRow(originKey, automation);
+                        // 只在本行来源与当前 tab 环境不同（或全局总览）时才露环境徽标：
+                        // 同一环境下每张卡都重复设备名既挤占标题宽度，又是零信息量。
+                        const showEnvironmentChip = shouldShowAutomationEnvironmentChip({
+                          scope: effectiveListScope,
+                          originKey,
+                          currentEnvironmentKey,
+                          legacyLocalRow,
+                        });
                         const migrationTarget = legacyLocalRow
                           ? resolveAutomationEnvironmentForWorkspace(environments, automation)
                           : undefined;
@@ -2040,30 +2054,32 @@ export function AutomationsSection({
                                   {automation.title}
                                 </span>
                                 {/* 执行环境徽标：一眼看出这行由本机还是某台远端设备点火。 */}
-                                <span
-                                  data-testid="automation-environment-chip"
-                                  title={intl.formatMessage(
-                                    { id: "automations.environment.chipTitle" },
-                                    { name: environmentLabel },
-                                  )}
-                                  className={cn(
-                                    "inline-flex min-w-0 max-w-[35%] shrink-0 items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-ui-base font-normal text-foreground-subtle",
-                                    !environmentOnline && "opacity-60",
-                                  )}
-                                >
-                                  {originEnvironment?.kind === "remote" ? (
-                                    <Server className="size-3 shrink-0" aria-hidden="true" />
-                                  ) : (
-                                    <Laptop className="size-3 shrink-0" aria-hidden="true" />
-                                  )}
-                                  <span className="truncate">{environmentLabel}</span>
-                                </span>
+                                {showEnvironmentChip ? (
+                                  <span
+                                    data-testid="automation-environment-chip"
+                                    title={intl.formatMessage(
+                                      { id: "automations.environment.chipTitle" },
+                                      { name: environmentLabel },
+                                    )}
+                                    className={cn(
+                                      "inline-flex min-w-0 max-w-[28%] shrink-0 items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-ui-base font-normal text-foreground-subtle",
+                                      !environmentOnline && "opacity-60",
+                                    )}
+                                  >
+                                    {originEnvironment?.kind === "remote" ? (
+                                      <Server className="size-3 shrink-0" aria-hidden="true" />
+                                    ) : (
+                                      <Laptop className="size-3 shrink-0" aria-hidden="true" />
+                                    )}
+                                    <span className="truncate">{environmentLabel}</span>
+                                  </span>
+                                ) : null}
                                 {projectDisplay?.label ? (
                                   <span
                                     data-testid="automation-project-chip"
                                     data-project-resolved={projectDisplay.resolved}
                                     title={projectDisplay.tooltip}
-                                    className="inline-flex min-w-0 max-w-[35%] shrink-0 items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-ui-base font-normal text-foreground-subtle"
+                                    className="inline-flex min-w-0 max-w-[28%] shrink-0 items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-ui-base font-normal text-foreground-subtle"
                                   >
                                     <FolderOpen className="size-3 shrink-0" aria-hidden="true" />
                                     <span className="truncate">{projectDisplay.label}</span>

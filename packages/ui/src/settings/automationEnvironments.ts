@@ -147,6 +147,25 @@ export function isLegacyLocalAutomationRow(
   );
 }
 
+/**
+ * 行卡片是否露出环境徽标：只在「比当前 tab 更有信息量」时出现。
+ * 全局总览必标；旧行必标（它由本机点火、目标却是远端，正是要提示的差异）；
+ * 其余仅在来源环境与当前 tab 不同（列表混排了别的环境的行）时才标——
+ * 同一环境下每张卡重复设备名既占标题宽度又没有信息量。
+ */
+export function shouldShowAutomationEnvironmentChip(params: {
+  scope: "current" | "all";
+  originKey: string;
+  currentEnvironmentKey: string;
+  legacyLocalRow: boolean;
+}): boolean {
+  return (
+    params.scope === "all" ||
+    params.legacyLocalRow ||
+    params.originKey !== params.currentEnvironmentKey
+  );
+}
+
 function workspaceBasename(workspacePath: string | null | undefined): string {
   const normalized = workspacePath?.trim()?.replace(/\\/g, "/") ?? "";
   const segments = normalized.split("/").filter(Boolean);

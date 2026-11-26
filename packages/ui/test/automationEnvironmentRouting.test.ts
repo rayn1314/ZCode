@@ -5,7 +5,10 @@ import {
   AUTOMATION_CREATE_LIMIT_ERROR_CODE,
   type ZCodeAutomation,
 } from "@zcode/shared";
-import { buildAutomationEnvironmentEndpoints } from "@/settings/automationEnvironments.js";
+import {
+  buildAutomationEnvironmentEndpoints,
+  shouldShowAutomationEnvironmentChip,
+} from "@/settings/automationEnvironments.js";
 import {
   AUTOMATION_ENVIRONMENT_OFFLINE_ERROR_CODE,
   AUTOMATION_LOCAL_ENVIRONMENT_KEY,
@@ -381,5 +384,46 @@ describe("automation multi-source environment routing", () => {
     expect(useAutomationManagementStore.getState().error).toContain(
       AUTOMATION_CREATE_LIMIT_ERROR_CODE,
     );
+  });
+});
+
+describe("shouldShowAutomationEnvironmentChip", () => {
+  it("只在环境信息比当前 tab 更有信息量时露徽标", () => {
+    // 当前项目视图、来源与当前 tab 相同：不标（每张卡重复设备名没有信息量）。
+    expect(
+      shouldShowAutomationEnvironmentChip({
+        scope: "current",
+        originKey: AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+        currentEnvironmentKey: AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+        legacyLocalRow: false,
+      }),
+    ).toBe(false);
+    // 全局总览：必标，否则混排的行分不清在哪台机器上跑。
+    expect(
+      shouldShowAutomationEnvironmentChip({
+        scope: "all",
+        originKey: REMOTE_ENVIRONMENT_KEY,
+        currentEnvironmentKey: AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+        legacyLocalRow: false,
+      }),
+    ).toBe(true);
+    // 当前项目视图里混进了别的环境的行：标该行来源。
+    expect(
+      shouldShowAutomationEnvironmentChip({
+        scope: "current",
+        originKey: REMOTE_ENVIRONMENT_KEY,
+        currentEnvironmentKey: AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+        legacyLocalRow: false,
+      }),
+    ).toBe(true);
+    // 旧行：本机点火、目标是远端，哪怕当前就在本机 tab 也要标出差异。
+    expect(
+      shouldShowAutomationEnvironmentChip({
+        scope: "current",
+        originKey: AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+        currentEnvironmentKey: AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+        legacyLocalRow: true,
+      }),
+    ).toBe(true);
   });
 });

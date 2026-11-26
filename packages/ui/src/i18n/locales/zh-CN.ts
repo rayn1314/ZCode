@@ -8796,7 +8796,7 @@ const zhCN: Record<string, string> = {
   "automations.environment.offlineActions": "「{name}」未连接，暂时不能操作其中的任务",
   "automations.environment.legacyRow": "旧版行 · 仍由本机执行",
   "automations.environment.legacyMigrationHint":
-    "这个任务仍由本机执行。保存后将迁移到「{device}」。",
+    "这个任务仍由本机执行。保存后将迁移到「{device}」，本机的历史运行记录不会一起迁移。",
   "automations.environment.targetOfflineHint": "目标设备「{name}」未连接，暂时不能保存。",
   "automations.error.environmentOffline": "目标环境未连接，任务未保存",
   "automations.error.environmentUnknown": "找不到任务所属的目标环境",
