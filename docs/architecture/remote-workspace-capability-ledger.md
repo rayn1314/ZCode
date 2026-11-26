@@ -239,8 +239,11 @@ off-peak 表单保持仅本机。
 ### RWS-021 CLI `automation-port` 通道比协议更窄（P2）
 
 **证据**：`apps/zcode-cli/packages/bootstrap/src/zcode-protocol/automation-port.ts` 的
-create/update 从不发送 `catchUpMissed` / `objective` / `deadlineMs` / `endAt` / `scheduleRule`，
-`toCronAutomation` 回读也不带这三个字段。
+create/update 从不发送 `catchUpMissed` / `objective` / `deadlineMs` / `endAt` / `scheduleRule`。
+回读侧仅 `scheduleRule` 已带（`:290-292`，开源初版即有），缺的是 `objective` /
+`deadlineMs` / `catchUpMissed` / `endAt`（`CronAutomationSchema` 本也不含这些字段，
+`apps/zcode-cli/packages/contracts/src/tools/automation.ts:274-294`）。
+2026-11-27 复核：原「回读也不带 scheduleRule」的措辞不准确，已按代码更正。
 **影响**：模型侧（CronCreate/CronUpdate 工具）表达不了「错过补跑」「会话目标」「截止」，
 与桌面 UI 的能力面不一致。
 

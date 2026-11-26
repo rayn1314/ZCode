@@ -2,7 +2,7 @@
 
 - 日期：2026-08-20
 - 分支：`fix/draft-prewarm-runtime-rebuild`（基于 `feat/cua-merge-0819`）
-- 状态：设计已确认，待实施
+- 状态：已实施（2026-11-27 复核：`packages/ui/src/v4/composer/useDraftSessionPrewarm.ts` 已有 `PREWARM_RETRY_DELAYS_MS = [500, 1000, 2000]` 与 `scheduleRetryAfterFailure`，按本文「容忍回收、事后补偿」方案做了有界重试；分支与日期保留为历史）
 
 ## 背景
 
