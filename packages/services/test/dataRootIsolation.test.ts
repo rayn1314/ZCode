@@ -127,3 +127,30 @@ test("copyDataDirectory migrates the identity data root: user config moves, poin
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("缺 memoryEnabled 键时按 true 读取并回写固化，不依赖构建产物 schema 默认值", async () => {
+  await withTempHome(async () => {
+    const settingsFile = paths.getBootstrapSettingsFile();
+    await mkdir(dirname(settingsFile), { recursive: true });
+    // 模拟升级场景：磁盘 setting.json 里没有 memoryEnabled 键。
+    await writeFile(settingsFile, JSON.stringify({ locale: "zh-CN" }));
+
+    const service: ISettingService = createSettingService();
+    assert.equal((await service.get()).memoryEnabled, true);
+
+    // get() 的迁移写回必须把 true 固化进磁盘，之后不再依赖任何一方的默认值。
+    const persisted = JSON.parse(await readFile(settingsFile, "utf8"));
+    assert.equal(persisted.memoryEnabled, true);
+  });
+});
+
+test("显式写入的 memoryEnabled=false 原样保留，不被缺省注入覆盖", async () => {
+  await withTempHome(async () => {
+    const settingsFile = paths.getBootstrapSettingsFile();
+    await mkdir(dirname(settingsFile), { recursive: true });
+    await writeFile(settingsFile, JSON.stringify({ memoryEnabled: false }));
+
+    const service: ISettingService = createSettingService();
+    assert.equal((await service.get()).memoryEnabled, false);
+  });
+});

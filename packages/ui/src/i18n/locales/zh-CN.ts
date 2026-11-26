@@ -3757,6 +3757,8 @@ const zhCN: Record<string, string> = {
   "settings.memory.workspaceMemory": "工作区记忆",
   "settings.memoryDescription":
     "在工作区中保存并复用长期上下文，新会话生效。开启后可能增加模型调用和 Token 成本。",
+  "settings.memoryRestartHint":
+    "切换后需新开会话或重启客户端才生效，已打开的会话不会重新加载记忆索引。",
   "settings.memory.viewer.disabled": "启用工作区记忆后即可查看已保存的记忆。",
   "settings.memory.viewer.remoteUnavailable": "暂不支持查看远程设备的记忆详情。",
   "settings.memory.viewer.localOnly":

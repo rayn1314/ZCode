@@ -53,7 +53,23 @@ const debugLog = (...args: unknown[]) => {
 };
 
 function defaultSettings(): AppSettings {
-  return appSettingsSchema.parse({});
+  // 与 withDefaultMemoryEnabled 同源：缺省的 memoryEnabled 必须是 true，不能依赖构建产物的 schema 默认值。
+  return appSettingsSchema.parse(withDefaultMemoryEnabled({}));
+}
+
+/**
+ * 记忆总开关的缺省不能依赖构建产物 schema 的默认值。
+ *
+ * 官方产物曾把 `memoryEnabled` 的默认值设为 false，而 fork 源码是 true。用户 setting.json 里
+ * 只要缺这个键，升级到官方产物后就会按 false 解析，记忆被静默关掉（11-26 实锤）。这里在
+ * 读盘阶段按磁盘原文判断：键缺失时显式补 true，显式写过的 false 原样保留。注入后 get() 的
+ * 迁移写回会把 true 固化进磁盘，后续不再依赖任何一方的默认值。
+ */
+function withDefaultMemoryEnabled(rawValue: unknown): unknown {
+  if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) return rawValue;
+  const raw = rawValue as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(raw, "memoryEnabled")) return rawValue;
+  return { ...raw, memoryEnabled: true };
 }
 
 function buildCorruptSettingsBackupPath(settingsFile: string): string {
@@ -102,7 +118,9 @@ function shouldPersistSettingsMigrations(rawValue: unknown): boolean {
       readIncompleteLegacyTeamConnections(rawValue).length === 0) ||
     raw.closeToTrayOnWindowsMigrationInitialized !== true ||
     raw.messageStreamShowReasoningMigrationInitialized !== true ||
-    raw.taskAutoArchiveResetVersion !== 1
+    raw.taskAutoArchiveResetVersion !== 1 ||
+    // 缺键时把 withDefaultMemoryEnabled 注入的 true 固化进磁盘，之后不再依赖任何产物的 schema 默认值。
+    !Object.prototype.hasOwnProperty.call(raw, "memoryEnabled")
   );
 }
 
@@ -182,7 +200,9 @@ async function readSettingsWithMetaImpl(
       continue;
     }
 
-    const result = appSettingsSchema.safeParse(migrateLegacyAccountConnectionSettings(rawValue));
+    const result = appSettingsSchema.safeParse(
+      migrateLegacyAccountConnectionSettings(withDefaultMemoryEnabled(rawValue)),
+    );
     if (!result.success) {
       log(
         "read failed schema validation, returning defaults. error:",

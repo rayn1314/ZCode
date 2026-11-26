@@ -358,6 +358,9 @@ export function MemorySettingsSection({
             />
           }
         />
+        <p className="px-4 pb-3 text-ui-base text-foreground-subtle">
+          {intl.formatMessage({ id: "settings.memoryRestartHint" })}
+        </p>
       </SettingsGroupCard>
 
       {!projectMemoryViewerAvailable ? (
