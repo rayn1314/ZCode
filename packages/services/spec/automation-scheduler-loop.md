@@ -32,7 +32,7 @@
 ```ts
 export interface AutomationSchedulerLoopDeps {
   automationRepo: AutomationSchedulerRepo; // 只取循环用到的仓储方法（Pick<AutomationRepo, ...>）
-  offPeakRepo: AutomationSchedulerOffPeakRepo;
+  offPeakRepo?: AutomationSchedulerOffPeakRepo; // 缺省时整段 off-peak 跳过（云机不跑闲时任务，见 P2 spec D4）
   executor: AutomationSchedulerExecutor; // 由调用方注入
   log: (level: "info" | "warn" | "error", message: string) => void;
   now?: () => number; // 时钟唯一来源，默认 Date.now
@@ -152,12 +152,14 @@ export interface AutomationSchedulerExecutor {
 ## 所有权与不变式
 
 - **单库单调度器**：`automations` / `off_peak_tasks` 所在库同一时刻只允许一个循环实例在做认领。
-  本轮的桌面形态由「utility process 是 app 级单例」保证；跨环境互斥（持有者列 + 心跳租约）属于 P2，
-  不在本 spec。**本模块不提供跨进程互斥**，调用方必须自己保证不重复启动。
+  本轮的桌面形态由「utility process 是 app 级单例」保证；跨环境互斥（持有者列 + 心跳租约）由
+  [automation-remote-ownership.md](./automation-remote-ownership.md) 的迁移 0011 承接。
+  循环模块自身不做互斥：单发由 `AutomationRepo` 的持有者 + 心跳租约保证（每轮先续租自己的行，
+  僵尸回收不碰自己的行），调用方仍不应重复启动同一循环。
 - **`AutomationRepo` / `OffPeakTaskRepo` 是唯一状态所有者**：循环只调用它们的方法，不直接写 SQL，
   也不缓存 automation 状态（除在途上下文与 off-peak 退避这两张纯进程内表）。
 - **在途派发表是「进程内租约」**：`dispose()` 必须释放其中的认领（`releaseClaim` / `releaseManualClaim`），
-  否则下次启动要等 `CLAIM_STALE_MS` 才回收。进程崩溃时释放不了，靠仓库的僵尸回收兜底。
+  否则下次启动要等租约到期（`CLAIM_LEASE_MS`，心跳停止后才计时）才回收。进程崩溃时释放不了，靠仓库的僵尸回收兜底。
 - **桌面行为不变**：桌面侧只替换「谁执行循环」，消息字段、派发链、日志、心跳、退出顺序保持不变。
 
 ## 失败语义
@@ -166,7 +168,7 @@ export interface AutomationSchedulerExecutor {
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | executor 回报 `ok: false, failureKind: "transient"`        | 记 `failed_to_dispatch`，按退避重试（automation：30 s 起、上限 15 min、最多 5 次；off-peak：30 s 起、上限 15 min、无次数上限）。 |
 | executor 回报 `ok: false, failureKind: "permanent"`        | automation 直接 `failed` 终态并停用（不重试）；off-peak 直接 `failed` 终态并清空退避。                                           |
-| executor 没有任何回报（Promise 永挂）                      | 认领保持在途，直到 `dispose()` 释放或仓库按 `CLAIM_STALE_MS` 判僵尸回收——与迁移前「post 之后没结果」完全一致。                   |
+| executor 没有任何回报（Promise 永挂）                      | 认领保持在途，直到 `dispose()` 释放或仓库按心跳过期（`CLAIM_LEASE_MS`）判僵尸回收——与迁移前「post 之后没结果」完全一致。         |
 | executor 的 Promise reject                                 | 记 `settle dispatch result failed runId=...`（error 级）后照常继续；不会让循环本身崩掉。                                         |
 | 派发时无可用 Host（桌面目前表现为 `ok:false + transient`） | 由 executor 决定，循环不感知；这就是「无 host」保持不变的原因——它仍在 main 侧回执。                                              |
 | 结算失败（仓储抛错）                                       | 同上记 error，不重试、不吞认领（等僵尸回收）。                                                                                   |

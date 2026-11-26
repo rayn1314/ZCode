@@ -389,7 +389,7 @@ export {
   DISPATCH_RETRY_BASE_MS,
   DISPATCH_RETRY_CAP_MS,
   DISPATCH_MAX_ATTEMPTS,
-  CLAIM_STALE_MS,
+  CLAIM_LEASE_MS,
   computeRetryAt,
 } from "./session/automationRepo.js";
 export {
@@ -419,6 +419,31 @@ export {
   type OffPeakDispatchRequest,
   type OffPeakDispatchResult,
 } from "./session/automationSchedulerLoop.js";
+// 派发参数整形单源（桌面 Host 与云机运行时共用）与云机调度运行时。
+export {
+  disposeAutomationRunSubscriptions,
+  dispatchAutomationRun,
+  type AutomationDispatchServices,
+  type AutomationLog,
+  type AutomationRunDispatchRequest,
+} from "./session/automationRunDispatch.js";
+export {
+  createServerAutomationRuntime,
+  type AutomationManualDispatchParams,
+  type AutomationRuntimeLog,
+  type ServerAutomationRuntime,
+} from "./session/automationRuntime.js";
+export {
+  recordAutomationRunOutcomeBestEffort,
+  releaseManualClaimBestEffort,
+  settleAutomationRunTerminalOutcome,
+  settleManualDispatchFailureBestEffort,
+  startManualClaimHeartbeat,
+  type AutomationRunLifecycleIdentity,
+  type AutomationRunLifecycleRepo,
+} from "./session/automationRunLifecycle.js";
+export { resolveAutomationSubmissionModelSelection } from "./session/automationModelSelection.js";
+export { watchAutomationRunBotDelivery } from "./session/automationBotDelivery.js";
 // host 域终态回填 files_changed 复用现有 task diff 汇总。
 export { buildTaskChangeSummary } from "./session/taskChangeSummary.js";
 export { OffPeakTaskService } from "./session/offPeakTaskService.js";
@@ -545,6 +570,10 @@ import { createZCodeSessionService } from "./zcode-session/zcodeSessionService.j
 import { createZCodeTaskIndexSyncer } from "./zcode-agent/zcodeTaskIndexSyncer.js";
 import { TaskIndexRepo } from "./session/taskIndexRepo.js";
 import { AutomationRepo } from "#src/session/automationRepo.js";
+import {
+  createServerAutomationRuntime,
+  type ServerAutomationRuntime,
+} from "#src/session/automationRuntime.js";
 import type { AppSettings } from "@zcode/shared";
 import { createBotsService } from "./bots/botsService.js";
 import { BotsRepo } from "#src/bots/repo.js";
@@ -840,6 +869,8 @@ const providerProvisioningTriggerDisposers = new WeakMap<
 >();
 // 自动归档定时扫描器不是 IPC 服务，随 services 释放时停掉定时器与设置监听。
 const taskAutoArchiveDisposers = new WeakMap<ServiceCollection, () => void>();
+// 定时任务调度运行时（云机）持有轮询与在途认领；释放必须先停循环再关库，所以是异步函数。
+const serverAutomationRuntimeDisposers = new WeakMap<ServiceCollection, () => Promise<void>>();
 // 全局执行偏好热更新监听不是 IPC 服务，随 services 释放时退订，避免旧 Host 的回调持有 agent service。
 const globalExecutionSettingsSyncDisposers = new WeakMap<ServiceCollection, () => void>();
 const globalExecutionSettingsSyncLog = createServiceLogger("global-execution-settings-sync");
@@ -1474,6 +1505,12 @@ export function createLocalServices(options: {
   /** Desktop Host 私有通知；只在 Source 成功持久化后请求 Main 调度远端镜像。 */
   onProviderProvisioningSourceChanged?: (trigger: ProviderProvisioningSourceTrigger) => void;
   serviceAuthorityMode?: ServiceAuthorityMode;
+  /**
+   * 是否在本进程装配定时任务调度运行时（云机常驻宿主）。缺省按 authority mode 推导：
+   * `standalone-server` 开启，其余关闭（桌面循环仍由 scheduler utility process 装配）。
+   * stdio 形态随连接存亡，必须由入口显式传 false，不能只靠 authority mode。
+   */
+  automationSchedulerEnabled?: boolean;
   /** 可信 Server Core 注入，区分物理持库 Host 与历史 workspace canonical route。 */
   projectStorageHostId?: string;
   sourceServerWorkspaceService?: ISourceServerWorkspaceService;
@@ -1530,6 +1567,17 @@ export function createLocalServices(options: {
   cuaOperationStateReporter?: CuaOperationStateReporter;
 }): ServiceCollection {
   const isDesktopAttachedRemote = options?.serviceAuthorityMode === "desktop-attached-remote";
+  // 云机常驻宿主（daemon / entry-http）在本进程点火；stdio 入口由调用方显式关闭——
+  // 它随桌面连接存亡，循环一起停没有意义（spec automation-remote-ownership.md §三 P2.1）。
+  const automationSchedulerEnabled =
+    options?.automationSchedulerEnabled ?? options?.serviceAuthorityMode === "standalone-server";
+  // manual run 的注入点在 agent service 构造时就要存在，而运行时对象要等 ServiceCollection
+  // 装配完成后才能创建，因此用可变 holder 延迟解析（调用时必然已填充）。
+  const serverAutomationRuntimeHolder: { current: ServerAutomationRuntime | null } = {
+    current: null,
+  };
+  // 云机运行时复用 agent service 打开的 repo（同库只一个句柄），所有权仍在 agent service。
+  const automationRuntimeRepoHolder: { current: AutomationRepo | null } = { current: null };
   // host / remote server 以前直接沿用当前进程环境启动后续服务。
   // GUI 启动的 desktop、SSH/WSL/Docker 拉起的 remote server 往往拿不到用户 login shell 里的 PATH，
   // 导致 bun 这类只在 shell profile 里追加的命令在 ZCode Agent/终端里不可见。
@@ -2574,6 +2622,10 @@ export function createLocalServices(options: {
   const zcodeAgentService = createZCodeAgentService({
     credentialCipherProvider,
     reportPluginTelemetryEvent: options?.reportPluginTelemetryEvent,
+    // 云机运行时复用这里打开的 AutomationRepo，避免同库第三个句柄。
+    onAutomationRepoReady: (repo) => {
+      automationRuntimeRepoHolder.current = repo;
+    },
     runSessionOperation: (target, operation) =>
       worktreeRemovalGate.runSessionOperation(
         target.sessionId,
@@ -2635,7 +2687,16 @@ export function createLocalServices(options: {
       serviceAuthorityMode: options?.serviceAuthorityMode,
       desktopContextPromptEnabled,
     }),
-    onAutomationManualRunRequested: options?.onAutomationManualRunRequested,
+    onAutomationManualRunRequested:
+      options?.onAutomationManualRunRequested ??
+      (automationSchedulerEnabled
+        ? async (params) => {
+            // 桌面自带派发器时保持原路径；云机在此把「立即运行」接进共享派发实现。
+            const runtime = serverAutomationRuntimeHolder.current;
+            if (!runtime) throw new Error("Automation runtime is not ready.");
+            await runtime.runNow(params);
+          }
+        : undefined),
     // createLocalServices 虽然暴露了 reporter 注入点，旧装配却没有继续传给
     // ZCodeAgentProcessManager，导致 host 永远不向 main 上报 Agent spawn/exit，进程监控器
     // 因而看不到实际运行的 Agent，也无法验证只读到可写升级是否复用同一进程。
@@ -3565,6 +3626,29 @@ export function createLocalServices(options: {
   services
     .register(IProviderSettingsService, providerRuntime.providerSettings)
     .register(IModelSelectionService, providerRuntime.modelSelection);
+  // 云机常驻宿主在本进程点火定时任务；桌面（local / attached-remote）与 stdio 不进入。
+  if (automationSchedulerEnabled) {
+    const runtimeLogger = createServiceLogger("automation-runtime");
+    const automationRuntimeRepo = automationRuntimeRepoHolder.current;
+    if (automationRuntimeRepo) {
+      const runtime = createServerAutomationRuntime({
+        services,
+        repo: automationRuntimeRepo,
+        log: (level, message, error) => {
+          runtimeLogger[level](undefined, message, ...(error === undefined ? [] : [error]));
+        },
+      });
+      serverAutomationRuntimeHolder.current = runtime;
+      // 启动失败只记 error，不阻塞 Core ready（库不可用时下一次可由循环重试）。
+      void runtime.start();
+      serverAutomationRuntimeDisposers.set(services, () => runtime.dispose());
+    } else {
+      runtimeLogger.error(
+        undefined,
+        "automation scheduler runtime skipped: agent automation stores unavailable",
+      );
+    }
+  }
   if (isDesktopAttachedRemote || options.providerProvisioningTargetEnabled === true) {
     services.register(
       IProviderProvisioningTargetService,
@@ -3687,6 +3771,13 @@ export function disposeServiceResources(services: ServiceCollection): void {
   (
     services.getOptional(IGenUiService) as (IGenUiService & { dispose?(): void }) | undefined
   )?.dispose?.();
+  // 先停调度循环并释放在途认领，再关下面的 sqlite 句柄；同步路径不能 await，
+  // 只能发起后继续（循环的释放是 best-effort，不阻断其它资源回收）。
+  const disposeAutomationRuntime = serverAutomationRuntimeDisposers.get(services);
+  if (disposeAutomationRuntime) {
+    serverAutomationRuntimeDisposers.delete(services);
+    void disposeAutomationRuntime().catch(() => {});
+  }
   // Bugfix: host process 退出前以前没有统一遍历本地服务做资源回收，
   // terminal/task wrapper 这类会拉起子进程的服务只能等宿主进程自己结束，时序上可能留下短暂残留。
   // 这里集中调用各服务的本地 disposeAll 钩子，把“退出 app = 回收所有托管资源”落成机械动作。
@@ -3730,6 +3821,12 @@ export async function disposeServiceResourcesAndWait(services: ServiceCollection
   (
     services.getOptional(IGenUiService) as (IGenUiService & { dispose?(): void }) | undefined
   )?.dispose?.();
+  // 必须先停调度循环并释放在途认领，再走下面的 agent service dispose（它会关 AutomationRepo）。
+  const disposeAutomationRuntime = serverAutomationRuntimeDisposers.get(services);
+  if (disposeAutomationRuntime) {
+    serverAutomationRuntimeDisposers.delete(services);
+    await disposeAutomationRuntime().catch(() => {});
+  }
   // app 关闭时 host 需要等 agent 进程树完成 graceful + force 清理。
   // 旧的同步 dispose 会在 host 退出时丢掉强杀 timer，导致 zcode-cli/app-server 变成孤儿进程。
   // CLI 的 EOF 宽限不能被云内容或终端清理消耗；先关闭 Agent admission 并完成进程回收。

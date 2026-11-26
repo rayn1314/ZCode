@@ -187,6 +187,31 @@ const definitions = [
       }
     },
   },
+  {
+    // 认领租约（持有者 + 心跳）。AUTOMATION_SCHEMA 与 columns 参与 0001 的 checksum，
+    // 只能冻结不改；新列沿用 0010 的幂等 ADD COLUMN 做法，老库首次打开即补齐。
+    id: "0011_automation_claim_lease",
+    touchedTables: ["automations"],
+    checksumInput: [
+      "automations.claim_owner",
+      "automations.claim_heartbeat_at",
+      "nullable-text-integer-v1",
+    ],
+    apply: (db: DatabaseSync) => {
+      const existing = new Set(
+        db
+          .prepare("PRAGMA table_info(automations)")
+          .all()
+          .map((entry) => entry.name),
+      );
+      if (!existing.has("claim_owner")) {
+        db.prepare("ALTER TABLE automations ADD COLUMN claim_owner TEXT").run();
+      }
+      if (!existing.has("claim_heartbeat_at")) {
+        db.prepare("ALTER TABLE automations ADD COLUMN claim_heartbeat_at INTEGER").run();
+      }
+    },
+  },
 ] as const;
 /**
  * 已发布迁移的冻结顺序表。账本判定「最后应用的迁移」用的是 `ORDER BY id DESC LIMIT 1`，

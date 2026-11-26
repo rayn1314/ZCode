@@ -1,6 +1,6 @@
 import type { ZCodeAutomationRunOutcome, ZCodeAutomationTrigger } from "@zcode/shared";
 
-export interface CronRunLifecycleRepo {
+export interface AutomationRunLifecycleRepo {
   ensureRunClaimed(params: {
     runId: string;
     automationId: string;
@@ -18,7 +18,7 @@ export interface CronRunLifecycleRepo {
   releaseManualClaim(automationId: string, workspaceKey: string): Promise<void>;
 }
 
-export interface CronRunLifecycleIdentity {
+export interface AutomationRunLifecycleIdentity {
   runId: string;
   automationId: string;
   workspaceKey: string;
@@ -31,8 +31,8 @@ type LogWarn = (message: string, error: unknown) => void;
 const MANUAL_CLAIM_HEARTBEAT_MS = 60_000;
 
 export function startManualClaimHeartbeat(
-  params: Pick<CronRunLifecycleIdentity, "automationId" | "runId" | "workspaceKey"> & {
-    repo: Pick<CronRunLifecycleRepo, "touchManualClaim">;
+  params: Pick<AutomationRunLifecycleIdentity, "automationId" | "runId" | "workspaceKey"> & {
+    repo: Pick<AutomationRunLifecycleRepo, "touchManualClaim">;
     logWarn: LogWarn;
     intervalMs?: number;
   },
@@ -50,9 +50,9 @@ export function startManualClaimHeartbeat(
   return { dispose: () => clearInterval(timer) };
 }
 
-export async function recordCronRunOutcomeBestEffort(
-  params: CronRunLifecycleIdentity & {
-    repo: CronRunLifecycleRepo;
+export async function recordAutomationRunOutcomeBestEffort(
+  params: AutomationRunLifecycleIdentity & {
+    repo: AutomationRunLifecycleRepo;
     outcome: ZCodeAutomationRunOutcome;
     error?: string;
     logWarn: LogWarn;
@@ -70,8 +70,8 @@ export async function recordCronRunOutcomeBestEffort(
 }
 
 export async function releaseManualClaimBestEffort(
-  params: Pick<CronRunLifecycleIdentity, "automationId" | "runId" | "workspaceKey"> & {
-    repo: Pick<CronRunLifecycleRepo, "releaseManualClaim">;
+  params: Pick<AutomationRunLifecycleIdentity, "automationId" | "runId" | "workspaceKey"> & {
+    repo: Pick<AutomationRunLifecycleRepo, "releaseManualClaim">;
     logWarn: LogWarn;
   },
 ): Promise<void> {
@@ -87,8 +87,8 @@ export async function releaseManualClaimBestEffort(
 
 /** 派发失败清理永不覆盖调用方持有的原始 dispatch error。 */
 export async function settleManualDispatchFailureBestEffort(
-  params: CronRunLifecycleIdentity & {
-    repo: CronRunLifecycleRepo;
+  params: AutomationRunLifecycleIdentity & {
+    repo: AutomationRunLifecycleRepo;
     dispatchError: unknown;
     logWarn: LogWarn;
   },
@@ -113,15 +113,15 @@ export async function settleManualDispatchFailureBestEffort(
 }
 
 /** manual claim 覆盖 queue 等待和 turn 执行，只能在真实终态后释放。 */
-export async function settleCronRunTerminalOutcome(
-  params: CronRunLifecycleIdentity & {
-    repo: CronRunLifecycleRepo;
+export async function settleAutomationRunTerminalOutcome(
+  params: AutomationRunLifecycleIdentity & {
+    repo: AutomationRunLifecycleRepo;
     outcome: Exclude<ZCodeAutomationRunOutcome, "running">;
     error?: string;
     logWarn: LogWarn;
   },
 ): Promise<void> {
-  await recordCronRunOutcomeBestEffort(params);
+  await recordAutomationRunOutcomeBestEffort(params);
   if (params.trigger !== "manual") return;
   await releaseManualClaimBestEffort(params);
 }

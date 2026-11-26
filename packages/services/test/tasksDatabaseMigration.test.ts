@@ -21,8 +21,10 @@ describe("DB109 App 库统一迁移", () => {
       "0003_official_glm_selection",
       "0004_project_execution_scopes",
       "0006_task_group_admissions",
-      "0007_task_goal_merge",
-      "0008_automation_catch_up_missed",
+      "0007_task_permanent_deletion",
+      "0009_task_goal_merge",
+      "0010_automation_catch_up_missed",
+      "0011_automation_claim_lease",
     ]);
     // 账本判定末位迁移用的是字典序，id 必须与声明顺序一致地递增。
     expect(TASKS_DATABASE_MIGRATION_IDS).toEqual([...TASKS_DATABASE_MIGRATION_IDS].sort());

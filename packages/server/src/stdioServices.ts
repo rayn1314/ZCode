@@ -53,6 +53,9 @@ export async function createStdioServices(options: CreateStdioServicesOptions) {
     zcodeBuiltinProviderConfigFilePath: options.zcodeBuiltinProviderConfigFilePath,
     topicResourceRelayChannel: options.topicResourceRelayChannel,
     serviceAuthorityMode: authorityModeParseResult.mode,
+    // stdio 形态随桌面连接存亡，点火循环没有意义（方案 §三 P2.1 / §六）；即使 env 声明
+    // standalone-server 也不能在这里启动云机调度。
+    automationSchedulerEnabled: false,
     zcodeAgentCommandResolver: options.zcodeAgentCommandResolver,
     remoteAgentNetwork,
   });

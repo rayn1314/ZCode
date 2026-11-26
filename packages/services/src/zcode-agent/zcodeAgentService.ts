@@ -1228,6 +1228,12 @@ interface CreateZCodeAgentServiceBaseOptions extends Omit<
     run: ZCodeAutomationRun;
   }) => Promise<void>;
   /**
+   * 云机调度运行时需要复用本服务已打开的 AutomationRepo（同库同表），否则会对同一个
+   * tasks-index.sqlite 再开一个句柄。回调在构造期同步触发；所有权仍在本服务，
+   * disposeAll 负责关闭，外部持有者不得自行 close。
+   */
+  onAutomationRepoReady?: (repo: AutomationRepo) => void;
+  /**
    * Off-Peak 会话内创建。config 同时承担曝光门（enabled && Selection View 非空 →
    * session create/resume 下发 offPeakToolEnabled）与缺省解析（model=白名单末位 /
    * thoughtLevel=最高档）；service 供 offPeak/create、offPeak/list 协议 handler 调用。
@@ -1484,6 +1490,7 @@ export function createZCodeAgentService(
   // AutomationRepo 也持有 tasks-index.sqlite 连接，disposeAll 需一并收口（见下方 disposeAll 注释）
   const automationRepo = new AutomationRepo();
   const automationService = new AutomationService(automationRepo, options?.prepareProjectExecution);
+  options?.onAutomationRepoReady?.(automationRepo);
   const automationTaskIndexRepo = new TaskIndexRepo();
   const pluginProcessManager = new ZCodeAgentProcessManager({
     commandResolver: options?.commandResolver,

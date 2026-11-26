@@ -29,7 +29,7 @@ const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
 type DatabaseSyncInstance = InstanceType<typeof DatabaseSync>;
 
 /** 认领超时回收：claim_running=1 超过该时长仍未结算，视为持有者已崩溃，允许重新认领。
-    独立于 automation 的 CLAIM_STALE_MS（语义相同、常量独立一份，勿互相引用）。 */
+    独立于 automation 的 CLAIM_LEASE_MS（语义不同：闲时任务没有持有者心跳，常量独立一份，勿互相引用）。 */
 export const OFF_PEAK_CLAIM_STALE_MS = 10 * 60_000;
 
 /** 终态 SQL IN 片段；OFF_PEAK_TERMINAL_STATUSES 的单一来源投影。 */

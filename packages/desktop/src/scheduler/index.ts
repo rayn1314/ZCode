@@ -88,7 +88,12 @@ function buildOffPeakDispatchRequest(request: OffPeakDispatchRequest): Scheduler
   };
 }
 
-const executor: AutomationSchedulerExecutor = {
+// 桌面薄壳确实实现 off-peak 派发；显式收窄类型，让循环的「有 offPeakRepo 必有派发器」约束成立。
+type DesktopSchedulerExecutor = AutomationSchedulerExecutor & {
+  dispatchOffPeakTask(request: OffPeakDispatchRequest): Promise<OffPeakDispatchResult>;
+};
+
+const executor: DesktopSchedulerExecutor = {
   dispatchAutomation(request) {
     return new Promise<AutomationDispatchResult>((resolve) => {
       pendingAutomationDispatches.set(request.runId, resolve);

@@ -64,7 +64,8 @@ export type OffPeakDispatchResult =
 
 export interface AutomationSchedulerExecutor {
   dispatchAutomation(request: AutomationDispatchRequest): Promise<AutomationDispatchResult>;
-  dispatchOffPeakTask(request: OffPeakDispatchRequest): Promise<OffPeakDispatchResult>;
+  /** 只有装配了 offPeakRepo 的宿主才需要实现；云机不跑闲时任务（spec D4）。 */
+  dispatchOffPeakTask?(request: OffPeakDispatchRequest): Promise<OffPeakDispatchResult>;
 }
 
 /** 循环用到的仓储方法面：只取实际调用到的，测试可以只实现这些。 */
@@ -95,9 +96,8 @@ type OffPeakLoopRepo = Pick<
   | "recoverInterrupted"
 >;
 
-export interface AutomationSchedulerLoopDeps {
+interface AutomationSchedulerLoopBaseDeps {
   automationRepo: AutomationLoopRepo;
-  offPeakRepo: OffPeakLoopRepo;
   executor: AutomationSchedulerExecutor;
   log: AutomationSchedulerLog;
   /** 时钟唯一来源：到期判定与结算时间戳都取它。默认 Date.now。 */
@@ -105,6 +105,22 @@ export interface AutomationSchedulerLoopDeps {
   /** 闲时任务执行中计数变化（桌面据此 + 设置决定 powerSaveBlocker）；仅在值变化时回调。 */
   onOffPeakActiveCountChanged?: (count: number) => void;
 }
+
+/**
+ * off-peak 可选：缺省时整段闲时任务逻辑跳过（云机不跑闲时任务，spec D4）。
+ * 传入 offPeakRepo 时必须同时实现 dispatchOffPeakTask——联合类型让「给了 repo 却没有派发器」
+ * 直接成为编译错误，而不是运行时静默丢任务。
+ */
+export type AutomationSchedulerLoopDeps = AutomationSchedulerLoopBaseDeps &
+  (
+    | { offPeakRepo?: undefined }
+    | {
+        offPeakRepo: OffPeakLoopRepo;
+        executor: AutomationSchedulerExecutor & {
+          dispatchOffPeakTask(request: OffPeakDispatchRequest): Promise<OffPeakDispatchResult>;
+        };
+      }
+  );
 
 export interface AutomationSchedulerLoop {
   /** 就绪 → off-peak 中断恢复 → 首轮 tick → 按轮询间隔持续 tick。重复调用无副作用。 */
@@ -148,6 +164,19 @@ export function createAutomationSchedulerLoop(
   const now = deps.now ?? (() => Date.now());
   const log = deps.log;
 
+  // off-peak 装配是可选段：没有 repo 的宿主（云机）连同计数回调/中断恢复一起跳过，
+  // 不在运行时判断「有没有方法」，而是编译期就要求「有 repo 必有派发器」。
+  type OffPeakWiring = {
+    repo: OffPeakLoopRepo;
+    dispatch(request: OffPeakDispatchRequest): Promise<OffPeakDispatchResult>;
+  };
+  const offPeak: OffPeakWiring | null = deps.offPeakRepo
+    ? {
+        repo: deps.offPeakRepo,
+        dispatch: (request) => deps.executor.dispatchOffPeakTask(request),
+      }
+    : null;
+
   let ticking = false;
   let tickRequested = false;
   let starting = false;
@@ -172,8 +201,9 @@ export function createAutomationSchedulerLoop(
   }
 
   async function reportOffPeakActiveCount(): Promise<void> {
+    if (!offPeak) return;
     try {
-      const count = await deps.offPeakRepo.countActive();
+      const count = await offPeak.repo.countActive();
       if (count === lastOffPeakActiveCount) return;
       lastOffPeakActiveCount = count;
       deps.onOffPeakActiveCountChanged?.(count);
@@ -375,16 +405,20 @@ export function createAutomationSchedulerLoop(
    * 认领后派发闲时任务。退避中的任务立即释放认领等下轮（进程内退避表；每轮 claim+release
    * 两次写，任务数小、WAL 下开销可忽略——若退避任务成规模再把退避下沉进 claimDue）。
    */
-  async function dispatchClaimedOffPeakTask(task: ZCodeOffPeakTask, at: number): Promise<void> {
+  async function dispatchClaimedOffPeakTask(
+    wiring: OffPeakWiring,
+    task: ZCodeOffPeakTask,
+    at: number,
+  ): Promise<void> {
     const retryAt = offPeakRetryAt.get(task.offPeakTaskId) ?? 0;
     if (retryAt > at) {
-      await deps.offPeakRepo.releaseClaim(task.offPeakTaskId, { now: at });
+      await wiring.repo.releaseClaim(task.offPeakTaskId, { now: at });
       return;
     }
     if (!task.modelSelection) {
       // 仓库只认领 schedulable=1 的任务，而清空 Selection 时会同步写 schedulable=0，
       // 所以这里理论上不可达；保留守卫是为了不把"待修复"任务派发成无模型的 run。
-      await deps.offPeakRepo.releaseClaim(task.offPeakTaskId, { now: at });
+      await wiring.repo.releaseClaim(task.offPeakTaskId, { now: at });
       log(
         "warn",
         `off-peak task claimed without model selection, released task=${task.offPeakTaskId}`,
@@ -392,17 +426,17 @@ export function createAutomationSchedulerLoop(
       return;
     }
     offPeakInFlight.add(task.offPeakTaskId);
-    startOffPeakDispatch({ task, modelSelection: task.modelSelection });
+    startOffPeakDispatch(wiring, { task, modelSelection: task.modelSelection });
     log("info", `off-peak dispatch requested task=${task.offPeakTaskId}`);
   }
 
-  function startOffPeakDispatch(request: OffPeakDispatchRequest): void {
+  function startOffPeakDispatch(wiring: OffPeakWiring, request: OffPeakDispatchRequest): void {
     const offPeakTaskId = request.task.offPeakTaskId;
     const settleTask = (async () => {
       try {
-        const result = await deps.executor.dispatchOffPeakTask(request);
+        const result = await wiring.dispatch(request);
         offPeakInFlight.delete(offPeakTaskId);
-        await settleOffPeakDispatchResult(offPeakTaskId, result);
+        await settleOffPeakDispatchResult(wiring, offPeakTaskId, result);
       } catch (error) {
         log(
           "error",
@@ -420,6 +454,7 @@ export function createAutomationSchedulerLoop(
    * 导致任务永久显示等待算力并反复消耗服务端 ticket。只有 transient 才允许回 queued。
    */
   async function settleOffPeakDispatchResult(
+    wiring: OffPeakWiring,
     offPeakTaskId: string,
     result: OffPeakDispatchResult,
   ): Promise<void> {
@@ -428,13 +463,13 @@ export function createAutomationSchedulerLoop(
       offPeakRetryAt.delete(offPeakTaskId);
       offPeakRetryAttempts.delete(offPeakTaskId);
       if (result.lifecycleManaged) return;
-      const updated = await deps.offPeakRepo.markRunning(offPeakTaskId, {
+      const updated = await wiring.repo.markRunning(offPeakTaskId, {
         startedAt: at,
         ...(result.conversationId ? { conversationId: result.conversationId } : {}),
         ...(result.sessionId ? { sessionId: result.sessionId } : {}),
       });
       if (!updated) {
-        await deps.offPeakRepo.releaseClaim(offPeakTaskId, { now: at });
+        await wiring.repo.releaseClaim(offPeakTaskId, { now: at });
         log(
           "warn",
           `off-peak dispatch result dropped (task no longer queued) task=${offPeakTaskId}`,
@@ -447,14 +482,14 @@ export function createAutomationSchedulerLoop(
     if (result.failureKind === "permanent") {
       offPeakRetryAt.delete(offPeakTaskId);
       offPeakRetryAttempts.delete(offPeakTaskId);
-      const failed = await deps.offPeakRepo.markTerminal(offPeakTaskId, {
+      const failed = await wiring.repo.markTerminal(offPeakTaskId, {
         status: "failed",
         endedAt: at,
         failureReason: error,
         dispatchError: error,
       });
       if (!failed) {
-        await deps.offPeakRepo.releaseClaim(offPeakTaskId, { now: at });
+        await wiring.repo.releaseClaim(offPeakTaskId, { now: at });
         log(
           "warn",
           `off-peak permanent dispatch result dropped (task already changed) task=${offPeakTaskId}`,
@@ -472,7 +507,7 @@ export function createAutomationSchedulerLoop(
       OFF_PEAK_DISPATCH_RETRY_CAP_MS,
     );
     offPeakRetryAt.set(offPeakTaskId, at + backoff);
-    await deps.offPeakRepo.releaseClaim(offPeakTaskId, { error, now: at });
+    await wiring.repo.releaseClaim(offPeakTaskId, { error, now: at });
     log(
       "warn",
       `off-peak dispatch failed task=${offPeakTaskId} attempts=${attempts} retryIn=${backoff}ms: ${error}`,
@@ -490,11 +525,13 @@ export function createAutomationSchedulerLoop(
     for (const manualRun of manualRuns) {
       dispatchClaimedManual(manualRun.automation, manualRun.run);
     }
-    const offPeakClaimed = await deps.offPeakRepo.claimDue(at);
-    for (const task of offPeakClaimed) {
-      await dispatchClaimedOffPeakTask(task, at);
+    const offPeakClaimed = offPeak ? await offPeak.repo.claimDue(at) : [];
+    if (offPeak) {
+      for (const task of offPeakClaimed) {
+        await dispatchClaimedOffPeakTask(offPeak, task, at);
+      }
+      await reportOffPeakActiveCount();
     }
-    await reportOffPeakActiveCount();
   }
 
   async function tick(): Promise<void> {
@@ -532,13 +569,16 @@ export function createAutomationSchedulerLoop(
       await deps.automationRepo.ensureReady();
       // 闲时任务中断恢复：本循环是 app 级单例、先于任何派发启动——此刻 DB 里的
       // running 必属上一个 app 实例残留，安全置回 queued（session 保留供 resume 续跑）。
-      try {
-        const recovered = await deps.offPeakRepo.recoverInterrupted(now());
-        if (recovered > 0) {
-          log("info", `off-peak recovered ${recovered} interrupted task(s) back to queued`);
+      // 云机不装配 off-peak，这一段整体跳过。
+      if (offPeak) {
+        try {
+          const recovered = await offPeak.repo.recoverInterrupted(now());
+          if (recovered > 0) {
+            log("info", `off-peak recovered ${recovered} interrupted task(s) back to queued`);
+          }
+        } catch (error) {
+          log("error", `off-peak recoverInterrupted failed: ${errorMessage(error)}`);
         }
-      } catch (error) {
-        log("error", `off-peak recoverInterrupted failed: ${errorMessage(error)}`);
       }
       ready = true;
       log("info", "cron scheduler started");
@@ -554,7 +594,7 @@ export function createAutomationSchedulerLoop(
     disposed = true;
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = null;
-    // 释放本实例仍在途的认领，避免下次启动等到 CLAIM_STALE 才回收。
+    // 释放本实例仍在途的认领，避免下次启动等到租约（CLAIM_LEASE_MS）到期才回收。
     for (const [, context] of inFlight) {
       try {
         if (context.trigger === "manual") {
@@ -567,11 +607,13 @@ export function createAutomationSchedulerLoop(
       }
     }
     inFlight.clear();
-    for (const offPeakTaskId of offPeakInFlight) {
-      try {
-        await deps.offPeakRepo.releaseClaim(offPeakTaskId);
-      } catch {
-        // 忽略：退出路径尽力而为。
+    if (offPeak) {
+      for (const offPeakTaskId of offPeakInFlight) {
+        try {
+          await offPeak.repo.releaseClaim(offPeakTaskId);
+        } catch {
+          // 忽略：退出路径尽力而为。
+        }
       }
     }
     offPeakInFlight.clear();

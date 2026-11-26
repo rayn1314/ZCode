@@ -9,9 +9,11 @@ import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
 import {
   AUTOMATION_CREATE_LIMIT,
   AUTOMATION_CREATE_LIMIT_ERROR_CODE,
+  isRemoteWorkspaceIdentity,
   resolveWorkspaceKey,
   zcodeAutomationBotDeliveryTargetSchema,
   modelSelectionSchema,
@@ -54,8 +56,11 @@ export function pauseAutomationsForArchivedTask(
 export const DISPATCH_RETRY_BASE_MS = 30_000;
 export const DISPATCH_RETRY_CAP_MS = 15 * 60_000;
 export const DISPATCH_MAX_ATTEMPTS = 5;
-/** 认领超时回收：running=1 超过该时长仍未结算，视为持有者已崩溃，允许重新认领。 */
-export const CLAIM_STALE_MS = 10 * 60_000;
+/**
+ * 认领租约时长：租约只在持有者心跳停止时到期。持有者活着就每轮 tick 续租
+ * （调度轮询 20 秒），永不因时间被回收；持有者崩溃后最多一个租约周期可被其它实例回收。
+ */
+export const CLAIM_LEASE_MS = 10 * 60_000;
 
 /** 创建总数超过产品上限；错误码会跨 RPC 保留在 message 中供 UI 识别。 */
 export class AutomationCreateLimitError extends Error {
@@ -270,12 +275,17 @@ export class AutomationRepo {
   // /tmp/ws 系列即因此污染）。改为构造期固定一份 dbPath，测试通过依赖注入传入临时库路径，
   // 生产路径不传则回退 getTasksIndexDatabasePath，向后兼容。
   private readonly resolvedDbPath: string | null;
+  /** 本实例的认领者身份；同进程内每个实例唯一，用于租约归属与僵尸回收判据。 */
+  readonly claimerId: string;
 
   constructor(
     dbPath?: string,
     private readonly startupBusyTimeoutMs = 5000,
+    claimerId?: string,
   ) {
     this.resolvedDbPath = dbPath?.trim() || null;
+    this.claimerId =
+      claimerId?.trim() || `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
   }
 
   private resolveDbPath(): string {
@@ -358,6 +368,11 @@ export class AutomationRepo {
       workspacePath: params.workspacePath,
       workspaceIdentity: params.workspaceIdentity,
     });
+    // 行归属跟目标执行环境：远端目标的新行落远端库并标 remote，本机目标保持 local。
+    const locationKind =
+      params.workspaceIdentity && isRemoteWorkspaceIdentity(params.workspaceIdentity)
+        ? "remote"
+        : "local";
     const db = this.getDatabase();
     // 仅在 UI 或事务外先 list 再 create，会让多窗口/CronCreate 并发请求同时通过旧计数。
     // BEGIN IMMEDIATE 串行化“全状态总数检查 + 插入”，确保本地任务索引不会突破 20 条。
@@ -383,7 +398,7 @@ export class AutomationRepo {
         ) VALUES (
           @automation_id, @title, @cron_expr, @prompt, @objective, @deadline_ms, @model, @provider, @model_selection,
           @workspace_key, @workspace_path, @workspace_identity, @project_id, @host_id, @additional_directories,
-          @target_task_id, @bot_delivery_target, 'local',
+          @target_task_id, @bot_delivery_target, @location_kind,
           @recurring, @max_runs, @catch_up_missed, @end_at, @schedule_rule, 0,
           0, @enabled, @lifecycle_status,
           @next_run_at, NULL, 0, NULL,
@@ -419,6 +434,7 @@ export class AutomationRepo {
         bot_delivery_target: params.botDeliveryTarget
           ? JSON.stringify(params.botDeliveryTarget)
           : null,
+        location_kind: locationKind,
         recurring: params.recurring ? 1 : 0,
         max_runs: params.maxRuns ?? null,
         catch_up_missed: params.catchUpMissed === true ? 1 : 0,
@@ -680,6 +696,8 @@ export class AutomationRepo {
             dispatch_status = 'idle',
             running = 0,
             claimed_at = NULL,
+            claim_owner = NULL,
+            claim_heartbeat_at = NULL,
             next_run_at = @next_run_at,
             last_error = NULL,
             updated_at = @now
@@ -709,11 +727,9 @@ export class AutomationRepo {
     const db = this.getDatabase();
     db.exec("BEGIN IMMEDIATE");
     try {
-      db.prepare(
-        `UPDATE automations
-        SET running = 0, claimed_at = NULL
-        WHERE running = 1 AND claimed_at IS NOT NULL AND claimed_at <= @stale`,
-      ).run({ stale: options.now - CLAIM_STALE_MS });
+      // 每轮先给自己持有的认领续租，活着就不会被任何实例按时间回收。
+      this.renewOwnClaims(db, options.now);
+      this.reclaimExpiredClaims(db, options.now);
 
       const row = this.getRow(automationId, workspaceKey);
       if (!row) {
@@ -724,7 +740,8 @@ export class AutomationRepo {
       const claimed = db
         .prepare(
           `UPDATE automations
-          SET running = 1, claimed_at = @now, updated_at = @now
+          SET running = 1, claimed_at = @now, claim_owner = @owner, claim_heartbeat_at = @now,
+              updated_at = @now
           WHERE automation_id = @id
             AND running = 0
             AND (@workspace_key IS NULL OR workspace_key = @workspace_key)`,
@@ -732,6 +749,7 @@ export class AutomationRepo {
         .run({
           id: automationId,
           now: options.now,
+          owner: this.claimerId,
           workspace_key: workspaceKey ?? null,
         });
       if (claimed.changes !== 1) {
@@ -789,28 +807,48 @@ export class AutomationRepo {
 
   // ---- 调度状态机 ----
 
+  /** 续租本实例持有的认领：租约到期只看 claim_heartbeat_at，活着就每轮刷新。 */
+  private renewOwnClaims(db: DatabaseSyncInstance, now: number): void {
+    db.prepare(
+      `UPDATE automations SET claim_heartbeat_at = @now
+      WHERE running = 1 AND claim_owner = @owner`,
+    ).run({ now, owner: this.claimerId });
+  }
+
   /**
-   * single-flight 认领到期项：原子 running=0→1。同时回收认领超时（claimed_at 过期）的僵尸项。
-   * due 判定同时看 next_run_at 与 retry_at，任一到期即 due。
+   * 僵尸回收：心跳（老行回退 claimed_at）超过一个租约周期才回收，且永不回收自己持有的行。
+   * 迁移前的行没有心跳列值，COALESCE 让它们继续按 claimed_at 语义回收。
+   */
+  private reclaimExpiredClaims(db: DatabaseSyncInstance, now: number): void {
+    db.prepare(
+      `UPDATE automations
+      SET running = 0, claimed_at = NULL, claim_owner = NULL, claim_heartbeat_at = NULL
+      WHERE running = 1
+        AND (claim_owner IS NULL OR claim_owner <> @owner)
+        AND COALESCE(claim_heartbeat_at, claimed_at) IS NOT NULL
+        AND COALESCE(claim_heartbeat_at, claimed_at) <= @lease_deadline`,
+    ).run({ owner: this.claimerId, lease_deadline: now - CLAIM_LEASE_MS });
+  }
+
+  /**
+   * single-flight 认领到期项：原子 running=0→1，同时写入持有者与心跳。
+   * 同时回收心跳过期的僵尸项。due 判定同时看 next_run_at 与 retry_at，任一到期即 due。
    */
   async claimDue(now: number): Promise<ZCodeAutomation[]> {
     await this.ensureReady();
     const db = this.getDatabase();
     db.exec("BEGIN IMMEDIATE");
     try {
+      this.renewOwnClaims(db, now);
       // 截止日期是计划边界；过期任务先转终态，避免继续被正常 cron 或 retry 认领。
       db.prepare(
         `UPDATE automations
         SET lifecycle_status = 'completed', enabled = 0, next_run_at = NULL,
-            retry_at = NULL, running = 0, claimed_at = NULL, updated_at = @now
+            retry_at = NULL, running = 0, claimed_at = NULL,
+            claim_owner = NULL, claim_heartbeat_at = NULL, updated_at = @now
         WHERE enabled = 1 AND end_at IS NOT NULL AND end_at < @now`,
       ).run({ now });
-      // 先回收僵尸认领（持有者崩溃，running=1 但 claimed_at 过期）。
-      db.prepare(
-        `UPDATE automations
-        SET running = 0, claimed_at = NULL
-        WHERE running = 1 AND claimed_at IS NOT NULL AND claimed_at <= @stale`,
-      ).run({ stale: now - CLAIM_STALE_MS });
+      this.reclaimExpiredClaims(db, now);
       // 认领条件：enabled 且未在途。
       // - 有 retry_at（transient 退避中）：只按 retry_at 到期认领，忽略 next_run_at——
       //   否则 next_run_at 仍停在过去会让退避被绕过、每 tick 立即重试。next_run_at 保持不变，
@@ -829,11 +867,12 @@ export class AutomationRepo {
       const claimed: ZCodeAutomation[] = [];
       const claim = db.prepare(
         `UPDATE automations
-        SET running = 1, claimed_at = @now, dispatch_status = 'claimed', updated_at = @now
+        SET running = 1, claimed_at = @now, claim_owner = @owner, claim_heartbeat_at = @now,
+            dispatch_status = 'claimed', updated_at = @now
         WHERE automation_id = @id AND running = 0`,
       );
       for (const row of dueRows) {
-        const res = claim.run({ id: row.automation_id, now });
+        const res = claim.run({ id: row.automation_id, now, owner: this.claimerId });
         if (res.changes === 1) {
           claimed.push(
             rowToAutomation({
@@ -863,11 +902,8 @@ export class AutomationRepo {
     const db = this.getDatabase();
     db.exec("BEGIN IMMEDIATE");
     try {
-      db.prepare(
-        `UPDATE automations
-        SET running = 0, claimed_at = NULL
-        WHERE running = 1 AND claimed_at IS NOT NULL AND claimed_at <= @stale`,
-      ).run({ stale: now - CLAIM_STALE_MS });
+      this.renewOwnClaims(db, now);
+      this.reclaimExpiredClaims(db, now);
 
       const rows = db
         .prepare(
@@ -933,12 +969,13 @@ export class AutomationRepo {
             AND (r.attempts = 0 OR r.updated_at <= @stale)
           ORDER BY r.created_at ASC`,
         )
-        .all({ stale: now - CLAIM_STALE_MS }) as unknown as Array<Record<string, unknown>>;
+        .all({ stale: now - CLAIM_LEASE_MS }) as unknown as Array<Record<string, unknown>>;
 
       const claimed: ClaimedManualAutomationRun[] = [];
       const claimAutomation = db.prepare(
         `UPDATE automations
-        SET running = 1, claimed_at = @now, updated_at = @now
+        SET running = 1, claimed_at = @now, claim_owner = @owner, claim_heartbeat_at = @now,
+            updated_at = @now
         WHERE automation_id = @id AND running = 0`,
       );
       const claimRun = db.prepare(
@@ -950,7 +987,7 @@ export class AutomationRepo {
       for (const row of rows) {
         const automationId = row["a_automation_id"] as string;
         const runId = row["r_run_id"] as string;
-        const res = claimAutomation.run({ id: automationId, now });
+        const res = claimAutomation.run({ id: automationId, now, owner: this.claimerId });
         if (res.changes !== 1) continue;
         claimRun.run({ run_id: runId, now });
         claimed.push({
@@ -1059,6 +1096,8 @@ export class AutomationRepo {
             last_error = NULL,
             running = 0,
             claimed_at = NULL,
+            claim_owner = NULL,
+            claim_heartbeat_at = NULL,
             lifecycle_status = CASE
               WHEN @completed = 1 THEN 'completed'
               WHEN enabled = 0 THEN lifecycle_status
@@ -1104,6 +1143,7 @@ export class AutomationRepo {
         `UPDATE automations
         SET dispatch_status = 'failed_to_dispatch', lifecycle_status = 'failed',
             enabled = 0, running = 0, claimed_at = NULL,
+            claim_owner = NULL, claim_heartbeat_at = NULL,
             last_error = @error, updated_at = @now
         WHERE automation_id = @id`,
       ).run({ id: automationId, error: options.error, now });
@@ -1116,7 +1156,8 @@ export class AutomationRepo {
         db.prepare(
           `UPDATE automations
           SET dispatch_status = 'idle', dispatch_attempts = 0, retry_at = NULL,
-              running = 0, claimed_at = NULL, next_run_at = @next_run_at,
+              running = 0, claimed_at = NULL, claim_owner = NULL, claim_heartbeat_at = NULL,
+              next_run_at = @next_run_at,
               last_error = @error, updated_at = @now
           WHERE automation_id = @id`,
         ).run({
@@ -1130,6 +1171,7 @@ export class AutomationRepo {
           `UPDATE automations
           SET dispatch_status = 'failed_to_dispatch', lifecycle_status = 'failed',
               enabled = 0, running = 0, claimed_at = NULL,
+              claim_owner = NULL, claim_heartbeat_at = NULL,
               last_error = @error, updated_at = @now
           WHERE automation_id = @id`,
         ).run({ id: automationId, error: options.error, now });
@@ -1141,6 +1183,7 @@ export class AutomationRepo {
       `UPDATE automations
       SET dispatch_status = 'failed_to_dispatch', dispatch_attempts = @attempts,
           retry_at = @retry_at, running = 0, claimed_at = NULL,
+          claim_owner = NULL, claim_heartbeat_at = NULL,
           last_error = @error, updated_at = @now
       WHERE automation_id = @id`,
     ).run({
@@ -1152,25 +1195,35 @@ export class AutomationRepo {
     });
   }
 
-  /** 关机/退出时释放认领：清 running、保留 next_run_at，不记失败不推进。 */
+  /**
+   * 关机/退出时释放认领：清 running、保留 next_run_at，不记失败不推进。
+   * 只释放本实例持有的认领（或迁移前的无主行），避免误放别的实例正在执行的行。
+   */
   async releaseClaim(automationId: string): Promise<void> {
     await this.ensureReady();
     this.getDatabase()
       .prepare(
         `UPDATE automations
-        SET running = 0, claimed_at = NULL, dispatch_status = 'idle', updated_at = @now
-        WHERE automation_id = @id AND running = 1`,
+        SET running = 0, claimed_at = NULL, claim_owner = NULL, claim_heartbeat_at = NULL,
+            dispatch_status = 'idle', updated_at = @now
+        WHERE automation_id = @id AND running = 1
+          AND (claim_owner = @owner OR claim_owner IS NULL)`,
       )
-      .run({ id: automationId, now: Date.now() });
+      .run({ id: automationId, owner: this.claimerId, now: Date.now() });
   }
 
-  /** manual run 结束后只释放 single-flight 锁，不修改 automation 的调度状态。 */
+  /**
+   * manual run 结束后只释放 single-flight 锁，不修改 automation 的调度状态。
+   * 不做 owner 过滤：desktop host 与 scheduler utility process 是不同进程，二者本就
+   * 需要互相释放 / 持有 manual claim，跨进程释放正是这个方法的语义。
+   */
   async releaseManualClaim(automationId: string, workspaceKey: string): Promise<void> {
     await this.ensureReady();
     this.getDatabase()
       .prepare(
         `UPDATE automations
-        SET running = 0, claimed_at = NULL, updated_at = @now
+        SET running = 0, claimed_at = NULL, claim_owner = NULL, claim_heartbeat_at = NULL,
+            updated_at = @now
         WHERE automation_id = @id
           AND workspace_key = @workspace_key
           AND running = 1`,
@@ -1184,7 +1237,7 @@ export class AutomationRepo {
     this.getDatabase()
       .prepare(
         `UPDATE automations
-        SET claimed_at = @now, updated_at = @now
+        SET claimed_at = @now, claim_heartbeat_at = @now, updated_at = @now
         WHERE automation_id = @id
           AND workspace_key = @workspace_key
           AND running = 1`,
@@ -1231,7 +1284,7 @@ export class AutomationRepo {
         db.prepare(
           `UPDATE automations
           SET lifecycle_status = 'completed', enabled = 0, next_run_at = NULL,
-              running = 0, claimed_at = NULL,
+              running = 0, claimed_at = NULL, claim_owner = NULL, claim_heartbeat_at = NULL,
               dispatch_status = 'idle', dispatch_attempts = 0, retry_at = NULL,
               updated_at = @now
           WHERE automation_id = @id`,
@@ -1240,6 +1293,7 @@ export class AutomationRepo {
         db.prepare(
           `UPDATE automations
           SET next_run_at = @next_run_at, running = 0, claimed_at = NULL,
+              claim_owner = NULL, claim_heartbeat_at = NULL,
               dispatch_status = 'idle', dispatch_attempts = 0, retry_at = NULL,
               updated_at = @now
           WHERE automation_id = @id`,

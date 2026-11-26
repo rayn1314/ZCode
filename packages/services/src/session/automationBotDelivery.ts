@@ -1,13 +1,13 @@
 import type { ZCodeAutomationBotDeliveryTarget } from "@zcode/shared";
 
-interface CronBotDeliveryRepo {
+interface AutomationBotDeliveryRepo {
   getBotDeliveryTarget(
     automationId: string,
     workspaceKey?: string,
   ): Promise<ZCodeAutomationBotDeliveryTarget | undefined>;
 }
 
-interface CronBotDeliveryService {
+interface AutomationBotDeliveryService {
   watchAutomationRun(params: {
     target: ZCodeAutomationBotDeliveryTarget;
     runId?: string;
@@ -20,15 +20,15 @@ interface CronBotDeliveryService {
 /**
  * 在 prompt 派发前完成 Bot 终态订阅，避免快速任务先完成、后注册 listener 而漏回推。
  */
-export async function watchCronRunBotDelivery(params: {
+export async function watchAutomationRunBotDelivery(params: {
   automationId: string;
   runId?: string;
   workspaceKey: string;
   workspacePath: string;
   workspaceIdentity?: string;
   taskId: string;
-  repo: CronBotDeliveryRepo;
-  botsService: CronBotDeliveryService;
+  repo: AutomationBotDeliveryRepo;
+  botsService: AutomationBotDeliveryService;
 }): Promise<boolean> {
   const target = await params.repo.getBotDeliveryTarget(params.automationId, params.workspaceKey);
   if (!target) return false;
