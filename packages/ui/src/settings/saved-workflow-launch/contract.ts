@@ -1,14 +1,15 @@
 /**
  * saved-workflow-launch 对外契约：调用方要想正确调用就必须知道的一切都写在这里；其余对外不可见。
  *
- * 模块意图：已保存工作流的**手动启动窗里的模型选择段**——两个选择器（会话模型 / 子代理模型）的
- * 清单订阅、派生值、字段渲染，以及「启动窗 → 启动器」的模型载荷形状。
+ * 模块意图：已保存工作流的**手动启动窗里的模型与权限选择段**——会话模型、权限模式、子代理模型
+ * 三个选择器的清单订阅、派生值、字段渲染，以及「启动窗 → 启动器」的配置载荷形状。
  * 「点运行 = 建空会话 + startSavedWorkflow」这段启动编排属于启动器（`useSavedWorkflowLauncher`），
- * 不在本模块；本模块只交两样东西：要提交的两个值 + 渲染入口。
+ * 不在本模块；本模块只交要提交的值 + 渲染入口。
  *
  * 规格：packages/ui/spec/saved-workflow-launch-model-selection.md。
  */
 import type { SavedWorkflowLaunchModelsState } from "@/settings/saved-workflows/SavedWorkflowLaunchModelFields.js";
+import type { SavedWorkflowLaunchPermissionModeState } from "@/settings/saved-workflows/useSavedWorkflowLaunchPermissionMode.js";
 
 export {
   FOLLOW_SESSION_MODEL_VALUE,
@@ -19,6 +20,14 @@ export type {
   SavedWorkflowLaunchModelsScope,
   SavedWorkflowLaunchModelsState,
 } from "@/settings/saved-workflows/SavedWorkflowLaunchModelFields.js";
+export {
+  SavedWorkflowLaunchPermissionField,
+  useSavedWorkflowLaunchPermissionMode,
+} from "@/settings/saved-workflows/useSavedWorkflowLaunchPermissionMode.js";
+export type {
+  SavedWorkflowLaunchPermissionModeScope,
+  SavedWorkflowLaunchPermissionModeState,
+} from "@/settings/saved-workflows/useSavedWorkflowLaunchPermissionMode.js";
 export type { SavedWorkflowLaunchModels } from "@/settings/saved-workflows/useSavedWorkflowLauncher.js";
 
 /**
@@ -54,9 +63,11 @@ export interface SavedWorkflowLaunchModelFieldsProps {
 /**
  * 提交载荷映射（`SavedWorkflowLaunchModels`，类型由启动器导出、这里不重复声明）：
  * - `sessionModel` ← `state.sessionModel`，落进 `createSession.config.modelSelection`；
+ * - `permissionMode` ← `permission.requestedMode`，落进 `createSession.config.mode`；只有用户
+ *   明确选择或同目标可继承时才有值，安全缺省 `build` 只是显示值，不能当成用户授权；
  * - `subagentModel` ← `state.subagentModelCanonical`，随 `startSavedWorkflow.subagentModel` 下发，
  *   在引擎侧排在模型优先级最高位（run 显式 > journal pin > 父会话当前模型）。
- * 两个字段都可缺席：缺席 = 不带该键，维持既有缺省语义。
+ * 三个字段都可缺席：缺席 = 不带该键，维持既有缺省语义。
  *
  * **哨兵不能与真实模型值相撞**：`FOLLOW_SESSION_MODEL_VALUE`（`workflow-launch:follow-session`）
  * 不在 `encodeCustomModelValue` 的值域内（真实值一律带 `custom:` 前缀），也不含

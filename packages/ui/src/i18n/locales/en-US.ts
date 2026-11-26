@@ -7731,6 +7731,7 @@ const enUS: Record<string, string> = {
   "workflows.hub.launch.scope.global": "Global",
   "workflows.hub.launch.note": "Starts right away in a new session in {project}",
   "workflows.hub.launch.sessionModel": "Session model",
+  "workflows.hub.launch.permissionMode": "Permission mode",
   "workflows.hub.launch.subagentModel": "Subagent model",
   "workflows.hub.launch.subagentModel.followSession": "Follow session model",
   "workflows.hub.launch.modelUnavailable":

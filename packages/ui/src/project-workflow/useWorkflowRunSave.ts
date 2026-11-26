@@ -14,12 +14,19 @@ import {
   type ZCodeSavedWorkflowScope,
 } from "@zcode/shared";
 import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js";
+import { resolveWorkspaceStateKey } from "@/store/zcodeSessionStoreSelectors.js";
 import {
   selectWorkflowRunSavedState,
   useWorkflowRunSavedStore,
   workflowRunSavedKey,
 } from "@/store/workflowRunSavedStore.js";
 import { useSavedWorkflowLauncher } from "@/settings/saved-workflows/useSavedWorkflowLauncher.js";
+import {
+  useSavedWorkflowLaunchPermissionMode,
+  type SavedWorkflowLaunchModels,
+} from "@/settings/saved-workflow-launch/contract.js";
+import type { AutomationWorkspaceOption } from "@/settings/automationWorkspaceOptions.js";
+import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 
 import type {
   WorkflowRunSaveHost,
@@ -133,11 +140,37 @@ export function useWorkflowRunSave(host: WorkflowRunSaveHost): WorkflowRunSaveCo
     agentService,
     ...(onNavigateToRun === undefined ? {} : { onNavigate: onNavigateToRun }),
   });
+  const runWorkspaceTarget = useMemo<AutomationWorkspaceOption>(
+    () => ({
+      workspacePath: host.workspacePath,
+      label: host.workspacePath,
+      ...(host.workspaceIdentity ? { workspaceIdentity: host.workspaceIdentity } : {}),
+    }),
+    [host.workspacePath, host.workspaceIdentity],
+  );
+  const permission = useSavedWorkflowLaunchPermissionMode({
+    entry: saved?.entry ?? null,
+    scope: saved?.entry?.scope ?? "project",
+    selectedTarget: undefined,
+    modelCatalogTarget: runWorkspaceTarget,
+    sourceSessionId: host.sessionId ?? null,
+    workspacePath: host.workspacePath,
+    workspaceIdentity: host.workspaceIdentity,
+  });
+  const sessionOwnerKey = useZCodeSessionStore((state) => {
+    const sessionId = host.sessionId?.trim();
+    if (!sessionId) return undefined;
+    for (const [key, workspace] of Object.entries(state.workspaces)) {
+      if (workspace.taskConfigOptionsByTaskId[sessionId] !== undefined) return key;
+    }
+    return undefined;
+  });
   const launch = useCallback(
     async (
       entry: ZCodeSavedWorkflowEntry,
       args: Record<string, unknown>,
       launchTarget?: WorkflowRunSaveTarget,
+      models?: SavedWorkflowLaunchModels,
     ) => {
       let destination = launchTarget ?? target;
       if (!launchTarget && host.sessionId) {
@@ -159,11 +192,52 @@ export function useWorkflowRunSave(host: WorkflowRunSaveHost): WorkflowRunSaveCo
             : {}),
           ...(destination.remoteSessionId ? { remoteSessionId: destination.remoteSessionId } : {}),
         },
-        { name: entry.name, scope: entry.scope, args },
+        {
+          name: entry.name,
+          scope: entry.scope,
+          args,
+          ...(models?.sessionModel === undefined ? {} : { sessionModel: models.sessionModel }),
+          ...(models?.permissionMode === undefined
+            ? {}
+            : { permissionMode: models.permissionMode }),
+          ...(models?.subagentModel === undefined ? {} : { subagentModel: models.subagentModel }),
+        },
       );
       return result.ok ? { ok: true as const } : { ok: false as const, error: result.error };
     },
     [launcher, target, services.projectService, host.sessionId],
+  );
+
+  const launchInCurrentSessionMode = useCallback(
+    async (
+      entry: ZCodeSavedWorkflowEntry,
+      args: Record<string, unknown>,
+      launchTarget?: WorkflowRunSaveTarget,
+      models?: SavedWorkflowLaunchModels,
+    ) => {
+      const destination = launchTarget ?? target;
+      const destinationKey = resolveWorkspaceStateKey(
+        destination.workspacePath,
+        destination.workspaceIdentity,
+      );
+      const sourceKey = resolveWorkspaceStateKey(host.workspacePath, host.workspaceIdentity);
+      const canInheritSessionMode =
+        destinationKey === sourceKey && Boolean(sessionOwnerKey) && sessionOwnerKey === sourceKey;
+      const permissionMode =
+        models?.permissionMode ?? (canInheritSessionMode ? permission.requestedMode : undefined);
+      return launch(entry, args, launchTarget, {
+        ...models,
+        ...(permissionMode === undefined ? {} : { permissionMode }),
+      });
+    },
+    [
+      host.workspaceIdentity,
+      host.workspacePath,
+      launch,
+      permission.requestedMode,
+      sessionOwnerKey,
+      target,
+    ],
   );
 
   return {
@@ -178,6 +252,7 @@ export function useWorkflowRunSave(host: WorkflowRunSaveHost): WorkflowRunSaveCo
     launching: launcher.pending,
     launchError: launcher.error,
     clearLaunchError: launcher.clearError,
-    launch,
+    launch: launchInCurrentSessionMode,
+    permissionMode: permission.requestedMode,
   };
 }

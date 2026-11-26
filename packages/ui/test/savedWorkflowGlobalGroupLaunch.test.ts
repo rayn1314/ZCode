@@ -16,10 +16,12 @@ import {
 } from "@zcode/shared";
 import { V4_WIRE_PROTOCOL_VERSION } from "@zcode/shared/zcode-protocol-v4";
 import { testId } from "@zcode/shared/test-ids";
+import { TooltipProvider } from "@/components/ui/tooltip.js";
 import type { AutomationWorkspaceOption } from "@/settings/automationWorkspaceOptions.js";
 import type { SavedWorkflowEnvironment } from "@/settings/saved-workflows/savedWorkflowEnvironments.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import { resetSavedWorkflowStoreForTests } from "@/store/savedWorkflowStore.js";
+import { createDefaultWorkspaceState, useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 
 const ENTRY: ZCodeSavedWorkflowEntry = {
   name: "git-absorption-audit",
@@ -113,7 +115,10 @@ vi.mock("@/hooks/useModelSelectionView.js", () => ({
     reload: vi.fn(),
   }),
 }));
-vi.mock("@/hooks/useConfirmDialog.js", () => ({ useConfirmDialog: () => vi.fn(async () => true) }));
+vi.mock("@/hooks/useConfirmDialog.js", () => ({
+  useConfirmDialog: () => vi.fn(async () => true),
+  useYoloModeConfirmation: () => (_mode: string, apply: () => void) => apply(),
+}));
 vi.mock("@/components/ui/toast.js", () => ({ toast: vi.fn() }));
 vi.mock("@/settings/saved-workflows/SavedWorkflowCard.js", () => ({
   SavedWorkflowCard: ({
@@ -161,15 +166,18 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   resetSavedWorkflowStoreForTests();
+  useZCodeSessionStore.setState({ workspaces: {} });
 });
 
-describe("SavedWorkflowGlobalGroup 远端环境 GUI 直接启动", () => {
-  it("createSession 命令携带「运行于」项目的 projectId 与 workspace 坐标", async () => {
-    const onNavigate = vi.fn();
-    render(
+function renderGlobalGroup(active: boolean) {
+  const onNavigate = vi.fn();
+  render(
+    createElement(
+      ZCodeIntlProvider,
+      { initialLocale: "zh-CN" },
       createElement(
-        ZCodeIntlProvider,
-        { initialLocale: "zh-CN" },
+        TooltipProvider,
+        null,
         createElement(SavedWorkflowGlobalGroup, {
           env: ENV,
           allProjects: [REMOTE_OPTION],
@@ -181,33 +189,48 @@ describe("SavedWorkflowGlobalGroup 远端环境 GUI 直接启动", () => {
           onNavigateToLaunchedRun: onNavigate,
           onArchivesChanged: () => {},
           activeProjectKey: null,
+          ...(active
+            ? {
+                activeWorkspacePath: REMOTE_OPTION.workspacePath,
+                activeWorkspaceIdentity: REMOTE_OPTION.workspaceIdentity,
+              }
+            : {}),
         }),
       ),
-    );
+    ),
+  );
+  return onNavigate;
+}
 
-    // 列表加载是异步的：先等卡片出现再点「运行」。
-    await screen.findByTestId(testId(TID_WORKFLOW_CARD, ENTRY.name));
-    // 卡片「运行」→ 启动窗（无实参也弹窗）→ 候选自动选中首个在线项目 → 提交。
-    fireEvent.click(screen.getByTestId(testId(TID_WORKFLOW_CARD_RUN, ENTRY.name)));
-    await screen.findByTestId(TID_WORKFLOW_LAUNCH_SUBMIT);
-    fireEvent.click(screen.getByTestId(TID_WORKFLOW_LAUNCH_SUBMIT));
+async function submitAndReadCreateCommand() {
+  await screen.findByTestId(testId(TID_WORKFLOW_CARD, ENTRY.name));
+  fireEvent.click(screen.getByTestId(testId(TID_WORKFLOW_CARD_RUN, ENTRY.name)));
+  await screen.findByTestId(TID_WORKFLOW_LAUNCH_SUBMIT);
+  fireEvent.click(screen.getByTestId(TID_WORKFLOW_LAUNCH_SUBMIT));
+  await waitFor(() => {
+    expect(agent.sendConversationCommandV4).toHaveBeenCalledTimes(2);
+  });
+  return agent.sendConversationCommandV4.mock.calls[0]?.[0] as {
+    projectId?: string;
+    workspacePath: string;
+    workspaceIdentity?: string;
+    envelope: { type: string; payload: Record<string, unknown> };
+  };
+}
 
-    await waitFor(() => {
-      expect(agent.sendConversationCommandV4).toHaveBeenCalledTimes(2);
-    });
-    const [createParams, startParams] = agent.sendConversationCommandV4.mock.calls.map(
-      (call) =>
-        call[0] as {
-          projectId?: string;
-          workspacePath: string;
-          workspaceIdentity?: string;
-          envelope: { type: string; payload: Record<string, unknown> };
-        },
-    );
+describe("SavedWorkflowGlobalGroup 远端环境 GUI 直接启动", () => {
+  it("createSession 命令携带「运行于」项目的 projectId 与 workspace 坐标", async () => {
+    const onNavigate = renderGlobalGroup(false);
+    const createParams = await submitAndReadCreateCommand();
+    const startParams = agent.sendConversationCommandV4.mock.calls[1]?.[0] as {
+      envelope: { type: string; payload: Record<string, unknown> };
+    };
     expect(createParams.envelope.type).toBe("createSession");
     expect(createParams.projectId).toBe("proj-remote-1");
     expect(createParams.workspacePath).toBe("/srv/workspace");
     expect(createParams.workspaceIdentity).toBe("remote:server:srv-1:/srv/workspace");
+    // 权限来源不确定时只显示安全缺省 build，createSession 不带 config，避免把本机 yolo 带过去。
+    expect(createParams.envelope.payload.config).toBeUndefined();
     expect(startParams.envelope.type).toBe("startSavedWorkflow");
     expect(startParams.envelope.payload.name).toBe(ENTRY.name);
     expect(startParams.envelope.payload.scope).toBe("global");
@@ -215,5 +238,45 @@ describe("SavedWorkflowGlobalGroup 远端环境 GUI 直接启动", () => {
       expect.objectContaining({ workspacePath: "/srv/workspace" }),
       "sess-new-1",
     );
+  });
+
+  it("当前 workspace 的 yolo 继承到同目标的新会话，createSession.config.mode 明确下发", async () => {
+    useZCodeSessionStore.setState({
+      workspaces: {
+        [REMOTE_OPTION.workspaceIdentity!]: {
+          ...createDefaultWorkspaceState(),
+          activeTaskId: "session-yolo",
+          configOptions: [
+            {
+              id: "mode",
+              name: "Mode",
+              category: "mode" as const,
+              type: "select" as const,
+              currentValue: "build",
+            },
+          ],
+          taskConfigOptionsByTaskId: {
+            "session-yolo": [
+              {
+                id: "mode",
+                name: "Mode",
+                category: "mode" as const,
+                type: "select" as const,
+                currentValue: "yolo",
+              },
+            ],
+          },
+        },
+      },
+    });
+    renderGlobalGroup(true);
+    // yolo 已由当前会话使用，启动窗复用时不再走确认门；提交后同步进 createSession。
+    submitAndReadCreateCommand();
+    await waitFor(() => {
+      const create = agent.sendConversationCommandV4.mock.calls[0]?.[0] as {
+        envelope: { payload: Record<string, unknown> };
+      };
+      expect(create.envelope.payload.config).toEqual({ mode: "yolo" });
+    });
   });
 });

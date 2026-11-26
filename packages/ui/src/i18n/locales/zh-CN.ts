@@ -7281,6 +7281,7 @@ const zhCN: Record<string, string> = {
   "workflows.hub.launch.scope.global": "全局",
   "workflows.hub.launch.note": "将立即在 {project} 的新会话中运行",
   "workflows.hub.launch.sessionModel": "会话模型",
+  "workflows.hub.launch.permissionMode": "权限模式",
   "workflows.hub.launch.subagentModel": "子代理模型",
   "workflows.hub.launch.subagentModel.followSession": "跟随会话模型",
   "workflows.hub.launch.modelUnavailable": "模型清单暂不可用，这次运行将使用缺省模型",

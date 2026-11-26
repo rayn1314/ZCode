@@ -225,6 +225,9 @@ export function useSavedWorkflowGlobalGroup({
           scope: "global",
           args,
           ...(models?.sessionModel === undefined ? {} : { sessionModel: models.sessionModel }),
+          ...(models?.permissionMode === undefined
+            ? {}
+            : { permissionMode: models.permissionMode }),
           ...(models?.subagentModel === undefined ? {} : { subagentModel: models.subagentModel }),
         },
       );

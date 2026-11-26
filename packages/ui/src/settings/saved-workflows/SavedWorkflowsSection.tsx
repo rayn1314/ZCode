@@ -235,6 +235,10 @@ export function SavedWorkflowsSection({
           onOpenWorkflowRun={onOpenWorkflowRun}
           onOpenWorkflowArtifact={onOpenWorkflowArtifact}
           activeProjectKey={environment.hostId === activeHostId ? activeKey : null}
+          activeWorkspacePath={environment.hostId === activeHostId ? workspacePath : null}
+          activeWorkspaceIdentity={
+            environment.hostId === activeHostId ? workspaceIdentity : undefined
+          }
           copyTargets={selectSavedWorkflowCopyTargets(environments, environment.hostId)}
           onArchivesChanged={handleArchivesChanged}
         />
@@ -250,6 +254,8 @@ export function SavedWorkflowsSection({
           key={view.workspaceKey}
           project={project}
           isCurrent={activeKey === view.workspaceKey}
+          activeWorkspacePath={workspacePath}
+          activeWorkspaceIdentity={workspaceIdentity}
           refreshSeq={refreshSeq}
           mode={{ kind: "detail", name: view.name }}
           onStateChange={handleStateChange}
@@ -365,6 +371,10 @@ export function SavedWorkflowsSection({
             onOpenWorkflowRun={onOpenWorkflowRun}
             onOpenWorkflowArtifact={onOpenWorkflowArtifact}
             activeProjectKey={environment.hostId === activeHostId ? activeKey : null}
+            activeWorkspacePath={environment.hostId === activeHostId ? workspacePath : null}
+            activeWorkspaceIdentity={
+              environment.hostId === activeHostId ? workspaceIdentity : undefined
+            }
             copyTargets={selectSavedWorkflowCopyTargets(environments, environment.hostId)}
             onArchivesChanged={handleArchivesChanged}
           />
@@ -409,6 +419,8 @@ export function SavedWorkflowsSection({
               key={workspaceKey}
               project={project}
               isCurrent={activeKey === workspaceKey}
+              activeWorkspacePath={workspacePath}
+              activeWorkspaceIdentity={workspaceIdentity}
               refreshSeq={refreshSeq}
               mode={{ kind: "list" }}
               onStateChange={handleStateChange}

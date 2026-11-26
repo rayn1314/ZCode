@@ -280,6 +280,7 @@ function setController(overrides: ControllerOverrides = {}) {
     launching: false,
     launchError: null,
     clearLaunchError: vi.fn(),
+    permissionMode: undefined,
     launch: overrides.launch ?? vi.fn(async () => ({ ok: true })),
   };
 }

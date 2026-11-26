@@ -8,6 +8,7 @@ import type {
 import type { WorkflowRunSavedState } from "@/store/workflowRunSavedStore.js";
 import type {
   SavedWorkflowLaunchError,
+  SavedWorkflowLaunchModels,
   SavedWorkflowLaunchTarget,
 } from "@/settings/saved-workflows/useSavedWorkflowLauncher.js";
 
@@ -53,10 +54,13 @@ export interface WorkflowRunSaveController {
   launching: boolean;
   launchError: SavedWorkflowLaunchError | null;
   clearLaunchError: () => void;
+  /** 当前 host.sessionId 对应 workspace 的身份模式；跨环境目标不会继承。 */
+  permissionMode: string | undefined;
   /** 「再次运行」：按 entry 启动；实参缺省用这次 run 跑过的那份。 */
   launch: (
     entry: ZCodeSavedWorkflowEntry,
     args: Record<string, unknown>,
     target?: WorkflowRunSaveTarget,
+    models?: SavedWorkflowLaunchModels,
   ) => Promise<{ ok: true } | { ok: false; error: SavedWorkflowLaunchError }>;
 }

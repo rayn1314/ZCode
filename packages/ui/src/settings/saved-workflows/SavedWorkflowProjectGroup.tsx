@@ -51,6 +51,9 @@ interface SavedWorkflowProjectGroupProps {
   project: AutomationWorkspaceOption;
   /** 活动 workspace 的组带「当前」小标；只影响标记，不影响任何 target。 */
   isCurrent: boolean;
+  /** 当前活动 workspace 坐标；只有 isCurrent 时才用于继承权限模式。 */
+  activeWorkspacePath?: string | null;
+  activeWorkspaceIdentity?: string;
   /** 页级刷新计数器；变化（非首挂）时本组绕过缓存重拉。 */
   refreshSeq: number;
   mode: SavedWorkflowGroupMode;
@@ -74,6 +77,8 @@ interface SavedWorkflowProjectGroupProps {
 export function SavedWorkflowProjectGroup({
   project,
   isCurrent,
+  activeWorkspacePath,
+  activeWorkspaceIdentity,
   refreshSeq,
   mode,
   onStateChange,
@@ -170,6 +175,7 @@ export function SavedWorkflowProjectGroup({
         scope: "project",
         args,
         ...(models?.sessionModel === undefined ? {} : { sessionModel: models.sessionModel }),
+        ...(models?.permissionMode === undefined ? {} : { permissionMode: models.permissionMode }),
         ...(models?.subagentModel === undefined ? {} : { subagentModel: models.subagentModel }),
       });
       if (result.ok) {
@@ -311,6 +317,10 @@ export function SavedWorkflowProjectGroup({
       pending={launcher.pending}
       error={launcher.error}
       modelCatalogTarget={project}
+      workspacePath={isCurrent ? (activeWorkspacePath ?? project.workspacePath) : null}
+      workspaceIdentity={
+        isCurrent ? (activeWorkspaceIdentity ?? project.workspaceIdentity) : undefined
+      }
       onOpenChange={(open) => (open ? undefined : setLaunchEntry(null))}
       onSubmit={(entry, args, _target, models) => void launch(entry, args, models)}
     />

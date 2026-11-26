@@ -54,6 +54,9 @@ interface SavedWorkflowGlobalGroupProps {
   onOpenWorkflowArtifact?: (params: SavedWorkflowsOpenArtifactParams) => void;
   /** 活动 workspace 与本环境同 host 时的身份 key：实参窗默认「运行于」、修订 / 创建默认落点。 */
   activeProjectKey: string | null;
+  /** 当前活动 workspace 坐标：仅目标身份一致时允许权限模式继承；缺省时不继承。 */
+  activeWorkspacePath?: string | null;
+  activeWorkspaceIdentity?: string;
   /** 「复制到环境…」的候选（其它环境）；为空即不出现这个动作。 */
   copyTargets?: readonly SavedWorkflowEnvironment[];
   /** 本组文件集合被改动（移动 / 复制）后回调页刷新各组。 */
@@ -114,6 +117,8 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
       projectLabel={env.label}
       targets={envTargets}
       defaultTargetKey={props.activeProjectKey}
+      workspacePath={props.activeWorkspacePath}
+      workspaceIdentity={props.activeWorkspaceIdentity}
       pending={launchPending}
       error={launchError}
       onOpenChange={(open) => (open ? undefined : setLaunchEntry(null))}

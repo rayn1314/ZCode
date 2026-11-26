@@ -6882,6 +6882,7 @@ const jaJP: Record<string, string> = {
   "workflows.hub.launch.scope.project": "プロジェクト",
   "workflows.hub.launch.scope.global": "グローバル",
   "workflows.hub.launch.note": "{project}の新しいセッションですぐに開始します",
+  "workflows.hub.launch.permissionMode": "権限モード",
   "workflows.hub.launch.cancel": "キャンセル",
   "workflows.hub.launch.submit": "実行",
   "workflows.hub.launch.error.required": "必須",

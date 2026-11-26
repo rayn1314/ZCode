@@ -16,7 +16,7 @@ journal, same notifications, same cancel and resume, same run pane.
 | `CreateWorkflow` tool, inline `script`                                                                                         | the model             | the confirmation window                                                                                                                                                   | the current session                            |
 | `CreateWorkflow` tool, `saved` source                                                                                          | the model             | the confirmation window, with a saved-source badge                                                                                                                        | the current session                            |
 | `AmendWorkflow` tool                                                                                                           | the model             | none when the run being amended is this session's own and the amendment brings in no new provider; the confirmation window otherwise (see "Amending this session's runs") | the current session                            |
-| 「运行」 (Run) on the hub page                                                                                                 | the user              | none: the click is the consent                                                                                                                                            | a new, empty session in the workflow's project |
+| 「运行」 (Run) on the hub page                                                                                                 | the user              | the launch dialog; `yolo` also requires the existing risk confirmation                                                                                                    | a new, empty session in the workflow's project |
 | Configure on the run card or the run pane (a new run of the same script under new settings; one change starts none, see below) | the user              | none: the click on Apply is the consent                                                                                                                                   | the session that owns the run                  |
 | `/dwf resume`, the run pane's Resume, `ResumeWorkflowRun`                                                                      | the user or the model | none                                                                                                                                                                      | the session that owns the run                  |
 
@@ -1759,34 +1759,38 @@ still renders. In-flight requests are deduplicated unless the caller bypasses th
 
 ## Direct launch from the hub
 
-「运行」 starts the saved workflow in a new session, with no model turn and no confirmation
-window. The model first hears of the run when its completion or question notification
-arrives.
+「运行」 starts the saved workflow in a new session, with no model turn. Every manual
+launch opens the dialog, including a project workflow with no declared arguments. The
+user chooses the session model, permission mode and subagent model there; choosing
+`yolo` also raises the existing risk confirmation. The model first hears of the run
+when its completion or question notification arrives.
 
 ### The launch dialog
 
-A project workflow with no declared arguments starts immediately on click; a failure
-appears as a toast. A project workflow with arguments, and every global workflow (it needs a
-target project), opens the dialog:
+The dialog opens for every project and global workflow. For a global workflow it also
+chooses the target project:
 
-| Part                | Content                                                                                                                                                                                                                                                                                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Header              | a workflow icon, the name in monospace, a scope badge 「全局」 / 「项目」, and the description                                                                                                                                                                                                                                                   |
-| 「运行于」 (Run in) | global workflows only: a select over the open local projects, defaulting to the active one. With none open the select is replaced by 「打开一个本地项目以运行」 and Run is disabled.                                                                                                                                                             |
-| Arguments           | one field per declaration: a switch for `boolean`, a monospace textarea for `json`, a number input for `number`, a text input otherwise; a 「必填」 (required) badge; the description. Errors under the field: 「必填」, 「需要一个数字」, 「不是合法的 JSON」. Blank optional fields are omitted; blank required fields without a default fail. |
-| Note                | 「将立即在 {project} 的新会话中运行」                                                                                                                                                                                                                                                                                                            |
-| Footer              | 「取消」 and 「运行」, the latter showing a spinner while pending                                                                                                                                                                                                                                                                                |
-| Error area          | appears when the launch is rejected: the reason text, then the agent's message in a monospace block (for `compile_failed`, the diagnostics)                                                                                                                                                                                                      |
+| Part                | Content                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Header              | a workflow icon, the name in monospace, a scope badge 「全局」 / 「项目」, and the description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| 「运行于」 (Run in) | global workflows only: a select over the open projects in this environment, defaulting to the active one when it belongs to this environment. With none open the select is replaced by 「打开一个本地项目以运行」 and Run is disabled.                                                                                                                                                                                                                                                                                                                                                                           |
+| Session model       | a model picker. It defaults to the target workspace's `preferredSelection`; an active selection is sent as `createSession.config.modelSelection`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Permission mode     | `build` / `guarded` / `plan` / `yolo`, with historical `edit` still displayable. It inherits the active session's mode, or the new-task draft's mode when there is no active session, only when the target is the active workspace (`workspaceIdentity` first, otherwise path). For a run card's 「再次运行」 the dialog instead inherits from the session that produced the run, and only if that session actually belongs to the target workspace. A different or uncertain target displays `build` but sends no `mode`; the user can still choose explicitly. `yolo` requires the existing risk confirmation. |
+| Subagent model      | a model picker whose first item is 「跟随会话模型」. A concrete choice is sent as `startSavedWorkflow.subagentModel`; the sentinel sends no override.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Arguments           | one field per declaration: a switch for `boolean`, a monospace textarea for `json`, a number input for `number`, a text input otherwise; a 「必填」 (required) badge; the description. Errors under the field: 「必填」, 「需要一个数字」, 「不是合法的 JSON」. Blank optional fields are omitted; blank required fields without a default fail.                                                                                                                                                                                                                                                                 |
+| Note                | 「将立即在 {project} 的新会话中运行」                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Footer              | 「取消」 and 「运行」, the latter showing a spinner while pending                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Error area          | appears when the launch is rejected: the reason text, then the agent's message in a monospace block (for `compile_failed`, the diagnostics)                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 The dialog is as tall as its content, up to the smaller of the viewport height less a 1rem
 margin on each side and 45rem. A declaration can carry any number of arguments, so the
 dialog is laid out in three zones and only the middle one scrolls:
 
-| Zone   | Parts                              | Behaviour                                                                                                                                                                                                                                            |
-| ------ | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Top    | Header                             | fixed                                                                                                                                                                                                                                                |
-| Middle | 「运行于」 and the argument fields | scrolls on its own once the content passes the height cap. With three or more rows (「运行于」 counts as one) it shrinks no further than 6rem; with fewer it does not shrink at all, since its content is already shorter than a useful scroll area. |
-| Bottom | Note, error area, footer           | fixed, so the consequence of the click, the result of the last attempt and the buttons are always on screen. The agent's message block scrolls inside the error area past 10rem.                                                                     |
+| Zone   | Parts                                                                              | Behaviour                                                                                                                                                                                                                                            |
+| ------ | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Top    | Header                                                                             | fixed                                                                                                                                                                                                                                                |
+| Middle | 「运行于」, session model, permission mode, subagent model and the argument fields | scrolls on its own once the content passes the height cap. With three or more rows (「运行于」 counts as one) it shrinks no further than 6rem; with fewer it does not shrink at all, since its content is already shorter than a useful scroll area. |
+| Bottom | Note, error area, footer                                                           | fixed, so the consequence of the click, the result of the last attempt and the buttons are always on screen. The agent's message block scrolls inside the error area past 10rem.                                                                     |
 
 When the fixed zones alone leave less than the middle zone's minimum (a very short
 viewport), the dialog as a whole scrolls instead, so every part stays reachable.
@@ -1800,15 +1804,18 @@ list, and a click that changes nothing on screen reads as a dead button.
 The launcher runs once at a time:
 
 1. Acquire a connection lease on the target project's agent.
-2. `createSession { workspaceId }`, with no first input and no config: the session takes
-   the runtime's default model and mode. If this is rejected, report a generic error; no
-   session exists.
-3. `startSavedWorkflow { name, scope, args? }` on the new session (`args` omitted when
-   empty).
+2. `createSession { workspaceId, config? }`, with no first input. `config` carries only
+   fields explicitly selected or safely inherited: `modelSelection` for the session
+   model and `mode` for the permission mode. A cross-environment target or unknown mode
+   source sends no `mode`, so the target's own safe default remains in force. If creation
+   is rejected, report a generic error; no session exists.
+3. `startSavedWorkflow { name, scope, args?, subagentModel? }` on the new session (`args`
+   omitted when empty, `subagentModel` omitted for 「跟随会话模型」). The engine reads
+   the new session's mode when it creates workflow actors; `plan` keeps its existing
+   actor fallback to `build`.
 4. Accepted: navigate to the new session, where the run card is already at the top.
-   Rejected or thrown: delete the empty session, show the error in the dialog (or as a
-   toast for the no-dialog path), and stay on the hub. The transcript therefore only ever
-   contains runs that actually started.
+   Rejected or thrown: delete the empty session, show the error in the dialog, and stay
+   on the hub. The transcript therefore only ever contains runs that actually started.
 5. Release the lease.
 
 Rejections map to text by their fault code: `fault.command.capabilityUnsupported` → 「当前
@@ -1819,7 +1826,7 @@ agent 不支持直接启动工作流」; `fault.command.savedWorkflowStartReject
 
 ### On the agent
 
-`startSavedWorkflow` is a v4 session command with payload `{ name, scope?, args? }` and an
+`startSavedWorkflow` is a v4 session command with payload `{ name, scope?, args?, subagentModel? }` and an
 accepted result `{ type: "startSavedWorkflow", runId, toolCallId }`. It needs no base
 revision. The app registers the capability only when the run port exists; otherwise the
 client gets the capability-unsupported fault. The runtime method `startSavedWorkflowRun`

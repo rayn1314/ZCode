@@ -569,6 +569,7 @@ modules:
       - shared
       - ui
       - project-sidebar
+      - saved-workflow-launch
     publicEntrypoints:
       - packages/ui/src/project-workflow/contract.ts
       - packages/ui/src/project-workflow/useWorkflowRunSave.ts
@@ -1748,6 +1749,7 @@ modules:
     roots:
       - packages/ui/src/settings/saved-workflow-launch
       - packages/ui/src/settings/saved-workflows/SavedWorkflowLaunchModelFields.tsx
+      - packages/ui/src/settings/saved-workflows/useSavedWorkflowLaunchPermissionMode.tsx
     managed: true
     requires:
       - provider

@@ -48,7 +48,11 @@ import {
 import {
   SavedWorkflowLaunchModelFields,
   useSavedWorkflowLaunchModels,
-} from "@/settings/saved-workflows/SavedWorkflowLaunchModelFields.js";
+} from "@/settings/saved-workflow-launch/contract.js";
+import {
+  SavedWorkflowLaunchPermissionField,
+  useSavedWorkflowLaunchPermissionMode,
+} from "@/settings/saved-workflow-launch/contract.js";
 import type {
   SavedWorkflowLaunchError,
   SavedWorkflowLaunchModels,
@@ -80,6 +84,11 @@ interface SavedWorkflowLaunchDialogProps {
    * 清单跟着窗内「运行于」选中的目标走。窗关着时无论哪一档都不订阅（弹窗常驻挂载）。
    */
   modelCatalogTarget?: AutomationWorkspaceOption | null;
+  /** 当前活动 workspace：仅同身份目标可继承权限模式；缺席时不继承。 */
+  workspacePath?: string | null;
+  workspaceIdentity?: string;
+  /** 指定会话快照作为权限来源；完成卡/run 侧板再次运行时使用。 */
+  sessionId?: string;
   /**
    * 「运行于」项目候选（仅全局工作流传入）。传入即渲染选择器；
    * 空数组表示没有本地项目可跑——渲染提示并禁用提交。undefined 时窗口与项目档逐字一致。
@@ -100,10 +109,10 @@ interface SavedWorkflowLaunchDialogProps {
 
 /**
  * 启动窗：头部 = Workflow 图标 + 名字（mono）+ 作用域徽标 + 说明；「运行于」（全局档）；
- * 会话模型 + 子代理模型（清单读不出来时整段退成一句话）；实参表；一句「将立即在 X 的新会话中
- * 运行」；主按钮「运行」。点「运行」= GUI 直接启动（无模型回合、无确认窗）：loading 期禁用，
- * 失败在行内错误区显示、窗口留着，成功由组关窗并切到新会话。项目档无实参也弹本窗——
- * 模型选择前置后，这个窗是每次手动启动的唯一入口。
+ * 会话模型 + 权限模式 + 子代理模型（模型清单读不出来时两个模型字段退成一句话）；实参表；
+ * 一句「将立即在 X 的新会话中运行」；主按钮「运行」。点「运行」= GUI 直接启动（无模型回合、
+ * 无额外确认窗）：loading 期禁用，失败在行内错误区显示、窗口留着，成功由组关窗并切到新会话。
+ * 项目档无实参也弹本窗——模型与权限选择前置后，这个窗是每次手动启动的唯一入口。
  *
  * Bugfix（实参很多时窗口溢出视口）：窗口原先不限高，头部、实参、说明、错误区与按钮又全在同一个
  * 不滚动的块里；DialogContent 垂直居中，于是几十个实参把标题/关闭顶出视口上沿、把「取消/运行」
@@ -118,6 +127,9 @@ export function SavedWorkflowLaunchDialog({
   onOpenChange,
   onSubmit,
   modelCatalogTarget,
+  workspacePath,
+  workspaceIdentity,
+  sessionId,
   targets,
   defaultTargetKey,
   initialArgs,
@@ -176,9 +188,9 @@ export function SavedWorkflowLaunchDialog({
     !hasTargets || (selectedTarget !== undefined && selectedTarget.online !== false);
   // 「将立即在 {project} 的新会话中运行」：全局档用选中的「运行于」项目名，项目档用所属项目名。
   const noteProject = selectedTarget?.label ?? projectLabel;
-  // 中段的行数（「运行于」算一行，模型段算一行）。三行起内容必然高过 6rem 的下限，才给下限、
+  // 中段的行数（「运行于」+ 模型两段 + 权限一段）。三行起内容必然高过 6rem 的下限，才给下限、
   // 才允许收缩；一两行时直接不收缩——下限若无条件加上，最常见的单实参窗口会凭空多出一截空白。
-  const fieldRowCount = fields.length + (hasTargets ? 1 : 0) + 1;
+  const fieldRowCount = fields.length + (hasTargets ? 1 : 0) + 2;
 
   // 模型选择段：订阅、两个选择器的状态与派生值都在那里；这里只取提交用的两个值来发命令。
   const models = useSavedWorkflowLaunchModels({
@@ -186,6 +198,15 @@ export function SavedWorkflowLaunchDialog({
     scope,
     selectedTarget,
     modelCatalogTarget,
+  });
+  const permission = useSavedWorkflowLaunchPermissionMode({
+    entry,
+    scope,
+    selectedTarget,
+    modelCatalogTarget,
+    workspacePath,
+    workspaceIdentity,
+    sourceSessionId: sessionId,
   });
 
   const scopeBadge = intl.formatMessage({
@@ -220,6 +241,9 @@ export function SavedWorkflowLaunchDialog({
     }
     onSubmit(entry, collected.args, selectedTarget, {
       ...(models.sessionModel === undefined ? {} : { sessionModel: models.sessionModel }),
+      ...(permission.requestedMode === undefined
+        ? {}
+        : { permissionMode: permission.requestedMode }),
       ...(models.subagentModelCanonical === undefined
         ? {}
         : { subagentModel: models.subagentModelCanonical }),
@@ -306,6 +330,7 @@ export function SavedWorkflowLaunchDialog({
                 </div>
               ) : null}
               <SavedWorkflowLaunchModelFields models={models} pending={pending} />
+              <SavedWorkflowLaunchPermissionField permission={permission} pending={pending} />
               {fields.map((field) => {
                 const fieldError = errors[field.name];
                 const inputId = workflowArgInputId(field.name);

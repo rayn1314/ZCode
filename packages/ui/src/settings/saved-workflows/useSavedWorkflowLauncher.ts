@@ -19,12 +19,14 @@ import {
 import { logger } from "@/logger.js";
 
 /**
- * 启动窗里用户前置选定的两项模型（都是可选：缺席 = 维持既有缺省语义）。
- * `sessionModel` 落进 createSession 的 `config.modelSelection`；`subagentModel` 是规范串
- * `providerId/modelId[$level]`，随 startSavedWorkflow 下发，引擎侧排在模型优先级最高位。
+ * 启动窗里用户前置选定的配置（都是可选：缺席 = 维持既有缺省语义）。
+ * `sessionModel` 落进 createSession 的 `config.modelSelection`；`permissionMode` 落进
+ * `config.mode`；`subagentModel` 是规范串 `providerId/modelId[$level]`，随 startSavedWorkflow
+ * 下发，引擎侧排在模型优先级最高位。
  */
 export interface SavedWorkflowLaunchModels {
   sessionModel?: ModelSelection;
+  permissionMode?: string;
   subagentModel?: string;
 }
 
@@ -37,12 +39,13 @@ export interface SavedWorkflowLaunchTarget {
   remoteSessionId?: string;
 }
 
-/** 启动请求：name 由解析结果保证（不变式 6），scope 定向查找，args 已由实参窗收齐；模型两项见 {@link SavedWorkflowLaunchModels}。 */
+/** 启动请求：name 由解析结果保证（不变式 6），scope 定向查找，args 已由实参窗收齐；配置见 {@link SavedWorkflowLaunchModels}。 */
 interface SavedWorkflowLaunchRequest {
   name: string;
   scope: "project" | "global";
   args: Record<string, unknown>;
   sessionModel?: ModelSelection;
+  permissionMode?: string;
   subagentModel?: string;
 }
 
@@ -169,15 +172,25 @@ export function useSavedWorkflowLauncher(params: {
 
       let createdSessionId: string | null = null;
       try {
-        // ① 空会话：无 firstInput；config 只带启动窗选定的会话模型（缺席 = runtime 缺省，维持旧语义）。
+        // ① 空会话：无 firstInput；config 只带启动窗明确选定的模型与权限。
+        // permissionMode 缺席时不能代填显示用的 build，否则会覆盖目标 workspace 自己的缺省。
         const createAck = await lease.transport.sendCommand(
           createCommandEnvelope({
             type: "createSession",
             payload: {
               workspaceId,
-              ...(request.sessionModel === undefined
+              ...(request.sessionModel === undefined && request.permissionMode === undefined
                 ? {}
-                : { config: { modelSelection: request.sessionModel } }),
+                : {
+                    config: {
+                      ...(request.sessionModel === undefined
+                        ? {}
+                        : { modelSelection: request.sessionModel }),
+                      ...(request.permissionMode === undefined
+                        ? {}
+                        : { mode: request.permissionMode }),
+                    },
+                  }),
             },
             sessionId: null,
           }),

@@ -6720,6 +6720,7 @@ const koKR: Record<string, string> = {
   "workflows.hub.launch.scope.project": "프로젝트",
   "workflows.hub.launch.scope.global": "전역",
   "workflows.hub.launch.note": "{project}의 새 세션에서 바로 시작됩니다",
+  "workflows.hub.launch.permissionMode": "권한 모드",
   "workflows.hub.launch.cancel": "취소",
   "workflows.hub.launch.submit": "실행",
   "workflows.hub.launch.error.required": "필수",

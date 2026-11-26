@@ -22,8 +22,9 @@ export const TID_WORKFLOW_LAUNCH_FIELDS = "workflow-launch-fields";
 export const TID_WORKFLOW_LAUNCH_ARG = "workflow-launch-arg";
 export const TID_WORKFLOW_LAUNCH_TARGET = "workflow-launch-target";
 export const TID_WORKFLOW_LAUNCH_SUBMIT = "workflow-launch-submit";
-// 启动窗的两个模型选择器（会话模型 / 子代理模型）；子代理触发器后缀 -trigger。
+// 启动窗的模型与权限选择器；模型触发器后缀 -trigger。
 export const TID_WORKFLOW_LAUNCH_SESSION_MODEL = "workflow-launch-session-model";
+export const TID_WORKFLOW_LAUNCH_PERMISSION_MODE = "workflow-launch-permission-mode";
 export const TID_WORKFLOW_LAUNCH_SUBAGENT_MODEL = "workflow-launch-subagent-model";
 export const TID_WORKFLOW_LAUNCH_MODEL_UNAVAILABLE = "workflow-launch-model-unavailable";
 // 直接启动：实参窗行内错误区。会话顶部长出的是普通的轮尾 run 卡。

@@ -21,6 +21,7 @@ import {
   type ZCodeWorkflowsListResult,
 } from "@zcode/shared";
 import { testId } from "@zcode/shared/test-ids";
+import { TooltipProvider } from "@/components/ui/tooltip.js";
 import type { AutomationWorkspaceOption } from "@/settings/automationWorkspaceOptions.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import { resetSavedWorkflowStoreForTests } from "@/store/savedWorkflowStore.js";
@@ -76,7 +77,10 @@ vi.mock("@/hooks/useWorkspaceServices.js", () => ({
     rpcReady: true,
   }),
 }));
-vi.mock("@/hooks/useConfirmDialog.js", () => ({ useConfirmDialog: () => confirmMock }));
+vi.mock("@/hooks/useConfirmDialog.js", () => ({
+  useConfirmDialog: () => confirmMock,
+  useYoloModeConfirmation: () => (_mode: string, apply: () => void) => apply(),
+}));
 vi.mock("@/components/ui/toast.js", () => ({ toast: (...args: unknown[]) => toastMock(...args) }));
 // 直接启动器换桩：组只负责按类型开窗 / 直发；launch 的 createSession→startSavedWorkflow 编排
 // 与导航由 useSavedWorkflowLauncher 单测覆盖，这里只断言组以正确 target + request 调它。
@@ -209,19 +213,23 @@ function mount(props: Partial<Parameters<typeof SavedWorkflowProjectGroup>[0]> =
     createElement(
       ZCodeIntlProvider,
       { initialLocale: "zh-CN" },
-      createElement(SavedWorkflowProjectGroup, {
-        project: BETA,
-        isCurrent: false,
-        refreshSeq: 0,
-        mode: { kind: "list" },
-        onStateChange,
-        onOpenDetail,
-        onBack,
-        onNavigateToLaunchedRun,
-        onCreateViaChat,
-        onOpenWorkflowRun,
-        ...props,
-      }),
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(SavedWorkflowProjectGroup, {
+          project: BETA,
+          isCurrent: false,
+          refreshSeq: 0,
+          mode: { kind: "list" },
+          onStateChange,
+          onOpenDetail,
+          onBack,
+          onNavigateToLaunchedRun,
+          onCreateViaChat,
+          onOpenWorkflowRun,
+          ...props,
+        }),
+      ),
     ),
   );
   return {
@@ -347,18 +355,22 @@ describe("SavedWorkflowProjectGroup", () => {
       createElement(
         ZCodeIntlProvider,
         { initialLocale: "zh-CN" },
-        createElement(SavedWorkflowProjectGroup, {
-          project: BETA,
-          isCurrent: false,
-          refreshSeq: 1,
-          mode: { kind: "list" },
-          onStateChange: vi.fn(),
-          onOpenDetail: vi.fn(),
-          onBack: vi.fn(),
-          onNavigateToLaunchedRun: vi.fn(),
-          onCreateViaChat: vi.fn(),
-          onOpenWorkflowRun: vi.fn(),
-        }),
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(SavedWorkflowProjectGroup, {
+            project: BETA,
+            isCurrent: false,
+            refreshSeq: 1,
+            mode: { kind: "list" },
+            onStateChange: vi.fn(),
+            onOpenDetail: vi.fn(),
+            onBack: vi.fn(),
+            onNavigateToLaunchedRun: vi.fn(),
+            onCreateViaChat: vi.fn(),
+            onOpenWorkflowRun: vi.fn(),
+          }),
+        ),
       ),
     );
     await waitFor(() => expect(agentBeta.listSavedWorkflows).toHaveBeenCalledTimes(2));

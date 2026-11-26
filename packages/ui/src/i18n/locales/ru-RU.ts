@@ -6854,6 +6854,7 @@ const ruRU: Record<string, string> = {
   "workflows.hub.launch.scope.project": "Проект",
   "workflows.hub.launch.scope.global": "Глобально",
   "workflows.hub.launch.note": "Запустится сразу в новом сеансе в {project}",
+  "workflows.hub.launch.permissionMode": "Режим разрешений",
   "workflows.hub.launch.cancel": "Отмена",
   "workflows.hub.launch.submit": "Запустить",
   "workflows.hub.launch.error.required": "Обязательно",

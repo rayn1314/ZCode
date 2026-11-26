@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 实参窗（docs/dynamic-workflow/launch.md「The launch dialog」）：按类型出控件、默认值回填、一次收齐错误。
 import { createElement } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   TID_WORKFLOW_LAUNCH_ARG,
@@ -9,13 +9,19 @@ import {
   TID_WORKFLOW_LAUNCH_ERROR,
   TID_WORKFLOW_LAUNCH_FIELDS,
   TID_WORKFLOW_LAUNCH_MODEL_UNAVAILABLE,
+  TID_WORKFLOW_LAUNCH_PERMISSION_MODE,
   TID_WORKFLOW_LAUNCH_SUBMIT,
   TID_WORKFLOW_LAUNCH_TARGET,
+  TID_CHAT_MODE_SELECT_TRIGGER,
   type ZCodeSavedWorkflowArgsDeclaration,
   type ZCodeSavedWorkflowEntry,
 } from "@zcode/shared";
 import { testId } from "@zcode/shared/test-ids";
+import { TooltipProvider } from "@/components/ui/tooltip.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
+import { persistV4ComposerDraft } from "@/v4/composer/composerDraftStore.js";
+import { useConfirmDialogStore } from "@/store/confirmDialogStore.js";
+import { createDefaultWorkspaceState, useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import {
   resolveAutomationWorkspaceSelectionKey,
   type AutomationWorkspaceOption,
@@ -77,7 +83,55 @@ const MANY_ARGS_ENTRY: ZCodeSavedWorkflowEntry = {
 
 const ALPHA: AutomationWorkspaceOption = { workspacePath: "/repo/alpha", label: "Alpha" };
 const BETA: AutomationWorkspaceOption = { workspacePath: "/repo/beta", label: "Beta" };
+const REMOTE_IDENTITY = "remote:server:srv-1:/repo/alpha";
+const REMOTE_ALPHA: AutomationWorkspaceOption = {
+  ...ALPHA,
+  hostId: "remote:server:srv-1",
+  workspaceIdentity: REMOTE_IDENTITY,
+};
 const TARGETS: readonly AutomationWorkspaceOption[] = [ALPHA, BETA];
+
+function setWorkspaceMode(
+  workspace: AutomationWorkspaceOption,
+  mode: string,
+  options: { activeTaskId?: string | null; taskMode?: string } = {},
+) {
+  const key = workspace.workspaceIdentity?.trim() || workspace.workspacePath;
+  const configOptions = [
+    {
+      id: "mode",
+      name: "Mode",
+      category: "mode" as const,
+      type: "select" as const,
+      currentValue: mode,
+    },
+  ];
+  const activeTaskId = options.activeTaskId ?? null;
+  useZCodeSessionStore.setState({
+    workspaces: {
+      ...useZCodeSessionStore.getState().workspaces,
+      [key]: {
+        ...createDefaultWorkspaceState(),
+        activeTaskId,
+        configOptions,
+        taskConfigOptionsByTaskId:
+          activeTaskId && options.taskMode
+            ? {
+                [activeTaskId]: configOptions.map((option) => ({
+                  ...option,
+                  currentValue: options.taskMode!,
+                })),
+              }
+            : {},
+      },
+    },
+  });
+}
+
+function clearWorkspaces() {
+  useZCodeSessionStore.setState({ workspaces: {} });
+  useConfirmDialogStore.setState({ pendingRequest: undefined });
+}
 
 // jsdom 没有实现 scrollIntoView；校验失败时实参窗会调它，这里记下是谁被滚进了视野。
 const scrollIntoView = vi.fn();
@@ -95,6 +149,7 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   scrollIntoView.mockClear();
+  clearWorkspaces();
 });
 
 function mount(
@@ -106,6 +161,9 @@ function mount(
     projectLabel?: string;
     pending?: boolean;
     error?: SavedWorkflowLaunchError | null;
+    workspacePath?: string | null;
+    workspaceIdentity?: string;
+    sessionId?: string;
   } = {},
   onSubmit = vi.fn(),
   onOpenChange = vi.fn(),
@@ -115,18 +173,192 @@ function mount(
     createElement(
       ZCodeIntlProvider,
       { initialLocale: "zh-CN" },
-      createElement(SavedWorkflowLaunchDialog, {
-        entry,
-        scope: scope ?? entry?.scope ?? "project",
-        projectLabel: projectLabel ?? "Beta",
-        onOpenChange,
-        onSubmit,
-        ...rest,
-      }),
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(SavedWorkflowLaunchDialog, {
+          entry,
+          scope: scope ?? entry?.scope ?? "project",
+          projectLabel: projectLabel ?? "Beta",
+          onOpenChange,
+          onSubmit,
+          ...rest,
+        }),
+      ),
     ),
   );
   return { onSubmit, onOpenChange };
 }
+
+describe("SavedWorkflowLaunchDialog 权限模式", () => {
+  it("同目标继承活动会话的 task mode，而不是 workspace 的另一个 mode", () => {
+    setWorkspaceMode(ALPHA, "build", { activeTaskId: "sess-active", taskMode: "yolo" });
+    const { onSubmit } = mount(
+      { ...GLOBAL_ENTRY, scope: "project" },
+      { modelCatalogTarget: ALPHA, workspacePath: ALPHA.workspacePath },
+    );
+
+    expect(screen.getByTestId(TID_WORKFLOW_LAUNCH_PERMISSION_MODE).textContent).toContain(
+      "完全访问",
+    );
+    fireEvent.click(screen.getByTestId(TID_WORKFLOW_LAUNCH_SUBMIT));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0]?.[3]).toEqual({ permissionMode: "yolo" });
+  });
+
+  it("指定会话快照优先于活动 task，完成卡启动窗显示并提交指定会话的 yolo", () => {
+    setWorkspaceMode(ALPHA, "plan", {
+      activeTaskId: "sess-active",
+      taskMode: "build",
+    });
+    useZCodeSessionStore.setState((state) => {
+      const workspace = state.workspaces[ALPHA.workspacePath];
+      const options = workspace.configOptions;
+      return {
+        workspaces: {
+          ...state.workspaces,
+          [ALPHA.workspacePath]: {
+            ...workspace,
+            taskConfigOptionsByTaskId: {
+              ...workspace.taskConfigOptionsByTaskId,
+              "session-yolo": options.map((option) => ({ ...option, currentValue: "yolo" })),
+            },
+          },
+        },
+      };
+    });
+    const { onSubmit } = mount(
+      { ...GLOBAL_ENTRY, scope: "project" },
+      {
+        modelCatalogTarget: ALPHA,
+        workspacePath: ALPHA.workspacePath,
+        sessionId: "session-yolo",
+      },
+    );
+
+    expect(screen.getByTestId(TID_WORKFLOW_LAUNCH_PERMISSION_MODE).textContent).toContain(
+      "完全访问",
+    );
+    fireEvent.click(screen.getByTestId(TID_WORKFLOW_LAUNCH_SUBMIT));
+    expect(onSubmit.mock.calls[0]?.[3]).toEqual({ permissionMode: "yolo" });
+  });
+
+  it("无活动会话时继承同 identity 的新对话草稿 mode", () => {
+    setWorkspaceMode(REMOTE_ALPHA, "build");
+    const scope = { clientNamespace: "desktop", hostId: "remote:server:srv-1", projectId: null };
+    persistV4ComposerDraft(
+      REMOTE_ALPHA.workspacePath,
+      REMOTE_ALPHA.workspaceIdentity,
+      "__draft__",
+      { text: "draft", mode: "yolo" },
+      scope,
+    );
+    const { onSubmit } = mount(
+      { ...GLOBAL_ENTRY, scope: "project" },
+      {
+        modelCatalogTarget: REMOTE_ALPHA,
+        workspacePath: REMOTE_ALPHA.workspacePath,
+        workspaceIdentity: REMOTE_ALPHA.workspaceIdentity,
+      },
+    );
+
+    expect(screen.getByTestId(TID_WORKFLOW_LAUNCH_PERMISSION_MODE).textContent).toContain(
+      "完全访问",
+    );
+    fireEvent.click(screen.getByTestId(TID_WORKFLOW_LAUNCH_SUBMIT));
+    expect(onSubmit.mock.calls[0]?.[3]).toEqual({ permissionMode: "yolo" });
+  });
+
+  it("跨项目显示安全缺省但不发送 mode，用户显式选择后才发送", async () => {
+    setWorkspaceMode(ALPHA, "yolo", { activeTaskId: "sess-active" });
+    const { onSubmit } = mount(
+      { ...GLOBAL_ENTRY, scope: "project" },
+      { modelCatalogTarget: BETA, workspacePath: ALPHA.workspacePath },
+    );
+    const permission = screen.getByTestId(TID_WORKFLOW_LAUNCH_PERMISSION_MODE);
+    expect(permission.textContent).toContain("变更前确认");
+    fireEvent.click(screen.getByTestId(TID_WORKFLOW_LAUNCH_SUBMIT));
+    expect(onSubmit.mock.calls[0]?.[3]).toEqual({});
+
+    fireEvent.click(screen.getByTestId(TID_CHAT_MODE_SELECT_TRIGGER));
+    const plan = await screen.findByTestId("chat-mode-select-item-plan");
+    fireEvent.keyDown(plan, { key: "Enter", code: "Enter" });
+    await waitFor(() => {
+      expect(screen.getByTestId(TID_WORKFLOW_LAUNCH_PERMISSION_MODE).textContent).toContain(
+        "计划模式",
+      );
+    });
+    fireEvent.click(screen.getByTestId(TID_WORKFLOW_LAUNCH_SUBMIT));
+    expect(onSubmit.mock.calls[1]?.[3]).toEqual({ permissionMode: "plan" });
+  });
+
+  it("同路径但不同 workspace identity 属于跨环境，不继承本机 yolo", () => {
+    setWorkspaceMode(ALPHA, "yolo", { activeTaskId: "sess-active" });
+    const { onSubmit } = mount(
+      { ...GLOBAL_ENTRY, scope: "project" },
+      {
+        modelCatalogTarget: REMOTE_ALPHA,
+        workspacePath: ALPHA.workspacePath,
+        workspaceIdentity: undefined,
+      },
+    );
+
+    expect(screen.getByTestId(TID_WORKFLOW_LAUNCH_PERMISSION_MODE).textContent).toContain(
+      "变更前确认",
+    );
+    fireEvent.click(screen.getByTestId(TID_WORKFLOW_LAUNCH_SUBMIT));
+    expect(onSubmit.mock.calls[0]?.[3]).toEqual({});
+  });
+
+  it("全局档切换运行目标后丢弃原目标的权限选择", async () => {
+    setWorkspaceMode(ALPHA, "yolo", { activeTaskId: "sess-active" });
+    const { onSubmit } = mount(GLOBAL_ENTRY, {
+      targets: TARGETS,
+      defaultTargetKey: resolveAutomationWorkspaceSelectionKey(ALPHA),
+      workspacePath: ALPHA.workspacePath,
+    });
+    expect(screen.getByTestId(TID_WORKFLOW_LAUNCH_PERMISSION_MODE).textContent).toContain(
+      "完全访问",
+    );
+    fireEvent.click(screen.getByTestId(TID_WORKFLOW_LAUNCH_TARGET));
+    const beta = await screen.findByRole("option", { name: "Beta" });
+    fireEvent.click(beta);
+    await waitFor(() => {
+      expect(screen.getByTestId(TID_WORKFLOW_LAUNCH_PERMISSION_MODE).textContent).toContain(
+        "变更前确认",
+      );
+    });
+    fireEvent.click(screen.getByTestId(TID_WORKFLOW_LAUNCH_SUBMIT));
+    expect(onSubmit.mock.calls[0]?.[2]).toEqual(BETA);
+    expect(onSubmit.mock.calls[0]?.[3]).toEqual({});
+  });
+
+  it("选择 yolo 先出现既有风险确认，确认后才写入提交值", async () => {
+    const { onSubmit } = mount(
+      { ...GLOBAL_ENTRY, scope: "project" },
+      { modelCatalogTarget: ALPHA, workspacePath: ALPHA.workspacePath },
+    );
+    fireEvent.click(screen.getByTestId(TID_CHAT_MODE_SELECT_TRIGGER));
+    const yolo = await screen.findByTestId("chat-mode-select-item-yolo");
+    fireEvent.keyDown(yolo, { key: "Enter", code: "Enter" });
+    await waitFor(() => {
+      expect(useConfirmDialogStore.getState().pendingRequest?.presentation).toBe(
+        "yolo-confirmation",
+      );
+    });
+    expect(screen.getByTestId(TID_WORKFLOW_LAUNCH_PERMISSION_MODE).textContent).toContain(
+      "变更前确认",
+    );
+    act(() => useConfirmDialogStore.getState().settleConfirmation(true));
+    await waitFor(() => {
+      expect(screen.getByTestId(TID_WORKFLOW_LAUNCH_PERMISSION_MODE).textContent).toContain(
+        "完全访问",
+      );
+    });
+    fireEvent.click(screen.getByTestId(TID_WORKFLOW_LAUNCH_SUBMIT));
+    expect(onSubmit.mock.calls[0]?.[3]).toEqual({ permissionMode: "yolo" });
+  });
+});
 
 describe("SavedWorkflowLaunchDialog", () => {
   it("entry 为 null 时不渲染", () => {
@@ -344,14 +576,17 @@ describe("SavedWorkflowLaunchDialog", () => {
     }
   });
 
-  // 本地增强：中段多了一行「模型选择」（本文件的 mock 把它钉成不可用提示），所以
-  // 无「运行于」、无实参时中段仍存在，但只剩这一行；它必须是不带最小高度、不产生空白的 shrink 行。
-  it("没有「运行于」也没有实参时中段只剩模型提示", () => {
+  // 本地增强：中段有模型提示与权限字段，所以无「运行于」、无实参时仍有两行；
+  // 模型清单不可用不影响权限字段，且这两行不产生无意义的最小高度空白。
+  it("没有「运行于」也没有实参时中段保留模型提示与权限字段", () => {
     mount({ ...GLOBAL_ENTRY, scope: "project" });
     expect(screen.getByTestId(TID_WORKFLOW_LAUNCH_DIALOG)).toBeTruthy();
     const fields = screen.getByTestId(TID_WORKFLOW_LAUNCH_FIELDS);
-    expect(fields.children).toHaveLength(1);
+    expect(fields.children).toHaveLength(2);
     expect(screen.getByTestId(TID_WORKFLOW_LAUNCH_MODEL_UNAVAILABLE)).toBeTruthy();
+    expect(screen.getByTestId(TID_WORKFLOW_LAUNCH_PERMISSION_MODE).textContent).toContain(
+      "变更前确认",
+    );
     expect(screen.queryByTestId(TID_WORKFLOW_LAUNCH_TARGET)).toBeNull();
     expect(fields.className).not.toContain("min-h-24");
   });

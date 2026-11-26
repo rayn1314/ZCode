@@ -257,10 +257,18 @@ export function useWorkflowRunSaveSlots(host: WorkflowRunSaveSlotsHost): Workflo
         {...(launchEntry?.scope === "global"
           ? { targets: runEnvProjects, defaultTargetKey: runProjectKey }
           : {})}
+        modelCatalogTarget={{
+          workspacePath: host.workspacePath,
+          label: host.workspacePath,
+          ...(host.workspaceIdentity ? { workspaceIdentity: host.workspaceIdentity } : {}),
+        }}
+        workspacePath={host.workspacePath}
+        workspaceIdentity={host.workspaceIdentity}
+        sessionId={host.sessionId}
         pending={controller.launching}
         error={controller.launchError}
         onOpenChange={(open) => (open ? undefined : setLaunchEntry(null))}
-        onSubmit={(submitted, args, target) => {
+        onSubmit={(submitted, args, target, models) => {
           void controller
             .launch(
               submitted,
@@ -276,6 +284,7 @@ export function useWorkflowRunSaveSlots(host: WorkflowRunSaveSlotsHost): Workflo
                       : {}),
                     ...(target.remoteSessionId ? { remoteSessionId: target.remoteSessionId } : {}),
                   },
+              models,
             )
             .then((result) => {
               if (result.ok) setLaunchEntry(null);
