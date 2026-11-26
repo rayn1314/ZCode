@@ -9,7 +9,7 @@ const { loadBuiltinProviderConfig } = await import(
 const { stageThirdPartyNotices } = await import(
   pathToFileURL(resolve(import.meta.dirname, "../../scripts/third-party-notices.mjs")).href
 );
-const { resolveDesktopProductIdentity } = await import(
+const { resolveBuildProductIdentity } = await import(
   pathToFileURL(resolve(import.meta.dirname, "../../scripts/product-identity.mjs")).href
 );
 // 代码内容标识：与桌面 / 远端 bundle / server-cli 共用同一份解析，见 scripts/build-commit-id.mjs。
@@ -35,8 +35,9 @@ export const SERVER_HTTP_DEFINES = {
   __ZCODE_BUILTIN_PROVIDER_CONFIG_JSON__: JSON.stringify(zcodeBuiltinProviderConfigJson),
   // entry-http 内联 @zcode/services 与 @zcode/shared 的源码，而数据根后缀是编译期常量
   // （services/paths.ts 的 `getDataRootDirForBaseDir`）：缺这个 define，产物里它恒为空串，
-  // 自建身份跑本地 server 就会落到官方根 `{home}/.zcode`。取值同 build-remote.ts / 桌面 / CLI。
-  __ZCODE_DATA_ROOT_SUFFIX__: JSON.stringify(resolveDesktopProductIdentity().dataRootSuffix),
+  // 自建身份跑本地 server 就会落到官方根 `{home}/.zcode`。取值同 build-remote.ts / 桌面 / CLI，
+  // 走构建期身份单点（fork 仓库裸跑构建也带 -rayn）。
+  __ZCODE_DATA_ROOT_SUFFIX__: JSON.stringify(resolveBuildProductIdentity().dataRootSuffix),
   // 兼容清单的 buildId 来源：缺这个 define，shared 里的 ZCODE_BUILD_ID 恒为空串，
   // 「同号不同内容」的兼容门禁会退回只看 semver。
   __ZCODE_COMMIT__: JSON.stringify(resolveBuildCommitId()),

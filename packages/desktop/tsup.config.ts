@@ -4,8 +4,8 @@ import { pathToFileURL } from "node:url";
 import { defineConfig } from "tsup";
 import { getBuildMetadata } from "./scripts/build-metadata.mjs";
 import {
-  resolveDesktopProductFlavor,
-  resolveDesktopProductIdentityForFlavor,
+  resolveBuildProductFlavor,
+  resolveBuildProductIdentityForFlavor,
 } from "../../scripts/product-identity.mjs";
 const { copyGenUiRuntimeAssets } = await import(
   pathToFileURL(resolve(import.meta.dirname, "scripts/gen-ui-runtime-assets.mjs")).href
@@ -72,9 +72,12 @@ function loadEnvFiles(): Record<string, string> {
 const env = loadEnvFiles();
 const { environment: zcodeEnv } = await loadBuiltinProviderConfig();
 // 安装包身份与后端环境分轴：ZCODE_PREVIEW_IDENTITY=1 让生产后端的构建仍以 ZCode Preview 身份打包运行。
-const zcodeProductFlavor = resolveDesktopProductFlavor({ ...process.env, ZCODE_ENV: zcodeEnv });
+// flavor 走构建期单点：fork 仓库裸跑桌面 bundle 构建也套身份默认值（preview 隔离官方更新链），
+// 与一键打包（先 applyForkBuildEnvDefaults）的产物一致。
+const zcodeProductFlavor = resolveBuildProductFlavor({ ...process.env, ZCODE_ENV: zcodeEnv });
 // 产品身份（应用名 / appId）允许下游覆盖：自建客户端靠它拿到自己的名字与独立数据目录。
-const zcodeProductIdentity = resolveDesktopProductIdentityForFlavor(zcodeProductFlavor, {
+// 走构建期身份单点：fork 仓库裸跑桌面 bundle 构建也带 -rayn，不依赖外层恰好设过 ZCODE_APP_ID。
+const zcodeProductIdentity = resolveBuildProductIdentityForFlavor(zcodeProductFlavor, {
   ...process.env,
   ZCODE_ENV: zcodeEnv,
 });

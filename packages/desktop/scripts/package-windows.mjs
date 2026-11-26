@@ -14,7 +14,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { runCommand } from "../../../scripts/spawn-command.mjs";
-import { resolveDesktopProductIdentity } from "../../../scripts/product-identity.mjs";
+import { resolveBuildProductIdentity } from "../../../scripts/product-identity.mjs";
 import { applyForkBuildEnvDefaults } from "../../../scripts/fork-build-env.mjs";
 
 const desktopPackageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -25,7 +25,8 @@ const repoRoot = resolve(desktopPackageRoot, "../..");
 // 单独调用本脚本时自给自足；经 package:desktop 链调用时与全链共享同一份默认值。
 applyForkBuildEnvDefaults();
 
-const identity = resolveDesktopProductIdentity(process.env);
+// 构建期身份单点：内部套 fork 身份默认值，与 bundle.mjs / tsup / vite 同一来源。
+const identity = resolveBuildProductIdentity(process.env);
 console.log(`[package:win] product: ${identity.productName} (appId: ${identity.appId})`);
 
 // 打包前确认没有进程正跑在产物目录里：electron-builder 清理输出目录时会被占用文件

@@ -5,7 +5,7 @@ import {
   validateRemoteServerBundle,
 } from "./buildRemoteValidation.js";
 import { loadBuiltinProviderConfig } from "../../scripts/builtin-provider-config.mjs";
-import { resolveDesktopProductIdentity } from "../../scripts/product-identity.mjs";
+import { resolveBuildProductIdentity } from "../../scripts/product-identity.mjs";
 import { resolveBuildCommitId } from "../../scripts/build-commit-id.mjs";
 import { stageThirdPartyNotices } from "../../scripts/third-party-notices.mjs";
 
@@ -58,8 +58,10 @@ const buildResult = await build({
     __ZCODE_BUILTIN_PROVIDER_CONFIG_JSON__: JSON.stringify(zcodeBuiltinProviderConfigJson),
     // 远端 server bundle 独立部署运行（不经桌面宿主下发 ZCODE_DATA_ROOT），必须自带编译期身份：
     // 否则 @zcode/shared 的 ZCODE_DATA_ROOT_SUFFIX 为空串，远端 server 会落到官方数据根，
-    // 与同机的官方进程共享同一份会话库与设置。取值与桌面 / CLI 同源（scripts/product-identity.mjs）。
-    __ZCODE_DATA_ROOT_SUFFIX__: JSON.stringify(resolveDesktopProductIdentity().dataRootSuffix),
+    // 与同机的官方进程共享同一份会话库与设置。取值走构建期身份单点：fork 仓库裸跑
+    // build:remote 也带 -rayn，不依赖外层恰好设过 ZCODE_APP_ID（2026-11-26 事故的资产侧根因：
+    // 单独构建的 4.0.0 release 无身份后缀，数据根漂进 serverRoot 空目录）。
+    __ZCODE_DATA_ROOT_SUFFIX__: JSON.stringify(resolveBuildProductIdentity().dataRootSuffix),
     // 兼容清单的 buildId 来源：远端 server 是「后部署」的那一端，缺这个值就无法与客户端比对内容。
     __ZCODE_COMMIT__: JSON.stringify(resolveBuildCommitId()),
   },

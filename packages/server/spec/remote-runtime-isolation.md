@@ -137,5 +137,42 @@ schema 兼容性：上游官方只有一套代码，production / preview 共享 
 - **自愈方向**：root 形态带后缀而 bundle 不带时，按 root 形态显式修正；root 形态与
   bundle 均不带时保持官方共享根语义。任何一侧都不静默使用空目录。
 - **部署资产同构要求**：进入远端部署链的 release 必须与客户端身份同构（fork 客户端不得
-  部署无身份后缀的产物）；该约束由资产生成链保证，运行时注入只兜底形态不一致，
+  部署无身份后缀的产物）。该约束由资产生成链保证（见下节），运行时注入只兜底形态不一致，
   不替代资产侧修复。
+
+## 资产侧治本：构建期身份单点 + 归档前硬校验（2026-11-26 第二轮）
+
+上文「部署资产同构要求」最初只写在 spec 里，2026-11-26 当天暴露出它没有机制支撑：
+4.0.0 release 是在 sync-400 worktree 单独构建的，fork 身份 env 默认值
+（`ZCODE_APP_ID=dev.zcode.app.rayn`）只在 `scripts/package-desktop.mjs` 与
+`package-windows.mjs` 顶部 apply 过一次，任何不走一键打包的构建路径都拿到干净 env，
+烤出官方空后缀 bundle。mock-cdn 历史产物即证据：3.14.3 带 `-rayn`，3.15.1 起丢失。
+
+机制（两层，均在主责包外、由构建链单点保证）：
+
+1. **构建期身份单点** `scripts/product-identity.mjs` 的 `resolveBuildProductIdentity()`：
+   所有会把 `@zcode/*` 源码内联进产物的构建入口（server tsup、server-cli tsup 的
+   server-core/server-cli 双 entry、server build-remote、cli build、tui build、desktop
+   tsup/vite）一律改调它；内部先套 `applyForkIdentityDefaults`（身份三键：
+   产品名 / AppId / preview 开关），再走上游 `resolveDesktopProductIdentity`。
+   - 纯函数 `resolveDesktopProductIdentity` 语义不变（上游测试继续断言官方身份），
+     fork 默认值只作用于构建入口层；
+   - flavor 同源收编（`resolveBuildProductFlavor`）：裸跑桌面构建也得到 preview
+     flavor，不因干净 env 误入官方强制更新链；
+   - 逃生阀 `ZCODE_FORK_IDENTITY=0`：不套默认值，用于构建官方形态产物。注意直接传
+     官方 appId 得不到空后缀——上游 `resolveDataRootSuffix` 对任何身份覆盖都派生
+     后缀（`dev.zcode.app` 末段 app → `-app`）。
+2. **归档前身份硬校验** `packages/zcode-server-cli/src/packaging/bundleIdentity.ts`：
+   `stageRelease` 打包归档前，对三个可执行 bundle（server-cli.js / server-core.js /
+   zcode.cjs）断言编译期后缀与构建期身份一致，失败即抛错、资产进不了 mock-cdn 与
+   descriptor。校验锚点是 esbuild define 的产物形态（`true ? "<suffix>".trim() : ""`
+   及压缩变体），并识别漏注入的 `__ZCODE_DATA_ROOT_SUFFIX__` 字面残留。
+
+失败语义：漏注入 define 的产物会在远端启动时因 `undefined.trim()` 崩溃；无身份产物
+会在远端把数据根写进空目录且零报错（2026-11-26 事故形态）。两者都必须在打包期暴露，
+不允许以「运行时注入会兜底」为由放行——运行时兜底保护的是已部署实例的数据正确性，
+资产同构是部署链的独立不变式。
+
+资产重建范围说明：mock-cdn 的 4.0.0 归档（含 linux-x64 的无身份 server bundle）为
+事故当时产物，按本轮机制重建；云机运行实例由 unit 注入 + 19212f0a 的运行时注入修复，
+与资产重建相互独立。

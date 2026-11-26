@@ -1,6 +1,6 @@
-// 构建期产品身份的**单一来源**。
+// 构建期产品身份的单一来源（fork 自建默认值 + 身份解析）。
 //
-// 所有会把 `@zcode/shared` / `@zcode/services` 源码内联进产物的构建入口都从这里取
+// 所有会把 `@zcode/*` / `@zcode/services` 源码内联进产物的构建入口都从这里取
 // `dataRootSuffix` 并注入 `__ZCODE_DATA_ROOT_SUFFIX__`，产物因此必须按身份分档：
 // - 桌面：`packages/desktop/tsup.config.ts`（main/host/preload）与 `vite.config.ts`（renderer）；
 // - CLI bundle：`apps/zcode-cli/packages/cli/scripts/build.mjs`；
@@ -8,12 +8,19 @@
 //   （它把 `@zcode/*` 依赖全量内联，其中 contracts 的 config 模块在求值期就算数据根）；
 // - 本地 server：`packages/server/tsup.config.ts`（entry-http）；
 // - 远端 server bundle：`packages/server/build-remote.ts`；
-// - server-cli（本地 server 的安装 / supervisor）：`packages/zcode-server-cli/tsup.config.ts`。
+// - server-cli（本地 server 的安装 / supervisor，同时产远端 server-core 入口）：
+//   `packages/zcode-server-cli/tsup.config.ts`。
+//
+// 构建入口一律调 `resolveBuildProductIdentity()`（fork 身份默认值在此套入），
+// 不要直接调 `resolveDesktopProductIdentity()`——后者只解析传入 env，fork 仓库
+// 裸跑构建会因 env 干净而回落官方空后缀。归档前的身份硬校验见
+// `packages/zcode-server-cli/src/packaging/bundleIdentity.ts`。
 //
 // 为什么必须共用一份：这些产物都会脱离桌面宿主独立运行（不经宿主注入 `ZCODE_DATA_ROOT`），
 // 后缀是编译期常量；任何一处自己推导或漏注入，自建构建就会回落到官方数据根 `{home}/.zcode`，
 // 与官方进程互相串台。本模块原先住在 `packages/desktop/scripts/`，上移到仓库根的 `scripts/`
 // 就是为了让所有构建入口共用。新增内联 `@zcode/*` 的构建入口时，必须同步补 `define`。
+import { applyForkIdentityDefaults } from "./fork-build-env.mjs";
 
 /**
  * 构建期开关：为真时安装包使用 Preview 身份，而后端环境仍由 `ZCODE_ENV` 单独决定。
@@ -155,6 +162,44 @@ export function resolveDesktopProductIdentityForFlavor(flavor, env = process.env
 
 export function resolveDesktopProductIdentity(env = process.env) {
   return resolveDesktopProductIdentityForFlavor(resolveDesktopProductFlavor(env), env);
+}
+
+/**
+ * 构建期产品身份：所有会把 `@zcode/*` 源码内联进产物的构建入口必须走这里。
+ *
+ * 与 `resolveDesktopProductIdentity` 的差别只在 env 缺省值：这里先套 fork 自建
+ * 身份默认（`scripts/fork-build-env.mjs` 的 applyForkIdentityDefaults），因此
+ * 在 fork 仓库里裸跑任何构建——bootstrap:with-remote、单包 build、
+ * stage:remote-assets——都能烤进 `-rayn` 后缀，不再依赖外层恰好调过
+ * applyForkBuildEnvDefaults。显式传入的 env（含身份覆盖）优先，官方风格构建
+ * 用 `ZCODE_FORK_IDENTITY=0` 禁用默认值即得空后缀。
+ *
+ * 为什么值得单开一个入口而不是改 resolveDesktopProductIdentity 本身：后者是
+ * 身份解析纯函数，被 desktopProductIdentity 等测试以显式 env 直接断言官方身份；
+ * 把 fork 默认值塞进去会改掉纯函数语义。构建入口与纯函数分层，各自保持可预测。
+ */
+export function resolveBuildProductIdentity(env = process.env) {
+  return resolveDesktopProductIdentity(applyForkIdentityDefaults({ ...env }));
+}
+
+/**
+ * 构建期 flavor：与身份同源套 fork 默认值。
+ *
+ * flavor 决定更新链参与权，fork 默认的 ZCODE_PREVIEW_IDENTITY=1 让自建包不
+ * 走官方强制更新链。桌面构建裸跑时若直接用 resolveDesktopProductFlavor，干净
+ * env 会得到 production flavor——与走一键打包（先 applyForkBuildEnvDefaults）
+ * 的产物不一致，属于同一类「默认值只在一处 apply」的漏洞。
+ */
+export function resolveBuildProductFlavor(env = process.env) {
+  return resolveDesktopProductFlavor(applyForkIdentityDefaults({ ...env }));
+}
+
+/**
+ * flavor 显式指定时的构建期身份。桌面构建先自行解析 flavor（还用于更新入口等
+ * 渲染决策），再从这里取身份；身份内部仍套 fork 默认值。
+ */
+export function resolveBuildProductIdentityForFlavor(flavor, env = process.env) {
+  return resolveDesktopProductIdentityForFlavor(flavor, applyForkIdentityDefaults({ ...env }));
 }
 
 /**

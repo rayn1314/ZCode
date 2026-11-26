@@ -13,7 +13,7 @@ const minCompatibleVersion =
 const { loadBuiltinProviderConfig } = await import(
   pathToFileURL(resolve(import.meta.dirname, "../../scripts/builtin-provider-config.mjs")).href
 );
-const { resolveDesktopProductIdentity } = await import(
+const { resolveBuildProductIdentity } = await import(
   pathToFileURL(resolve(import.meta.dirname, "../../scripts/product-identity.mjs")).href
 );
 // 代码内容标识：与桌面 / 本地 server / 远端 bundle 共用同一份解析，见 scripts/build-commit-id.mjs。
@@ -30,7 +30,9 @@ export const SERVER_CLI_DEFINES = {
   // 本包内联 @zcode/services 与 @zcode/shared 的源码，而 runtime/paths.ts 的默认 server root
   // 与 baseDir 推断都按编译期后缀派生：缺这个 define，产物里后缀恒为空串，自建身份安装/管理
   // 本地 server 会落进官方根 `{home}/.zcode/server`，与远端部署（build-remote.ts 有注入）分叉。
-  __ZCODE_DATA_ROOT_SUFFIX__: JSON.stringify(resolveDesktopProductIdentity().dataRootSuffix),
+  // server-core entry 正是远端归档里实际运行的 server bundle，身份同样从这里烤入；
+  // 归档前还有 bundleIdentity.ts 按构建期身份硬校验，漏 define 到不了部署链。
+  __ZCODE_DATA_ROOT_SUFFIX__: JSON.stringify(resolveBuildProductIdentity().dataRootSuffix),
   // 兼容清单的 buildId 来源：缺它时 shared 的 ZCODE_BUILD_ID 恒为空串，
   // 云机与客户端的「同号不同内容」会被误判成兼容。
   __ZCODE_COMMIT__: JSON.stringify(resolveBuildCommitId()),

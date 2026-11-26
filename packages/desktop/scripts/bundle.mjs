@@ -12,7 +12,7 @@ import process from "node:process";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { collectRuntimeModuleClosureEntries } from "./runtime-dependency-closure.mjs";
-import { resolveDesktopProductIdentity } from "../../../scripts/product-identity.mjs";
+import { resolveBuildProductIdentity } from "../../../scripts/product-identity.mjs";
 import {
   findDesktopNativePackageViolations,
   parseAsarListWithPackState,
@@ -44,7 +44,8 @@ const DEFAULT_TARGET_OS = "mac";
 const DEFAULT_TARGET_ARCH = "arm64";
 const desktopDistDir = process.env.ZCODE_DESKTOP_DIST_DIR || "dist";
 const desktopDistRoot = resolve(desktopRoot, desktopDistDir);
-const desktopProductIdentity = resolveDesktopProductIdentity(process.env);
+// 构建期身份单点：内部套 fork 身份默认值，单独调用本脚本也自给自足。
+const desktopProductIdentity = resolveBuildProductIdentity(process.env);
 
 const osAliasMap = new Map([
   ["mac", "mac"],

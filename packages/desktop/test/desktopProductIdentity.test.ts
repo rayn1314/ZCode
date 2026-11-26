@@ -4,6 +4,9 @@ import { resolve } from "node:path";
 
 import {
   desktopProductIdentities,
+  resolveBuildProductFlavor,
+  resolveBuildProductIdentity,
+  resolveBuildProductIdentityForFlavor,
   resolveDesktopArtifactSuffix,
   resolveDesktopProductFlavor,
   resolveWindowsAppUserModelId,
@@ -119,5 +122,56 @@ describe("desktop product identity", () => {
 
   it("开发态继续使用独立 AUMID，避免污染打包版 Shell 身份", () => {
     expect(resolveWindowsAppUserModelId({}, { isPackaged: false })).toBe("cn.aminer.zcode");
+  });
+
+  // 2026-11-26 事故回归：构建入口直接调 resolveDesktopProductIdentity() 时，fork 仓库
+  // 裸跑构建（env 干净）会烤出官方空后缀 bundle，远端数据根漂进空目录。构建期身份单点
+  // 必须先套 fork 身份默认值，且不得污染纯函数语义与被传入的 env。
+  describe("构建期身份单点", () => {
+    it("干净 env 走 fork 自建身份，裸跑任何构建都不再漏 -rayn", () => {
+      expect(resolveBuildProductIdentity({}).dataRootSuffix).toBe("-rayn");
+      expect(resolveBuildProductIdentity({}).appId).toBe("dev.zcode.app.rayn");
+      // flavor 同源套默认：ZCODE_PREVIEW_IDENTITY=1 让自建包走 preview flavor，
+      // 不参与官方强制更新链（fork-build-env.mjs 的隔离意图）。
+      expect(resolveBuildProductIdentity({ ZCODE_ENV: "production" }).flavor).toBe("preview");
+      expect(resolveBuildProductFlavor({ ZCODE_ENV: "production" })).toBe("preview");
+    });
+
+    it("显式身份覆盖优先，官方风格构建仍可得空后缀", () => {
+      // 逃生阀：ZCODE_FORK_IDENTITY=0 不套 fork 默认值。注意直接传官方 appId 得不到
+      // 空后缀——上游 resolveDataRootSuffix 对任何身份覆盖都派生后缀（末段 app → `-app`），
+      // 禁用默认值才是官方形态的正路。
+      expect(
+        resolveBuildProductIdentity({
+          ZCODE_FORK_IDENTITY: "0",
+          ZCODE_ENV: "production",
+        }).dataRootSuffix,
+      ).toBe("");
+      expect(
+        resolveBuildProductIdentity({
+          ZCODE_PRODUCT_NAME: "ZCode Rayn",
+          ZCODE_ENV: "production",
+        }).dataRootSuffix,
+      ).toBe("-rayn");
+    });
+
+    it("不修改调用方传入的 env 对象", () => {
+      const env = { ZCODE_ENV: "production" };
+      resolveBuildProductIdentity(env);
+      expect(env).toEqual({ ZCODE_ENV: "production" });
+    });
+
+    it("flavor 版供桌面构建使用：身份套 fork 默认，flavor 由调用方决定", () => {
+      // 桌面 flavor 决定更新入口等语义，不能被身份默认值里的 ZCODE_PREVIEW_IDENTITY 污染。
+      expect(resolveBuildProductIdentityForFlavor("production", {}).dataRootSuffix).toBe("-rayn");
+      expect(resolveBuildProductIdentityForFlavor("preview", {}).dataRootSuffix).toBe("-rayn");
+      expect(resolveBuildProductIdentityForFlavor("production", {}).flavor).toBe("production");
+    });
+
+    it("纯函数层不受 fork 默认值影响（上游官方语义保持不变）", () => {
+      expect(resolveDesktopProductIdentity({ ZCODE_ENV: "production" })).toBe(
+        desktopProductIdentities.production,
+      );
+    });
   });
 });

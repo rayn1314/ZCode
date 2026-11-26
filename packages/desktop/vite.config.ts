@@ -10,8 +10,8 @@ import { pdfJsCMapsPlugin } from "../ui/vite/pdfJsCMapsPlugin.js";
 import { getBuildMetadata } from "./scripts/build-metadata.mjs";
 import { materialIconsIndexPlugin } from "../../scripts/material-icons-index-plugin.mjs";
 import {
-  resolveDesktopProductFlavor,
-  resolveDesktopProductIdentityForFlavor,
+  resolveBuildProductFlavor,
+  resolveBuildProductIdentityForFlavor,
 } from "../../scripts/product-identity.mjs";
 
 // 动态加载仓库根的构建工具，避免配置打包后其 import.meta.dirname 被重定位到 desktop。
@@ -208,13 +208,15 @@ export default defineConfig(({ command, mode }) => {
   const repoRoot = resolve(__dirname, "../..");
   const zcodeEnv = resolveZCodeEnv(env.ZCODE_ENV);
   // 安装包身份与后端环境分轴；renderer 用它决定是否展示更新入口。
-  const zcodeProductFlavor = resolveDesktopProductFlavor({
+  // flavor 走构建期单点：fork 仓库裸跑 renderer 构建也套身份默认值，与 tsup 一致。
+  const zcodeProductFlavor = resolveBuildProductFlavor({
     ...process.env,
     ...env,
     ZCODE_ENV: zcodeEnv,
   });
   // 产品身份（应用名 / appId）允许下游覆盖，与 tsup 保持同一份解析结果。
-  const zcodeProductIdentity = resolveDesktopProductIdentityForFlavor(zcodeProductFlavor, {
+  // 走构建期身份单点：fork 仓库裸跑 renderer 构建也带 -rayn，不依赖外层恰好设过 ZCODE_APP_ID。
+  const zcodeProductIdentity = resolveBuildProductIdentityForFlavor(zcodeProductFlavor, {
     ...process.env,
     ...env,
     ZCODE_ENV: zcodeEnv,

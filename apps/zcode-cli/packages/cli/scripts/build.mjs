@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import sharedPackage from "../../../../../packages/shared/package.json" with { type: "json" };
 import { stageBuiltinProviderConfig } from "../../../../../scripts/builtin-provider-config.mjs";
-import { resolveDesktopProductIdentity } from "../../../../../scripts/product-identity.mjs";
+import { resolveBuildProductIdentity } from "../../../../../scripts/product-identity.mjs";
 import { stageThirdPartyNotices } from "../../../../../scripts/third-party-notices.mjs";
 
 const cliRoot = resolve(import.meta.dirname, "..");
@@ -186,8 +186,9 @@ export const buildCli = async ({
       __CLI_VERSION__: JSON.stringify(cliVersion),
       // 数据根后缀随产品身份注入。CLI 会脱离桌面宿主独立运行（不经宿主下发 ZCODE_DATA_ROOT），
       // 若此常量缺失，@zcode/shared 的 ZCODE_DATA_ROOT_SUFFIX 恒为空串，自建构建会回落到
-      // 官方数据根 `{home}/.zcode` 与官方进程串台。取值来源与桌面构建同一份（scripts/product-identity.mjs）。
-      __ZCODE_DATA_ROOT_SUFFIX__: JSON.stringify(resolveDesktopProductIdentity(env).dataRootSuffix),
+      // 官方数据根 `{home}/.zcode` 与官方进程串台。取值走构建期身份单点：fork 仓库裸跑
+      // agent bundle 构建也带 -rayn，不依赖外层恰好设过 ZCODE_APP_ID。
+      __ZCODE_DATA_ROOT_SUFFIX__: JSON.stringify(resolveBuildProductIdentity(env).dataRootSuffix),
     },
     entryPoints: [resolve(cliDirectory, "src/main.ts")],
     // Ink 7 and yoga-layout use top-level await, so the CJS CLI bundle loads the TUI

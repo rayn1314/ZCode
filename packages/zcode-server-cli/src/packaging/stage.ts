@@ -1,5 +1,6 @@
 import { access, chmod, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createRuntimeManifest, type ServerTarget } from "../runtime/manifest.js";
 import { SERVER_CREDENTIAL_FORMAT } from "../contracts.js";
 import {
@@ -12,6 +13,7 @@ import {
   resolveProductionPackageClosure,
 } from "./stageDependencies.js";
 import { createComponentArchive, hashPaths, runPackagingCommand } from "./stageArchives.js";
+import { assertRemoteBundleIdentity, type RemoteBundleIdentitySource } from "./bundleIdentity.js";
 
 export { collectBareModuleSpecifiers, isNodePtyRuntimePath, resolveProductionPackageClosure };
 
@@ -222,11 +224,12 @@ export async function stageRelease(options: StageOptions): Promise<StagedRelease
   }
 
   // 入口 bundle 与 sourcemap 同名复制，文件名必须与 cli.ts 的相对路径解析保持一致。
-  const bundleSources: string[] = [];
+  // 收集时带归档内相对名：裸导入扫描与归档前身份校验共用这一份（bundleIdentity.ts）。
+  const bundleSources: RemoteBundleIdentitySource[] = [];
   for (const entryName of ["server-cli.js", "server-core.js"]) {
     const sourcePath = join(options.distDir, entryName);
     const contents = await readFile(sourcePath, "utf8");
-    bundleSources.push(contents);
+    bundleSources.push({ name: `runtime/${entryName}`, source: contents });
     await writeFile(join(runtimeDir, entryName), contents, "utf8");
   }
   await writeFile(
@@ -254,7 +257,21 @@ export async function stageRelease(options: StageOptions): Promise<StagedRelease
     (relativePath) => BUNDLED_SKILL_PACK_TOP_LEVEL_PATHS.includes(relativePath.split(sep)[0] ?? ""),
   );
   // Agent bundle 是第三个实际运行入口；只扫描 Server bundle 会漏掉外置的 TUI/Playwright。
-  bundleSources.push(await readFile(options.agentBundlePath, "utf8"));
+  bundleSources.push({
+    name: "runtime/zcode.cjs",
+    source: await readFile(options.agentBundlePath, "utf8"),
+  });
+
+  // 归档前身份硬校验：三个可执行 bundle 的编译期后缀必须与构建期身份一致。
+  // 2026-11-26 事故即无身份 server bundle 进部署链，数据根漂进空目录且零报错；
+  // 运行时注入只兜底数据根，资产侧根因在此拦死。期望值由构建期身份单点给出，
+  // 与 tsup.config.ts 烤 define 时同一来源，任何一侧漂移都会在此失败。
+  // distDir 恒为 <packageRoot>/dist，向上两级即仓库根。
+  const { resolveBuildProductIdentity } = (await import(
+    pathToFileURL(join(resolve(dirname(options.distDir), "../.."), "scripts/product-identity.mjs"))
+      .href
+  )) as { resolveBuildProductIdentity: () => { dataRootSuffix: string } };
+  assertRemoteBundleIdentity(bundleSources, resolveBuildProductIdentity().dataRootSuffix);
 
   const nodeTargetPath = join(
     runtimeDir,
@@ -266,8 +283,8 @@ export async function stageRelease(options: StageOptions): Promise<StagedRelease
   // runtime/node_modules 以产物扫描为事实源：bundle 引用什么就装什么（含传递依赖），
   // 不使用 tsup external 声明列表，避免声明与实际引用漂移。
   const referencedPackages = new Set<string>();
-  for (const source of bundleSources) {
-    for (const name of collectBareModuleSpecifiers(source)) referencedPackages.add(name);
+  for (const bundle of bundleSources) {
+    for (const name of collectBareModuleSpecifiers(bundle.source)) referencedPackages.add(name);
   }
   const rawClosure = await resolveProductionPackageClosure(
     [...referencedPackages],
