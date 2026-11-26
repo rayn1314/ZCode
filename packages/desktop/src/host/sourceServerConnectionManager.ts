@@ -356,13 +356,15 @@ function buildCompatibilityState(
       upgradeTarget: result.upgradeTarget,
     };
   }
-  if (result.updateAvailable) {
+  if (result.updateAvailable && result.upgradeTarget) {
+    // 方向统一由共享判定给出：同版本但构建不同（staleBuild）时 newerEndpoint 是 "equal"，
+    // 就地推导会错指成 controller，让用户以为该更新客户端。
     return {
       updateAvailability: "available",
       currentVersion: result.olderVersion,
       availableVersion: result.newerVersion,
       minimumVersion: result.requiredMinimumVersion,
-      upgradeTarget: result.newerEndpoint === "controller" ? "server" : "controller",
+      upgradeTarget: result.upgradeTarget,
     };
   }
   return {

@@ -20,14 +20,20 @@ export const ZCODE_MIN_COMPATIBLE_VERSION =
 export const SOURCE_SERVER_LIFECYCLE_CONTROL_MIN_VERSION = "3.17.0";
 
 /**
- * 构建内容的身份标识：只取 commit，不取构建时间。
+ * 构建修订号（commit）：只用于回答「远端是不是旧构建」，不参与兼容判定。
  *
- * Bug 原因（2026-11-24）：客户端与云机 server 是两个独立产物，`productVersion` 同为 3.18.2 时
- * 实际命令集可以完全不同（客户端含 `setSubagentModelOverride`，云机产物里没有）。兼容门禁只比
+ * 事故背景（2026-11-24）：客户端与云机 server 是两个独立产物，`productVersion` 同为 3.18.2 时
+ * 实际命令集可以完全不同（客户端含 `setSubagentModelOverride`，云机产物里没有），兼容门禁只比
  * semver 会恒判兼容，客户端发旧 server 不认识的命令后只弹出通用的「保存失败」。
  *
- * 只用 commit 而不是「commit + 构建时间」：时间每次构建都变，desktop 与 server 即便同源也会被判
- * 不一致，门禁会变成永远提示升级。commit 恰好表达「代码内容是不是同一份」。
+ * 为什么用 commit 而不是「commit + 构建时间」：时间每次构建都变，同源两端也会被判不一致，
+ * 门禁会变成永远提示升级。
+ *
+ * 为什么 commit 不能当硬门禁（2026-11-27 修正）：commit 在每次提交时都变，文档、界面、构建脚本
+ * 的改动也会让它变。实测云机 4.0.0 产物烘的是 `19212f0a`、客户端头部已是 `7a8c182b`，两者协议面
+ * 完全一致；若按 commit 硬拦，用户每次重新打包都必须先传一份上百 MB 的服务端归档才能再连上。
+ * 因此硬门禁改用 `protocolSurface`（见 `./protocol-surface.ts`），commit 差异只降级为「有新构建」
+ * 的可连接提示。
  */
 export const ZCODE_BUILD_ID: string =
   ZCODE_COMMIT && ZCODE_COMMIT !== "unknown" ? ZCODE_COMMIT : "";
@@ -39,6 +45,8 @@ export const compatibilityManifestSchema = z
     minCompatibleVersion: z.string().trim().min(1),
     // 可选：旧端没有该字段时退化为 semver 判定，不能被判成不兼容。
     buildId: z.string().trim().min(1).optional(),
+    // 协议面指纹（命令名 + 协议方法名）。旧端没有该字段时退回 semver，不判死。
+    protocolSurface: z.string().trim().min(1).optional(),
   })
   .strict();
 
@@ -48,16 +56,16 @@ export function createCompatibilityManifest(
   productVersion = ZCODE_VERSION,
   minCompatibleVersion = ZCODE_MIN_COMPATIBLE_VERSION,
   buildId = ZCODE_BUILD_ID,
+  protocolSurface?: string,
 ): CompatibilityManifest {
   return compatibilityManifestSchema.parse({
     schemaVersion: 1,
     productVersion,
     minCompatibleVersion,
     ...(buildId ? { buildId } : {}),
+    ...(protocolSurface ? { protocolSurface } : {}),
   });
 }
-
-export const ZCODE_COMPATIBILITY_MANIFEST = Object.freeze(createCompatibilityManifest());
 
 interface ParsedVersion {
   major: number;
@@ -118,10 +126,19 @@ export interface SourceServerCompatibilityResult {
   olderVersion: string;
   requiredMinimumVersion: string;
   /**
-   * 内容身份判定结果。`mismatch` 表示两端是同号但内容不同的构建，必须更新；
-   * `unknown` 表示至少一端是旧产物、没有 buildId，只能退回 semver 判定。
+   * 协议面判定结果。`mismatch` 表示两端命令集不同（对端不认识本端会发的命令，必须更新）；
+   * `unknown` 表示至少一端是旧产物、没有 `protocolSurface`，只能退回 semver 判定。
    */
   contentIdentity: "match" | "mismatch" | "unknown";
+  /** 两端 `buildId`（commit）不同。只表示「远端或本地不是同一份构建」，可以连接。 */
+  staleBuild: boolean;
+}
+
+/** 该更新哪一端：按 semver 定方向，同号一律指向 server（它是后部署的一方）。 */
+function resolveUpgradeTarget(comparison: number): "controller" | "server" {
+  if (comparison > 0) return "server";
+  if (comparison < 0) return "controller";
+  return "server";
 }
 
 export function evaluateSourceServerCompatibility(
@@ -133,44 +150,46 @@ export function evaluateSourceServerCompatibility(
   const newer = comparison >= 0 ? controller : server;
   const older = comparison >= 0 ? server : controller;
 
-  // 内容身份优先：同号不同内容时 semver 判定会说「兼容」，正是这个盲区让客户端发新命令给旧产物。
-  // 两端都有 buildId 才比较；旧端缺字段时保持原 semver 语义，不把旧版本一律判死。
-  const bothHaveBuildId = Boolean(controller.buildId && server.buildId);
-  const contentIdentity: SourceServerCompatibilityResult["contentIdentity"] = bothHaveBuildId
-    ? controller.buildId === server.buildId
+  // 硬门禁是协议面：两端命令集不同时 semver 判定会说「兼容」，正是这个盲区让客户端把旧产物
+  // 不认识的命令发出去。旧端没有该字段时保持原 semver 语义，不把旧版本一律判死。
+  const bothHaveSurface = Boolean(controller.protocolSurface && server.protocolSurface);
+  const contentIdentity: SourceServerCompatibilityResult["contentIdentity"] = bothHaveSurface
+    ? controller.protocolSurface === server.protocolSurface
       ? "match"
       : "mismatch"
     : "unknown";
 
+  // commit 差异只降级为「有新构建」提示：它不代表协议不通，不能让它挡住连接。
+  const staleBuild = Boolean(
+    controller.buildId && server.buildId && controller.buildId !== server.buildId,
+  );
+
   if (contentIdentity === "mismatch") {
-    // 方向按 semver：controller 更新就升级 server，反之升级 controller。
-    // semver 相同时（comparison === 0）默认指向 server：它是后部署的一方，客户端通常已经是最新构建。
-    const upgradeTarget: "controller" | "server" =
-      comparison > 0 ? "server" : comparison < 0 ? "controller" : "server";
     return {
       compatible: false,
       updateAvailable: true,
       newerEndpoint,
-      upgradeTarget,
+      upgradeTarget: resolveUpgradeTarget(comparison),
       newerVersion: newer.productVersion,
       olderVersion: older.productVersion,
       requiredMinimumVersion: newer.minCompatibleVersion,
       contentIdentity,
+      staleBuild,
     };
   }
 
   const compatible =
     compareCompatibilityVersions(older.productVersion, newer.minCompatibleVersion) >= 0;
+  const updateAvailable = comparison !== 0 || staleBuild;
   return {
     compatible,
-    updateAvailable: comparison !== 0,
+    updateAvailable,
     newerEndpoint,
-    ...(!compatible
-      ? { upgradeTarget: comparison >= 0 ? ("server" as const) : ("controller" as const) }
-      : {}),
+    ...(updateAvailable || !compatible ? { upgradeTarget: resolveUpgradeTarget(comparison) } : {}),
     newerVersion: newer.productVersion,
     olderVersion: older.productVersion,
     requiredMinimumVersion: newer.minCompatibleVersion,
     contentIdentity,
+    staleBuild,
   };
 }
