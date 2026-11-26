@@ -35,11 +35,11 @@ automation 的权威调度描述，`scheduleRule` 字段承载首轮时刻（`st
 _Avoid_: 用 `cronExpr` 反推间隔与首轮时刻；把 `endAt` 当 `deadlineMs`
 
 **执行属主 / 点火属主（Execution vs Ignition Ownership）**:
-automation 行同时携带两个环境概念：**目标 workspace**（`workspacePath` + `workspaceIdentity`，任务在哪台机器/哪个目录执行）与**点火者**（跑 `claimDue` 的那个进程）。规则是「执行属主 = 目标环境，点火属主 = 调度器所在环境」：同一环境只允许一个 dispatch 循环，`claimDue` 只认自己库里的行。判据详见 [ADR 0005](docs/adr/0005-remote-workspace-execution-ownership.md)。
+automation 行同时携带两个环境概念：**目标 workspace**（`workspacePath` + `workspaceIdentity`，任务在哪台机器/哪个目录执行）与**点火者**（跑 `claimDue` 的那个进程）。规则是「执行属主 = 目标环境，点火属主 = 调度器所在环境」：**行落在目标环境的库里，由该环境的循环点火**（远端项目 → 云机 `tasks-index`，桌面关着也照跑）。同一环境通常只有一个 dispatch 循环；同机桌面与 Source Server 共用一份 `tasks-index` 是例外，互斥靠 `claim_owner` + `claim_heartbeat_at` 心跳租约而不是「应该只有一个」。判据详见 [ADR 0005](docs/adr/0005-remote-workspace-execution-ownership.md)。
 _Avoid_: 把「在远端执行」当成「在远端点火」；用「是不是远端」当唯一判据决定能力开关
 
 **服务通道（Service Channel）**:
-UI 取服务只有两条通道：`useBaseWorkspaceServices()` = **本机权威**（automation CRUD、off-peak、跨 workspace 查询、管理面），`useWorkspaceServices(target)` = **目标 workspace 的执行服务**（任务/会话/goal/文件/终端/模型目录）。提交路径禁止「用当前 tab 的服务 + 参数里塞别的 workspace 路径」。
+UI 取服务只有两条通道：`useBaseWorkspaceServices()` = **本机环境**（本机 automation 行、off-peak、跨 workspace 查询、全局设置），`useWorkspaceServices(target)` = **目标 workspace 的执行服务**（任务/会话/goal/文件/终端/模型目录）。automation 的写通道按**行/目标的归属环境**选，不按当前 tab。提交路径禁止「用当前 tab 的服务 + 参数里塞别的 workspace 路径」。
 _Avoid_: 新造第三套解析器；用 `useServices()` 写跨环境数据
 
 **环境（Host Environment）**:

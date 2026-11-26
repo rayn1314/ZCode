@@ -57,29 +57,29 @@
 
 ## 总览
 
-| ID      | 严重度 | 类别      | 问题摘要                                                                                              | 置信度       | 状态   |
-| ------- | ------ | --------- | ----------------------------------------------------------------------------------------------------- | ------------ | ------ |
-| RWS-001 | P0     | 点火属主  | 远端 tab 创建的 automation 落在云机库，无人消费                                                       | 高风险待复现 | 待验证 |
-| RWS-002 | P1     | 点火属主  | 多窗口派发恒取首个 host，远端会话在别窗即失败                                                         | 已确认       | 修复中 |
-| RWS-003 | P1     | 点火属主  | 无窗口时派发停摆且界面无提示                                                                          | 已确认       | 待验证 |
-| RWS-004 | P2     | 点火属主  | P1 调度循环已下沉到 services，但仅桌面 scheduler 装配；云机仍无循环消费者与进程内执行器               | 已确认       | 修复中 |
-| RWS-005 | P2     | 点火属主  | 闲时任务入口隐藏但资格查询仍打到远端 host                                                             | 已确认       | 待验证 |
-| RWS-006 | P2     | UI 专属   | CUA 在远端 workspace 关闭                                                                             | 已确认       | 不修复 |
-| RWS-007 | P2     | UI 专属   | 插件 UI 面板在远端 workspace 整体关闭                                                                 | 已确认       | 待修复 |
-| RWS-008 | P2     | UI 专属   | 工作流产物「在工作区显示 / 浏览器打开」远端不可用                                                     | 已确认       | 待修复 |
-| RWS-009 | P2     | UI 专属   | 「在文件管理器中显示」对 SSH/Docker 关闭（WSL 例外）                                                  | 已确认       | 待修复 |
-| RWS-010 | P2     | UI 专属   | 「打开方式」按远端类型收窄，Docker 全空                                                               | 已确认       | 待修复 |
-| RWS-011 | P2     | UI 专属   | 媒体预览 loopback 代理对 `server` 型远端不启用                                                        | 已确认       | 待修复 |
-| RWS-012 | P2     | UI 专属   | Browser 录制本身在桌面，只有产物上传可走远端                                                          | 已确认       | 待修复 |
-| RWS-013 | P0     | Host 归属 | 自动化创建按「当前 tab」提交，不按「目标项目」（含远端 projectId 归属）                               | 已确认       | 待验证 |
-| RWS-014 | P0     | Host 归属 | Goal 创建同款：本机路径发给远端 host                                                                  | 已确认       | 待验证 |
-| RWS-015 | P1     | Host 归属 | 压缩设置注释称 Local Host，实现随远端漂移                                                             | 已确认       | 待验证 |
-| RWS-016 | P1     | Host 归属 | 用量账本未固定本机 host（本机权威已定，UI 未落实）                                                    | 已确认       | 待修复 |
-| RWS-017 | P2     | Host 归属 | 命令中心会话搜索 `scope:"host"` 只匹配本机会话                                                        | 已确认       | 待修复 |
-| RWS-018 | P1     | 协议面    | 自动化协议 create/update 丢弃 `catchUpMissed`，回读投影也丢 `objective`/`deadlineMs`                  | 已确认       | 待验证 |
-| RWS-019 | P1     | 协议面    | 历史缺口：协议 create 不接受 `scheduleRule`；当前协议能力已补齐，有回归测试，待运行验证               | 已确认       | 待验证 |
-| RWS-020 | P2     | 协议面    | 历史缺口：协议 update 缺 `modelSelection`/`mode`、create/update 缺 `endAt`；当前已补齐，待运行验证    | 已确认       | 待验证 |
-| RWS-021 | P2     | 协议面    | CLI `automation-port` 通道比协议 schema 更窄（不发 `catchUpMissed`/`objective`/`deadlineMs`/`endAt`） | 已确认       | 待修复 |
+| ID      | 严重度 | 类别      | 问题摘要                                                                                              | 置信度 | 状态   |
+| ------- | ------ | --------- | ----------------------------------------------------------------------------------------------------- | ------ | ------ |
+| RWS-001 | P0     | 点火属主  | 远端项目的 automation 现已落云机库并由云机循环点火；桌面只做查询                                      | 已确认 | 已修复 |
+| RWS-002 | P1     | 点火属主  | 多窗口派发恒取首个 host，远端会话在别窗即失败                                                         | 已确认 | 修复中 |
+| RWS-003 | P1     | 点火属主  | 无窗口时派发停摆且界面无提示                                                                          | 已确认 | 待验证 |
+| RWS-004 | P2     | 点火属主  | 云机循环与派发执行器已落地，行归属按环境写入；只剩同机共库边界说明                                    | 已确认 | 已修复 |
+| RWS-005 | P2     | 点火属主  | 闲时任务入口隐藏但资格查询仍打到远端 host                                                             | 已确认 | 待验证 |
+| RWS-006 | P2     | UI 专属   | CUA 在远端 workspace 关闭                                                                             | 已确认 | 不修复 |
+| RWS-007 | P2     | UI 专属   | 插件 UI 面板在远端 workspace 整体关闭                                                                 | 已确认 | 待修复 |
+| RWS-008 | P2     | UI 专属   | 工作流产物「在工作区显示 / 浏览器打开」远端不可用                                                     | 已确认 | 待修复 |
+| RWS-009 | P2     | UI 专属   | 「在文件管理器中显示」对 SSH/Docker 关闭（WSL 例外）                                                  | 已确认 | 待修复 |
+| RWS-010 | P2     | UI 专属   | 「打开方式」按远端类型收窄，Docker 全空                                                               | 已确认 | 待修复 |
+| RWS-011 | P2     | UI 专属   | 媒体预览 loopback 代理对 `server` 型远端不启用                                                        | 已确认 | 待修复 |
+| RWS-012 | P2     | UI 专属   | Browser 录制本身在桌面，只有产物上传可走远端                                                          | 已确认 | 待修复 |
+| RWS-013 | P0     | Host 归属 | 自动化创建按「目标项目所属环境」提交，行归属跟随环境（2026-11-27 已切换）                             | 已确认 | 已修复 |
+| RWS-014 | P0     | Host 归属 | Goal 创建同款：本机路径发给远端 host                                                                  | 已确认 | 待验证 |
+| RWS-015 | P1     | Host 归属 | 压缩设置注释称 Local Host，实现随远端漂移                                                             | 已确认 | 待验证 |
+| RWS-016 | P1     | Host 归属 | 用量账本未固定本机 host（本机权威已定，UI 未落实）                                                    | 已确认 | 待修复 |
+| RWS-017 | P2     | Host 归属 | 命令中心会话搜索 `scope:"host"` 只匹配本机会话                                                        | 已确认 | 待修复 |
+| RWS-018 | P1     | 协议面    | 自动化协议 create/update 丢弃 `catchUpMissed`，回读投影也丢 `objective`/`deadlineMs`                  | 已确认 | 待验证 |
+| RWS-019 | P1     | 协议面    | 历史缺口：协议 create 不接受 `scheduleRule`；当前协议能力已补齐，有回归测试，待运行验证               | 已确认 | 待验证 |
+| RWS-020 | P2     | 协议面    | 历史缺口：协议 update 缺 `modelSelection`/`mode`、create/update 缺 `endAt`；当前已补齐，待运行验证    | 已确认 | 待验证 |
+| RWS-021 | P2     | 协议面    | CLI `automation-port` 通道比协议 schema 更窄（不发 `catchUpMissed`/`objective`/`deadlineMs`/`endAt`） | 已确认 | 待修复 |
 
 ---
 
@@ -106,9 +106,11 @@
 （[r3-remote-automation-plan.md](../testing/r3-remote-automation-plan.md) §2「Feature Summary 与范围发现」）。
 本条登记的是「现在决定纳入范围」之后的实现缺口，处置依据见 ADR 0005。
 
-**处置（本轮）**：按 ADR 第 1 条，automation CRUD 一律打本机权威 host，target 作为数据；
-远端 tab 的面板读写的就是本机库（沿用 `listAllAutomations` 的全局视图，行自带目标身份）。
-云机库里已存在的历史行不迁移，随云机数据根自身生命周期（登记在下方「遗留」）。
+**处置（2026-11-27 已修复）**：两半都补齐了——
+(1) 云机侧有了消费者：`createServerAutomationRuntime` 在 `standalone-server` 装配循环，
+执行器直接调本进程 `IZCodeTaskService`（见 [automation-remote-ownership.md](../../packages/services/spec/automation-remote-ownership.md)）；
+(2) 行归属改为跟随目标环境：远端项目的行写云机库并由云机点火，桌面与手机只做查询与派发记录。
+中间那版「CRUD 一律打本机权威」是过渡修法，已被 P3 取代，不要再照它实现。
 
 ### RWS-002 多窗口派发恒取首个 host
 
@@ -141,7 +143,7 @@
 
 **处置**：错误落到 automation 行并显示在卡片上，避免「列表躺着不动」。
 
-### RWS-004 云机接线未完成：循环仅桌面装配（原题：SSH stdio server 随连接退出）
+### RWS-004 云机循环与派发执行器（2026-11-27 已修复；原题：SSH stdio server 随连接退出）
 
 **历史问题与当前进度**：原题“SSH stdio server 随连接退出”已被取证推翻。
 `packages/server/src/stdio-lifecycle.ts:100-106` 表明 stdio 不按空闲退出，且生产连接根本不走前台
@@ -150,14 +152,16 @@ stdio：桌面连接是 probe `status.json` → 必要时 `serve --daemon`
 `packages/server/src/source-server/transportAdapter.ts:431`），daemon 由 OS 用户服务或脱离式
 supervisor 保活（`zcode-server-cli/src/cli.ts:298-381`）。
 
-P1 调度循环已从桌面进程下沉到 `packages/services/src/session/automationSchedulerLoop.ts:485,493`，
-executor 由宿进程注入；桌面 scheduler 已改为薄壳。**云机接线尚未完成**：当前只有桌面
-`packages/desktop/src/scheduler/index.ts:91-118` 装配循环，`packages/services/src/node.ts` 只导出
-循环工厂，`packages/server/src` 与 `packages/zcode-server-cli/src` 没有 automation 循环消费者或
-进程内执行器。常驻 daemon 不等于会消费任务，云机仍不会自行 claim。
+**修复结果**：云机侧有了消费者——`createServerAutomationRuntime`
+（`packages/services/src/session/automationRuntime.ts`）在 `createLocalServices` 里按
+`automationSchedulerEnabled` 装配（缺省 `standalone-server` 为真，stdio 入口显式关闭），
+执行器直接调本进程 `IZCodeTaskService`；派发参数整形与桌面共用
+`packages/services/src/session/automationRunDispatch.ts`。同机共库的互斥由
+`claim_owner` + `claim_heartbeat_at` 心跳租约承担（迁移 `0011_automation_claim_lease`）。
 
-**决策依据**：ADR 第 4 条已更正原判断；终局形态与实施阶段见
-[云机常驻与调度下沉方案](remote-automation-scheduler-sinking-plan.md)。
+**决策依据**：ADR 第 4 条已更正原判断；终局形态、实施结果与偏差见
+[云机常驻与调度下沉方案](remote-automation-scheduler-sinking-plan.md) 第七节，
+契约见 [automation-remote-ownership.md](../../packages/services/spec/automation-remote-ownership.md)。
 
 ### RWS-005 闲时任务：入口隐藏但查询仍打到远端 host
 
@@ -235,8 +239,9 @@ Electron `BrowserWindow` + Chromium 捕获指定 WebFrameMain；产物上传可�
 `reconcileAutomationWorkspaceSelectionKey` 在候选里找不到首选时回落到 `options[0]`
 （第一个本地项目）。
 **行为**：远端 tab 新建 → 目标静默变成第一个本机项目；或选中本机项目 → 本机路径发往云机。
-**处置（本轮）**：提交打本机权威 host；候选放宽为「本机项目 + 在线远端项目（带 identity）」，
-off-peak 表单保持仅本机。
+**处置（2026-11-27 已修复）**：提交按「选中项目所属环境」选通道，先在远端解出 projectId 归属
+再写对应库；候选项目来自项目目录（含离线项目），当前 tab 只作补充。行归属跟着目标环境走，
+本机不再假装是唯一权威。中间那版「打本机权威 host + 候选放宽」已被 P3 取代。
 
 ### RWS-014 Goal 创建同款（P0）
 
@@ -340,16 +345,16 @@ create/update 从不发送 `catchUpMissed` / `objective` / `deadlineMs` / `endAt
 
 范围：RWS-001 / 002(部分) / 003 / 005 / 013 / 014 / 015 / 018。
 
-| 项            | 落地内容                                                                                                                                                                    | 验证                                                                                           |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| RWS-001 / 013 | `AutomationsSection` 的 automation 通道固定本机权威（CRUD/列表/运行/启停/删除/runs），目标只作为数据；候选项目放宽为「本机 + 在线远端（带 identity）」，off-peak 保持仅本机 | `automationAuthorityOwnership`、`automationProjectOptions`、`automationsPopulatedListFidelity` |
-| RWS-013       | 首选目标不在候选里时**明确置空**并禁用提交，不再回落第一个本地项目（`reconcileAutomationWorkspaceSelectionKey` 新增 `"none"` 档）                                           | `automationWorkspaceSelection`                                                                 |
-| RWS-013       | 会话候选与模型目录按 **target** 取服务，不再用当前 tab 的服务配别的路径                                                                                                     | `automationAuthorityOwnership`                                                                 |
-| RWS-014       | Goal 表单按 target 解析服务列表并把 `agentService` 随提交载荷下发；选中本机项目不再丢 identity                                                                              | `automationAuthorityOwnership`                                                                 |
-| RWS-015       | 压缩设置显式注入本机权威通道，与既有注释一致                                                                                                                                | 同上                                                                                           |
-| RWS-005       | off-peak 资格查询固定本机权威                                                                                                                                               | `useOffPeakEligibility`                                                                        |
-| RWS-018       | 协议 create/update 与回读投影补齐字段                                                                                                                                       | `automationProtocolCatchUp`（3 例）                                                            |
-| RWS-002/003   | 卡片显示派发失败原因（`automation.last_error` 已有，不新增字段），远端未连接/无可用窗口映射成可读文案                                                                       | `automationFailureReason`                                                                      |
+| 项            | 落地内容                                                                                                                                                                           | 验证                                                               |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| RWS-001 / 013 | ~~`AutomationsSection` 的 automation 通道固定本机权威~~（**已被 2026-11-27 的 P3 取代**：写通道按行来源/目标环境路由）；候选项目放宽为「本机 + 在线远端（带 identity）」这一点保留 | `automationEnvironmentRouting`、`automationsPopulatedListFidelity` |
+| RWS-013       | 首选目标不在候选里时**明确置空**并禁用提交，不再回落第一个本地项目（`reconcileAutomationWorkspaceSelectionKey` 新增 `"none"` 档）                                                  | `automationWorkspaceSelection`                                     |
+| RWS-013       | 会话候选与模型目录按 **target** 取服务，不再用当前 tab 的服务配别的路径                                                                                                            | `automationAuthorityOwnership`                                     |
+| RWS-014       | Goal 表单按 target 解析服务列表并把 `agentService` 随提交载荷下发；选中本机项目不再丢 identity                                                                                     | `automationAuthorityOwnership`                                     |
+| RWS-015       | 压缩设置显式注入本机权威通道，与既有注释一致                                                                                                                                       | 同上                                                               |
+| RWS-005       | off-peak 资格查询固定本机权威                                                                                                                                                      | `useOffPeakEligibility`                                            |
+| RWS-018       | 协议 create/update 与回读投影补齐字段                                                                                                                                              | `automationProtocolCatchUp`（3 例）                                |
+| RWS-002/003   | 卡片显示派发失败原因（`automation.last_error` 已有，不新增字段），远端未连接/无可用窗口映射成可读文案                                                                              | `automationFailureReason`                                          |
 
 **未做（登记如上）**：RWS-002 的「派发按 target 选窗口」仍在 `packages/desktop/src/main/index.ts`，
 本轮只做了错误可观测。RWS-019/020 的协议能力决策已在第二轮实施中落地，不再待决策；
@@ -367,15 +372,16 @@ create/update 从不发送 `catchUpMissed` / `objective` / `deadlineMs` / `endAt
 
 范围：ADR 0005 决策补充拍定的三项（列表口径、协议面、项目绑定），外加 P1（调度循环下沉）。
 
-| 项                      | 落地内容                                                                                                                                                                                                        | 验证                                                                                             |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| 列表口径                | 自动化列表按当前 workspace 过滤（身份 key = `workspaceIdentity?.trim() \|\| workspacePath`），顶部「当前项目 / 全部项目」开关；无 workspace 上下文时只读总览、不渲染开关                                        | `automationWorkspaceScope`（10 例）                                                              |
-| RWS-019 / 020           | 协议 create/update 承载结构化 `scheduleRule`，补 `endAt` / `modelSelection` / `mode` 与回读投影；两种周期载体互斥在 schema refine 直接拒（避免落成 -32603）                                                     | 已有 `automationProtocolScheduleRule` 回归测试；本次静态核对，未运行验收                         |
-| RWS-013                 | 远端目标的 automation 写远端 projectId；`prepareProjectExecution` 改 host-scoped（`resolveAutomationProjectHostId`）；卡片与编辑页按 `(hostId, projectId)` 解析项目名，解析不到退化为路径、不上屏 identity 原文 | `automationTargetProjectBinding`、`automationDispatchProjectBinding`、`automationProjectDisplay` |
-| RWS-004（原 P1，现 P2） | P1 调度循环已从桌面进程抽到 services，executor 注入；桌面 scheduler 已改为薄壳。当前仅桌面装配循环，云机接线尚未完成                                                                                            | 见 `packages/services/spec/automation-scheduler-loop.md`；云机运行验收仍缺                       |
+| 项                      | 落地内容                                                                                                                                                                                                        | 验证                                                                                                 |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 列表口径                | 自动化列表按当前 workspace 过滤（身份 key = `workspaceIdentity?.trim() \|\| workspacePath`），顶部「当前项目 / 全部项目」开关；无 workspace 上下文时只读总览、不渲染开关                                        | `automationWorkspaceScope`（10 例）                                                                  |
+| RWS-019 / 020           | 协议 create/update 承载结构化 `scheduleRule`，补 `endAt` / `modelSelection` / `mode` 与回读投影；两种周期载体互斥在 schema refine 直接拒（避免落成 -32603）                                                     | 已有 `automationProtocolScheduleRule` 回归测试；本次静态核对，未运行验收                             |
+| RWS-013                 | 远端目标的 automation 写远端 projectId；`prepareProjectExecution` 改 host-scoped（`resolveAutomationProjectHostId`）；卡片与编辑页按 `(hostId, projectId)` 解析项目名，解析不到退化为路径、不上屏 identity 原文 | `automationTargetProjectBinding`、`automationDispatchProjectBinding`、`automationProjectDisplay`     |
+| RWS-004（原 P1，现 P2） | P1 调度循环已从桌面进程抽到 services，executor 注入；桌面 scheduler 已改为薄壳。**2026-11-27 补完 P2–P4**：云机循环、共享派发执行器、行归属切换                                                                 | `automationClaimLease`、`automationRuntime`、`automationRunDispatch`、`automationEnvironmentRouting` |
 
-**仍未做**：RWS-002 多窗口派发选择策略；RWS-021 CLI `automation-port` 对齐；RWS-004 的 P2–P4
-（云机接线、行归属切换，见[下沉方案](remote-automation-scheduler-sinking-plan.md)）。
+**仍未做**：RWS-002 多窗口派发选择策略；RWS-021 CLI `automation-port` 对齐；RWS-004 残留的
+「同机 Source Server 环境里的行是否搬到 WSL 侧」——需要先有产品定论，本轮按已拍板的
+「同机 WSL 算远端、互斥靠认领持有者列」处理（见[下沉方案](remote-automation-scheduler-sinking-plan.md) 第七节）。
 
 ## 同轮附带修复（非远端范围）
 

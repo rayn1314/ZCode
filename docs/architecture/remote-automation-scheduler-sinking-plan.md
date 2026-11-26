@@ -1,6 +1,6 @@
 # 云机常驻与定时任务调度下沉：实施方案
 
-- 状态：已拍定（2026-11-09），按 P1 → P4 分阶段实施
+- 状态：已实施（P1–P4 于 2026-11-27 落地，结果与偏差见第七节）
 - 日期：2026-11-09
 - 配套决策：[ADR 0005](../adr/0005-remote-workspace-execution-ownership.md)
 - 配套台账：[远端 workspace 能力台账](remote-workspace-capability-ledger.md) RWS-004
@@ -126,3 +126,43 @@ daemon 启动即迁移就绪。所以不是重写，是**搬循环 + 接线 + �
 - 不改协议面字段（本轮协议改的是 `scheduleRule` 等，与归属无关）。
 - 不动 `resolveCronDispatchHost` 的多窗口选择策略——P1 之后桌面的派发链仍在，那条缺口
   （RWS-002）继续由台账跟踪，不和本方案混在一起。
+
+## 七、实施结果（2026-11-27）
+
+契约与不变式以 [packages/services/spec/automation-remote-ownership.md](../../packages/services/spec/automation-remote-ownership.md)
+为准，本节只记录「方案怎么落到代码、哪里与原文不同」。
+
+| 阶段 | 落点                                                                                                                  |
+| ---- | --------------------------------------------------------------------------------------------------------------------- |
+| P1   | `packages/services/src/session/automationSchedulerLoop.ts`；桌面 scheduler 为薄壳（既有）                             |
+| P2   | `packages/services/src/session/automationRuntime.ts`（云机运行时）、`automationRunDispatch.ts`（共享派发）            |
+| P2   | 装配：`createLocalServices` 按 `automationSchedulerEnabled` 门控；`createServerHostServices` 传 `standalone-server`   |
+| P3   | `packages/ui/src/settings/automationEnvironments.ts` + `store/automationManagementStore.ts`（多源合并、按行归属路由） |
+| P4   | 本节边界说明；台账 RWS-004 状态更新                                                                                   |
+
+**与原文的三处偏差**（均已验证，非妥协）：
+
+1. **迁移号是 `0011_automation_claim_lease`，不是 0009。** 0009 已被目标合并占用；列名收缩为
+   `claim_owner` + `claim_heartbeat_at`（原文示例 `claimed_by`）。租约 10 分钟，每轮 tick
+   续租自己持有的行，回收条件读心跳，老行回退 `claimed_at`。
+2. **off-peak 不进云机**：`offPeakRepo` 在循环里改为可选，云机不传，整段闲时认领/恢复跳过。
+3. **stdio 入口显式关闭**：`packages/server/src/stdioServices.ts` 传 `automationSchedulerEnabled: false`，
+   不能只靠 authority mode 推导（stdio 随桌面连接存亡）。
+
+**P4 边界（本轮的实际结论）**：
+
+- **本机 Source Server 与桌面共用 `tasks-index` 是真实形态**（`packages/services/src/project-storage/legacy-tasks.ts`
+  `reconcileLegacy` 的注释与 owner 行补齐逻辑即为证据）。两进程指向同一文件时，互斥只剩
+  「认领持有者 + 心跳租约」一道门：先到者写 owner 并持续续租，另一侧永远拿不到；持有者崩溃
+  最多一个租约周期后被回收。**这类项目的行仍不做搬迁**——要搬得先有产品定论「这台设备上的
+  WSL 项目算谁的环境」，本轮按已拍板的「同机 WSL 算远端、互斥靠持有者列」处理。
+- **离线结果可见性**：行、运行记录、会话都是云机库/云机会话的事实，桌面不复制回本机。
+  远端离线期间该来源不可读，界面给「未连接，其中的定时任务不可见」而不是空列表；重连后
+  环境端点身份变化会触发按来源重读，运行记录随行从云机重新取，即「上线后补看」。手机远控
+  在线时实时收，沿用既有远端 attachment 链路，不新增通道。
+- **不做「云机重启后无人登录也跑」**（第五节第 2 条，已拍板）。
+
+**验收证据**：`packages/services/test/automationClaimLease.test.ts`（双 claimer 指向同一库、
+崩溃后按租约回收、释放后立即可认领）、`automationRuntime.test.ts`（运行时就绪/幂等/失败分类/
+manual 派发）、`automationRunDispatch.test.ts`；UI 侧 `automationEnvironmentRouting.test.ts`
+（多源合并、单源失败不清空、按来源路由、旧行先写后删）。

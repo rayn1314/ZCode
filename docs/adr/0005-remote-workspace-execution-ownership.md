@@ -39,24 +39,26 @@ R3 测试方案把「远端 cron automation」列在「不扩展的产品范围�
 
 **1. 执行属主 = 目标环境；点火属主 = 调度器所在环境。**
 
-- **automation 是「跨环境派发记录」**：CRUD 一律落**本机权威库**（唯一 dispatcher 所在
-  的 `tasks-index`），`workspacePath` + `workspaceIdentity` 作为数据承载目标；
-  派发时按 target 解析执行服务 —— 这条路径已存在（`packages/desktop/src/host/index.ts:873`
+- **automation 是「跨环境派发记录」**：~~CRUD 一律落**本机权威库**~~（**2026-11-27 起改为
+  行落在目标环境的库**：远端项目写云机 `tasks-index`，由云机循环点火；本机项目仍写本机库。
+  过渡期那版「一律落本机库」已作废，见文末「实施结果」）。`workspacePath` + `workspaceIdentity`
+  作为数据承载目标；派发时按 target 解析执行服务 —— 这条路径已存在（`packages/desktop/src/host/index.ts:873`
   `resolveAutomationTargetServices`：命中远端 logical session 就用远端 scoped services，
   找不到且 identity 是远端身份就明确报错，**不回落本地**）。
 - **任务 / 会话 / goal 是「执行期事实」**：跟随**目标环境**的 host。
 
-于是两者不对称，且必须写死：自动化面板在远端 tab 下读写的仍是**本机库**
-（行自带 `workspacePath` + `workspaceIdentity` 标明目标），不是云机库；
-而 goal 的创建必须发给**目标项目所在** host。
+automation 与 goal 现在同向：都跟随目标环境。自动化面板在远端 tab 下读写该环境的库，
+行自带 `workspacePath` + `workspaceIdentity` 标明目标；本机旧行（目标已是远端、行还在本基库）
+由本机点火，用户下次保存时单行迁移。
 
 **2. UI 只允许两条服务通道，边界写死。**
 
 现有两个 hook 已经覆盖全部场景，**不新造第三套解析器**：
 
 - `useBaseWorkspaceServices()`（`packages/ui/src/hooks/useWorkspaceServices.tsx:129`）
-  = **本机权威**：automation CRUD、off-peak、跨 workspace 查询、管理面
-  （模型配置、迁移、压缩偏好、用量账本）。
+  = **本机环境**：本机 automation 行、off-peak、跨 workspace 查询、管理面
+  （模型配置、迁移、压缩偏好、用量账本）。automation 的写通道不固定走它，
+  而是按行/目标归属环境选（远端行列在 `packages/ui/src/settings/automationEnvironments.ts`）。
 - `useWorkspaceServices(workspacePath, remoteSessionId, workspaceIdentity, remoteTarget)`
   （同文件 `:223`）= **目标 workspace 的执行服务**：任务/会话/goal、文件、终端、模型目录。
 
@@ -98,13 +100,13 @@ R3 测试方案把「远端 cron automation」列在「不扩展的产品范围�
 
 - **远端 workspace 的定时任务可用**：桌面开着 + 该项目连着时可触发；未连接时报明确错误，
   不再静默躺在列表里。
-- **「远端 tab 建的任务永不触发」消失**：行落在本机库，纳入现有调度闭环。列表沿用既有产品行为
-  （`listAllAutomations`，全局视图展示所有项目的行），本次不改过滤口径；若日后改为按当前
-  workspace 过滤，是独立的产品决定，登记在台账遗留项。
+- **「远端 tab 建的任务永不触发」消失**：2026-11-27 起远端项目的行直接落云机库并由云机点火
+  （过渡期那版「行落本机库」已被取代）；列表是本机库 ∪ 各在线远端库的合并视图。
 - **off-peak 仍限本机**：调度与执行都要求本机资源，远端 tab 继续隐藏入口；
   但入口隐藏不等于允许查询 —— 资格查询同样要按 target 解析，不得打到远端 host。
-- **关闭桌面后云机不会继续跑任务**：本决策接受这一现状（台账 RWS-004），
-  与 VS Code 的持久 server 差距登记在案。
+- **关闭桌面后云机继续跑任务**（2026-11-27 起）：云机 Core 自己有循环与派发执行器；
+  未连接时桌面只是看不到行与记录，不是任务停了。历史结论「关闭桌面后云机不会继续跑」
+  已作废，见文末「实施结果」。
 - 新增能力时应先补 `execution` 标签再写 UI 判据；再出现「看到 remote 就关掉」的散落代码
   视为违反本 ADR。
 
@@ -154,3 +156,18 @@ R3 测试方案把「远端 cron automation」列在「不扩展的产品范围�
 
 实施阶段、风险与需要用户点头的事项见
 [云机常驻与调度下沉方案](../architecture/remote-automation-scheduler-sinking-plan.md)。
+
+## 实施结果（2026-11-27）
+
+上文三处缺口的修复已落地，契约见
+[packages/services/spec/automation-remote-ownership.md](../../packages/services/spec/automation-remote-ownership.md)：
+
+- 云机 Core 装配 `createServerAutomationRuntime`，执行器直接调本进程 `IZCodeTaskService`；
+  桌面 scheduler 循环保留，两者不会在同一进程内同时存在。
+- 行归属随目标环境：远端项目的行写云机 `tasks-index` 并由云机 `claimDue` 点火，
+  桌面与手机只查询与派发记录；存量行不搬迁，用户下次保存时单行切换（先写后删）。
+- **补充一条本文没写的不变式**：同机桌面与 Source Server 共用 `tasks-index` 是真实形态
+  （`packages/services/src/project-storage/legacy-tasks.ts` 的 `reconcileLegacy` 注释即证据），
+  所以「各自只 claim 自己库里的行」不足以保证互斥。实际实现加 `claim_owner` +
+  `claim_heartbeat_at` 心跳租约（迁移 `0011_automation_claim_lease`）：持有者持续续租，
+  另一侧拿不到；崩溃后最多一个租约周期被回收。「本机是遥控器」不变。
