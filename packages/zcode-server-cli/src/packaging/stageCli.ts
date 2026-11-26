@@ -15,6 +15,7 @@ import {
 import { stageRelease } from "./stage.js";
 import { runCommand } from "./runCommand.js";
 import { resolveNodeDistBase } from "./nodeDistMirror.js";
+import { resolveHostTarCommand } from "./tarCommand.js";
 
 const log = (...args: unknown[]): void => console.log("[stage]", ...args);
 
@@ -91,9 +92,13 @@ async function ensureNodeBinary(repoRoot: string, target: ServerTarget): Promise
     const archivePath = join(tempDir, archiveName);
     await downloadFile(url, archivePath);
     await mkdir(cacheDir, { recursive: true });
+    // 修复：Windows 上 PATH 里的 GNU tar 会把归档绝对路径中的 `E:` 当成远程主机
+    // （"Cannot connect to E: resolve failed"），改用 System32 bsdtar；本包已有的
+    // stageArchives.ts 正是同一套结论，此处补齐遗漏。
+    const tarCommand = resolveHostTarCommand();
     if (isWindows) {
       await runCommand(
-        "tar",
+        tarCommand,
         [
           "-xf",
           archivePath,
@@ -106,7 +111,7 @@ async function ensureNodeBinary(repoRoot: string, target: ServerTarget): Promise
       );
     } else {
       await runCommand(
-        "tar",
+        tarCommand,
         [
           "-xJf",
           archivePath,
