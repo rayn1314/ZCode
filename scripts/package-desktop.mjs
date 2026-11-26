@@ -12,7 +12,7 @@
 // 就算 electron-builder 因 exe 被占用失败，WSL 这边也已经是新构建。部署失败或
 // 跳过（没有 WSL、有运行中任务、首次安装）只告警，不阻断安装包产出。
 
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { runCommand } from "./spawn-command.mjs";
@@ -57,5 +57,14 @@ for (const step of steps) {
     console.error(`[package:desktop] ${error instanceof Error ? error.message : String(error)}`);
   }
 }
+
+// 收尾自检：启动器让自建版从 mock-cdn 取远端资产，缺当前版本任一架构归档（或哈希与
+// descriptor 不一致）时远端会静默回落官方 CDN，装上的官方包不认 fork 私有方法，
+// 首同步失败。安装包产出前硬失败并把缺项指出来，不留到云机上才发现。
+console.log("\n[package:desktop] ==> 校验远端资产完整性（mock-cdn releases/<version> 四架构）");
+runCommand("node", [join(repoRoot, "scripts", "check-remote-assets-completeness.mjs")], {
+  cwd: repoRoot,
+  env: process.env,
+});
 
 console.log("\n[package:desktop] 全部完成。启动自建版：pnpm --filter @zcode/desktop launch");

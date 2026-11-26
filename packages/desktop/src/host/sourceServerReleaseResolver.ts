@@ -276,22 +276,35 @@ async function resolveReleaseAsset(
     ? join(remoteAssets.remoteCacheDir, "source-server", ZCODE_VERSION)
     : null;
 
-  if (
-    remoteTarget.kind === "ssh" &&
-    remoteAssets.sourceServerArtifactPolicy === "development-content-addressed"
-  ) {
+  // 内容寻址策略对全部 transport（ssh / wsl / docker）一致生效：本地资产根
+  // （自建打包态由 ZCODE_REMOTE_ASSET_LOCAL_DIR 注入，开发态取仓库 mock-cdn）
+  // 是当前版本 Source Server 的唯一权威来源，缺失即失败，不回落 CDN。
+  //
+  // Bug 原因：该分支曾被 `remoteTarget.kind === "ssh"` 收窄，自建打包态连 WSL / Docker 时
+  // 本地资产缺失会被下方 local-download-upload 分支 continue 掉，静默落到官方 CDN。
+  // 官方包没有 fork 私有方法（如 replaceSubagentState），首同步以 target-call-failed 失败，
+  // 且回落过程无任何提示。缺失场景（打包缺 releases/<version>、开发态漏跑 bootstrap）
+  // 完全一致，按 transport 区分没有任何收益，只保留这条静默回退路径。
+  if (remoteAssets.sourceServerArtifactPolicy === "development-content-addressed") {
     if (!remoteAssets.mockCdnDir) {
       throw new Error(
-        "Development Source Server release is unavailable; run pnpm bootstrap:with-remote",
+        `本地远端资产根不可用，无法为 ${target} 提供 Source Server ${ZCODE_VERSION}：` +
+          `请运行 pnpm prepare:remote-assets（或 pnpm bootstrap:with-remote）生成资产，` +
+          `并通过 ZCODE_REMOTE_ASSET_LOCAL_DIR 指向资产根目录（开发态为仓库 packages/desktop/mock-cdn）`,
       );
     }
     const releaseDir = join(remoteAssets.mockCdnDir, "releases", ZCODE_VERSION);
     const local = await resolveLocalDescriptor(releaseDir, target);
     if (!local) {
-      // Bug 原因：开发态回退 CDN 会把 bootstrap 失败伪装成连接成功，并继续运行同版本旧代码。
-      // 内容寻址开发策略只能消费本轮本地 descriptor/archive，缺失时必须明确失败。
+      // Bug 原因：回退 CDN 会把本地资产缺失伪装成连接成功，并继续运行同版本旧代码。
+      // 内容寻址策略只能消费本轮本地 descriptor/archive，缺失时必须明确失败。
+      // 文案不用绝对路径：normalizeRemoteConnectionLog 会把裸盘符/斜杠路径连同行尾
+      // 一起脱敏（既有教训见上方平台报错注释），可操作提示会被整段吞掉；
+      // 这里只写相对位置与环境变量名，脱敏后仍读得懂。
       throw new Error(
-        "Development Source Server release descriptor is unavailable; run pnpm bootstrap:with-remote",
+        `本地远端资产缺少 ${ZCODE_VERSION} 的 ${target} 归档：本地资产根 releases/${ZCODE_VERSION}/ 下没有 ${SOURCE_SERVER_RELEASE_DESCRIPTOR_FILE_NAME}。` +
+          `请运行 pnpm prepare:remote-assets（或 pnpm bootstrap:with-remote）重新生成本地资产` +
+          `（资产根由 ZCODE_REMOTE_ASSET_LOCAL_DIR 指定，开发态为仓库 packages/desktop/mock-cdn）`,
       );
     }
     return {

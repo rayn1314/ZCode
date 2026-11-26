@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { resolveIdentityDataRoot } from "@zcode/shared/identity-paths-node";
 
 const appMock = {
@@ -162,6 +162,7 @@ vi.mock("@zcode/services/node", () => ({
 const originalUseCdnSwitch = process.env["ZCODE_DEV_REMOTE_ASSET_USE_CDN"];
 const originalCdnBaseUrl = process.env["ZCODE_REMOTE_ASSET_CDN_BASE_URL"];
 const originalRemoteAssetCacheDir = process.env["ZCODE_REMOTE_ASSET_CACHE_DIR"];
+const originalRemoteAssetLocalDir = process.env["ZCODE_REMOTE_ASSET_LOCAL_DIR"];
 const originalNodeNoWarnings = process.env["NODE_NO_WARNINGS"];
 const originalNodeEnv = process.env["NODE_ENV"];
 const originalZCodeRuntimeEnv = process.env["ZCODE_RUNTIME_ENV"];
@@ -278,9 +279,16 @@ describe("desktopRuntimeEnv resolveRemoteAssetDirs", () => {
     delete process.env["ZCODE_DEV_REMOTE_ASSET_USE_CDN"];
     delete process.env["ZCODE_REMOTE_ASSET_CDN_BASE_URL"];
     delete process.env["ZCODE_REMOTE_ASSET_CACHE_DIR"];
+    delete process.env["ZCODE_REMOTE_ASSET_LOCAL_DIR"];
   });
 
   afterAll(() => {
+    if (originalRemoteAssetLocalDir == null) {
+      delete process.env["ZCODE_REMOTE_ASSET_LOCAL_DIR"];
+    } else {
+      process.env["ZCODE_REMOTE_ASSET_LOCAL_DIR"] = originalRemoteAssetLocalDir;
+    }
+
     if (originalUseCdnSwitch == null) {
       delete process.env["ZCODE_DEV_REMOTE_ASSET_USE_CDN"];
     } else {
@@ -345,6 +353,23 @@ describe("desktopRuntimeEnv resolveRemoteAssetDirs", () => {
       expect(dirs.remoteCacheDir).toMatch(/[\\/]userData[\\/]remote-assets-cache$/);
     });
   });
+  it("显式配置本地资产目录时同样获得内容寻址策略", async () => {
+    // Bug 原因：自建打包态曾只拿到 mockCdnDir 而不拿 development-content-addressed 策略，
+    // 本地资产缺 releases/<version> 时连接静默回落官方 CDN，装上官版 server 后首同步
+    // 失败（官方包没有 fork 私有方法 replaceSubagentState）。显式配置本地资产根即声明
+    // 「本机资产对当前版本权威」，必须与开发态同策略：同版本按内容寻址刷新 + 缺失即失败。
+    const configuredDir = join(tmpdir(), "zcode-self-built-remote-assets");
+    process.env["ZCODE_REMOTE_ASSET_LOCAL_DIR"] = configuredDir;
+    const { resolveRemoteAssetDirs } = await import("../src/main/desktopRuntimeEnv.js");
+    const dirs = resolveRemoteAssetDirs({
+      locale: "zh-CN",
+      timeZone: "Asia/Shanghai",
+    });
+
+    expect(dirs.mockCdnDir).toBe(resolve(configuredDir));
+    expect(dirs.sourceServerArtifactPolicy).toBe("development-content-addressed");
+  });
+
   it("开发态打开开关后应直接走 CDN", async () => {
     process.env["ZCODE_DEV_REMOTE_ASSET_USE_CDN"] = "TRUE";
     const { resolveRemoteAssetDirs } = await import("../src/main/desktopRuntimeEnv.js");

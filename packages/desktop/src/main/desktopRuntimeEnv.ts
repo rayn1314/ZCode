@@ -372,6 +372,12 @@ export function resolveRemoteAssetDirs(
   if (configuredLocalDir) {
     return {
       mockCdnDir: configuredLocalDir,
+      // 与开发态同一策略：显式指定本地资产根即声明「本机资产对当前版本权威」，
+      // 于是获得同版本按内容寻址刷新 + 缺失即失败（不回落 CDN）的语义。
+      // 否则自建包连远端时本地资产缺 releases/<version> 会被静默跳过，
+      // 改装上官版 server——官方包没有 fork 私有方法（如 replaceSubagentState），
+      // 表现为首次同步失败，且用户侧看不到回退痕迹。
+      sourceServerArtifactPolicy: "development-content-addressed",
       remoteCdnBaseUrl,
       remoteCdnBaseUrls,
       remoteCacheDir,
