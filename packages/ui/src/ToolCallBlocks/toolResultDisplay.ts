@@ -18,6 +18,7 @@ export interface LocalAgentMessageToolResultDisplay {
   status: "success" | "failed";
   error?: string;
   message?: string;
+  targetTitle?: string;
 }
 
 export interface TaskStopToolResultDisplay {
@@ -26,6 +27,7 @@ export interface TaskStopToolResultDisplay {
   taskType: string;
   command?: string;
   message: string;
+  title?: string;
   truncated?: boolean;
 }
 
@@ -34,6 +36,7 @@ export interface TaskOutputToolResultDisplay {
   retrievalStatus: "success" | "not_ready" | "timeout";
   taskStatus?: string;
   output?: string;
+  title?: string;
   truncated?: true;
 }
 
@@ -127,12 +130,14 @@ function parseDisplay(value: unknown): ToolResultDisplay | undefined {
     if (value.status !== "success" && value.status !== "failed") return undefined;
     const error = readOptionalString(value, "error");
     const message = readOptionalString(value, "message");
-    if (error === null || message === null) return undefined;
+    const targetTitle = readOptionalString(value, "targetTitle");
+    if (error === null || message === null || targetTitle === null) return undefined;
     return {
       kind: "local_agent_message",
       status: value.status,
       ...(error !== undefined ? { error } : {}),
       ...(message !== undefined ? { message } : {}),
+      ...(targetTitle !== undefined ? { targetTitle } : {}),
     };
   }
 
@@ -141,12 +146,14 @@ function parseDisplay(value: unknown): ToolResultDisplay | undefined {
     const taskType = readOptionalString(value, "taskType");
     const command = readOptionalString(value, "command");
     const message = readOptionalString(value, "message");
+    const title = readOptionalString(value, "title");
     const truncated = value.truncated;
     if (
       !taskId ||
       !taskType ||
       command === null ||
       !message ||
+      title === null ||
       (truncated !== undefined && typeof truncated !== "boolean")
     ) {
       return undefined;
@@ -157,6 +164,7 @@ function parseDisplay(value: unknown): ToolResultDisplay | undefined {
       taskType,
       ...(command !== undefined ? { command } : {}),
       message,
+      ...(title !== undefined ? { title } : {}),
       ...(truncated !== undefined ? { truncated } : {}),
     };
   }
@@ -171,12 +179,14 @@ function parseDisplay(value: unknown): ToolResultDisplay | undefined {
     }
     const taskStatus = readOptionalString(value, "taskStatus");
     const output = readOptionalString(value, "output");
+    const title = readOptionalString(value, "title");
     const truncated = value.truncated;
     if (
       taskStatus === null ||
       (taskStatus !== undefined && taskStatus.length > 64) ||
       output === null ||
       (output !== undefined && output.length > 2_000) ||
+      title === null ||
       (truncated !== undefined && truncated !== true)
     ) {
       return undefined;
@@ -186,6 +196,7 @@ function parseDisplay(value: unknown): ToolResultDisplay | undefined {
       retrievalStatus: value.retrievalStatus,
       ...(taskStatus !== undefined ? { taskStatus } : {}),
       ...(output !== undefined ? { output } : {}),
+      ...(title !== undefined ? { title } : {}),
       ...(truncated === true ? { truncated: true } : {}),
     };
   }

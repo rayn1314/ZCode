@@ -141,9 +141,8 @@ export function TaskStopToolCallBlock(context: ToolCallBlockRenderContext) {
       : isStopped
         ? "chat.toolCall.status.stopped"
         : undefined;
-  // 数据层新增的 display.title 是可读标题（字段暂缺时用局部类型扩展访问）；
   // taskId 保留为该卡 hover 的排障信息，不再当卡面正文。
-  const displayTitle = (taskStopDisplay as { title?: string } | undefined)?.title;
+  const displayTitle = taskStopDisplay?.title;
   const primaryText = useMemo(
     () => (
       <code className="min-w-0 truncate font-mono" title={taskId}>

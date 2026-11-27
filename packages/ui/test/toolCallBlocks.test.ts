@@ -552,6 +552,58 @@ describe("ToolCallBlock agent routing", () => {
   });
 });
 
+describe("SendMessage tool card", () => {
+  it.each(["检查登录流程", "", "   ", 42])(
+    "shows the readable target title in the card body while keeping the ID in hover only (title=%j)",
+    (targetTitle) => {
+      const targetId = "agent_opaque_123";
+      const html = renderToStaticMarkup(
+        createElement(
+          ZCodeIntlProvider,
+          { initialLocale: "zh-CN" },
+          createElement(ToolCallBlock, {
+            toolCallNode: {
+              toolCall: {
+                toolId: "tool-send-message-title",
+                toolName: "SendMessage",
+                kind: "SendMessage",
+                title: "SendMessage",
+                input: { to: targetId, message: "请继续检查" },
+                status: "completed",
+                raw: {
+                  result: {
+                    display: {
+                      kind: "local_agent_message",
+                      status: "success",
+                      targetTitle,
+                    },
+                  },
+                },
+              },
+              childToolCalls: [],
+            },
+            workspacePath: "/workspace",
+          }),
+        ),
+      );
+
+      const cardTexts = [...html.matchAll(/<code[^>]*>(.*?)<\/code>/gsu)].map(
+        (match) => match[1] ?? "",
+      );
+      expect(html).toContain("请继续检查");
+      if (typeof targetTitle === "string" && targetTitle.trim().length > 0) {
+        expect(cardTexts).toContain(targetTitle);
+        expect(cardTexts).not.toContain("子智能体");
+      } else {
+        expect(cardTexts).toContain("子智能体");
+      }
+      // 裸 ID 只留在 hover 提示里，不进卡面正文。
+      expect(html).toContain(`title="${targetId}"`);
+      expect(html).not.toContain(`>${targetId}<`);
+    },
+  );
+});
+
 describe("readRawToolCallFileSummaries", () => {
   it("does not infer edit summaries from read tool content keywords", () => {
     const summaries = readRawToolCallFileSummaries(

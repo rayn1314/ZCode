@@ -151,9 +151,8 @@ export function SendMessageToolCallBlock(context: ToolCallBlockRenderContext) {
         ? "chat.toolCall.status.stopped"
         : undefined;
   const previewText = summary ?? readFirstLine(message);
-  // display.targetTitle 是数据层新增的可读目标标题（字段暂缺时用局部类型扩展访问）。
-  // 拿不到标题时按 to 前缀给语义标签：agent_ 是子代理，其余是会话，绝不回退到裸 ID。
-  const targetTitle = (messageDisplay as { targetTitle?: string } | undefined)?.targetTitle;
+  // 标题来自 display.targetTitle；只有缺省时才按 to 前缀给语义标签，绝不回退到裸 ID。
+  const targetTitle = messageDisplay?.targetTitle;
   const targetLabel =
     targetTitle ??
     intl.formatMessage({
