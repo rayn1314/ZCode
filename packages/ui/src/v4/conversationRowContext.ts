@@ -107,6 +107,12 @@ export interface ConversationRowRenderContext {
    */
   onOpenWorkflowArtifact?: (request: OpenWorkflowArtifactSideTabRequest) => void;
   /**
+   * 撤回一条等待注入的引导消息（`admittedDelivery=guide`）：删掉该排队项并把原文放回输入框。
+   * 等待态本身是 busy，不能走普通消息行的编辑链路；宿主（SessionPane）用 deleteQueueItem +
+   * requestComposerTextInsert 实现。只读 / runtime 未就绪时不下发，气泡即不显示撤回按钮。
+   */
+  onRecallPendingGuide?: (queueItemId: string, text: string) => void;
+  /**
    * 取消一项后台工作（`cancelBackgroundWork{workId}`），由宿主绑定 dispatchCommand + sessionId。
    *
    * 轮尾 run 卡用它做「Stop run」：run 的

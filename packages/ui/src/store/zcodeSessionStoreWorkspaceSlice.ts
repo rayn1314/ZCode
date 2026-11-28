@@ -351,6 +351,7 @@ export function createWorkspaceSlice(set: SetFn) {
       workspaceIdentity?: string,
       mention?: ComposerMentionPrefill,
       mode?: "replace" | "prepend-if-missing",
+      sessionId?: string,
     ) => {
       let nextRequestId = 0;
       set((state) =>
@@ -368,6 +369,7 @@ export function createWorkspaceSlice(set: SetFn) {
                 text,
                 ...(mention ? { mention } : {}),
                 ...(mode ? { mode } : {}),
+                ...(sessionId ? { sessionId } : {}),
               },
             };
           },

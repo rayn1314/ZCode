@@ -6289,6 +6289,7 @@ const ruRU: Record<string, string> = {
   "chat.queue.sendConfirm.keep": "Отправить сообщение",
   "chat.message.turnSteer.guided": "Диалог скорректирован",
   "chat.message.turnSteer.pending": "Ожидание корректировки текущего запуска…",
+  "chat.message.turnSteer.recall": "Отозвать и изменить",
   "chat.followup.guideCurrent": "Скорректировать текущий запуск",
   "chat.followup.sendNow": "Отправить сейчас",
   "chat.followup.addToQueue": "Добавить в очередь",

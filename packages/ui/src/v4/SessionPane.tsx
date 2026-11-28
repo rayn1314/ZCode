@@ -3361,6 +3361,50 @@ export function SessionPane({
     if (result !== "sent") throw new Error(`workflow save request not sent: ${result}`);
   }, []);
 
+  /**
+   * 撤回一条等待注入的引导消息：删掉该 guide 排队项，并把原文回填到当前会话输入框。
+   * 等待态本身是 busy，走不了普通消息行的编辑链路；删除能力复用 deleteQueueItem
+   * （对 admittedDelivery=guide 的项同样发 TurnSteerDiscarded），回填走带 sessionId 限定
+   * 的 composerTextInsertRequest，只由本会话 Composer 消费、用 replace 语义覆盖当前草稿。
+   */
+  const handleRecallPendingGuide = useCallback(
+    (queueItemId: string, text: string) => {
+      if (!sessionId || readOnly || !runtimeReady) return;
+      const current = snapshotRef.current;
+      if (!current) return;
+      void dispatchCommand("deleteQueueItem", { queueItemId }, sessionId, current.revision).then(
+        (ack) => {
+          if (ack.status !== "accepted" && ack.status !== "noop") {
+            logger.warn(
+              `[v4-pane] 撤回引导消息 deleteQueueItem 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`,
+            );
+            return;
+          }
+          // 删除成功才把原文放回输入框，避免命令被拒时凭空覆盖用户当前草稿。
+          useZCodeSessionStore
+            .getState()
+            .requestComposerTextInsert(
+              workspacePath,
+              text,
+              workspaceIdentity,
+              undefined,
+              "replace",
+              sessionId,
+            );
+        },
+      );
+    },
+    [
+      dispatchCommand,
+      readOnly,
+      runtimeReady,
+      sessionId,
+      snapshotRef,
+      workspaceIdentity,
+      workspacePath,
+    ],
+  );
+
   const rowContext = useMemo<ConversationRowRenderContext>(
     () => ({
       workspacePath,
@@ -3396,6 +3440,8 @@ export function SessionPane({
         runtimeReady && onOpenWorkflowWorkspace ? handleOpenWorkflowWorkspace : undefined,
       onOpenWorkflowArtifact:
         runtimeReady && onOpenWorkflowArtifact ? handleOpenWorkflowArtifact : undefined,
+      // 等待引导消息的撤回编辑入口：只有可写的就绪会话才下发，缺位时气泡不显示按钮。
+      onRecallPendingGuide: runtimeReady && !readOnly ? handleRecallPendingGuide : undefined,
       // 取消后台任务：形态矩阵决定是否渲染入口，runtimeReady 决定此刻能否下发命令。
       onCancelBackgroundWork:
         runtimeReady && capabilities.cancelBackgroundWork ? handleCancelBackgroundWork : undefined,
@@ -3486,6 +3532,7 @@ export function SessionPane({
       readOnly,
       runtimeReady,
       handleCancelBackgroundWork,
+      handleRecallPendingGuide,
       dynamicWorkflowEnabled,
       handleResumeWorkflowRun,
       handleAmendWorkflowRunSettings,
@@ -6580,7 +6627,17 @@ export function SessionPane({
       }
       blockingRequestId={blockingInteractionId}
       listenAddToChatEvents={focused}
-      externalTextInsertRequest={focused && sessionId === null ? composerTextInsertRequest : null}
+      // 草稿态消费所有 workspace 级插入请求（plugin mention / 推荐 prompt 等）；
+      // 已打开会话只消费带 sessionId 限定到本会话的请求（撤回等待引导消息回填输入框）。
+      externalTextInsertRequest={
+        focused
+          ? sessionId === null
+            ? composerTextInsertRequest
+            : composerTextInsertRequest?.sessionId === sessionId
+              ? composerTextInsertRequest
+              : null
+          : null
+      }
       onExternalTextInsertApplied={handleExternalTextInsertApplied}
       autoFocusEnabled={focused}
       ownsKeyboardShortcut={ownsComposerKeyboardShortcut}

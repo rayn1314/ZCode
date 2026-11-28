@@ -6311,6 +6311,7 @@ const jaJP: Record<string, string> = {
   "chat.queue.sendConfirm.keep": "メッセージを送信",
   "chat.message.turnSteer.guided": "軌道修正しました",
   "chat.message.turnSteer.pending": "現在の実行の軌道修正を待っています…",
+  "chat.message.turnSteer.recall": "取り消して再編集",
   "chat.followup.guideCurrent": "現在の実行を軌道修正",
   "chat.followup.sendNow": "今すぐ送信",
   "chat.followup.addToQueue": "キューに追加",

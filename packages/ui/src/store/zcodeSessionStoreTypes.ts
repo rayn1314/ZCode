@@ -131,6 +131,12 @@ export interface ComposerTextInsertRequest {
   text: string;
   mention?: ComposerMentionPrefill;
   mode?: "replace" | "prepend-if-missing";
+  /**
+   * 目标会话限定：在场时只有 binding 到该 sessionId 的 Composer 消费，且用 replace 语义
+   * 覆盖当前草稿。用于已打开会话内「撤回等待引导消息并回填输入框」；草稿态调用不传，
+   * 保持既有行为（只由 new-task Composer 消费）。
+   */
+  sessionId?: string;
 }
 
 export interface TimelineBottomRequest {
@@ -261,6 +267,7 @@ export interface ZCodeSessionStoreState {
     workspaceIdentity?: string,
     mention?: ComposerMentionPrefill,
     mode?: "replace" | "prepend-if-missing",
+    sessionId?: string,
   ) => number;
   clearComposerTextInsertRequest: (
     workspacePath: string,

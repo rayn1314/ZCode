@@ -793,6 +793,8 @@ export const TID_V4_QUEUE_ITEM_SEND_NOW = "v4-queue-item-send-now";
 export const TID_V4_QUEUE_ITEM_GUIDE = "v4-queue-item-guide";
 /** v4 queue 项上移按钮（动态后缀为 queueItemId） */
 export const TID_V4_QUEUE_ITEM_UP = "v4-queue-item-up";
+/** v4 等待引导消息的撤回编辑按钮（动态后缀为 queueItemId） */
+export const TID_V4_PENDING_GUIDE_RECALL = "v4-pending-guide-recall";
 /** v4 输入控制：queue autoDrain 开关按钮（setAutoDrain 命令） */
 export const TID_V4_AUTODRAIN_TOGGLE = "v4-autodrain-toggle";
 /** v4 输入控制：followup 路由模式开关按钮（setFollowupMode 命令） */

@@ -83,3 +83,17 @@ busy 且有草稿且路由允许时，发送键右侧出现独立 chevron 下拉
 - 点击成功后投影同 id 原地改流（`delivery.admitted` → guide），`pendingGuideProjection` 自动把该项从 `visibleQueue` 移入时间线尾部「等待引导当前任务…」，队列面板该项消失。
 - 拒绝（`guard.queueGuide*` / `queue.itemMissing`）：按既有 dispatchCommand ack 反馈路径处理，原项保留在队列。
 - 协议/CLI 机制、所有权与失败语义详见 `apps/zcode-cli/packages/core/spec/queue-item-guide-promotion.md`。
+
+## 等待引导消息的撤回编辑
+
+`guide` 项在等待合法 model-step 注入期间，界面在时间线尾部显示用户消息气泡与「等待引导当前任务…」状态（`ConversationPendingGuideList`）。这段等待态是 busy，普通消息行的「重新编辑」链路（要求 `row.actions.canEdit` 且非 busy）不可用，因此在此气泡上单独提供「撤回并重新编辑」入口。
+
+- 入口形态：等待气泡下方一个撤回按钮（`Undo2Icon`，test id `TID_V4_PENDING_GUIDE_RECALL` + queueItemId），文案「撤回并重新编辑」。宿主只在「可写 + runtime 就绪」时下发 `onRecallPendingGuide`，缺位时按钮不渲染（只读 / 未就绪会话看不到）。
+- 点击语义：把该 guide 排队项撤回，并把**原文**回填到当前会话输入框让用户重写。不是「原地改文字继续等待注入」。
+- 实现路径（复用既有能力，不改协议 / CLI）：
+  - 撤回：`dispatchCommand("deleteQueueItem", { queueItemId })`。Core 的 `removePendingInputById` 对 `admittedDelivery=guide` 的 pendingInput 同样发 `TurnSteerDiscarded` 移除，与删除普通排队项同一条权威路径。
+  - 回填：ACK 为 accepted/noop 后，调 `requestComposerTextInsert(..., "replace", sessionId)`。该请求带 `sessionId` 限定，只由 binding 到本会话的 Composer 消费；草稿态调用不传 sessionId，行为不变。
+- 所有权与顺序：删除是权威（CLI），回填是 UI 副作用。只有删除被接受后才回填，避免命令被拒时凭空覆盖用户当前草稿。删除失败（非 accepted/noop）只记日志、不动输入框。
+- 失败语义：删除 noop（并发 drain / 已被消费）视为撤回成功并回填原文——用户意图仍是「拿回这段文字重写」，不因竞态丢失输入。
+- 手机 Web 远控与桌面共用同一投影与回调，按钮形态一致（复用 `MessageAction` 的常显 / hover 表现由 `compactForRemoteControl` 决定，与消息行复制 / 编辑入口同规则）。
+

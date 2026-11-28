@@ -6160,6 +6160,7 @@ const koKR: Record<string, string> = {
   "chat.queue.sendConfirm.keep": "메시지 보내기",
   "chat.message.turnSteer.guided": "대화 방향이 조정되었습니다",
   "chat.message.turnSteer.pending": "현재 실행의 방향 조정 대기 중…",
+  "chat.message.turnSteer.recall": "취소하고 다시 편집",
   "chat.followup.guideCurrent": "현재 실행 방향 조정",
   "chat.followup.sendNow": "지금 보내기",
   "chat.followup.addToQueue": "대기열에 추가",
