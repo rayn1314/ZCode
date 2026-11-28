@@ -44,7 +44,9 @@
   - 窗口态下 `rows.window` 是全会话行的**尾部子集**且在**负数行号空间**（见 §A），`totalCount` 是 store 口径的会话消息总数；`firstRowId` 恒等于实际下发窗口的首行 ⇒ 客户端 `hasOlderRows = window[0].rowId > firstRowId` 为 **false**。
   - 补全替换必须原子（一次 snapshot 整体替换），不产生中间态；替换后 `rowsIncomplete = false` 且投影与「全量重放」一致（保持现有 `getRowsRange` 的「与全量重放前缀逐字节一致」契约）。
   - 窗口态→完整态之间到达的 online delta 帧不得丢失（沿用现有 flush 管线）。
-  - 客户端侧：行身份空间在**同一会话内**从窗口态翻转成权威态时，虚拟列表必须整份作废旧空间派生状态并按 turn key 重锚定（见 §B）。
+  - 客户端侧：行身份空间在**同一会话内**从窗口态翻转成权威态时，虚拟列表必须作废**位置态**
+    派生状态、保留**内容态**（测高缓存），并按 turn key 在**新空间重新计算的** measurement
+    上重锚定（见 §B）。
 - **失败语义**：后台 activation 失败时，窗口投影保持可用（不回落 error）；沿用现有 `error`+`retry()` 入口暴露补全失败，但不打断已显示的首屏。
 
 ## 迁移边界
@@ -96,21 +98,40 @@
   （`isColdWindowRowSpace` / `didRowIdentitySpaceFlip` / `resolveRowSpaceFlipScrollTop`），
   node:test 用例在 `packages/ui/test/v4ConversationRowIdentitySpace.test.ts`；
   组件级回归在 `packages/ui/test/v4ConversationTimelineColdWindowRowSpaceFlip.test.ts`
-  （窗口态 → 权威态的翻转重锚定、锚 turn 缺席时回贴底；去掉翻转处理即失败）。
+  （窗口态 → 权威态的翻转重锚定；**用真实 `@tanstack/virtual-core` 测量链**跑，
+  不用 mock 出来的 measurement 数组——mock 掉 virtualizer 就等于把坐标算错这件事藏起来；
+  锚 turn 缺席时保持视口位置不跳）。
 - `ConversationTimeline`（`packages/ui/src/v4/ConversationTimeline.tsx`）在**同一会话内**的行
-  身份空间翻转时执行与 `sessionKey` 切换同规的清理：清 turnId 测高缓存、重置
-  `prependAnchorRef` / `pendingPrependVirtualAnchorRef`、`virtualizer.measure()`；随后按
-  **翻转前视口顶部 unit 的 turn key（turnId）**重锚定：`scrollTop = 新 measurement.start −
-  翻转前视口内偏移`；该 key 在权威尾窗里不存在时回到「打开会话」的贴底语义。
+  身份空间翻转时执行**位置态**重置：重置 `prependAnchorRef` / `pendingPrependVirtualAnchorRef`、
+  `virtualizer.measure()`；随后按**翻转前视口顶部 unit 的 turn key（turnId）**重锚定：
+  `scrollTop = 新 measurement.start − 翻转前视口内偏移`。
+  - **测高缓存不清**（见「翻转是几何空操作」）；锚 turn 在权威尾窗里不存在时**保持当前
+    视口位置**，不回落贴底（贴底会把用户从阅读位置甩到会话末尾，是一次巨幅跳变）。
   - 基线（行空间 + 视口顶部锚点）在**每 commit 末**与**每次 scroll 事件**记录，翻转 commit
     只读取上一个 commit 的基线，避免用新空间的行起点做锚。
   - 用户已在窗口态里滚出自己的位置（`userAdjustedScrollSinceRestoreRef`）时，翻转会撤掉
     尚未落地的会话滚动记忆恢复（`pendingDetachedScrollRestoreRef`），否则该恢复会把用户
     拽回打开时的旧坐标；未调整滚动时保留既有语义（回到上次阅读位置）。
-- 为什么必须有这一步：turnId 键控的测高缓存、prepend 锚点基线与 virtualizer
-  measurementsCache 都带着窗口态的量继续用，prepend 补偿
-  （`timelineScrollAnchor.ts` 的 `prependVirtualAnchorAdjustment`）会按错误的行起点算出错误
-  平移，表现为「上翻几下视口突然窜到很上面」。
+- **翻转是几何空操作（关键不变式）**：虚拟列表的 item key 是 **turnId**（不是 rowId），
+  而 virtualizer 的几何只由「行数 / paddingStart / scrollMargin / getItemKey / lanes /
+  每行高度」决定，**rowId 从不进入坐标空间**。因此：
+  - 行号空间从负数换成全序**不改变任何一行的几何**。翻转必须作废的只有**位置态**
+    （prepend 锚点基线、virtualizer measurements 这类"上一次算出的行起点"），
+    **不能**作废**内容态**（turnId 键控的测高缓存）。测高是"这轮正文有多高"，与行号无关，
+    跨空间继续有效。
+  - 过去把测高缓存一并清掉，是把内容态误当位置态：清掉后 `estimateSize` 对每个未测行
+    回落成"一屏高"（`scrollRef.clientHeight`），整份行起点按错误高度重建，
+    `totalSize` 与每个 `start` 全部偏移——**重锚定算出的 scrollTop 与随后渲染用的坐标
+    根本不是同一个空间**，视口直接落到别处。
+  - 重锚定必须用**翻转后新算出来的** measurement。`virtualizer.measure()` 换掉
+    `itemSizeCache`，而 `getMeasurements` 的 memo 依赖正是这个 Map 的引用（不是行数），
+    所以 memo 会失效；但 `measurementsCache` 只有在下一次调用 `getMeasurements()` 时才被
+    重写，此刻仍是上一次算出的行起点（turn 集合与行号空间都可能已经变了）。必须先强制重算
+    （`getVirtualItems()` / `getVirtualItemForOffset()` 都会触发 `getMeasurements()`）再读
+    锚点的 `start`，否则读到的仍是旧起点。
+- 为什么必须有这一步：prepend 补偿（`timelineScrollAnchor.ts` 的 `prependVirtualAnchorAdjustment`）
+  按锚 unit 在 `measurementsCache` 里的 `start` 算平移；翻转后若 `measurementsCache` 还带着
+  旧空间的量，就会按错误的行起点算出错误平移，表现为「上翻几下视口突然窜到很上面」。
 
 ### 落地结构
 

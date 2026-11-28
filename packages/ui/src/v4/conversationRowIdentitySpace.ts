@@ -6,11 +6,13 @@
 // 后台补全完成后，同一订阅收到权威 snapshot，行号整体换成全序。客户端因此只凭「行窗口
 // 首行 rowId 是否为负数」就能判定自己拿的是窗口态。
 //
-// 为什么需要显式处理翻转：窗口态与权威态的行身份、行数、estimated/measured 高度都不同，
-// 而虚拟列表按 stable key（turnId）维护测高与起点。翻转 commit 上若沿用旧空间的量做
-// prepend/测高补偿，会按错误的行起点算出错误平移，表现为用户上翻几下后视口突然跳到很远
-// 的位置。正确做法是：整份作废旧空间派生状态，再按「视口顶部所在 unit 的 turnId」重锚定——
-// 该 turn 在新列表里的 measurement.start 减去翻转前记录的视口内偏移，就是新的 scrollTop。
+// 为什么需要显式处理翻转：虚拟列表的 item key 是 turnId、行高也只按 turnId 记，rowId 从不
+// 进入坐标空间，所以换行号空间本身不改变任何一行的几何。翻转 commit 上真正会出错的，
+// 是把**内容态**（turnId 键控的测高缓存）当成**位置态**一起作废：未测行会回落成「一屏高」
+// 的兜底估计，整份行起点按错误高度重建，视口于是落到别的内容上。正确做法是：只作废位置态
+// （prepend 锚点基线、virtualizer measurements），保留测高缓存，再按「视口顶部所在 unit 的
+// turnId」重锚定——该 turn 在新列表里的 measurement.start 减去翻转前记录的视口内偏移，
+// 就是新的 scrollTop。
 import type { ConversationRow } from "@zcode/shared/zcode-protocol-v4";
 
 /** 行窗口是否处于冷打开窗口态的行号空间（负数空间，见文件头）。空窗口不算。 */
@@ -56,7 +58,8 @@ export interface RowSpaceFlipTarget {
  * 翻转后要写入的 scrollTop（绝对目标）：`新 measurement.start - 翻转前视口内偏移`。
  *
  * 返回 null 表示无法重锚定（无锚点 / key 在新列表里不存在 / 数值不可信）：调用方应保持
- * 「打开会话」的贴底语义——权威尾窗就是最新内容。负数目标钳到 0，避免把内容顶出视口。
+ * 当前视口位置，不回落贴底——从阅读位置甩到会话末尾是一次巨幅跳变。负数目标钳到 0，
+ * 避免把内容顶出视口。
  */
 export function resolveRowSpaceFlipScrollTop(
   anchor: RowSpaceFlipAnchor | null,

@@ -1767,20 +1767,26 @@ function ConversationTimelineImpl({
   ]);
 
   // 行身份空间翻转：冷打开窗口态（负数行号）⇄ 权威全序（spec: cold-open-window-first §A/B）。
-  // 同一个会话里行身份整体换了空间，行数、行号、高度口径全部作废——只清测高不够，
-  // prepend 锚点与 virtualizer measurements 都带着旧空间的量，继续用会按错误的行起点
-  // 算出平移，用户上翻几下后视口突然跳远。这里按切会话同规整份重置，再按「视口顶部所在
-  // unit 的 turnId」重锚定；该 unit 在权威尾窗里不存在时回到「打开会话」的贴底语义。
+  // 虚拟列表的 item key 是 turnId、行高也只按 turnId 记，rowId 从不进入坐标空间，所以换
+  // 行号空间本身是几何空操作。真凶是「把内容态误当位置态」：turnId 键控的测高缓存回答
+  // 「这轮正文有多高」，跨空间继续有效；清掉它会让未测行回落成「一屏高」的兜底估计，
+  // 整份行起点按错误高度重建，视口于是落到别的内容上。这里只作废位置态（prepend 锚点
+  // 基线），测高缓存保留，再按「视口顶部所在 unit 的 turnId」重锚定。
   // 声明位置在 pendingRestore 效应之前：翻转 commit 上先做这里的重置与选择，
   // 再让记忆恢复效应基于其结果决定是否落地。
   useLayoutEffect(() => {
     const baseline = rowSpaceBaselineRef.current;
     if (baseline === null || !didRowIdentitySpaceFlip(baseline, rows)) return;
     clearUserScrollIntent();
-    heightCacheRef.current?.clear();
     prependAnchorRef.current = null;
     pendingPrependVirtualAnchorRef.current = null;
+    // measure() 仍要调：它换掉 itemSizeCache，而 getMeasurements 的 memo 依赖正是这个
+    // Map 的引用，因此下一次读取会强制重算——新空间里 turn 集合可能整体位移，旧
+    // measurementsCache 的 key 也会过期。测高缓存保留，重算照样得到同样的行高。
     virtualizer.measure();
+    // 重锚定必须读翻转后新算出来的 measurement：measure() 之后 measurementsCache 仍是
+    // 上一次算出的行起点。getVirtualItems() 会触发 getMeasurements()，先强制重算再读。
+    virtualizer.getVirtualItems();
 
     const pendingRestore = pendingDetachedScrollRestoreRef.current;
     const userOwnsPosition = userAdjustedScrollSinceRestoreRef.current || !followingRef.current;
@@ -1810,19 +1816,19 @@ function ConversationTimelineImpl({
       notifyScrollObserversAfterCommit(element);
       return;
     }
-    if (userOwnsPosition && pendingDetachedScrollRestoreRef.current === null) {
-      commitFollowing(true);
-      scrollToBottom();
+    // 锚 turn 在新列表里缺席：保持当前视口位置，不回落贴底——从阅读位置甩到会话末尾
+    // 是一次巨幅跳变，比「位置略有偏移」糟得多。仍在跟随的用户由底部锚定 effect 收尾。
+    if (element) {
+      lastObservedScrollTopRef.current = element.scrollTop;
+      cacheCurrentScrollMemoryState(element);
     }
   }, [
     cacheCurrentScrollMemoryState,
     clearUserScrollIntent,
-    commitFollowing,
     markLayoutScrollGuard,
     notifyScrollObserversAfterCommit,
     rows,
     scrollMemoryKey,
-    scrollToBottom,
     syncTurnNavigatorViewport,
     virtualizer,
   ]);

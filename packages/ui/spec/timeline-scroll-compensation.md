@@ -1,5 +1,8 @@
 # v4 时间线虚拟滚动补偿与前插锚定（spec）
 
+涉及包：`packages/ui`（主责）。上游语义见
+`apps/zcode-cli/packages/bootstrap/spec/cold-open-window-first.md` §A/§B。
+
 ## 背景与问题
 
 自建版切换会话后自动吸底属正常，但用户「首次轻微上滑」时概率性出现幅度异常的
@@ -22,6 +25,13 @@
    交付），该测高增量既进了 totalSize 差值，又已被 virtualizer 逐行补偿，平移量被
    重复计入，方向为「显示更晚内容」，与主诉方向相反但仍是真实缺陷。
 
+3. **行身份空间翻转把内容态误当位置态作废**（冷打开首帧 → 后台补全）。
+   冷打开先下发尾部窗口预览（行号在负数空间），后台补全完成后同一订阅收到权威全序
+   snapshot，整份替换（上游语义见 cold-open-window-first §A）。行号空间换了一轮，
+   客户端若按「空间全变了」的直觉把**测高缓存也清掉**，未测行的高度会从真实值回落成
+   「一屏高」的兜底估计，整份行起点按错误高度重建；随后按旧 `measurementsCache` 算出的
+   scrollTop 落在**另一个坐标空间**里，视口直接落到别的内容上（幅度可达成千像素级）。
+
 ## 设计决策
 
 - **测高补偿谓词对齐 tanstack 默认语义**：`itemStart < scrollTop`（含跨视口顶边行）。
@@ -39,6 +49,21 @@
   用户触发时刻）优先；无精确锚时回落到 commit 末基线。两条路径共用同一恢复函数
   `prependVirtualAnchorAdjustment`，旧 `prependScrollAdjustment` / `PrependAnchorInput`
   已删除。
+- **行身份空间翻转只作废位置态**。虚拟列表的 item key 是 **turnId**（不是 rowId），
+  而 virtualizer 的几何只由「行数 / paddingStart / scrollMargin / getItemKey / lanes /
+  每行高度」决定，**rowId 从不进入坐标空间**。所以行号换空间**不改变任何一行的几何**：
+  - 必须作废：**位置态**——prepend 锚点基线、`virtualizer.measurementsCache`
+    （上一次算出的行起点）。
+  - 必须保留：**内容态**——turnId 键控的测高缓存（`TimelineRowHeightCache`）。
+    测高回答「这轮正文有多高」，与行号无关，跨空间继续有效。
+  - 重锚定必须读**翻转后新算出来的** measurement。`virtualizer.measure()` 换掉
+    `itemSizeCache`，而 `getMeasurements` 的 memo 依赖正是这个 Map 的引用（不是行数），
+    所以 memo 会失效；但 `measurementsCache` 只有在下一次调用 `getMeasurements()` 时才会
+    被重写，此刻仍是上一次算出的行起点（行号空间与 turn 集合都可能已经变了）。必须先强制
+    重算（`getVirtualItems()` / `getVirtualItemForOffset()` 都会触发 `getMeasurements()`）
+    再读锚点 `start`。
+  - 锚 turn 在新列表里缺席时**保持当前视口位置**，不回落贴底——贴底是从阅读位置到
+    会话末尾的一次巨幅跳变，比「位置略有偏移」更糟。
 
 ## 行为
 
@@ -46,6 +71,8 @@
   几何账目（`lastObservedScrollTopRef`、布局 guard、观察者通知照旧入账）。
 - 会话切换后自动吸底不变；首次上滑时跨视口顶边的测高不再推移视口内容。
 - loadOlder 前插时，锚 unit 的视口偏移在 commit 前后保持一致（绘制前完成，无闪动）。
+- 行身份空间翻转时，用户在窗口态里读到的位置在补全后保持不变（同一锚 turn 的
+  视口内偏移不变），既不跳到别处，也不被甩到会话末尾。
 - following=true 时兜底前插路径跳过：前插与「用户想待在底部」无关，且基线可能记录
   于贴底动作之前，跳过可避免用陈旧视口偏移做无谓平移；贴底 effect 收尾。
 
@@ -54,18 +81,24 @@
 - 唯一所有者：`ConversationTimeline`。following 状态机在 `timelineScrollAnchor.ts`
   纯函数，几何基线在组件 `prependAnchorRef` / `pendingPrependVirtualAnchorRef`。
 - 不变式 1：跨视口顶边（含整行在上方）的行高变化必须等量补偿 scrollTop。
-- 不变式 2：锚 unit 的视口偏移 `start - scrollTop` 在前插 commit 前后不得变化。
+- 不变式 2：锚 unit 的视口偏移 `start - scrollTop` 在前插 commit 前后不得变化；
+  **行身份空间翻转 commit** 同属此类（锚 unit 用 turnId 标识，跨空间稳定）。
 - 不变式 3：测高补偿判定与平移不得改变 following（滚动权只属于用户输入）。
+- 不变式 4：行身份空间翻转不改变任何一行的几何（rowId 不进入坐标空间）；
+  翻转只作废位置态，保留内容态（测高缓存）。
 
 ## 失败语义
 
 - 锚 key 不一致、锚不在 `measurementsCache`、任一数值非有限、无滚动容器、
   `pendingDetachedScrollRestoreRef` 拥有当前 commit 的坐标系 → 不平移（返回 null），
   交由底部锚定/滚动记忆恢复逻辑处理。
+- 行身份空间翻转时锚 turn 在新列表缺席 → 保持当前视口位置（不跳）；不回落贴底。
 - 会话切换时重置基线（unit key 跨会话可重复），禁止跨会话误判为前插。
+  会话切换**才**清测高缓存（turnId 跨会话不保证唯一）；行身份空间翻转不清。
 
 ## 迁移边界
 
 - 仅 v4 `ConversationTimeline` 的滚动补偿；`ModelTrajectoryTimeline` 的
   `shouldAdjustScrollPositionOnItemSizeChange` 独立实现，不受影响。
-- 无协议、持久化与跨包接口变更；高度缓存（`TimelineRowHeightCache`）行为不变。
+- 无协议、持久化与跨包接口变更；高度缓存（`TimelineRowHeightCache`）的键与淘汰策略
+  不变，只是不再在行身份空间翻转时被清空。

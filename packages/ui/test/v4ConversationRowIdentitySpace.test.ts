@@ -53,7 +53,7 @@ it("翻转重锚定：按 viewport 顶部 unit 的 key 求绝对 scrollTop", () 
   expect(resolveRowSpaceFlipScrollTop({ key: "turn-1", offsetTop: 400 }, { start: 100 })).toBe(0);
 });
 
-it("翻转重锚定：锚 unit 不存在 / 数值不可信时返回 null（由调用方回到贴底语义）", () => {
+it("翻转重锚定：锚 unit 不存在 / 数值不可信时返回 null（由调用方保持当前视口位置）", () => {
   expect(resolveRowSpaceFlipScrollTop({ key: "turn-42", offsetTop: 120 }, null)).toBeNull();
   expect(resolveRowSpaceFlipScrollTop(null, { start: 6400 })).toBeNull();
   expect(
