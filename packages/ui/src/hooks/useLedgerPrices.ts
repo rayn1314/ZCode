@@ -7,7 +7,7 @@ import type {
 } from "@zcode/shared";
 import type { IUsageLedgerService } from "@zcode/services";
 import { logger } from "@/logger.js";
-import { useServices } from "@/hooks/useServices.js";
+import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 
 export interface LedgerPricesState {
   entries: LedgerPriceEntry[];
@@ -41,7 +41,7 @@ export function useLedgerPrices(
   deletePrice: (modelId: string) => Promise<LedgerPriceMutationResult>;
   setAlias: (alias: string, target: string | null) => Promise<LedgerPriceMutationResult>;
 } {
-  const { usageLedgerService } = useServices();
+  const { usageLedgerService } = useBaseWorkspaceServices();
   const [state, setState] = useState<LedgerPricesState>({
     entries: [],
     total: 0,

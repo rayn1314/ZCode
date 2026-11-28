@@ -24,6 +24,8 @@ export interface LedgerPrefs {
   modelId: string;
   /** null = 全部来源（跟随新增数据源）；数组 = 选中的来源 key。 */
   sourceKeys: string[] | null;
+  /** 用户是否已确认过读取来源；未确认前不自动读，进入面板先走来源探测。 */
+  sourcesConfirmed: boolean;
   refreshIntervalMs: number;
   dailyMetric: LedgerDailyMetric;
   donutMetric: LedgerDonutMetric;
@@ -38,6 +40,7 @@ export const DEFAULT_LEDGER_PREFS: LedgerPrefs = {
   providerLabel: "",
   modelId: "",
   sourceKeys: null,
+  sourcesConfirmed: false,
   refreshIntervalMs: 30_000,
   dailyMetric: "tokens",
   donutMetric: "calls",
@@ -66,6 +69,7 @@ export function loadLedgerPrefs(): LedgerPrefs {
       sourceKeys: Array.isArray(parsed.sourceKeys)
         ? parsed.sourceKeys.filter((k): k is string => typeof k === "string")
         : null,
+      sourcesConfirmed: parsed.sourcesConfirmed === true,
       refreshIntervalMs: (LEDGER_REFRESH_OPTIONS as readonly number[]).includes(interval)
         ? interval
         : DEFAULT_LEDGER_PREFS.refreshIntervalMs,

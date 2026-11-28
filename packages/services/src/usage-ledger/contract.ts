@@ -17,7 +17,9 @@
  * 4. 多源合并：计数求和、均值（耗时/TTFT）按调用数加权、`recent` 与顶层会话按配额截断；
  *    会话截断必须保父链完整（父在集合里而子被保留、或子被保留而父被丢掉都不允许）。
  * 5. 价格写操作只动用户覆盖层 `<数据根>/v2/usage-prices.json`；同步层与内置基准不受影响。
- * 6. 服务只在桌面本地 host 注册（`packages/services/src/node.ts`）：远端 workspace / Web 上
+ * 6. 服务只在桌面本地 host 注册（`packages/services/src/node.ts`）；UI 必须通过
+ *    `useBaseWorkspaceServices()` 取用，不能跟当前 workspace 的 service accessor 漂移。
+ *    远端 workspace 不注册该 channel，合并层仍显式剥掉远端代理；Web / 无本机 Host 时
  *    `accessor.usageLedgerService` 为 undefined，UI 走「当前环境不支持」空态而不是报错。
  */
 import type {
@@ -67,6 +69,16 @@ export interface IUsageLedgerService {
    * `snapshot.sources[].ok=false`，不挡页面。不等待任何持久化。
    */
   getLedgerSnapshot(request: LedgerSnapshotRequest): Promise<LedgerSnapshot>;
+
+  /**
+   * 手动探测账本来源：只列出当前可发现的数据根元数据，不聚合、不读 SQLite。
+   *
+   * 供 UI 的「探测来源」步骤使用：用户点一次才探测，随后勾选并确认读取。
+   * 返回项的 `calls` 恒为 0、`included` 恒为 false；`ok=false` 表示该源当前明确不可聚合
+   * （例如已停止但仍处于保留窗口内的 WSL 发行版），UI 必须置灰且不可勾选。
+   * 不产生副作用，不写偏好，不持有连接。远端 workspace 没有该 channel。
+   */
+  listLedgerSources(): Promise<LedgerSource[]>;
 
   /**
    * 手动同步价格基准：拉 models.dev 公开目录写入同步层 `<数据根>/v2/usage-prices-baseline.json`。

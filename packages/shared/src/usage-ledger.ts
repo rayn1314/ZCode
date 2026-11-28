@@ -19,7 +19,7 @@ export const ledgerSnapshotRequestSchema = z.object({
   /** 供应商按显示名筛选：不同数据根里同一名字对应的 provider_id 不同，按名才能全源同筛。 */
   providerLabel: z.string().nullish(),
   modelId: z.string().nullish(),
-  /** 选中的来源 key 子集；null/缺省表示全部可用来源。 */
+  /** 选中的来源 key 子集；null/缺省表示全部可用来源，空数组表示不读任何来源。 */
   sourceKeys: z.array(z.string()).nullish(),
 });
 export type LedgerSnapshotRequest = z.infer<typeof ledgerSnapshotRequestSchema>;

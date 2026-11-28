@@ -24,8 +24,9 @@ LedgerPanel (ui/settings/usage-stats/ledger/)
 ```
 
 - 唯一状态所有者：host 侧 `LedgerReader`。UI 无本地聚合状态，只有筛选偏好（localStorage）。
-- 服务注册仅桌面本地 host（node.ts）；远端 workspace 不注册，`accessor.usageLedgerService` 为可选字段——UI 据 `undefined` 展示「当前环境不支持」空态（降级语义，不是错误）。
-  - **降级必须由合并层保证（2026-11-01 修复）**：`remoteServiceAccess` 对所有合同服务无条件构造 `ProxyChannel` 代理，该代理是惰性的——远端未注册 channel 时代理仍"看似存在"，仅靠合同可选性判断降级会失效。server remote workspace 的 accessor 合并层（`buildServerRemoteWorkspaceSessionServices`）必须显式剥掉 `usageLedgerService` 键（用 `Object.hasOwn` 断言，不是值断言），否则调用落到远端变成 "Unknown channel" 超时，再被 `usageErrorCopy` 归一成误导性的「检查网络和供应商配置」报错（2026-11-01 用户在 WSL 项目实测复现）。legacy mixed attachment（SSH/Docker）本来就透传本机 base services，账本服务仍在，不受影响。
+- 服务注册仅桌面本地 host（node.ts）；远端 workspace 不注册，`accessor.usageLedgerService` 为可选字段。
+- **UI 必须从桌面 base/local host 取账本服务（2026-11-29 修复）**：账本是设备级只读事实，与当前打开哪个 project workspace 无关。`useLedgerStats` / `useLedgerPrices` 使用 `useBaseWorkspaceServices()`，不得使用当前 tab 的 `useServices()`；否则打开 server-remote / Source 工作区时，账本页会被误判为「当前环境不支持」。`SettingsPage` 的 Usage 区块不要整块包 `localHostServices`——同一区块还承载需要目标环境 provider 的套餐用量 tab；只有账本自身固定本机。
+  - **降级必须由合并层保证（2026-11-01 修复）**：`remoteServiceAccess` 对所有合同服务无条件构造 `ProxyChannel` 代理，该代理是惰性的——远端未注册 channel 时代理仍"看似存在"，仅靠合同可选性判断降级会失效。server remote workspace 的 accessor 合并层（`buildServerRemoteWorkspaceSessionServices`）必须显式剥掉 `usageLedgerService` 键（用 `Object.hasOwn` 断言，不是值断言），否则调用落到远端变成 "Unknown channel" 超时，再被 `usageErrorCopy` 归一成误导性的「检查网络和供应商配置」报错（2026-11-01 用户在 WSL 项目实测复现）。legacy mixed attachment（SSH/Docker）本来就透传本机 base services，账本服务仍在，不受影响。UI 侧改走 base services 后，该剥键逻辑仍必须保留，不能退回到远端 accessor 取账本。
 
 ## 数据根与来源 key
 
@@ -40,6 +41,28 @@ LedgerPanel (ui/settings/usage-stats/ledger/)
 - 官方根候选链：`ZCODE_HOME` → `~/.zcode` → `~/.config/zcode` → `%APPDATA%/zcode`；自建根扫 home 一层 `.zcode-*`（TTL 30s）；WSL 根用 `wsl.exe`（Running 发行版 + find 探测，TTL 300s；本次未确认到的已知源按 stale 保留灰显 30min）。
 - 主源 = host 自己的数据根，key 去重时后来者加 `#N` 后缀（dev 环境主源可能被归为 official，与真实官方根撞 key）。
 - 供应商显示名统一读各数据根自己的 `v2/provider_config.json`（ledgerProviderNames.ts），跨根筛选按显示名成立；**只读 providerId/providerName 两个字段，绝不读取、存储或输出任何凭据字段**。
+
+## 来源探测与手动读取
+
+账本来源的发现与读取拆成两步，避免一进页面就扫描所有数据源：
+
+```
+打开“用量账本”
+  → 用户点「探测来源」
+  → IUsageLedgerService.listLedgerSources()
+       只调用 LedgerReader.detectRoots()，返回来源元数据；不聚合、不读 SQLite
+  → 用户勾选来源（默认全选，可单勾/多选/按组选）
+  → 用户点「读取选中来源」
+  → getLedgerSnapshot({ sourceKeys })
+       只聚合 sourceKeys 命中的来源
+  → 现有面板展示
+```
+
+- `listLedgerSources(): Promise<LedgerSource[]>` 只做根探测。发现阶段的 `calls=0`、`included=false`；`ok=false` 只用于明确不可聚合的源（如已停止的 WSL 发行版 stale 项），UI 必须置灰。
+- `sourceKeys` 语义：`null`/缺省 = 全部可用来源；数组 = 只读列出的来源；空数组 = 不读任何来源。发现页确认时把勾选项显式存成数组（不折叠成 null），保证读取范围就是用户确认过的那批数据根。
+- **只读选中源是性能不变式**：未选中的 root 在 `getSnapshot` 中只能返回元数据并跳过聚合，不得为了得到 `calls` 而读取。否则用户只勾一个源，仍会扫描全部数据根。
+- 探测由用户手动触发，不做后台定时探测；`detectRoots` 仍保留自身 TTL 缓存（本机根 30s、WSL 300s）。确认后的选择写入偏好，下次进面板直接读取；读取失败且无快照时提供「重新探测来源」回到该步骤。读取后的刷新间隔沿用面板现有设置，可关闭。
+- 远端 Source/SSH 环境当前没有账本 channel，不能作为候选项列出；否则会形成「勾了也读不到」的假选项。跨机账本属于后续能力，必须先在远端提供只读账本通道，再复用同一份来源选择 UI。
 
 ## 口径资产（与工具版本一致，两侧同轴）
 
@@ -151,7 +174,7 @@ LedgerPanel (ui/settings/usage-stats/ledger/)
 | 价格表缺失/损坏                     | `pricesLoaded=false`，费用相关输出为 null，UI 显示「未加载价格表」                                                                 |
 | 价格基准同步失败                    | 旧基准原样保留，页脚按钮旁显示「同步失败」，错误详情挂 tooltip                                                                     |
 | 用户覆盖文件损坏后改价              | 拒绝写入并回传错误（不覆盖原文件），避免把用户手写的整份价格表抹掉                                                                 |
-| 远端 workspace                      | 服务不存在，UI 展示不可用空态                                                                                                      |
+| 远端 workspace                      | 桌面端一律读本机 Host，与当前 workspace 无关；只有 Web / 无本机 Host 时服务不存在，UI 展示不可用空态                               |
 
 **源可见性不变式**（`ledgerWslVisibility.ts`，纯函数 + 单测守护）：任何「暂时不可聚合」的 WSL 源都必须继续出现在 `snapshot.sources` 里灰显，绝不允许从来源列表凭空消失——否则用户看到的是统计无声丢失且无从排查。规则：退避窗口（60s）内跳过聚合但保留源；发行版停止/探测未确认的源保留 30 分钟。
 
@@ -160,4 +183,4 @@ LedgerPanel (ui/settings/usage-stats/ledger/)
 - 单价表分三层，后层覆盖前层：内置基准（`ledgerPrices.ts` 内 `_meta.date` 标注基准日）< 同步基准 `<数据根>/v2/usage-prices-baseline.json` < 用户覆盖 `<数据根>/v2/usage-prices.json`（按小写模型名覆盖，损坏忽略）。
 - **价格基准手动同步**（`ledgerPriceSync.ts`）：界面页脚「同步」按钮触发 `syncLedgerPrices`，拉 models.dev 公开目录（api.json）写入同步层；只写中间层，绝不改用户覆盖文件。同名模型被 30+ 渠道各报一次价，取价口径与内置基准一致：**厂商自营目录优先**（deepseek/zai/alibaba/moonshotai/openai/stepfun/xiaomi 等白名单），无官方价时取非零条目的众数（来源一致价），**最高票并列（平票）视为无一致价、不写入该模型**（回退内置基准或记未定价，绝不按目录插入顺序随机取一家——曾随机取中 cacheRead=输入价的劣质条目，叠加双计费把估算抬到真实值的 34~68 倍），全零按免费档；基准日期取本机日期。网络/解析失败或模型数低于阈值时报错并保留旧文件。不做定时自动同步——估算口径何时变化由用户知情触发。
 - CLI 写入侧 30 天保留策略不动：账本如实展示库内现有数据。
-- 筛选偏好（范围/供应商/模型/来源/刷新间隔/图表指标）存 localStorage `zcode.ledger.prefs.v1`，逐字段校验、损坏忽略；来源全选存 null（跟随未来新增数据根）。
+- 筛选偏好（范围/供应商/模型/来源/刷新间隔/图表指标）存 localStorage `zcode.ledger.prefs.v1`，逐字段校验、损坏忽略；来源全选存 null（跟随未来新增数据根）。来源探测结果本身不持久化，但用户确认过的选择会写入偏好（`sourceKeys` + `sourcesConfirmed`）：再次进入面板按上次确认的来源直接读取，只有未确认或读取失败时才回到探测步骤。

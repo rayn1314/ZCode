@@ -1,9 +1,10 @@
 import { lazy, useEffect, useMemo, useState } from "react";
 import type { LedgerSource } from "@zcode/shared";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { useLedgerStats } from "@/hooks/useLedgerStats.js";
+import { useLedgerSources, useLedgerStats } from "@/hooks/useLedgerStats.js";
 import type { LedgerSnapshotRequest } from "@zcode/shared";
 import { Button } from "@/components/ui/button.js";
+import { Checkbox } from "@/components/ui/checkbox.js";
 import { UsageChartLoadBoundary } from "@/settings/usage-stats/UsageChartLoadBoundary.js";
 import { UsageStatsErrorNotice } from "@/settings/usage-stats/UsageStatsErrorNotice.js";
 import { UsageEmptyState } from "@/settings/usage-stats/usageStatsUiParts.js";
@@ -33,14 +34,69 @@ const LedgerAgentBarChart = lazy(() =>
   import("./LedgerAgentBarChart.js").then((m) => ({ default: m.LedgerAgentBarChart })),
 );
 
+const SOURCE_GROUPS: LedgerSource["variant"][] = ["official", "self"];
+
+function sourceGroupLabelId(variant: LedgerSource["variant"]): string {
+  return variant === "self"
+    ? "settings.usage.ledger.sourceGroup.self"
+    : "settings.usage.ledger.sourceGroup.official";
+}
+
 export function LedgerPanel() {
   const { intl, locale } = useZCodeIntl();
   const [prefs, setPrefs] = useState<LedgerPrefs>(loadLedgerPrefs);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const discovery = useLedgerSources();
+  const [pendingSourceKeys, setPendingSourceKeys] = useState<string[]>([]);
+  // 已确认过来源就直接读，避免每次进页面都重新勾选；未确认前先走探测卡片。
+  const [readEnabled, setReadEnabled] = useState(() => prefs.sourcesConfirmed);
 
   const update = (patch: Partial<LedgerPrefs>) => {
     setPrefs((current) => ({ ...current, ...patch }));
     saveLedgerPrefs(patch);
+  };
+
+  const handleDiscover = () => {
+    void discovery.discover().then((found) => {
+      if (!found) {
+        return;
+      }
+      const available = found.filter((source) => source.ok);
+      const preferred = (prefs.sourceKeys ?? []).filter((key) =>
+        available.some((source) => source.key === key),
+      );
+      setPendingSourceKeys(
+        preferred.length > 0 ? preferred : available.map((source) => source.key),
+      );
+    });
+  };
+
+  const togglePendingSource = (key: string) => {
+    setPendingSourceKeys((current) =>
+      current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
+    );
+  };
+
+  const selectAllPendingSources = () => {
+    setPendingSourceKeys(
+      (discovery.sources ?? []).filter((source) => source.ok).map((source) => source.key),
+    );
+  };
+
+  const handleReadSources = () => {
+    if (pendingSourceKeys.length === 0) {
+      return;
+    }
+    // 显式存数组而非 null：后续新增数据根不自动纳入，读取范围始终是用户确认过的那批。
+    update({ sourceKeys: pendingSourceKeys, sourcesConfirmed: true });
+    setReadEnabled(true);
+  };
+
+  // 读取失败且没有快照时回到探测步骤，避免停在一个读不出数据的工具栏里。
+  const handleReopenDiscovery = () => {
+    update({ sourcesConfirmed: false });
+    setReadEnabled(false);
+    handleDiscover();
   };
 
   const request = useMemo<LedgerSnapshotRequest>(
@@ -62,7 +118,9 @@ export function LedgerPanel() {
     ],
   );
 
-  const { snapshot, loading, error, unavailable, refresh, syncPrices } = useLedgerStats(request);
+  const { snapshot, loading, error, unavailable, refresh, syncPrices } = useLedgerStats(request, {
+    enabled: readEnabled,
+  });
 
   // 价格基准手动同步：按钮 → 服务拉 models.dev 写同步层 → 刷新快照用新价。
   const [priceSyncState, setPriceSyncState] = useState<"idle" | "syncing" | "success" | "error">(
@@ -97,10 +155,10 @@ export function LedgerPanel() {
     });
   };
 
-  // 自动刷新：仅页面可见时轮询，切回可见立即刷新一次
+  // 自动刷新：仅页面可见时轮询，切回可见立即刷新一次。尚未确认读取来源时不轮询。
   useEffect(() => {
     const intervalMs = prefs.refreshIntervalMs;
-    if (!intervalMs) {
+    if (!readEnabled || !intervalMs) {
       return;
     }
     const tick = () => {
@@ -120,7 +178,7 @@ export function LedgerPanel() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [prefs.refreshIntervalMs, refresh]);
+  }, [prefs.refreshIntervalMs, readEnabled, refresh]);
 
   const sources = snapshot?.sources ?? [];
   const availableSources = sources.filter((s) => s.ok);
@@ -166,6 +224,148 @@ export function LedgerPanel() {
 
   const currency = snapshot?.priceMeta?.currency === "CNY" ? "CNY" : "USD";
   const customRangeInvalid = prefs.range === "custom" && (!prefs.customStart || !prefs.customEnd);
+  const discoveredSources = discovery.sources;
+
+  if (discovery.unavailable) {
+    return (
+      <UsageEmptyState
+        title={intl.formatMessage({ id: "settings.usage.ledger.unavailableTitle" })}
+        description={intl.formatMessage({ id: "settings.usage.ledger.unavailableDescription" })}
+      />
+    );
+  }
+
+  // 首次进入不自动读：先让用户手动探测来源，再勾选并确认读取。
+  if (!readEnabled) {
+    if (discovery.loading) {
+      return (
+        <UsageEmptyState
+          title={intl.formatMessage({ id: "settings.usage.loadingTitle" })}
+          description={intl.formatMessage({ id: "settings.usage.ledger.discover.loading" })}
+        />
+      );
+    }
+
+    if (discoveredSources === null) {
+      return (
+        <div className="space-y-4">
+          {discovery.error ? <UsageStatsErrorNotice error={discovery.error} /> : null}
+          <div className="rounded-xl border border-dashed border-border px-4 py-10 text-center">
+            <div className="text-ui-base font-medium text-foreground">
+              {intl.formatMessage({ id: "settings.usage.ledger.discover.title" })}
+            </div>
+            <div className="mt-2 text-ui-base text-foreground-subtle">
+              {intl.formatMessage({ id: "settings.usage.ledger.discover.description" })}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-4"
+              onClick={handleDiscover}
+            >
+              {intl.formatMessage({ id: "settings.usage.ledger.discover.button" })}
+            </Button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-4">
+        {discovery.error ? <UsageStatsErrorNotice error={discovery.error} /> : null}
+        <div className="rounded-xl border border-border p-4">
+          <div className="text-ui-base font-medium text-foreground">
+            {intl.formatMessage({ id: "settings.usage.ledger.discover.title" })}
+          </div>
+          <div className="mt-1 text-ui-sm text-foreground-subtle">
+            {intl.formatMessage({ id: "settings.usage.ledger.discover.description" })}
+          </div>
+
+          {discoveredSources.length === 0 ? (
+            <div className="mt-4 text-ui-sm text-foreground-subtle">
+              {intl.formatMessage({ id: "settings.usage.ledger.discover.empty" })}
+            </div>
+          ) : (
+            <div className="mt-3 max-h-80 space-y-3 overflow-y-auto">
+              {SOURCE_GROUPS.map((variant) => {
+                const items = discoveredSources.filter((source) => source.variant === variant);
+                if (items.length === 0) {
+                  return null;
+                }
+                return (
+                  <div key={variant} className="space-y-0.5">
+                    <div className="px-2 text-ui-sm font-medium text-foreground-subtle">
+                      {intl.formatMessage({ id: sourceGroupLabelId(variant) })}
+                    </div>
+                    {items.map((source) => (
+                      <label
+                        key={source.key}
+                        className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-ui-sm ${
+                          source.ok ? "hover:bg-surface" : "opacity-50"
+                        }`}
+                        title={source.error ?? source.rootPath}
+                      >
+                        <Checkbox
+                          checked={source.ok && pendingSourceKeys.includes(source.key)}
+                          disabled={!source.ok}
+                          onCheckedChange={() => togglePendingSource(source.key)}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{source.label}</span>
+                        <span className="shrink-0 text-foreground-subtle">
+                          {source.ok
+                            ? source.rootPath
+                            : intl.formatMessage({
+                                id: "settings.usage.ledger.sourceUnavailable",
+                              })}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={selectAllPendingSources}
+                disabled={discoveredSources.every((source) => !source.ok)}
+              >
+                {intl.formatMessage({ id: "settings.usage.ledger.discover.selectAll" })}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setPendingSourceKeys([])}
+              >
+                {intl.formatMessage({ id: "settings.usage.ledger.discover.clear" })}
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={handleDiscover}>
+                {intl.formatMessage({ id: "settings.usage.ledger.discover.rediscover" })}
+              </Button>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleReadSources}
+              disabled={pendingSourceKeys.length === 0}
+            >
+              {intl.formatMessage(
+                { id: "settings.usage.ledger.discover.read" },
+                { count: pendingSourceKeys.length },
+              )}
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (unavailable) {
     return (
@@ -215,6 +415,11 @@ export function LedgerPanel() {
           title={intl.formatMessage({ id: "settings.usage.emptyTitle" })}
           description={intl.formatMessage({ id: "settings.usage.ledger.emptyDescription" })}
         />
+        <div className="text-center">
+          <Button type="button" variant="outline" size="sm" onClick={handleReopenDiscovery}>
+            {intl.formatMessage({ id: "settings.usage.ledger.discover.rediscover" })}
+          </Button>
+        </div>
       </div>
     );
   }

@@ -202,7 +202,9 @@ export function LedgerToolbar({
                         <span className="min-w-0 flex-1 truncate">{source.label}</span>
                         <span className="shrink-0 tabular-nums text-foreground-subtle">
                           {source.ok
-                            ? formatCompactNumber(locale, source.calls)
+                            ? source.included
+                              ? formatCompactNumber(locale, source.calls)
+                              : intl.formatMessage({ id: "settings.usage.ledger.sourceNotRead" })
                             : intl.formatMessage({ id: "settings.usage.ledger.sourceUnavailable" })}
                         </span>
                       </label>

@@ -5523,6 +5523,17 @@ const enUS: Record<string, string> = {
   "settings.usage.ledger.sourceNone": "None",
   "settings.usage.ledger.sourceCount": "{count} source(s)",
   "settings.usage.ledger.sourceUnavailable": "Unavailable",
+  "settings.usage.ledger.sourceNotRead": "Not read",
+  "settings.usage.ledger.discover.title": "Choose ledger sources",
+  "settings.usage.ledger.discover.description":
+    "Probe local data roots first; nothing is read until you select sources and confirm.",
+  "settings.usage.ledger.discover.loading": "Discovering ledger sources…",
+  "settings.usage.ledger.discover.button": "Discover sources",
+  "settings.usage.ledger.discover.rediscover": "Discover again",
+  "settings.usage.ledger.discover.empty": "No usable ledger sources found.",
+  "settings.usage.ledger.discover.selectAll": "Select available",
+  "settings.usage.ledger.discover.clear": "Clear",
+  "settings.usage.ledger.discover.read": "Read selected ({count})",
   "settings.usage.ledger.sourceHint":
     "Pick which sources to include; new data roots are added automatically while 'All sources' is active.",
   "settings.usage.ledger.sourceGroup.official": "Official",

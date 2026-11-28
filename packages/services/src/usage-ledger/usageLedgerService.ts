@@ -10,6 +10,7 @@ import type {
   LedgerPriceSyncResult,
   LedgerSnapshot,
   LedgerSnapshotRequest,
+  LedgerSource,
 } from "@zcode/shared";
 import type { SpawnLike } from "./ledgerWsl.js";
 import { syncLedgerPriceBaseline } from "./ledgerPriceSync.js";
@@ -20,6 +21,7 @@ import {
 } from "./ledgerPriceStore.js";
 import { LedgerPriceLoader } from "./ledgerPrices.js";
 import { LedgerReader } from "./ledgerReader.js";
+import { gateWslAggregation } from "./ledgerWslVisibility.js";
 import type { IUsageLedgerService } from "./usageLedger.js";
 
 export interface UsageLedgerServiceDependencies {
@@ -27,6 +29,11 @@ export interface UsageLedgerServiceDependencies {
   dataRootDir: string;
   /** 测试注入用；生产走 ledgerWsl 内部的默认 spawn。 */
   spawnImpl?: SpawnLike;
+  /** 测试注入用：限定探测 home / 平台，避免读到开发机的真实数据根。 */
+  homeDir?: string;
+  platform?: NodeJS.Platform;
+  env?: Record<string, string | undefined>;
+  now?: () => number;
 }
 
 /** 价格列表默认返回条数：3400+ 键全量回传没必要，搜索 + 截断足够界面用。 */
@@ -39,6 +46,10 @@ export function createUsageLedgerService(
   const reader = new LedgerReader({
     dataRootDir: dependencies.dataRootDir,
     ...(dependencies.spawnImpl ? { spawnImpl: dependencies.spawnImpl } : {}),
+    ...(dependencies.homeDir ? { homeDir: dependencies.homeDir } : {}),
+    ...(dependencies.platform ? { platform: dependencies.platform } : {}),
+    ...(dependencies.env ? { env: dependencies.env } : {}),
+    ...(dependencies.now ? { now: dependencies.now } : {}),
     priceLoader,
   });
 
@@ -52,6 +63,26 @@ export function createUsageLedgerService(
   };
 
   return {
+    async listLedgerSources(): Promise<LedgerSource[]> {
+      const now = Date.now();
+      const roots = await reader.detectRoots();
+      return roots.map((root) => {
+        // 只做根探测：不读库、不聚合。stale 的 WSL 源仍然列出，但明确置为不可勾选。
+        const gate = gateWslAggregation(root, undefined, now);
+        return {
+          key: root.key,
+          label: root.label,
+          kind: root.kind,
+          variant: root.variant,
+          identity: root.identity,
+          calls: 0,
+          ok: gate.aggregate,
+          error: gate.aggregate ? null : gate.error,
+          included: false,
+          rootPath: root.rootPath,
+        };
+      });
+    },
     async getLedgerSnapshot(request: LedgerSnapshotRequest): Promise<LedgerSnapshot> {
       return reader.getSnapshot(request);
     },

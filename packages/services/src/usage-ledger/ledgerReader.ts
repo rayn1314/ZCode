@@ -315,7 +315,8 @@ export class LedgerReader {
       priceTable,
     };
 
-    const selected = request.sourceKeys?.length ? new Set(request.sourceKeys) : null;
+    // null/缺省 = 全部来源；数组 = 只读列出的来源；空数组 = 不读任何来源。
+    const selected = request.sourceKeys ? new Set(request.sourceKeys) : null;
     const roots = await this.detectRoots();
     const parts: LabelledLedgerPayload[] = [];
     const sources: LedgerSource[] = [];
@@ -342,6 +343,23 @@ export class LedgerReader {
           ok: false,
           error: gate.error,
           included,
+          rootPath: root.rootPath,
+        });
+        continue;
+      }
+      if (!included) {
+        // 用户没勾选的来源只回元数据，不能为了拿 calls 去读库；否则只勾一个源
+        // 仍会扫描所有数据根，手动按需读取就失去意义。
+        sources.push({
+          key: root.key,
+          label: root.label,
+          kind: root.kind,
+          variant: root.variant,
+          identity: root.identity,
+          calls: 0,
+          ok: true,
+          error: null,
+          included: false,
           rootPath: root.rootPath,
         });
         continue;

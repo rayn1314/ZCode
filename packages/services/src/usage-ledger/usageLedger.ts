@@ -8,6 +8,7 @@ import type {
   LedgerPriceSyncResult,
   LedgerSnapshot,
   LedgerSnapshotRequest,
+  LedgerSource,
 } from "@zcode/shared";
 import { ServiceChannels } from "@zcode/shared";
 import { createServiceDescriptor } from "../descriptors.js";
@@ -20,6 +21,8 @@ import { createServiceDescriptor } from "../descriptors.js";
  */
 export interface IUsageLedgerService {
   getLedgerSnapshot(request: LedgerSnapshotRequest): Promise<LedgerSnapshot>;
+  /** 只探测来源元数据，不聚合不读库；供手动「探测来源」步骤使用。 */
+  listLedgerSources(): Promise<LedgerSource[]>;
   /** 手动同步价格基准（拉 models.dev 覆盖同步层；用户覆盖文件不被动，失败保留旧基准）。 */
   syncLedgerPrices(): Promise<LedgerPriceSyncResult>;
   /** 合并后的价格表（含来源层与别名），按模型 id 子串过滤后分页返回。 */

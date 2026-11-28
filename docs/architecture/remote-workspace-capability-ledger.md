@@ -256,9 +256,9 @@ Electron `BrowserWindow` + Chromium 捕获指定 WebFrameMain；产物上传可�
 `localHostServices` 包裹。
 **处置（本轮）**：按注释对齐实现。
 
-### RWS-016 用量账本未固定本机 host（本机权威已定，UI 未落实）
+### RWS-016 用量账本固定本机 host（已修复）
 
-**证据**：`packages/ui/src/hooks/useLedgerStats.ts:34`、`useUsageStats.ts:83,192,253`
+**证据（修复前）**：`packages/ui/src/hooks/useLedgerStats.ts:34`、`useUsageStats.ts:83,192,253`
 仍从当前 tab 的 `useServices()` 取账本/统计服务；`packages/ui/src/SettingsPage.tsx:2317-2324`
 的 Usage 区块没有用 `localHostServices` 包裹，而相邻的数据迁移面板用了
 （`:2282-2287`，注释也写着「与用量账本同一份探测」）。
@@ -267,8 +267,10 @@ Electron `BrowserWindow` + Chromium 捕获指定 WebFrameMain；产物上传可�
 **已定口径**：这不是「按 host 分账」的待定语义。ADR 0005 第 2 条已把用量账本列为本机权威；
 `packages/services/spec/usage-ledger.md` 与 `contract.ts` 进一步写死「服务只在桌面本地 host 注册，
 远端为空态」。远端显示的是 `unavailable`，不是远端账号自己的账本。
-**修复动作**：把 Usage 区块固定到 `base/localHostServices`，不需要产品再裁决；UI 仍未落实，
-状态保持待修复。
+**修复动作（2026-11-29）**：账本两个 hook 改走 `useBaseWorkspaceServices()`，不再依赖当前
+workspace 的 service accessor；Usage 区块不做整块包裹（套餐用量 tab 仍需目标环境 provider）。
+同时新增 `listLedgerSources` 手动探测，来源勾选确认后才聚合读取；未选来源不参与聚合。
+状态：已修复。
 
 ### RWS-017 命令中心会话搜索 `scope:"host"` 只匹配本机（P2）
 

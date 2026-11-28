@@ -5177,6 +5177,17 @@ const zhCN: Record<string, string> = {
   "settings.usage.ledger.sourceNone": "未选择",
   "settings.usage.ledger.sourceCount": "{count} 个来源",
   "settings.usage.ledger.sourceUnavailable": "不可用",
+  "settings.usage.ledger.sourceNotRead": "未读取",
+  "settings.usage.ledger.discover.title": "选择账本来源",
+  "settings.usage.ledger.discover.description":
+    "先探测本机数据根，不会读取账本内容；勾选来源后点「读取选中来源」。",
+  "settings.usage.ledger.discover.loading": "正在探测账本来源…",
+  "settings.usage.ledger.discover.button": "探测来源",
+  "settings.usage.ledger.discover.rediscover": "重新探测",
+  "settings.usage.ledger.discover.empty": "没有探测到可用的账本来源。",
+  "settings.usage.ledger.discover.selectAll": "全选可用",
+  "settings.usage.ledger.discover.clear": "清空",
+  "settings.usage.ledger.discover.read": "读取选中来源（{count}）",
   "settings.usage.ledger.sourceHint":
     "勾选要统计的数据源；「全部来源」时新增数据根会自动纳入统计。",
   "settings.usage.ledger.sourceGroup.official": "官方版",
