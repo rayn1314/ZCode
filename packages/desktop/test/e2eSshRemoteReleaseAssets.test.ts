@@ -432,7 +432,7 @@ describe("wdio.conf.ts SSH remote assets wiring", () => {
       source.indexOf("async function prepareSshRemoteReleaseForRun("),
     );
     const onPrepare = source.slice(
-      source.indexOf("  async onPrepare() {"),
+      source.indexOf("  async onPrepare(wdioConfig: WebdriverIO.Config) {"),
       source.indexOf("  onWorkerStart(cid"),
     );
 
@@ -442,6 +442,10 @@ describe("wdio.conf.ts SSH remote assets wiring", () => {
     // worker 兜底读取的目录只能由 onPrepare 在 stage 后经 runnerEnv 下发。
     expect(prepareRemote).toContain("[REMOTE_RELEASE_DIR_ENV]: E2E_REMOTE_RELEASE_OUTPUT_DIR");
     expect(prepareRemote).toContain("withE2EDesktopBuildLock(");
+    // 必须是钩子收到的 config：模块级 config 与 Launcher 派发 worker 用的不是同一份，
+    // 写模块对象不会进 worker 环境（曾导致远端 release 与 mock 端口全部透传失败）。
+    expect(prepareRemote).toContain("Object.assign(wdioConfig.runnerEnv");
+    expect(onPrepare).toContain("prepareSshRemoteReleaseForRun(");
     expect(appStage).not.toContain("ensureSshRemoteReleaseAssets(");
 
     // 子步骤计时，agent 先于 remote release 构建且只构建一次。

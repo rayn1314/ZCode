@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { cp, mkdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { promisify } from "node:util";
 
 /*
@@ -15,7 +15,6 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const OFFICIAL_PLUGIN_CACHE_SEGMENTS = [
-  ".zcode",
   "cli",
   "plugins",
   "cache",
@@ -23,8 +22,18 @@ const OFFICIAL_PLUGIN_CACHE_SEGMENTS = [
 ] as const;
 const SEED_TIMEOUT_MS = 180_000;
 
-function officialPluginCacheDir(homeDir: string): string {
-  return join(homeDir, ...OFFICIAL_PLUGIN_CACHE_SEGMENTS);
+/**
+ * 数据根目录名不是常量：官方身份是 `.zcode`，自建身份带后缀（`.zcode-rayn`）。
+ * 这里不复制后缀规则，而是找 CLI 实际 seed 出来的那个数据根——后缀派生单源在
+ * `scripts/product-identity.mjs`，测试设施跟着产物走才不会在换身份时再次错位。
+ */
+function resolveOfficialPluginCacheDir(homeDir: string): string | null {
+  for (const name of readdirSync(homeDir)) {
+    if (!name.startsWith(".zcode")) continue;
+    const candidate = join(homeDir, name, ...OFFICIAL_PLUGIN_CACHE_SEGMENTS);
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
 }
 
 /** 用 E2E 实际启动的 CLI 在模板 HOME 中 seed 官方插件缓存；`plugin list` 会完成 seed 后退出。 */
@@ -45,7 +54,8 @@ export async function prepareOfficialPluginCacheTemplate(input: {
     timeout: SEED_TIMEOUT_MS,
     windowsHide: true,
   });
-  if (!existsSync(officialPluginCacheDir(input.templateHome))) {
+  const seeded = resolveOfficialPluginCacheDir(input.templateHome);
+  if (!seeded) {
     throw new Error(`官方插件缓存预热没有生成 cache 目录: ${input.templateHome}`);
   }
 }
@@ -55,8 +65,9 @@ export async function installOfficialPluginCacheTemplate(input: {
   homeDir: string;
   templateHome: string;
 }): Promise<boolean> {
-  const source = officialPluginCacheDir(input.templateHome);
-  if (!existsSync(source)) return false;
-  await cp(source, officialPluginCacheDir(input.homeDir), { recursive: true });
+  const source = resolveOfficialPluginCacheDir(input.templateHome);
+  if (!source) return false;
+  // 保留数据根目录名（含身份后缀），目标 HOME 的 CLI 才会在同一位置命中 seed marker。
+  await cp(source, join(input.homeDir, relative(input.templateHome, source)), { recursive: true });
   return true;
 }

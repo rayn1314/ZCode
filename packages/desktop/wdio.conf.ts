@@ -1160,6 +1160,7 @@ async function stageDesktopE2EAppOutput() {
 async function prepareSshRemoteReleaseForRun(
   specs: string[],
   agentBundleBuiltThisRun: boolean,
+  wdioConfig: WebdriverIO.Config,
 ): Promise<void> {
   if (
     !hasRequiredSshE2EEnvironment(process.env) &&
@@ -1227,10 +1228,14 @@ async function prepareSshRemoteReleaseForRun(
     }),
   );
   // worker 的兜底检查只认 onPrepare 下发的目录：runnerEnv 是传给 worker 的唯一可靠通道。
-  if (!config.runnerEnv) {
+  // 必须写进 onPrepare 收到的 config（Launcher 派发 worker 用的就是它）；模块级 `config`
+  // 是本文件导出的原对象，wdio 解析后交给 runner 的是另一份，改原对象不会生效。
+  if (!wdioConfig.runnerEnv) {
     throw new Error("wdio config 缺少 runnerEnv，remote release 目录无法透传给 worker");
   }
-  Object.assign(config.runnerEnv, { [REMOTE_RELEASE_DIR_ENV]: E2E_REMOTE_RELEASE_OUTPUT_DIR });
+  Object.assign(wdioConfig.runnerEnv, {
+    [REMOTE_RELEASE_DIR_ENV]: E2E_REMOTE_RELEASE_OUTPUT_DIR,
+  });
 }
 
 function isRendererE2EStoreBridgeCompiled(rendererAssetsDir: string) {
@@ -5341,7 +5346,7 @@ export const config: WebdriverIO.Config = {
     // 改为对所有命中的预算取最大值，新增分支与顺序无关。
     timeout: resolveMochaTimeout(configuredE2ESpecs),
   },
-  async onPrepare() {
+  async onPrepare(wdioConfig: WebdriverIO.Config) {
     try {
       e2eReporter.prepare(configuredE2ESpecs);
       await measureE2ELifecyclePhase("prepare", { specs: configuredE2ESpecs }, async () => {
@@ -5356,14 +5361,14 @@ export const config: WebdriverIO.Config = {
           // WDIO 配置显式提供 runnerEnv 后不会再透传 launcher 的 process.env；必须把
           // onPrepare 分配的动态端口写回 runnerEnv，worker/ChromeDriver/Electron 才会
           // 继承同一个 mock，而不是在 beforeSession 另起一份只有测试代码能访问的服务。
-          if (!config.runnerEnv) {
+          if (!wdioConfig.runnerEnv) {
             // Fail fast：runnerEnv 被移除时 Object.assign 到临时对象会静默丢弃端口，
             // 表现为 worker 内 mock 失联，比这里直接失败难排查得多。
             throw new Error(
               "wdio config 缺少 runnerEnv，coding plan reset mock 端口无法透传给 worker",
             );
           }
-          Object.assign(config.runnerEnv, {
+          Object.assign(wdioConfig.runnerEnv, {
             [CODING_PLAN_TEAM_MOCK_BASE_URL_ENV]: codingPlanTeamMockBaseUrl,
             ...(offPeakTeamGateway
               ? { ZCODE_OFFPEAK_MOCK_PORT: String(offPeakTeamGateway.port) }
@@ -5382,12 +5387,12 @@ export const config: WebdriverIO.Config = {
           if (configuredE2ESpecs.some((spec) => spec.includes("marketing-touch-rewards"))) {
             process.env.VITE_REWARDS_WEBVIEW_ORIGIN = codingPlanUpgradeMockBaseUrl;
           }
-          if (!config.runnerEnv) {
+          if (!wdioConfig.runnerEnv) {
             throw new Error(
               "wdio config 缺少 runnerEnv，coding plan upgrade mock 端口无法透传给 worker",
             );
           }
-          Object.assign(config.runnerEnv, {
+          Object.assign(wdioConfig.runnerEnv, {
             [CODING_PLAN_UPGRADE_MOCK_BASE_URL_ENV]: codingPlanUpgradeMockBaseUrl,
           });
         }
@@ -5421,7 +5426,11 @@ export const config: WebdriverIO.Config = {
           () => prepareZCodeAgentServer(),
         );
         if (!E2E_PACKAGED_APP_BINARY_PATH)
-          await prepareSshRemoteReleaseForRun(configuredE2ESpecs, agentBundleBuiltThisRun);
+          await prepareSshRemoteReleaseForRun(
+            configuredE2ESpecs,
+            agentBundleBuiltThisRun,
+            wdioConfig,
+          );
         // 正式包使用随包 CLI，模板 seed 源不同，不预热；缺模板时各 HOME 照常冷 seed。
         if (!E2E_PACKAGED_APP_BINARY_PATH) {
           await measureE2ELifecyclePhase(
