@@ -85,6 +85,11 @@ interface SourceServerManagementManager {
     sourceServerId: string;
     resolveOfflineRoute: () => Promise<SourceServerReconnectCandidate>;
   }): Promise<ManagedSourceServerConnection>;
+  reidentitySource(input: {
+    sourceServerId: string;
+    resolveOfflineRoute: () => Promise<SourceServerReconnectCandidate>;
+  }): Promise<ManagedSourceServerConnection>;
+  dismissSourceCloneSuspect(sourceServerId: string): void;
   getSourceRunningTasks(input: {
     sourceServerId: string;
     resolveOfflineRoute: () => Promise<SourceServerReconnectCandidate>;
@@ -307,6 +312,19 @@ export function createSourceServerManagementService(options: {
           resolveOfflineRoute: () => options.directory.resolveSourceLifecycleRoute(sourceServerId),
         }),
       );
+    },
+    async reidentitySource(input) {
+      const sourceServerId = sourceServerLifecycleSourceIdSchema.parse(input);
+      await options.manager.reidentitySource({
+        sourceServerId,
+        resolveOfflineRoute: () => options.directory.resolveSourceLifecycleRoute(sourceServerId),
+      });
+      return await getSnapshot();
+    },
+    async dismissSourceCloneSuspect(input) {
+      const sourceServerId = sourceServerLifecycleSourceIdSchema.parse(input);
+      options.manager.dismissSourceCloneSuspect(sourceServerId);
+      return await getSnapshot();
     },
     async renameSource(sourceServerId, displayName) {
       await options.directory.renameSource(sourceServerId, displayName);

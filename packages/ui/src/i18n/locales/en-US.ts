@@ -3507,6 +3507,21 @@ const enUS: Record<string, string> = {
   "settings.source.identityChangeDescription":
     "Confirm to create a new device record and independent connection record. Existing task history stays with the previous device.",
   "settings.source.identityChangeConfirm": "Use as a new device",
+  "settings.source.cloneSuspectBadge": "Suspected clone",
+  "settings.source.cloneSuspectTitle": "Two machines report the same installation identity",
+  "settings.source.cloneSuspectDescription":
+    "A cloned VM or image copy kept the same install.json. Continuing will overwrite each other's task views. Regenerate the identity for the new machine, or confirm this is the same machine.",
+  "settings.source.cloneSuspectReidentity": "Regenerate identity for new machine",
+  "settings.source.cloneSuspectSameMachine": "This is the same machine",
+  "settings.source.cloneReidentityTitle": "Regenerate identity for the new machine?",
+  "settings.source.cloneReidentityDescription":
+    "The remote service on {name} will be stopped and a brand-new installation identity generated. After reconnecting it appears as a new device; its existing projects and tasks are kept as they are.",
+  "sourceServer.cloneSuspectDetectedToast":
+    "{source} and another online device report the same installation identity. Handle it in the remote devices settings.",
+  "sourceServer.cloneReidentityCompletedToast":
+    "{source} regenerated its identity and reconnected as a new device.",
+  "sourceServer.cloneReidentityFailedToast":
+    "Failed to regenerate the identity of {source}. Please try again later.",
   "settings.source.removeProfileTitle": "Remove this connection?",
   "settings.source.removeProfileDescription":
     "{name} and its saved credentials will be removed from this device.",

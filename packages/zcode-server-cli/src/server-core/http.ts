@@ -201,6 +201,11 @@ export async function createCoreHttpServer(
     host?: string;
     port?: number;
     serverId?: string;
+    /**
+     * daemon/Core 进程启动时的实例身份（spec node-identity-clone-detection D5）。未传时由本进程
+     * 生成一次：随 Core 进程存活、重启变化、不持久化，用于 Desktop 区分克隆机与同一 daemon 的多条 route。
+     */
+    daemonInstanceId?: string;
     ingressToken?: string;
     migrationFailedPathCount?: number;
     hostCapabilityStore?: HostCapabilityStore;
@@ -218,8 +223,10 @@ export async function createCoreHttpServer(
     );
   }
   const ingressToken = options.ingressToken?.trim();
+  const daemonInstanceId = options.daemonInstanceId ?? randomUUID();
   const info: ServerRemoteInfo = serverRemoteInfoOutputSchema.parse({
     serverId: options.serverId ?? hostname() ?? "zcode-server",
+    daemonInstanceId,
     version: ZCODE_VERSION,
     protocolVersion: SERVER_REMOTE_PROTOCOL_VERSION,
     authRequired: Boolean(ingressToken),

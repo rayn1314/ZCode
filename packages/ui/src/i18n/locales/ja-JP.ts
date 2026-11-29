@@ -3128,6 +3128,21 @@ const jaJP: Record<string, string> = {
   "settings.source.identityChangeDescription":
     "確認すると、新しいデバイス記録と独立した接続記録が作成されます。既存のタスク履歴は以前のデバイスに残ります。",
   "settings.source.identityChangeConfirm": "新しいデバイスとして使用",
+  "settings.source.cloneSuspectBadge": "クローンの疑い",
+  "settings.source.cloneSuspectTitle": "2 台のマシンが同じインストール ID を報告しています",
+  "settings.source.cloneSuspectDescription":
+    "クローンした VM やイメージのコピーが同じ install.json を持っています。このまま使うとタスクビューが互いに上書きされます。新しいマシンとして ID を再生成するか、同一マシンであることを確認してください。",
+  "settings.source.cloneSuspectReidentity": "新しいマシンとして ID を再生成",
+  "settings.source.cloneSuspectSameMachine": "同じマシンです",
+  "settings.source.cloneReidentityTitle": "新しいマシンとして ID を再生成しますか？",
+  "settings.source.cloneReidentityDescription":
+    "{name} のリモートサービスを停止し、まったく新しいインストール ID を生成します。再接続後は新しいデバイスとして表示され、既存のプロジェクトとタスクはそのまま保持されます。",
+  "sourceServer.cloneSuspectDetectedToast":
+    "{source} と別のオンラインデバイスが同じインストール ID を報告しています。リモートデバイスの設定で対処してください。",
+  "sourceServer.cloneReidentityCompletedToast":
+    "{source} は ID を再生成し、新しいデバイスとして再接続しました。",
+  "sourceServer.cloneReidentityFailedToast":
+    "{source} の ID 再生成に失敗しました。しばらくしてから再試行してください。",
   "settings.source.removeProfileTitle": "この接続を削除しますか？",
   "settings.source.removeProfileDescription":
     "{name}と保存済みの認証情報がこのデバイスから削除されます。",

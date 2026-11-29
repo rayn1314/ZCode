@@ -43,6 +43,12 @@ import {
   type ServerRemoteDuplexConnectionOptions,
 } from "./serverRemoteConnection.js";
 import type { SourceServerDirectory } from "./sourceServerDirectory.js";
+import {
+  detectSourceServerCloneSuspect,
+  isSourceServerCloneSuspectDismissed,
+  type SourceServerCloneProbe,
+  type SourceServerCloneSuspectFact,
+} from "./sourceServerCloneDetection.js";
 import { isSourceServerAutomaticRecoveryTerminalState } from "./sourceServerRecoveryPolicy.js";
 import { planStartupRetry, STARTUP_RETRY_DELAYS_MS } from "./sourceServerStartupRetryPolicy.js";
 
@@ -212,6 +218,8 @@ export interface SourceServerConnectionManagerOptions {
   logWarn?: (message: string, error: Error) => void;
   /** 生命周期类 info（启动补试调度/成功）；host 域无 debug 通道，info 是最低可落盘级别。 */
   logInfo?: (message: string) => void;
+  /** 非错误诊断（克隆检测因旧版 server 缺字段跳过等）；生产环境应注入 no-op。 */
+  logDebug?: (message: string) => void;
   onProjectChange?: (sourceServerId: string) => void;
   compatibilityManifest?: CompatibilityManifest;
   sourceServerArtifactPolicy?: SourceServerArtifactPolicy;
@@ -257,6 +265,18 @@ interface OnlineConnection extends ManagedSourceServerConnection {
   connection: ServerRemoteConnection;
   profileIds: Set<string>;
   projectSubscription?: { dispose(): void };
+  /** 握手时 /api/server-info 报告的 daemon 实例身份；克隆检测用它区分另一台 daemon。 */
+  daemonInstanceId?: string;
+}
+
+/**
+ * Manager 内的 suspect 记录：fact 是透出到 UI 的设备级事实；involvedInstanceIds 汇集冲突对端
+ * 与触发握手的本端实例——豁免必须覆盖全部涉事实例，同 instanceId 组合的再次握手才能静默
+ * （后到者不再以独立 online entry 存在，无法在 dismiss 时刻从活跃表恢复）。
+ */
+interface SourceServerCloneSuspectRecord {
+  fact: SourceServerCloneSuspectFact;
+  involvedInstanceIds: Set<string>;
 }
 
 /** 同一次生命周期操作的在途请求（update / stop / restart），用于互斥与取消。 */
@@ -445,6 +465,16 @@ export class SourceServerConnectionManager {
     sourceServerId?: string;
     controller: AbortController;
   }>();
+  /**
+   * 克隆检测的内存状态（spec D2/D3）：key 是涉事 serverId（两台克隆机共用）。suspect 只在
+   * 双活握手的瞬间建立，保留到用户处置（重置/豁免）或下次握手重评估发现冲突已消失。
+   * 豁免记录同样只存内存：同机双活且 instanceId 不同本身是异常态，下次仍会提示。
+   */
+  private readonly cloneSuspectsBySourceServerId = new Map<
+    string,
+    SourceServerCloneSuspectRecord
+  >();
+  private readonly cloneSuspectDismissedBySourceServerId = new Map<string, Set<string>>();
   public readonly onDidChangeState: Event<SourceServerConnectionStateSnapshot> =
     this.stateEmitter.event;
   public readonly onDidReconnect: Event<ManagedSourceServerConnection> =
@@ -1226,6 +1256,221 @@ export class SourceServerConnectionManager {
     }
   }
 
+  /**
+   * 克隆检测评估（spec D2/D3）：把新握手的 daemon 实例身份与当前活跃表比对，并据此建立、
+   * 保留或清除涉事 serverId 的 suspect 标记。suspect 通过涉事 serverId 的全部连接快照透出
+   * （设备级事实）；此方法不抛错——检测失败不能影响连接本身。
+   */
+  private evaluateSourceCloneSuspect(
+    sourceServerId: string,
+    incomingInstanceId: string | undefined,
+    extraProfileIds: readonly string[],
+  ): void {
+    try {
+      const incoming: SourceServerCloneProbe = {
+        sourceServerId,
+        ...(incomingInstanceId ? { daemonInstanceId: incomingInstanceId } : {}),
+      };
+      const activePeers: SourceServerCloneProbe[] = [...this.onlineBySourceServerId.values()].map(
+        (online) => ({
+          sourceServerId: online.sourceServerId,
+          ...(online.daemonInstanceId ? { daemonInstanceId: online.daemonInstanceId } : {}),
+        }),
+      );
+      const previous = this.cloneSuspectsBySourceServerId.get(sourceServerId);
+      const suspect = detectSourceServerCloneSuspect({
+        incoming,
+        activePeers,
+        now: this.now(),
+      });
+      if (!suspect) {
+        // 单活或同 daemonInstanceId（同一 daemon 的多条 route）：冲突已消失时清除旧标记。
+        if (previous) {
+          this.cloneSuspectsBySourceServerId.delete(sourceServerId);
+          this.setCloneSuspectOnProfiles(sourceServerId, undefined, extraProfileIds);
+        }
+        return;
+      }
+      // 字段缺失不会走到这里（detect 返回 null）；豁免覆盖全部涉事 instanceId 时本次不提示。
+      const dismissed = this.cloneSuspectDismissedBySourceServerId.get(sourceServerId);
+      if (dismissed && isSourceServerCloneSuspectDismissed(suspect, incoming, dismissed)) {
+        this.options.logDebug?.(
+          `Source Server clone suspect dismissed for this instance combination: server=${sourceServerId}`,
+        );
+        return;
+      }
+      if (previous) {
+        // 已有记录且身份组合未变化时静默保留，不重复打扰；组合变化（克隆机重启）则更新。
+        if (
+          previous.fact.conflictingInstanceIds.length === suspect.conflictingInstanceIds.length &&
+          previous.fact.conflictingInstanceIds.every((id) =>
+            suspect.conflictingInstanceIds.includes(id),
+          )
+        ) {
+          return;
+        }
+        this.cloneSuspectsBySourceServerId.delete(sourceServerId);
+      }
+      const record: SourceServerCloneSuspectRecord = {
+        fact: suspect,
+        // incoming 汇入涉事集合：两台克隆机没有先来后到，豁免与展示都以双方为整体。
+        involvedInstanceIds: new Set([incomingInstanceId!, ...suspect.conflictingInstanceIds]),
+      };
+      this.cloneSuspectsBySourceServerId.set(sourceServerId, record);
+      this.options.logWarn?.(
+        `Source Server clone suspect: two live connections report serverId=${sourceServerId} with different daemon instances (${suspect.conflictingInstanceIds.join(", ")}); task projections may overwrite each other until the identity is reset`,
+        new Error("Source Server clone suspect detected"),
+      );
+      this.setCloneSuspectOnProfiles(
+        sourceServerId,
+        {
+          conflictingInstanceIds: suspect.conflictingInstanceIds,
+          detectedAt: suspect.detectedAt,
+        },
+        extraProfileIds,
+      );
+    } catch (error) {
+      this.options.logWarn?.(
+        "Source Server clone suspect evaluation failed",
+        error instanceof Error ? error : new Error(String(error)),
+      );
+    }
+  }
+
+  /** 把 suspect 标记写到涉事 serverId 的全部已知连接快照上；clear 时传 undefined。 */
+  private setCloneSuspectOnProfiles(
+    sourceServerId: string,
+    suspect: { conflictingInstanceIds: readonly string[]; detectedAt: number } | undefined,
+    extraProfileIds: readonly string[],
+  ): void {
+    const profileIds = new Set<string>(extraProfileIds);
+    for (const profileId of this.profileIdsBySourceServerId.get(sourceServerId) ?? []) {
+      profileIds.add(profileId);
+    }
+    for (const profileId of this.onlineBySourceServerId.get(sourceServerId)?.profileIds ?? []) {
+      profileIds.add(profileId);
+    }
+    const reconnectInput = this.reconnectInputs.get(sourceServerId);
+    if (reconnectInput) profileIds.add(reconnectInput.profile.profileId);
+    // 断连（reidentity 的前置步骤）会清空上面的索引，但状态快照仍带着旧 sourceServerId 的徽标；
+    // 按快照回扫当前徽标持有者，保证清除覆盖「涉事全部 profile」而非只剩索引里的残余。
+    for (const [profileId, state] of this.states) {
+      if (state.sourceServerId === sourceServerId && state.cloneSuspect) profileIds.add(profileId);
+    }
+    const patchValue = suspect
+      ? {
+          conflictingInstanceIds: [...suspect.conflictingInstanceIds],
+          detectedAt: suspect.detectedAt,
+        }
+      : null;
+    for (const profileId of profileIds) {
+      const current = this.states.get(profileId);
+      if (!current) continue;
+      this.setState(profileId, {
+        state: current.state,
+        ...(current.sourceServerId ? { sourceServerId: current.sourceServerId } : {}),
+        cloneSuspect: patchValue,
+      });
+    }
+  }
+
+  /**
+   * 用户点「这是同一台机器」：关闭本次提示并记录豁免（不持久化，Host 生命周期内有效）。
+   * 同一 instanceId 组合的后续握手不再提示；克隆机重启产生新 instanceId 后检测重新生效。
+   */
+  public dismissSourceCloneSuspect(sourceServerId: string): void {
+    const record = this.cloneSuspectsBySourceServerId.get(sourceServerId);
+    if (record) {
+      const dismissed = this.cloneSuspectDismissedBySourceServerId.get(sourceServerId) ?? new Set();
+      for (const instanceId of record.involvedInstanceIds) dismissed.add(instanceId);
+      const online = this.onlineBySourceServerId.get(sourceServerId);
+      if (online?.daemonInstanceId) dismissed.add(online.daemonInstanceId);
+      this.cloneSuspectDismissedBySourceServerId.set(sourceServerId, dismissed);
+      this.cloneSuspectsBySourceServerId.delete(sourceServerId);
+    }
+    this.setCloneSuspectOnProfiles(sourceServerId, undefined, []);
+  }
+
+  /**
+   * 一键重置设备安装身份（spec D3/D4）：登记 stop 类 flight 互斥，先经既有 transport 通道
+   * （`serve --daemon` / `restart` / `stop` 同一条 IRemoteBackend 执行路径）停止远端服务，
+   * 再执行 `reidentity`（远端 CLI 要求 daemon 已停止），成功后立即重连并以 confirmIdentityChange
+   * 让目录按「新设备」换代——克隆副本本就是另一台机器，这是正确的语义。
+   * 操作日志放在重连完成之后统一收口：日志 owner 会随握手结果迁移到新 source key。
+   */
+  public async reidentitySource(input: {
+    sourceServerId: string;
+    resolveOfflineRoute: () => Promise<SourceOperationRoute>;
+  }): Promise<ManagedSourceServerConnection> {
+    const { sourceServerId } = input;
+    // 必须在写操作日志前拒绝：被拒绝的重置不能覆盖进行中操作的日志。
+    this.assertLifecycleOperationCanStart(sourceServerId, "stop");
+    const route = await this.resolveSourceOperationRoute(input);
+    // 离线路由读取凭据会让出执行权，期间可能已有其他生命周期操作登记；复查同 stopSource。
+    this.assertLifecycleOperationCanStart(sourceServerId, "stop");
+    // 路由取自恢复意图时，断开交回的就是 route.target：远端命令沿用它的会话，不重新认证。
+    this.disconnectSource(sourceServerId);
+    const profileId = route.profile.profileId;
+    const flight = this.registerLifecycleOperation("stop", profileId, sourceServerId);
+    const { controller } = flight;
+    this.setState(profileId, { state: "offline", sourceServerId });
+    try {
+      return await this.operationLogs.run(
+        "reidentity",
+        route.profile,
+        route.target,
+        { signal: controller.signal },
+        async (context) => {
+          const stopStatus = readServerCommandResult(
+            await this.getAdapter(route.profile.transport).exec(
+              route.target,
+              ["stop", "--wait", "--json"],
+              context,
+            ),
+            "Remote service failed to stop",
+          );
+          // 旧远端只回 ack；只有最终 stopped（或本就 uninstalled）才能改写身份。
+          if (stopStatus.state !== "stopped" && stopStatus.state !== "uninstalled") {
+            throw new Error("Remote service did not confirm that it stopped");
+          }
+          controller.signal.throwIfAborted();
+          readServerCommandResult(
+            await this.getAdapter(route.profile.transport).exec(
+              route.target,
+              ["reidentity", "--json"],
+              context,
+            ),
+            "Remote identity reset failed",
+          );
+          controller.signal.throwIfAborted();
+          // 重置成功后重连握手取新 serverId；一键动作本身是显式重置意图，不再要求二次确认。
+          return await this.connectForSource(
+            {
+              profile: route.profile,
+              target: route.target,
+              context,
+              confirmIdentityChange: true,
+            },
+            sourceServerId,
+            false,
+          );
+        },
+      );
+    } catch (error) {
+      // 断开已发布 offline 终态；失败原因留在连接状态上，提示保留、可重试（spec 失败语义）。
+      controller.signal.throwIfAborted();
+      this.setState(profileId, {
+        state: "offline",
+        sourceServerId,
+        ...describeLifecycleOperationFailure(error),
+      });
+      throw error;
+    } finally {
+      this.lifecycleOperationFlights.delete(flight);
+      this.releaseTargetTransport(route.target);
+    }
+  }
+
   public disconnect(sourceServerId: string): void {
     const droppedTarget = this.disconnectSource(sourceServerId);
     if (droppedTarget) this.releaseTargetTransport(droppedTarget);
@@ -1386,6 +1631,9 @@ export class SourceServerConnectionManager {
     }
     for (const adapter of this.adapters.values()) adapter.dispose?.();
     this.adapters.clear();
+    // 克隆 suspect 与豁免都是 Host 生命周期内的内存事实：随实例销毁，不留任何持久痕迹。
+    this.cloneSuspectsBySourceServerId.clear();
+    this.cloneSuspectDismissedBySourceServerId.clear();
     this.stateEmitter.dispose();
     this.reconnectEmitter.dispose();
     this.connectionInvalidatedEmitter.dispose();
@@ -1732,7 +1980,27 @@ export class SourceServerConnectionManager {
         });
         throw new SourceServerIdentityChangePendingError(profile.profileId, sourceServerId);
       }
+      // 身份换代是唯一「冲突被真正消除」的路径：豁免只关本次提示，断连后克隆机重连仍会复现。
+      // 换新 serverId 后旧 id 的 suspect 记录、豁免集合与涉事徽标必须一并清掉，否则重置成功后
+      // 提示仍在，与「已完成」反馈自相矛盾。涉事集合含另一台仍在线、同旧 id 的克隆机的 profile：
+      // 换代后两台机器不再同 id，冲突对双方都确实解除。
+      if (handshakeResult.identityChanged && options.confirmIdentityChange === true) {
+        const previousSourceServerId = profile.sourceServerId;
+        if (previousSourceServerId) {
+          this.cloneSuspectsBySourceServerId.delete(previousSourceServerId);
+          this.cloneSuspectDismissedBySourceServerId.delete(previousSourceServerId);
+          // 当前 profile 的握手状态已进入 bootstrapping、快照里没有旧 id，必须显式带上；
+          // 兄弟克隆机的 profile 仍停留在旧 id 的离线快照上，由 helper 回扫覆盖。
+          this.setCloneSuspectOnProfiles(previousSourceServerId, undefined, [profile.profileId]);
+        }
+      }
       const effectiveProfile = handshakeResult.effectiveProfile ?? profile;
+      // 克隆检测（spec D2）：在 sibling 复用判断之前执行——克隆机的连接会被既有复用路径
+      // 归并到先到者身上，这是必须在此处而非发布后检测的原因。检测结果只改快照标记，
+      // 不改变连接的 admission 结果（任务隔离键改造冻结，spec 已声明该边界）。
+      this.evaluateSourceCloneSuspect(sourceServerId, connection.serverInfo.daemonInstanceId, [
+        effectiveProfile.profileId,
+      ]);
       // 关闭发生于目录落盘时不能再提交成员；健康 sibling owner 可继续承接本次 admission。
       if (closedBeforePublish !== undefined && !this.onlineBySourceServerId.has(sourceServerId))
         throw new SourceServerHandshakeClosedError(closedBeforePublish);
@@ -1769,6 +2037,9 @@ export class SourceServerConnectionManager {
         services: connection.services,
         connection,
         profileIds: new Set([effectiveProfile.profileId]),
+        ...(connection.serverInfo.daemonInstanceId
+          ? { daemonInstanceId: connection.serverInfo.daemonInstanceId }
+          : {}),
       };
       if (this.options.onProjectChange) {
         managed.projectSubscription = connection.services.broadcastService.onMessage((event) => {
@@ -2151,8 +2422,11 @@ export class SourceServerConnectionManager {
     profileId: string,
     patch: Omit<
       SourceServerConnectionStateSnapshot,
-      "profileId" | "updatedAt" | "updateCancelable"
-    >,
+      "profileId" | "updatedAt" | "updateCancelable" | "cloneSuspect"
+    > & {
+      /** 显式传 null 清除克隆提示；缺省继承旧值，避免无关状态跃迁抹掉设备级 suspect 徽标。 */
+      cloneSuspect?: SourceServerConnectionStateSnapshot["cloneSuspect"] | null;
+    },
   ): void {
     const previous = this.states.get(profileId);
     const inheritedCompatibility =
@@ -2171,12 +2445,17 @@ export class SourceServerConnectionManager {
           flight.profileId === profileId &&
           flight.localStageCancel?.signal.aborted === false,
       );
+    const cloneSuspect =
+      patch.cloneSuspect === null ? undefined : (patch.cloneSuspect ?? previous?.cloneSuspect);
+    // cloneSuspect 用上面的继承/清除规则统一落值，不随 patch 原样展开（null 哨兵不能进快照）。
+    const { cloneSuspect: _patchCloneSuspect, ...restPatch } = patch;
     const snapshot: SourceServerConnectionStateSnapshot = {
       profileId,
       // 恢复/离线/更新是连接生命周期状态，不会产生新的版本兼容事实；保留最后一次
       // Host 握手判定，避免 UI 在状态跃迁时丢失当前/可用/最低版本字段。
       ...inheritedCompatibility,
-      ...patch,
+      ...restPatch,
+      ...(cloneSuspect ? { cloneSuspect } : {}),
       ...(updateCancelable ? { updateCancelable: true } : {}),
       updatedAt: this.now(),
     };

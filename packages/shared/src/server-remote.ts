@@ -23,6 +23,12 @@ const serverRemoteInfoBaseShape = {
   version: z.string(),
   protocolVersion: z.literal(SERVER_REMOTE_PROTOCOL_VERSION),
   authRequired: z.boolean(),
+  /**
+   * daemon/Core 进程启动时生成的实例身份：进程内稳定、重启变化、不持久化。
+   * Desktop 用它与 serverId 区分「两台克隆机双活」（同 serverId、instanceId 不同）与
+   * 「同一 daemon 的多条 route」（instanceId 相同）。旧版 server 缺失该字段，客户端不启用克隆检测。
+   */
+  daemonInstanceId: z.string().uuid().optional(),
 };
 
 export const serverRemoteInfoSchema = z.object({

@@ -3129,3 +3129,9 @@ exceptions:
     rule: unmanaged-new-file
     paths: [packages/desktop/src/scheduler/automationPreflightChannel.ts]
     reason: Start Plan 生效窗口派发（packages/services/spec/automation-start-plan-window-dispatch.md D3）新增的 scheduler 进程内预检配对通道；请求/结果消息形状与 30s 超时所有权都在 desktop scheduler 薄壳协议内，抽成独立文件只为单测可注入毫秒级超时。desktop 为未受管模块，登记 managed 模块会连带接管同目录既有薄壳文件，不在本次范围内。
+  - id: node-identity-clone-detection-unmanaged-files
+    rule: unmanaged-new-file
+    paths:
+      - packages/desktop/src/host/sourceServerCloneDetection.ts
+      - packages/ui/src/lib/sourceServerClonePresentation.ts
+    reason: 节点身份克隆检测（packages/desktop/spec/node-identity-clone-detection.md D1–D3）新增的两个纯判定/派生文件：Desktop host 的克隆判据纯函数只被同目录既有 unmanaged 的连接管理器握手完成点调用，UI 的提示状态派生只被既有 unmanaged 的设备管理面板消费。不新增状态 owner、协议或模块边界；接管 host 运行时与 packages/ui/src/lib 目录需要独立边界重构，不在本次范围内。

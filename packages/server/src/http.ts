@@ -103,6 +103,11 @@ function setupChannelServer(
 export interface HttpServerOptions {
   topicResourcePeers?: TopicResourcePeers;
   serverId?: string;
+  /**
+   * daemon/Core 进程启动时的实例身份（spec node-identity-clone-detection D5）。未传时由 server
+   * 在进程内生成一次：随 server 实例存活、重启变化、不持久化，用于 Desktop 克隆检测。
+   */
+  daemonInstanceId?: string;
   virtualProjects?: boolean;
   migrationFailedPathCount?: number;
   workspaceIdentityMapper?: SourceServerWorkspaceIdentityMapper;
@@ -309,6 +314,8 @@ export function createHttpServer(
   const app = new Hono();
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
   const hostCapabilities = createHostCapabilityStore();
+  // 实例身份按进程生命周期绑定到本次 server 创建；调用方显式注入时原样透传（保持入口可测）。
+  const daemonInstanceId = options.daemonInstanceId ?? randomUUID();
 
   const authToken = options.authToken?.trim();
   if (authToken) {
@@ -323,7 +330,7 @@ export function createHttpServer(
     });
   }
 
-  app.get("/api/server-info", (c) => c.json(createServerInfo(options)));
+  app.get("/api/server-info", (c) => c.json(createServerInfo({ ...options, daemonInstanceId })));
   app.post("/api/rpc-host-capability", (c) => c.json(hostCapabilities.issue()));
 
   // 普通 `/ws` 永远是 terminal-client；浏览器/任意客户端设置旧 mode header

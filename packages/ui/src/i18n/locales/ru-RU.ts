@@ -3100,6 +3100,21 @@ const ruRU: Record<string, string> = {
   "settings.source.identityChangeDescription":
     "Подтвердите, чтобы создать новую запись устройства и отдельную запись подключения. Существующая история задач останется за прежним устройством.",
   "settings.source.identityChangeConfirm": "Использовать как новое устройство",
+  "settings.source.cloneSuspectBadge": "Возможный клон",
+  "settings.source.cloneSuspectTitle": "Две машины сообщают один и тот же идентификатор установки",
+  "settings.source.cloneSuspectDescription":
+    "Клонированная ВМ или копия образа сохранила тот же install.json. Продолжение работы приведёт к взаимному перезаписыванию представлений задач. Создайте новый идентификатор для новой машины или подтвердите, что это та же машина.",
+  "settings.source.cloneSuspectReidentity": "Создать новый идентификатор для новой машины",
+  "settings.source.cloneSuspectSameMachine": "Это та же машина",
+  "settings.source.cloneReidentityTitle": "Создать новый идентификатор для новой машины?",
+  "settings.source.cloneReidentityDescription":
+    "Служба {name} будет остановлена и будет создан совершенно новый идентификатор установки. После переподключения она появится как новое устройство; существующие проекты и задачи сохранятся без изменений.",
+  "sourceServer.cloneSuspectDetectedToast":
+    "{source} и другое подключённое устройство сообщают один и тот же идентификатор установки. Обработайте это в настройках удалённых устройств.",
+  "sourceServer.cloneReidentityCompletedToast":
+    "{source} создал новый идентификатор и переподключился как новое устройство.",
+  "sourceServer.cloneReidentityFailedToast":
+    "Не удалось создать новый идентификатор для {source}. Повторите попытку позже.",
   "settings.source.removeProfileTitle": "Удалить это подключение?",
   "settings.source.removeProfileDescription":
     "{name} и сохранённые учётные данные будут удалены с этого устройства.",

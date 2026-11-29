@@ -65,6 +65,17 @@ export interface ISourceServerManagementService {
    * 只对桌面 Renderer 开放。
    */
   getSourceRunningTasks(sourceServerId: string): Promise<SourceServerRunningTasksResult>;
+  /**
+   * 一键重置设备安装身份（克隆处置，spec node-identity-clone-detection D3）：Host 先断开，
+   * 再经既有 transport 通道执行远端 `stop` + `reidentity`，成功后立即重连并以新 Source 呈现。
+   * 无任何自动触发路径；失败抛出带 code 的错误，提示保留可重试。只对桌面 Renderer 开放。
+   */
+  reidentitySource(sourceServerId: string): Promise<SourceServerManagementSnapshot>;
+  /**
+   * 关闭本次克隆提示（spec D3）：豁免不持久化，Host 生命周期内同一 instanceId 组合不再提示；
+   * 未重置前同机双活再次出现仍会提示。只对桌面 Renderer 开放。
+   */
+  dismissSourceCloneSuspect(sourceServerId: string): Promise<SourceServerManagementSnapshot>;
   renameSource(
     sourceServerId: string,
     displayName: string,

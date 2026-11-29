@@ -3265,6 +3265,19 @@ const zhCN: Record<string, string> = {
   "settings.source.identityChangeDescription":
     "确认后会创建新的设备记录和独立连接记录；旧任务历史仍保留在原设备下。",
   "settings.source.identityChangeConfirm": "作为新设备使用",
+  "settings.source.cloneSuspectBadge": "疑似克隆",
+  "settings.source.cloneSuspectTitle": "两台机器报告了相同安装身份",
+  "settings.source.cloneSuspectDescription":
+    "克隆虚拟机或镜像副本保留了同一 install.json，继续使用会互相覆盖任务视图。为新机器重新生成身份，或确认这是同一台机器。",
+  "settings.source.cloneSuspectReidentity": "为新机器重新生成身份",
+  "settings.source.cloneSuspectSameMachine": "这是同一台机器",
+  "settings.source.cloneReidentityTitle": "为新机器重新生成身份？",
+  "settings.source.cloneReidentityDescription":
+    "将停止 {name} 的远端服务并生成全新的安装身份，重连后它会作为新设备出现；该机已有的项目和任务原样保留。",
+  "sourceServer.cloneSuspectDetectedToast":
+    "{source} 与另一台在线设备报告了相同的安装身份，请到远程设备设置中处理。",
+  "sourceServer.cloneReidentityCompletedToast": "{source} 已重新生成身份并作为新设备重新连接。",
+  "sourceServer.cloneReidentityFailedToast": "{source} 重新生成身份失败，请稍后重试。",
   "settings.source.removeProfileTitle": "移除这条连接？",
   "settings.source.removeProfileDescription": "将从当前设备移除 {name} 及其保存的凭据。",
   "settings.source.connect": "连接",

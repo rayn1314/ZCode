@@ -333,6 +333,20 @@ export const sourceServerInstallPreviewSchema = z
   .strict();
 export type SourceServerInstallPreview = z.infer<typeof sourceServerInstallPreviewSchema>;
 
+/**
+ * Desktop host 在握手完成点检测到的节点身份克隆事实（spec `packages/desktop/spec/node-identity-clone-detection.md`）：
+ * 同 serverId 的两条连接双活且 daemon 实例身份不同。挂在涉事 serverId 的全部连接快照上，
+ * 重置身份、冲突消失或用户豁免后由 Host 清除；豁免不持久化，Host 重启即失效。
+ */
+export const sourceServerCloneSuspectSchema = z
+  .object({
+    /** 与本机同 serverId 双活、但 daemonInstanceId 不同的对端实例身份集合。 */
+    conflictingInstanceIds: z.array(z.string().uuid()).min(1),
+    detectedAt: timestampSchema,
+  })
+  .strict();
+export type SourceServerCloneSuspect = z.infer<typeof sourceServerCloneSuspectSchema>;
+
 export const sourceServerConnectionStateSnapshotSchema = z
   .object({
     profileId: z.string().uuid(),
@@ -356,6 +370,7 @@ export const sourceServerConnectionStateSnapshotSchema = z
     recoveryAttempt: z.number().int().positive().optional(),
     recoveryLimit: z.number().int().positive().optional(),
     recoveryBudgetExhausted: z.boolean().optional(),
+    cloneSuspect: sourceServerCloneSuspectSchema.optional(),
     updatedAt: timestampSchema,
   })
   .strict();
@@ -438,7 +453,8 @@ export type SourceServerInstallProgress = z.infer<typeof sourceServerInstallProg
 export const sourceServerOperationLogSchema = z
   .object({
     profileId: z.string().uuid(),
-    operation: z.enum(["connect", "update", "stop", "restart"]),
+    // reidentity：克隆处置的一键身份重置（先 stop 再改写 install.json，随后以新身份重连）。
+    operation: z.enum(["connect", "update", "stop", "restart", "reidentity"]),
     phase: nonEmptyStringSchema,
     level: z.enum(["info", "warn", "error"]),
     message: z.string(),

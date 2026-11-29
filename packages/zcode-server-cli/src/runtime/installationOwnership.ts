@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { link, lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { ServerLayout } from "./paths.js";
@@ -86,4 +86,40 @@ export async function validateServerInstallOwnership(
     );
   }
   return ownership;
+}
+
+/**
+ * 显式重写安装身份（`zcode server reidentity`，spec node-identity-clone-detection D4）。
+ * 与 `ensureServerInstallOwnership` 的「wx 原子发布、永不覆盖」语义不同：本函数只应在 daemon
+ * 停止且调用方已核验安装归属后执行一次整体替换。temporary + rename 保证半途失败时
+ * install.json 保持原值（rename 要么完整替换目标、要么不动目标），不留损坏 marker。
+ */
+export async function rewriteServerInstallOwnership(
+  layout: ServerLayout,
+  identity: { installationId: string; installedAt: number },
+): Promise<ServerInstallOwnership> {
+  const previous = await readOwnership(layout);
+  await mkdir(layout.runDir, { recursive: true, mode: 0o700 });
+  const ownership: ServerInstallOwnership = {
+    // product / schemaVersion / canonicalServerRoot 沿用已通过 schema 校验的原值：身份重置
+    // 只换 installationId 与 installedAt，不得顺手改动其它字段或把 root 迁到别名路径。
+    product: previous.product,
+    schemaVersion: previous.schemaVersion,
+    canonicalServerRoot: previous.canonicalServerRoot,
+    installationId: identity.installationId,
+    installedAt: identity.installedAt,
+  };
+  const temporary = join(layout.runDir, `install-${process.pid}-${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporary, `${JSON.stringify(ownership, null, 2)}\n`, {
+      encoding: "utf8",
+      flag: "wx",
+      mode: 0o600,
+    });
+    await rename(temporary, layout.installFile);
+    return ownership;
+  } finally {
+    // rename 成功后 temporary 已不存在；force 保证失败路径上的残留临时文件不阻塞下次重试。
+    await rm(temporary, { force: true }).catch(() => undefined);
+  }
 }

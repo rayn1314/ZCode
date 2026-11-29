@@ -3044,6 +3044,21 @@ const koKR: Record<string, string> = {
   "settings.source.identityChangeDescription":
     "확인하면 새 기기 기록과 별도의 연결 기록이 생성됩니다. 기존 작업 기록은 이전 기기에 남습니다.",
   "settings.source.identityChangeConfirm": "새 기기로 사용",
+  "settings.source.cloneSuspectBadge": "복제 의심",
+  "settings.source.cloneSuspectTitle": "두 대의 머신이 동일한 설치 ID를 보고합니다",
+  "settings.source.cloneSuspectDescription":
+    "복제된 VM이나 이미지 사본이 동일한 install.json을 유지하고 있습니다. 계속 사용하면 작업 보기가 서로를 덮어씁니다. 새 머신의 ID를 다시 생성하거나 같은 머신임을 확인하세요.",
+  "settings.source.cloneSuspectReidentity": "새 머신의 ID 다시 생성",
+  "settings.source.cloneSuspectSameMachine": "같은 머신입니다",
+  "settings.source.cloneReidentityTitle": "새 머신의 ID를 다시 생성할까요?",
+  "settings.source.cloneReidentityDescription":
+    "{name}의 원격 서비스를 중지하고 완전히 새로운 설치 ID를 생성합니다. 다시 연결하면 새 기기로 표시되며 기존 프로젝트와 작업은 그대로 유지됩니다.",
+  "sourceServer.cloneSuspectDetectedToast":
+    "{source}과(와) 다른 온라인 기기가 동일한 설치 ID를 보고합니다. 원격 기기 설정에서 처리해 주세요.",
+  "sourceServer.cloneReidentityCompletedToast":
+    "{source}의 ID가 다시 생성되어 새 기기로 다시 연결되었습니다.",
+  "sourceServer.cloneReidentityFailedToast":
+    "{source}의 ID 재생성에 실패했습니다. 나중에 다시 시도해 주세요.",
   "settings.source.removeProfileTitle": "이 연결을 제거하시겠습니까?",
   "settings.source.removeProfileDescription":
     "{name} 및 저장된 자격 증명이 이 기기에서 제거됩니다.",

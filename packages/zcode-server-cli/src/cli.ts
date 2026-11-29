@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- Server lifecycle、首装、迁移与卸载命令共享同一 CLI 解析和安全边界。 */
 import { fork } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { access, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -27,7 +28,10 @@ import {
   resolveServerLayout,
   validateUninstallTarget,
 } from "./runtime/paths.js";
-import { validateServerInstallOwnership } from "./runtime/installationOwnership.js";
+import {
+  rewriteServerInstallOwnership,
+  validateServerInstallOwnership,
+} from "./runtime/installationOwnership.js";
 import { createReleaseAgentWiring, type BundledAgentWiring } from "./runtime/agentWiring.js";
 import { writeStableLauncher } from "./runtime/stableLauncher.js";
 import {
@@ -133,15 +137,21 @@ export async function runServerCli(
     const proxyStdioRequested =
       command === "proxy-stdio" || (command === "server" && parsed.argv[1] === "proxy-stdio");
     const migrateRetryRequested = command === "migrate" && parsed.argv[1] === "retry";
+    // reidentity 是身份级操作，与 proxy-stdio 一样接受 `zcode server reidentity` 双形式。
+    const reidentityRequested =
+      command === "reidentity" || (command === "server" && parsed.argv[1] === "reidentity");
     if (!command) {
       return await (io.legacyDelegate?.(parsed.argv) ?? delegateLegacyCli(parsed.argv, io));
     }
     // 同一物理 data-root 的符号链接别名会派生不同 control endpoint 和 OS service
     // identity。生命周期命令统一在 IO 前收敛 root，避免第二个 Supervisor 绕过探测重复注册。
     const layout =
-      ["serve", "status", "stop", "restart", "update", "uninstall"].includes(command) ||
+      ["serve", "status", "stop", "restart", "update", "uninstall", "reidentity"].includes(
+        command,
+      ) ||
       proxyStdioRequested ||
-      migrateRetryRequested
+      migrateRetryRequested ||
+      reidentityRequested
         ? await resolveCanonicalServerLayout(parsed.layout.serverRoot)
         : parsed.layout;
     if (["serve", "update"].includes(command) && parsed.argv.includes("--prepare-credentials")) {
@@ -179,6 +189,9 @@ export async function runServerCli(
       ).retryFailedWorkspace(workspacePath);
       stdout(io, json ? { ok: true, ...result } : `Migration recovered: ${result.canonicalKey}`);
       return 0;
+    }
+    if (reidentityRequested) {
+      return await runReidentity(io, json, layout);
     }
     switch (command) {
       case "serve":
@@ -642,6 +655,48 @@ async function runStopAndWait(
         }),
   );
   return 0;
+}
+
+/**
+ * `reidentity`：为该 server root 生成全新 installationId（spec node-identity-clone-detection D4）。
+ * 用于 VM 克隆 / WSL --export--import / Docker 镜像提交整盘复制 install.json 后，让副本机器
+ * 获得独立的 Node 身份。daemon 运行中拒绝执行（先 `zcode server stop`）；install.json 由
+ * rewriteServerInstallOwnership 原子重写，半途失败保持原值。
+ */
+async function runReidentity(
+  io: CliIO,
+  json: boolean,
+  layout: ReturnType<typeof resolveServerLayout>,
+): Promise<number> {
+  // 与 update / uninstall 同一把生命周期命令锁：并发更新/卸载期间不能改写 install.json。
+  const reidentityLock = await acquireLifecycleCommandLock(
+    layout,
+    "A ZCode Server lifecycle command is already running",
+  );
+  try {
+    // status.json 可能是旧快照，data-root 锁才是 daemon 存活的实时事实（与 uninstall 同一判据）。
+    const lockInspection = await new DataRootLock(layout.lockFile).inspect();
+    if (lockInspection.state === "active") {
+      throw new Error(
+        `Cannot reidentity while ZCode Server is running (pid ${lockInspection.pid}); run \`zcode server stop\` first`,
+      );
+    }
+    // 先核验安装归属（marker 与 canonical root 一致），重写时才不会把别名 root 固化进身份。
+    await validateServerInstallOwnership(layout);
+    const ownership = await rewriteServerInstallOwnership(layout, {
+      installationId: randomUUID(),
+      installedAt: Date.now(),
+    });
+    if (json) stdout(io, { ok: true, installationId: ownership.installationId });
+    else stdout(io, `ZCode Server identity regenerated: ${ownership.installationId}`);
+    stderr(
+      io,
+      "Run `zcode server start` (or `zcode serve --daemon`) to restart with the new identity.",
+    );
+    return 0;
+  } finally {
+    await reidentityLock.release();
+  }
 }
 
 /**

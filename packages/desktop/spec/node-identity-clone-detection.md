@@ -31,7 +31,7 @@ VM 克隆、WSL `--export/--import`、Docker 镜像提交都会整盘复制 `ins
 ### D2｜检测 owner：Desktop host 的握手完成点
 
 - 新连接 handshake 拿到 `serverId` + `daemonInstanceId` 后，与**所有当前活跃 Source** 比对；已有 Source 在新连接到来时同样参与比对（双向）。
-- 检测点放在 Desktop host 的 source 握手/注册完成处（现状 `sourceServerDirectory.ts:471` 附近，`handshake.sourceServerId` 已在此消费）；比对逻辑独立成纯函数，便于单测。
+- 检测点放在 Desktop host 的连接握手完成处：`sourceServerConnectionManager.ts` 的 `connectOnce`，`directory.recordHandshake` 之后、既有 sibling 复用分支之前；比对逻辑独立成纯函数（`sourceServerCloneDetection.ts`），便于单测。选点理由：Directory 不持有「哪些连接双活」与 `daemonInstanceId` 事实；且克隆机的连接会被 sibling 复用路径归并到先到者，必须在合并前判定（2026-11-30 实施时由原 `sourceServerDirectory.ts` 附近修正到此）。
 - 只在 Desktop 侧检测；两台克隆机互不感知（无 Hub）。
 
 ### D3｜处置：醒目标记 + 一键重置，不静默、不自动

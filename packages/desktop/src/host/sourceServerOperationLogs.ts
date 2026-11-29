@@ -39,6 +39,11 @@ const OPERATION_MESSAGES: Record<
     start: "Restarting the remote service",
     ready: "Remote service restarted and reconnected",
   },
+  reidentity: {
+    phase: "reidentity",
+    start: "Regenerating the remote installation identity",
+    ready: "Remote installation identity regenerated and reconnected",
+  },
 };
 
 /** Host 内唯一日志历史；连接/更新/停止/重启共用，Renderer 的订阅仅作为查询失效通知。 */

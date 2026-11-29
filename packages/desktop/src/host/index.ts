@@ -1721,6 +1721,10 @@ async function ensureSourceServerConnectionManager(): Promise<SourceServerConnec
       onProjectChange: notifyProjectChange,
       logWarn: (message, error) => logger.warn(message, error),
       logInfo: (message) => logger.info(message),
+      // host 域无 debug 日志通道；克隆检测的跳过诊断按 debug 语义仅在非生产输出，生产 no-op。
+      logDebug: (message) => {
+        if (process.env.NODE_ENV !== "production") logger.info(message);
+      },
       sourceServerArtifactPolicy,
       // 远端 daemon 不继承桌面 host env：运行环境（base URL / 灰度开关）与设置页代理
       // 必须在启动命令里显式注入，否则远端 agent 会落到错误的端点或直连失败。

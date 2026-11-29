@@ -48,6 +48,10 @@ import type { ISourceServerManagementService } from "@zcode/services";
 import { getPathLeaf } from "@/lib/path.js";
 import { toast } from "@/components/ui/toast.js";
 import { getSourceServerManagementErrorMessage } from "@/lib/sourceServerManagementError.js";
+import {
+  resolveSourceServerClonePresentation,
+  SOURCE_SERVER_CLONE_MESSAGE_IDS,
+} from "@/lib/sourceServerClonePresentation.js";
 import { Button } from "@/components/ui/button.js";
 import { Switch } from "@/components/ui/switch.js";
 import { cn } from "@/components/lib/utils.js";
@@ -703,6 +707,89 @@ export function SourceServerManagementPanel({
     [confirmDialog, intl, management, run, showOperationFailureToast, startupAutoReconnect],
   );
 
+  /**
+   * 一键重置设备身份（克隆处置，spec D3）：显式确认后交给 Host（先停远端服务再改写 install.json，
+   * 成功后重连并以新设备呈现）。失败时设备卡横幅保留、可重试；Host 不做任何自动重置。
+   */
+  const reidentitySource = useCallback(
+    async (server: SourceServerRecord, profile: ConnectionProfile) => {
+      const confirmed = await confirmDialog({
+        title: intl.formatMessage({ id: "settings.source.cloneReidentityTitle" }),
+        description: intl.formatMessage(
+          { id: "settings.source.cloneReidentityDescription" },
+          { name: server.displayName },
+        ),
+        confirmLabel: intl.formatMessage({ id: SOURCE_SERVER_CLONE_MESSAGE_IDS.reidentity }),
+        confirmVariant: "destructive",
+      });
+      if (!confirmed) return;
+      await run(
+        `reidentity:${server.sourceServerId}`,
+        async () => {
+          try {
+            const next = await management.reidentitySource(server.sourceServerId);
+            toast(
+              intl.formatMessage(
+                { id: SOURCE_SERVER_CLONE_MESSAGE_IDS.reidentityCompletedToast },
+                { source: server.displayName },
+              ),
+            );
+            return next;
+          } catch (cause) {
+            showOperationFailureToast(
+              cause,
+              SOURCE_SERVER_CLONE_MESSAGE_IDS.reidentityFailedToast,
+              server.displayName,
+              server.sourceServerId,
+              () => setErrorDetailsProfile(profile),
+            );
+            throw cause;
+          }
+        },
+        [`source:${server.sourceServerId}`],
+      );
+    },
+    [confirmDialog, intl, management, run, showOperationFailureToast],
+  );
+
+  /** 「这是同一台机器」：仅关闭本次提示；豁免不持久化，同机双活再次出现仍会提示（spec D3）。 */
+  const dismissCloneSuspect = useCallback(
+    async (server: SourceServerRecord) => {
+      await run(
+        `clone-dismiss:${server.sourceServerId}`,
+        () => management.dismissSourceCloneSuspect(server.sourceServerId),
+        [`source:${server.sourceServerId}`],
+      );
+    },
+    [management, run],
+  );
+
+  // 检测命中的一次性 toast：suspect 新出现时提醒，处置或消失后允许下次再次提醒。
+  const cloneSuspectToastedRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!snapshot) return;
+    const suspectServerIds = new Set(
+      snapshot.states
+        .filter((state) => state.cloneSuspect && state.sourceServerId)
+        .map((state) => state.sourceServerId!),
+    );
+    for (const sourceServerId of suspectServerIds) {
+      if (cloneSuspectToastedRef.current.has(sourceServerId)) continue;
+      cloneSuspectToastedRef.current.add(sourceServerId);
+      const source =
+        snapshot.servers.find((server) => server.sourceServerId === sourceServerId)?.displayName ??
+        sourceServerId;
+      toast(intl.formatMessage({ id: SOURCE_SERVER_CLONE_MESSAGE_IDS.detectedToast }, { source }), {
+        variant: "warning",
+      });
+    }
+    // 迭代中删除当前元素对 Set 是安全的；仍先收集再删，避免遍历与修改纠缠。
+    for (const sourceServerId of Array.from(cloneSuspectToastedRef.current)) {
+      if (!suspectServerIds.has(sourceServerId))
+        cloneSuspectToastedRef.current.delete(sourceServerId);
+    }
+  }, [snapshot, intl]);
+
   const servers = snapshot?.servers ?? [];
   const profiles = snapshot?.profiles ?? [];
   const activeProfiles = profiles.filter((profile) => profile.lifecycleState !== "retired");
@@ -1103,6 +1190,11 @@ export function SourceServerManagementPanel({
                 (count) => count.sourceServerId === server.sourceServerId,
               );
               const showServerLines = server.installState !== "uninstalled";
+              // 克隆提示（spec D3）：设备级事实，从涉事连接的状态派生；横幅与徽标共用同一派生结果。
+              const clonePresentation = resolveSourceServerClonePresentation({
+                profiles: serverProfiles,
+                states: snapshot?.states ?? [],
+              });
               const pendingMigrationCount =
                 showServerLines && migrationCount?.status === "available"
                   ? migrationCount.failedPathCount + migrationCount.abandonedPathCount
@@ -1117,6 +1209,14 @@ export function SourceServerManagementPanel({
               const actionProfile =
                 serverProfiles.find((profile) => profile.profileId === presentation.profileId) ??
                 preferredProfile;
+              // 一键重置的目标取自克隆派生结果（优先在线连接）：重置后由这条连接的重连握手
+              // 确认新身份；派生结果解析不到时才回退通用动作目标。
+              const cloneResetProfile =
+                (clonePresentation
+                  ? serverProfiles.find(
+                      (profile) => profile.profileId === clonePresentation.reidentityProfileId,
+                    )
+                  : undefined) ?? actionProfile;
               const deviceBusy = busyScopes.has(`source:${server.sourceServerId}`);
               const lifecycleAvailability = resolveSourceServerLifecycleActionAvailability({
                 status: presentation.status,
@@ -1250,13 +1350,15 @@ export function SourceServerManagementPanel({
                     if (element) deviceTogglesRef.current.set(server.sourceServerId, element);
                     else deviceTogglesRef.current.delete(server.sourceServerId);
                   }}
-                  metaTone={pendingMigrationCount > 0 ? "warning" : "muted"}
+                  metaTone={pendingMigrationCount > 0 || clonePresentation ? "warning" : "muted"}
                   metaTitle={
                     pendingMigrationCount > 0
                       ? intl.formatMessage({
                           id: "settings.source.connectionHistoryNeedsAttention",
                         })
-                      : undefined
+                      : clonePresentation
+                        ? intl.formatMessage({ id: SOURCE_SERVER_CLONE_MESSAGE_IDS.bannerTitle })
+                        : undefined
                   }
                   meta={
                     pendingMigrationCount > 0 ? (
@@ -1266,6 +1368,11 @@ export function SourceServerManagementPanel({
                           { id: "settings.source.pendingMigrationCount" },
                           { count: pendingMigrationCount },
                         )}
+                      </>
+                    ) : clonePresentation ? (
+                      <>
+                        <FileWarning className="size-3.5 text-warning" aria-hidden="true" />
+                        {intl.formatMessage({ id: SOURCE_SERVER_CLONE_MESSAGE_IDS.badge })}
                       </>
                     ) : optionalUpdateVersion !== null ? (
                       intl.formatMessage(
@@ -1614,6 +1721,54 @@ export function SourceServerManagementPanel({
                       </span>
                     ) : null}
                   </div>
+                  {/* 克隆提示（spec D3）：醒目横幅 + 一键重置 / 豁免两个显式动作，不静默、不自动。 */}
+                  {clonePresentation ? (
+                    <div
+                      data-source-server-clone-suspect
+                      className="flex flex-wrap items-center gap-2 rounded-lg bg-warning-surface px-3 py-2 text-ui-base text-warning-surface-foreground"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="font-medium">
+                          {intl.formatMessage({ id: SOURCE_SERVER_CLONE_MESSAGE_IDS.bannerTitle })}
+                        </p>
+                        <p className="text-ui-sm opacity-90">
+                          {intl.formatMessage({
+                            id: SOURCE_SERVER_CLONE_MESSAGE_IDS.bannerDescription,
+                          })}
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        data-source-server-clone-reidentity
+                        disabled={
+                          deviceBusy ||
+                          busyOperations.has(`reidentity:${server.sourceServerId}`) ||
+                          !cloneResetProfile
+                        }
+                        aria-busy={busyOperations.has(`reidentity:${server.sourceServerId}`)}
+                        onClick={() => {
+                          if (cloneResetProfile) void reidentitySource(server, cloneResetProfile);
+                        }}
+                      >
+                        {busyOperations.has(`reidentity:${server.sourceServerId}`) ? (
+                          <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+                        ) : null}
+                        {intl.formatMessage({ id: SOURCE_SERVER_CLONE_MESSAGE_IDS.reidentity })}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        data-source-server-clone-dismiss
+                        disabled={deviceBusy}
+                        onClick={() => void dismissCloneSuspect(server)}
+                      >
+                        {intl.formatMessage({ id: SOURCE_SERVER_CLONE_MESSAGE_IDS.sameMachine })}
+                      </Button>
+                    </div>
+                  ) : null}
                   {/* 更新失败只替代同一连接的相同原因，其他连接和可选更新不能吞掉连接错误。 */}
                   {preferredConnectionErrorText && !updateExplainsConnectionError ? (
                     <div className="flex flex-wrap items-center gap-2 rounded-lg bg-destructive-surface px-3 py-2 text-ui-base text-destructive-surface-foreground">
