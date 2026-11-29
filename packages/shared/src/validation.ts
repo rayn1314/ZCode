@@ -1009,6 +1009,18 @@ export const hostOffPeakRunMessageSchema = z.object({
   serverTicketId: z.string().optional(),
 });
 
+// main → host：定时任务派发前预检（spec automation-start-plan-window-dispatch.md D3）。
+// host 用本进程 repo + 目标环境 IModelSelectionService 解析权益；preflightId 由 scheduler 配对。
+export const hostAutomationPreflightMessageSchema = z.object({
+  type: z.literal("automation-preflight"),
+  preflightId: nonEmptyStringSchema,
+  automationId: nonEmptyStringSchema,
+  workspacePath: nonEmptyStringSchema,
+  workspaceIdentity: z.string().optional(),
+  hostId: nonEmptyStringSchema.optional(),
+  modelSelection: modelSelectionSchema.optional(),
+});
+
 // main → host：browser-use 命令执行结果（按 requestId 关联到 host 的 pending）。
 export const hostBrowserExecuteResultMessageSchema = z.object({
   type: z.literal("browser-execute-result"),
@@ -1234,6 +1246,7 @@ export const hostIncomingMessageSchema = z.discriminatedUnion("type", [
   hostSessionMessageDeliveryResultMessageSchema,
   hostFeedbackLogArchiveResultMessageSchema,
   hostCronRunMessageSchema,
+  hostAutomationPreflightMessageSchema,
   hostOffPeakRunMessageSchema,
   hostBrowserExecuteResultMessageSchema,
   hostLocalMediaPreviewPathAuthorizeResultMessageSchema,
@@ -1687,6 +1700,32 @@ export const hostOffPeakRunResultResponseSchema = z.object({
   failureKind: z.enum(["transient", "permanent"]).optional(),
 });
 
+// host → main：定时任务派发预检结果（ok 携带 selection；defer 携带生效时刻，spec D3）。
+export const hostAutomationPreflightResultResponseSchema = z.discriminatedUnion("ok", [
+  z.object({
+    type: z.literal("automation-preflight-result"),
+    preflightId: nonEmptyStringSchema,
+    ok: z.literal(true),
+    selection: modelSelectionSchema,
+  }),
+  z.object({
+    type: z.literal("automation-preflight-result"),
+    preflightId: nonEmptyStringSchema,
+    ok: z.literal(false),
+    kind: z.literal("defer"),
+    /** Unix 秒，与 AccountProviderState.effectiveAt 同单位。 */
+    effectiveAt: z.number(),
+    reason: z.string(),
+  }),
+  z.object({
+    type: z.literal("automation-preflight-result"),
+    preflightId: nonEmptyStringSchema,
+    ok: z.literal(false),
+    kind: z.enum(["transient", "permanent"]),
+    error: z.string(),
+  }),
+]);
+
 // host → main：manual run 落库后的 scheduler 唤醒请求；业务数据仍由 scheduler 从 sqlite 读取。
 export const hostCronSchedulerWakeRequestResponseSchema = z.object({
   type: z.literal("cron-scheduler-wake-request"),
@@ -1917,6 +1956,7 @@ export const hostResponseMessageSchema = z.discriminatedUnion("type", [
   hostProviderProvisioningExecutionResultResponseSchema,
   hostProviderProvisioningLaneRequestResponseSchema,
   hostCronRunResultResponseSchema,
+  hostAutomationPreflightResultResponseSchema,
   hostOffPeakRunResultResponseSchema,
   hostCronSchedulerWakeRequestResponseSchema,
   hostOffPeakSchedulerWakeRequestResponseSchema,

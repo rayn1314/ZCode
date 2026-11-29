@@ -792,6 +792,12 @@ function forwardCronRunResult(
 ): void {
   cronScheduler?.handleCronRunResult(result);
 }
+// host → main 的派发预检结果，按 preflightId 转交给 scheduler 配对（spec D3）。
+function forwardAutomationPreflightResult(
+  result: Parameters<CronSchedulerHandle["handleAutomationPreflightResult"]>[0],
+): void {
+  cronScheduler?.handleAutomationPreflightResult(result);
+}
 function forwardOffPeakRunResult(
   result: Parameters<CronSchedulerHandle["handleOffPeakRunResult"]>[0],
 ): void {
@@ -2176,6 +2182,7 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
             void appTelemetryCore.reportEvent(message.event).catch(() => {});
           },
           onCronRunResult: forwardCronRunResult,
+          onAutomationPreflightResult: forwardAutomationPreflightResult,
           onOffPeakRunResult: forwardOffPeakRunResult,
           onCronSchedulerWakeRequested: wakeCronScheduler,
           onOffPeakSchedulerWakeRequested: wakeOffPeakScheduler,

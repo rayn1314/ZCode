@@ -2,6 +2,7 @@
 // 桌面侧循环仍由 scheduler utility process 装配；本模块只在没有桌面宿主的常驻 Server 上使用，
 // 两者不会在同一进程内同时存在（spec automation-remote-ownership.md D2/D4）。
 import type { ModelSelection, ZCodeAutomation } from "@zcode/shared";
+import { IModelSelectionService } from "#src/model-provider/providerFacadeServices.js";
 import type { AutomationRepo, ClaimedManualAutomationRun } from "#src/session/automationRepo.js";
 import {
   disposeAutomationRunSubscriptions,
@@ -10,6 +11,10 @@ import {
   type AutomationRunDispatchRequest,
 } from "#src/session/automationRunDispatch.js";
 import { settleManualDispatchFailureBestEffort } from "#src/session/automationRunLifecycle.js";
+import {
+  classifyAutomationDispatchFailure,
+  resolveAutomationDispatchEntitlement,
+} from "#src/session/automationModelSelection.js";
 import {
   createAutomationSchedulerLoop,
   type AutomationDispatchRequest,
@@ -37,19 +42,11 @@ export interface ServerAutomationRuntime {
 }
 
 /**
- * 失败分类：模型/凭据/配置不可用是确定性失败，重试只会空耗 ticket；
- * 其余（目标会话未激活、服务未就绪、库忙）都按可恢复处理，交回循环退避重试。
+ * 失败分类（单源在 automationModelSelection）：模型/凭据/配置不可用是确定性失败，重试只会
+ * 空耗 ticket；其余（目标会话未激活、服务未就绪、库忙）都按可恢复处理，交回循环退避重试。
  */
-const PERMANENT_DISPATCH_ERROR_MARKERS = [
-  "Automation 模型选择不可用",
-  "Automation 无法从目标 Host 解析首选模型",
-];
-
 function classifyDispatchFailure(error: unknown): "transient" | "permanent" {
-  const message = error instanceof Error ? error.message : String(error);
-  return PERMANENT_DISPATCH_ERROR_MARKERS.some((marker) => message.includes(marker))
-    ? "permanent"
-    : "transient";
+  return classifyAutomationDispatchFailure(error);
 }
 
 function errorMessage(error: unknown): string {
@@ -103,6 +100,25 @@ export function createServerAutomationRuntime(deps: {
     automationRepo: deps.repo,
     // 云机不跑闲时任务：不传 offPeakRepo，循环整体跳过 off-peak 认领与恢复（D4）。
     executor: {
+      // 云机通道的预检：本进程内直连 IModelSelectionService，不经 RPC（spec D3）。
+      async preflightAutomation(request) {
+        const modelSelectionService = deps.services.getOptional(IModelSelectionService);
+        if (!modelSelectionService) {
+          // 宿主服务未就绪与派发路径同一口径：transient 退避重试。
+          return {
+            ok: false as const,
+            kind: "transient" as const,
+            error: "目标 Host Model Selection service is not initialized.",
+          };
+        }
+        return resolveAutomationDispatchEntitlement({
+          automationId: request.automation.automationId,
+          workspaceKey: request.automation.workspaceKey,
+          ...(request.modelSelection ? { modelSelection: request.modelSelection } : {}),
+          repo: deps.repo,
+          modelSelectionService,
+        });
+      },
       async dispatchAutomation(request: AutomationDispatchRequest) {
         try {
           const dispatched = await dispatchAutomationRun({

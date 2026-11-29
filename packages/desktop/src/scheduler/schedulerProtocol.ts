@@ -24,6 +24,18 @@ export type SchedulerToMainMessage =
       additionalDirectories?: string[];
     }
   | {
+      // 派发前预检（spec automation-start-plan-window-dispatch.md D3）：scheduler 进程没有
+      // IModelSelectionService，经 main 转发给目标 window host，用 host 侧 repo + 服务解析
+      // 模型权益；defer 时循环在建 run 行之前顺延，Start Plan 待生效不再按失败退避。
+      type: "automation-preflight-request";
+      preflightId: string;
+      automationId: string;
+      workspacePath: string;
+      workspaceIdentity?: string;
+      hostId?: string;
+      modelSelection?: ModelSelection;
+    }
+  | {
       // 闲时任务派发：与 cron 消息对独立。首跑不带 conversationId/sessionId，
       // host createTask 新建 session；续跑/中断恢复带上两者 resume 同一会话。
       type: "offpeak-dispatch-request";
@@ -68,6 +80,30 @@ export type MainToSchedulerMessage =
       sessionId?: string;
       error?: string;
       failureKind?: "transient" | "permanent";
+    }
+  | {
+      // 预检结果（ok / defer / transient / permanent 三态），按 preflightId 配对；
+      // 没有配对项的迟到回报直接丢弃（幂等）。
+      type: "automation-preflight-result";
+      preflightId: string;
+      ok: true;
+      selection: ModelSelection;
+    }
+  | {
+      type: "automation-preflight-result";
+      preflightId: string;
+      ok: false;
+      kind: "defer";
+      /** Unix 秒，与 AccountProviderState.effectiveAt 同单位。 */
+      effectiveAt: number;
+      reason: string;
+    }
+  | {
+      type: "automation-preflight-result";
+      preflightId: string;
+      ok: false;
+      kind: "transient" | "permanent";
+      error: string;
     }
   | {
       // 闲时任务派发结果；迟到结果仅凭 offPeakTaskId 结算（无 inFlight 上下文也可，幂等）。

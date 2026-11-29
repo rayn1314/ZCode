@@ -51,6 +51,8 @@ export type AutomationRunNowResult =
   | "duplicate"
   | "hostMismatch"
   | "environmentOffline"
+  /** 命中尚未生效的 Start Plan：错误消息携带「将于 X 生效」，UI 直接展示可读时间。 */
+  | "effectiveLater"
   | "failed";
 
 export interface CreateAutomationInput {
@@ -684,7 +686,10 @@ export const useAutomationManagementStore = create<AutomationManagementState>((s
       set({ error: toMessage(error) });
       // 绑定会话的 tasks 行归属不是目标 Host 时，项目存储抛 project.host-mismatch.*，
       // 消息经 CLI/Host/RPC 原样到这里。单独返回原因，避免用户只看到笼统的「触发运行失败」。
-      return toMessage(error).includes("project.host-mismatch") ? "hostMismatch" : "failed";
+      if (toMessage(error).includes("project.host-mismatch")) return "hostMismatch";
+      // 立即运行命中尚未生效的 Start Plan：错误码跨 RPC 保留在 message 中（与 create-limit 同惯例）。
+      if (toMessage(error).includes("AUTOMATION_MODEL_EFFECTIVE_LATER")) return "effectiveLater";
+      return "failed";
     } finally {
       inFlightRunNowAutomationIds.delete(automationId);
       set({ operationId: null });

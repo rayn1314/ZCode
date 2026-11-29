@@ -40,3 +40,28 @@ export class InvalidAutomationRelativeDelayError extends Error {
     this.name = "InvalidAutomationRelativeDelayError";
   }
 }
+
+/**
+ * 立即运行命中尚未生效的 Start Plan（spec automation-start-plan-window-dispatch.md D5）：
+ * 手动运行不等待，也不改 automation 的 retry_at / next_run_at；错误按「[错误码] 文案」跨
+ * RPC 保留（与 AutomationCreateLimitError 同一惯例），UI 据错误码给出「将于 X 生效」提示。
+ */
+export const AUTOMATION_MODEL_EFFECTIVE_LATER_ERROR_CODE = "AUTOMATION_MODEL_EFFECTIVE_LATER";
+
+export class AutomationModelEffectiveLaterError extends Error {
+  readonly code = AUTOMATION_MODEL_EFFECTIVE_LATER_ERROR_CODE;
+  /** Unix 秒；与 AccountProviderState.effectiveAt 同单位。 */
+  readonly effectiveAt?: number;
+
+  constructor(effectiveAt?: number) {
+    super(
+      `[${AUTOMATION_MODEL_EFFECTIVE_LATER_ERROR_CODE}] ${
+        effectiveAt !== undefined && Number.isFinite(effectiveAt) && effectiveAt > 0
+          ? `该套餐将于 ${new Date(effectiveAt * 1000).toLocaleString()} 生效，请等待套餐生效后再立即运行`
+          : "该套餐尚未生效，请等待套餐生效后再立即运行"
+      }`,
+    );
+    this.name = "AutomationModelEffectiveLaterError";
+    this.effectiveAt = effectiveAt;
+  }
+}

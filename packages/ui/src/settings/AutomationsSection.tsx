@@ -87,8 +87,10 @@ import { OffPeakTaskList } from "@/settings/OffPeakTaskList.js";
 import { OffPeakTemplateIcon } from "@/settings/OffPeakTemplateIcon.js";
 import { OffPeakEditView, type OffPeakEditSubmit } from "@/settings/OffPeakEditView.js";
 import {
+  describeAutomationWaitingEntitlement,
   formatAutomationCardNextRun,
   hasAutomationFailureState,
+  isAutomationWaitingEntitlement,
   resolveAutomationActionErrorToastId,
   resolveAutomationFailureReason,
   resolveAutomationStatusKind,
@@ -1345,6 +1347,17 @@ export function AutomationsSection({
           },
         );
         setNow(Date.now());
+      } else if (result === "effectiveLater") {
+        // 立即运行命中尚未生效的 Start Plan（spec D5）：后端错误自带「[错误码] 该套餐将于
+        // X 生效…」可读文案，剥掉错误码前缀直接展示；不改调度状态，无需刷新列表。
+        const readable = useAutomationManagementStore
+          .getState()
+          .error?.replace(/^\[[A-Z_]+\]\s*/, "")
+          .trim();
+        toast(readable || intl.formatMessage({ id: "automations.runNowFailed" }), {
+          position: "top-center",
+          variant: "info",
+        });
       } else {
         // duplicate：连续点击或上一条 manual run 仍在执行时，store/host 会返回 duplicate，
         // 这里必须给出可见反馈，否则用户会以为按钮没响应。
@@ -1934,6 +1947,12 @@ export function AutomationsSection({
                       {visibleAutomations.map((automation) => {
                         const status = resolveAutomationStatusKind(automation);
                         const hasFailure = hasAutomationFailureState(automation);
+                        // 等待套餐生效（spec D6）：状态仍是 active、不算失败，徽标单独展示
+                        // 「待生效 · 将于 X 生效」，时刻来自 next_run_at（生效点或重检档）。
+                        const waitingEntitlement = isAutomationWaitingEntitlement(automation);
+                        const waitingText = waitingEntitlement
+                          ? describeAutomationWaitingEntitlement(automation, now, intl)
+                          : null;
                         // 失败原因来自 automation.last_error（scheduler/host 落库的派发失败）。
                         // 远端未连接、无可用窗口这两类只需要用户点一下就能处理，必须可见。
                         const failureReason = hasFailure
@@ -1956,9 +1975,13 @@ export function AutomationsSection({
                         );
                         // completed/paused/失败态的调度不再推进，但有限次任务跑完后
                         // nextRunAt 仍可能指向未来时刻，曾被拼进卡片误显“下次运行”。只有活跃
-                        // 且未失败的卡片才追加下次运行时间，其余一律只展示频率摘要。
+                        // 且未失败、非等待的卡片才追加下次运行时间，其余一律只展示频率摘要
+                        // （等待态的“下次运行”就是生效时刻，由等待徽标单独表达）。
                         const scheduleCardText =
-                          status === "active" && !hasFailure && formattedNextRun
+                          status === "active" &&
+                          !hasFailure &&
+                          !waitingEntitlement &&
+                          formattedNextRun
                             ? `${scheduleText} · ${intl.formatMessage(
                                 { id: "automations.nextRun" },
                                 { when: formattedNextRun },
@@ -2165,6 +2188,21 @@ export function AutomationsSection({
                                         </span>
                                       )}
                                     </>
+                                  ) : waitingEntitlement ? (
+                                    /* 等待套餐生效：active 语义不失败，用同形徽标表达「待生效」，
+                                       时刻即生效点（或宽限重检档），不混排失败色。 */
+                                    <AutomationScheduleBadge
+                                      text={
+                                        waitingText ??
+                                        intl.formatMessage({ id: "automations.waiting.pending" })
+                                      }
+                                      icon={
+                                        <AutomationClockIcon
+                                          className="size-4 shrink-0"
+                                          aria-hidden="true"
+                                        />
+                                      }
+                                    />
                                   ) : status === "active" ? (
                                     <AutomationScheduleBadge
                                       text={scheduleCardText}

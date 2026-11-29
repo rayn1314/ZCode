@@ -119,30 +119,31 @@ describe("createServerAutomationRuntime（云机进程内点火）", () => {
     expect(dispatchedAutomation?.dispatchStatus).toBe("dispatched");
   });
 
-  it("序列 task service 缺失时报 transient，行保持可重试而不终态", async () => {
+  it("宿主服务缺失时预检按 transient 退避，不建 run 行且行保持可重试", async () => {
     const automation = await seedDueAutomation(repo, "无 task service");
     const logs: string[] = [];
     const runtime = createServerAutomationRuntime({
-      // 服务集合里没有 IZCodeTaskService：云机宿主未就绪，应按 transient 退避。
+      // 服务集合里没有 IZCodeTaskService / IModelSelectionService：云机宿主未就绪。
+      // P2 预检在建 run 行之前执行，缺失按 transient 结算在 automation 行上（spec D3 第 7 步）。
       services: { getOptional: (() => undefined) as AutomationDispatchServices["getOptional"] },
       repo,
       log: (level, message) => logs.push(`${level}:${message}`),
     });
 
     await runtime.start();
-    const runId = `${automation.automationId}:${automation.nextRunAt}`;
     await vi.waitFor(async () => {
-      const run = await repo.getRun(runId);
-      expect(run?.dispatchStatus).toBe("failed_to_dispatch");
+      const row = await repo.get(automation.automationId);
+      expect(row?.dispatchAttempts).toBeGreaterThan(0);
     });
     await runtime.dispose();
 
-    const run = await repo.getRun(runId);
-    expect(run?.error).toContain("ZCode task service is not initialized.");
+    const runId = `${automation.automationId}:${automation.nextRunAt}`;
+    // 预检失败不建 run 行：幂等台账只在真正派发前落。
+    expect(await repo.getRun(runId)).toBeNull();
     const row = await repo.get(automation.automationId);
-    expect(row?.dispatchAttempts).toBeGreaterThan(0);
     expect(row?.lifecycleStatus).toBe("active");
     expect(row?.retryAt).toBeDefined();
+    expect(logs.some((entry) => entry.startsWith("info:preflight transient failure"))).toBe(true);
   });
 
   it("runNow 只派发调用方已认领的 manual run 并回写 dispatched", async () => {

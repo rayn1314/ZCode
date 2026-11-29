@@ -110,6 +110,8 @@ import {
   dispatchAutomationRun,
   disposeAutomationRunSubscriptions,
   settleManualDispatchFailureBestEffort,
+  resolveAutomationDispatchEntitlement,
+  type AutomationDispatchEntitlement,
   type AutomationLog,
   type AutomationRunDispatchRequest,
   type AppControlServiceHandle,
@@ -1037,6 +1039,52 @@ async function dispatchManualAutomationRun(params: {
   logger.info(
     `direct manual automation dispatch accepted automation=${params.automation.automationId} runId=${params.run.runId} taskId=${result.taskId}`,
   );
+}
+
+/**
+ * 派发预检（spec automation-start-plan-window-dispatch.md D3）：scheduler 进程没有
+ * IModelSelectionService，main 转发到这里，用本进程已有的 cronAutomationRepo 与目标环境
+ * services 调用进程无关预检函数；不新开库、不修改 automation 状态。
+ * 目标 services 与派发同源解析（远端未连接必须失败，不能回落 Local Host）。
+ */
+async function preflightAutomationDispatchEntitlement(params: {
+  automationId: string;
+  workspacePath: string;
+  workspaceIdentity?: string;
+  modelSelection?: ModelSelection;
+}): Promise<AutomationDispatchEntitlement> {
+  let targetServices: ServiceCollection;
+  try {
+    targetServices = resolveAutomationTargetServices({
+      workspacePath: params.workspacePath,
+      workspaceIdentity: params.workspaceIdentity,
+    });
+  } catch (error) {
+    // 远端目标当前不可达属于传输类失败：远端可能恢复，按 transient 让循环退避重试。
+    return {
+      ok: false,
+      kind: "transient",
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+  const modelSelectionService = targetServices.getOptional(IModelSelectionService);
+  if (!modelSelectionService) {
+    return {
+      ok: false,
+      kind: "transient",
+      error: "目标 Host Model Selection service is not initialized.",
+    };
+  }
+  return resolveAutomationDispatchEntitlement({
+    automationId: params.automationId,
+    workspaceKey: resolveWorkspaceKey({
+      workspacePath: params.workspacePath,
+      workspaceIdentity: params.workspaceIdentity,
+    }),
+    ...(params.modelSelection ? { modelSelection: params.modelSelection } : {}),
+    repo: cronAutomationRepo,
+    modelSelectionService,
+  });
 }
 
 // Node warning 不是远端连接失败，改成结构化 warn，避免默认 stderr 被误染成 error。
@@ -3302,6 +3350,45 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
           ok: false,
           error: error instanceof Error ? error.message : String(error),
           failureKind: "transient",
+        });
+      }
+    })();
+    return;
+  }
+
+  if (msg.type === HostMessageTypes.AutomationPreflight) {
+    // 预检只读不写：库未就绪时按 transient 回执，由 scheduler 的 30s 超时/退避兜底。
+    if (databaseStartup?.coordinator.snapshot.phase !== "ready") {
+      parentPort.postMessage({
+        type: HostResponseTypes.AutomationPreflightResult,
+        preflightId: msg.preflightId,
+        ok: false,
+        kind: "transient",
+        error: "Local database startup is not ready",
+      });
+      return;
+    }
+    void (async () => {
+      try {
+        const entitlement = await preflightAutomationDispatchEntitlement({
+          automationId: msg.automationId,
+          workspacePath: msg.workspacePath,
+          workspaceIdentity: msg.workspaceIdentity,
+          modelSelection: msg.modelSelection,
+        });
+        parentPort.postMessage({
+          type: HostResponseTypes.AutomationPreflightResult,
+          preflightId: msg.preflightId,
+          ...entitlement,
+        });
+      } catch (error) {
+        // 预检函数内部已按结果分类；能漏出到这里的异常按传输类处理，交给循环退避。
+        parentPort.postMessage({
+          type: HostResponseTypes.AutomationPreflightResult,
+          preflightId: msg.preflightId,
+          ok: false,
+          kind: "transient",
+          error: error instanceof Error ? error.message : String(error),
         });
       }
     })();

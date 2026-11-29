@@ -8354,6 +8354,8 @@ const ruRU: Record<string, string> = {
   "automations.lifecycle.completed": "Завершена",
   "automations.lifecycle.failed": "Ошибка",
   "automations.retryQueued": "Повтор №{attempt} в очереди",
+  "automations.waiting.entitlement": "Ожидание тарифа · вступит в силу {when}",
+  "automations.waiting.pending": "Ожидание активации тарифа",
   "automations.nextRun": "Следующий запуск: {when}",
   "automations.runCount": "Запусков: {count}",
   "automations.runCountLimited": "Запусков: {count}/{max}",

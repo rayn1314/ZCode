@@ -18,10 +18,15 @@ export function isAutomationCreateLimitError(error: unknown): boolean {
 /** 整条 automation 的生命周期。 */
 export type ZCodeAutomationLifecycleStatus = "active" | "completed" | "failed" | "paused";
 
-/** 单条 automation 当前一轮的派发信息态（供 UI/诊断）。 */
+/**
+ * 单条 automation 当前一轮的派发信息态（供 UI/诊断）。
+ * waiting_entitlement：Start Plan 尚未生效，一次性任务顺延到生效时刻再派发（等待不是失败，
+ * 不计 dispatch_attempts、不写 last_error）；不出本机协议（spec automation-start-plan-window-dispatch.md D7）。
+ */
 export type ZCodeAutomationDispatchStatus =
   | "idle"
   | "claimed"
+  | "waiting_entitlement"
   | "dispatched"
   | "failed_to_dispatch";
 

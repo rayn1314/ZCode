@@ -23,6 +23,7 @@ import {
   startSchedulerResourceTelemetry,
   type SchedulerResourceTelemetry,
 } from "./schedulerResourceTelemetry.js";
+import { createAutomationPreflightChannel } from "./automationPreflightChannel.js";
 
 const { parentPort } = process;
 
@@ -36,6 +37,11 @@ let disposing = false;
 /** 在途派发的回报入口：executor 的 Promise 就是配对表，没有配对项的回报直接丢弃。 */
 const pendingAutomationDispatches = new Map<string, (result: AutomationDispatchResult) => void>();
 const pendingOffPeakDispatches = new Map<string, (result: OffPeakDispatchResult) => void>();
+
+/** 预检配对通道：preflightId 配对 + 30s 超时按 transient（spec D3），见 automationPreflightChannel.ts。 */
+const preflightChannel = createAutomationPreflightChannel({
+  postMessage: (message) => parentPort?.postMessage(message),
+});
 
 function log(level: "info" | "warn" | "error", message: string): void {
   const msg: SchedulerToMainMessage = { type: "scheduler-log", level, message };
@@ -88,6 +94,8 @@ function buildOffPeakDispatchRequest(request: OffPeakDispatchRequest): Scheduler
   };
 }
 
+/** 预检消息经独立通道发出：只带解析权益所需的最小字段，host 侧按持久层重新读取选择。 */
+
 // 桌面薄壳确实实现 off-peak 派发；显式收窄类型，让循环的「有 offPeakRepo 必有派发器」约束成立。
 type DesktopSchedulerExecutor = AutomationSchedulerExecutor & {
   dispatchOffPeakTask(request: OffPeakDispatchRequest): Promise<OffPeakDispatchResult>;
@@ -105,6 +113,9 @@ const executor: DesktopSchedulerExecutor = {
       pendingOffPeakDispatches.set(request.task.offPeakTaskId, resolve);
       parentPort?.postMessage(buildOffPeakDispatchRequest(request));
     });
+  },
+  preflightAutomation(request) {
+    return preflightChannel.request(request);
   },
 };
 
@@ -162,6 +173,13 @@ function resolveOffPeakDispatch(
   );
 }
 
+/** 预检结果配对委托给通道：停掉超时定时器并回给 executor；无配对项的迟到回报直接丢弃。 */
+function resolveAutomationPreflight(
+  msg: Extract<MainToSchedulerMessage, { type: "automation-preflight-result" }>,
+): void {
+  preflightChannel.resolve(msg);
+}
+
 async function dispose(): Promise<void> {
   if (disposing) return;
   disposing = true;
@@ -169,6 +187,7 @@ async function dispose(): Promise<void> {
   await loop.dispose();
   pendingAutomationDispatches.clear();
   pendingOffPeakDispatches.clear();
+  preflightChannel.clear();
   resourceTelemetry?.stop();
   resourceTelemetry = null;
   try {
@@ -193,6 +212,10 @@ parentPort?.on("message", (event: Electron.MessageEvent) => {
   }
   if (msg.type === "cron-dispatch-result") {
     resolveAutomationDispatch(msg);
+    return;
+  }
+  if (msg.type === "automation-preflight-result") {
+    resolveAutomationPreflight(msg);
     return;
   }
   if (msg.type === "offpeak-dispatch-result") {

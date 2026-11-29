@@ -21,6 +21,16 @@ export interface CronRunResultPayload {
   failureKind?: "transient" | "permanent";
 }
 
+/** host → main 的预检结果（与 scheduler 协议同构，仅去掉 type 字段）。 */
+type DistributedOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+// Omit 不分布式作用于联合：直接 Omit 会把三态结果塌缩成只剩 { preflightId, ok } 公共字段，
+// selection/kind/error 全部丢失。用分布式 Omit 保持三态可辨识。
+export type AutomationPreflightResultPayload = DistributedOmit<
+  Extract<MainToSchedulerMessage, { type: "automation-preflight-result" }>,
+  "type"
+>;
+
 /** host → main 的闲时任务派发结果（与 cron 消息独立）。 */
 export interface OffPeakRunResultPayload {
   offPeakTaskId: string;
@@ -48,6 +58,8 @@ interface CronSchedulerDeps {
 export interface CronSchedulerHandle {
   /** host 回报派发结果时调用，转交给 scheduler 结算。 */
   handleCronRunResult: (result: CronRunResultPayload) => void;
+  /** host 回报预检结果时调用，按 preflightId 转交给 scheduler 配对。 */
+  handleAutomationPreflightResult: (result: AutomationPreflightResultPayload) => void;
   /** host 回报闲时任务派发结果时调用，转交给 scheduler 结算。 */
   handleOffPeakRunResult: (result: OffPeakRunResultPayload) => void;
   /** manual run 落库后立即唤醒 scheduler，不等待下一次轮询。 */
@@ -199,6 +211,52 @@ export function spawnCronScheduler(deps: CronSchedulerDeps): CronSchedulerHandle
         });
       }
     }
+
+    if (msg.type === "automation-preflight-request") {
+      // 预检走与派发相同的 host 解析规则；不可达时按 transient 回执（spec D3：超时/传输类
+      // 不得把 automation 永久挂在认领上）。真正的 30s 超时由 scheduler 进程持有。
+      if (isDisposing) {
+        postToScheduler({
+          type: "automation-preflight-result",
+          preflightId: msg.preflightId,
+          ok: false,
+          kind: "transient",
+          error: "app is shutting down",
+        });
+        return;
+      }
+      const host = deps.resolveDispatchHost();
+      if (!host) {
+        postToScheduler({
+          type: "automation-preflight-result",
+          preflightId: msg.preflightId,
+          ok: false,
+          kind: "transient",
+          error: "no local host available",
+        });
+        return;
+      }
+      try {
+        host.postMessage({
+          type: HostMessageTypes.AutomationPreflight,
+          preflightId: msg.preflightId,
+          automationId: msg.automationId,
+          workspacePath: msg.workspacePath,
+          workspaceIdentity: msg.workspaceIdentity,
+          hostId: msg.hostId,
+          modelSelection: msg.modelSelection,
+        });
+      } catch (error) {
+        deps.logger.warn("[cron-scheduler] forward AutomationPreflight to host failed:", error);
+        postToScheduler({
+          type: "automation-preflight-result",
+          preflightId: msg.preflightId,
+          ok: false,
+          kind: "transient",
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
   });
 
   child.on("exit", (code) => {
@@ -209,6 +267,9 @@ export function spawnCronScheduler(deps: CronSchedulerDeps): CronSchedulerHandle
   return {
     handleCronRunResult(result) {
       postToScheduler({ type: "cron-dispatch-result", ...result });
+    },
+    handleAutomationPreflightResult(result) {
+      postToScheduler({ type: "automation-preflight-result", ...result });
     },
     handleOffPeakRunResult(result) {
       postToScheduler({ type: "offpeak-dispatch-result", ...result });

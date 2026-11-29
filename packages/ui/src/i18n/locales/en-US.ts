@@ -9376,6 +9376,8 @@ const enUS: Record<string, string> = {
     "The target remote project is not connected, so the task was not dispatched",
   "automations.failure.noWindow": "No window was available to dispatch the task",
   "automations.retryQueued": "Retry #{attempt} in queue",
+  "automations.waiting.entitlement": "Waiting for plan · effective {when}",
+  "automations.waiting.pending": "Waiting for plan activation",
   "automations.nextRun": "Next run {when}",
   "automations.project.offline": "offline",
   "automations.runCount": "Ran {count} times",

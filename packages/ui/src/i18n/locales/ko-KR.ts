@@ -8197,6 +8197,8 @@ const koKR: Record<string, string> = {
   "automations.lifecycle.completed": "완료됨",
   "automations.lifecycle.failed": "실패",
   "automations.retryQueued": "재시도 #{attempt} 대기 중",
+  "automations.waiting.entitlement": "활성 대기 중 · {when}에 활성화",
+  "automations.waiting.pending": "활성 대기 중(플랜 미활성)",
   "automations.nextRun": "다음 실행 {when}",
   "automations.runCount": "{count}회 실행됨",
   "automations.runCountLimited": "{count}/{max}회 실행됨",

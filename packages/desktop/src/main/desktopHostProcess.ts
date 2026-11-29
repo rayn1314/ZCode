@@ -51,6 +51,7 @@ import { BroadcastHub } from "./broadcastHub.js";
 import { bindDatabaseStartupRelay } from "./databaseStartupRelay.js";
 import { getMainLaunchPartialMarks } from "./desktopLaunchMarks.js";
 import { ingestHostNetworkObservations } from "./desktopNetworkTelemetry.js";
+import type { AutomationPreflightResultPayload } from "./desktopCronScheduler.js";
 import {
   buildHostProcessEnv,
   hostModulePath,
@@ -219,6 +220,8 @@ export function spawnHostProcess(
       error?: string;
       failureKind?: "transient" | "permanent";
     }) => void;
+    /** host → main：定时任务派发预检结果，按 preflightId 转交给 scheduler 配对（spec D3）。 */
+    onAutomationPreflightResult?: (result: AutomationPreflightResultPayload) => void;
     /** host → main：闲时任务派发结果，转交给 scheduler 结算（与 cron 独立）。 */
     onOffPeakRunResult?: (result: {
       offPeakTaskId: string;
@@ -661,6 +664,33 @@ export function spawnHostProcess(
         error: result.data.error,
         failureKind: result.data.failureKind,
       });
+      return;
+    }
+
+    if (result.data.type === HostResponseTypes.AutomationPreflightResult) {
+      const data = result.data;
+      if (data.ok) {
+        dependencies.onAutomationPreflightResult?.({
+          preflightId: data.preflightId,
+          ok: true,
+          selection: data.selection,
+        });
+      } else if (data.kind === "defer") {
+        dependencies.onAutomationPreflightResult?.({
+          preflightId: data.preflightId,
+          ok: false,
+          kind: "defer",
+          effectiveAt: data.effectiveAt,
+          reason: data.reason,
+        });
+      } else {
+        dependencies.onAutomationPreflightResult?.({
+          preflightId: data.preflightId,
+          ok: false,
+          kind: data.kind,
+          error: data.error,
+        });
+      }
       return;
     }
 

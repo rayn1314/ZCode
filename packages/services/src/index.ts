@@ -314,6 +314,8 @@ export type {
   OffPeakDispatchRequest,
   OffPeakDispatchResult,
 } from "./session/automationSchedulerLoop.js";
+// 派发预检三态（Start Plan 待生效 defer / permanent / transient），scheduler 与 host 共用。
+export type { AutomationDispatchEntitlement } from "./session/automationModelSelection.js";
 // 闲时任务管理服务（与 automation 服务面独立）；接口/描述符 browser-safe。
 export { IOffPeakTaskService } from "./session/offPeakTask.js";
 export type { OffPeakUpdateTaskParams } from "./session/offPeakTask.js";

@@ -6,6 +6,7 @@
 import { computeAutomationNextRunAt, isOneShotAutomation } from "./automationCron.js";
 import type { AutomationRepo } from "./automationRepo.js";
 import type { OffPeakTaskRepo } from "./offPeakTaskRepo.js";
+import type { AutomationDispatchEntitlement } from "./automationModelSelection.js";
 import {
   resolveWorkspaceKey,
   type ModelSelection,
@@ -24,6 +25,17 @@ export const AUTOMATION_SCHEDULER_MISFIRE_GRACE_MS = 5 * 60_000;
 /** 闲时任务派发失败退避：30s 起、指数翻倍、上限 15 分钟；与 automation 的退避常量各自独立。 */
 export const OFF_PEAK_DISPATCH_RETRY_BASE_MS = 30_000;
 export const OFF_PEAK_DISPATCH_RETRY_CAP_MS = 15 * 60_000;
+
+/**
+ * Start Plan 生效窗口感知的时间边界（spec automation-start-plan-window-dispatch.md D5，
+ * 2026-11-30 裁决值）。生效时刻真源是服务端下发的 effectiveAt，这里只定义等待行为的边界：
+ * - 激活宽限：到 effectiveAt 仍 pending 时，宽限内按重检档顺延（不计失败次数），超宽限 permanent；
+ * - 重检档：宽限期内每 2 分钟重新预检一次（依赖 AccountProviderService 到点自动重查，不主动 refresh）；
+ * - 等待上限：防异常快照把一次性任务挂死超过 30 天。
+ */
+export const ENTITLEMENT_ACTIVATION_GRACE_MS = 30 * 60_000;
+export const ENTITLEMENT_RECHECK_MS = 2 * 60_000;
+export const MAX_ENTITLEMENT_WAIT_MS = 30 * 24 * 60 * 60_000;
 
 export type AutomationSchedulerLogLevel = "info" | "warn" | "error";
 
@@ -64,6 +76,15 @@ export type OffPeakDispatchResult =
 
 export interface AutomationSchedulerExecutor {
   dispatchAutomation(request: AutomationDispatchRequest): Promise<AutomationDispatchResult>;
+  /**
+   * 派发前预检（spec automation-start-plan-window-dispatch.md D3）：在建 run 行之前解析
+   * 模型选择权益，Start Plan 待生效时返回 defer 让循环顺延。未实现视为 ok（兼容旧宿主，
+   * 行为与无预检时一致）；桌面 scheduler 经 main→host RPC 实现，云机进程内直连实现。
+   */
+  preflightAutomation?(request: {
+    automation: ZCodeAutomation;
+    modelSelection?: ModelSelection;
+  }): Promise<AutomationDispatchEntitlement>;
   /** 只有装配了 offPeakRepo 的宿主才需要实现；云机不跑闲时任务（spec D4）。 */
   dispatchOffPeakTask?(request: OffPeakDispatchRequest): Promise<OffPeakDispatchResult>;
 }
@@ -84,6 +105,7 @@ type AutomationLoopRepo = Pick<
   | "markManualRunDispatched"
   | "releaseClaim"
   | "releaseManualClaim"
+  | "deferDispatchUntil"
 >;
 
 type OffPeakLoopRepo = Pick<
@@ -229,6 +251,119 @@ export function createAutomationSchedulerLoop(
     trackDispatch(settleTask);
   }
 
+  /**
+   * 预检 defer 的顺延决策（spec D5 行为与时间边界）。
+   * 输入的 effectiveAt 是 Unix 秒（服务端下发生效时刻真源），这里换算为毫秒。
+   */
+  async function deferForEntitlement(
+    automation: ZCodeAutomation,
+    defer: { effectiveAt: number; reason: string },
+    context: { at: number; runId: string; workspaceKey: string; scheduledAt: number },
+  ): Promise<void> {
+    const automationId = automation.automationId;
+    const effectiveAtMs = defer.effectiveAt * 1000;
+    const formatTime = (ts: number) => new Date(ts).toLocaleString();
+
+    // 任务截止早于套餐生效：等待注定等不到，一次性与重复任务同口径立即 permanent。
+    if (automation.endAt !== undefined && automation.endAt < effectiveAtMs) {
+      await deps.automationRepo.markDispatchFailed(automationId, {
+        failedAt: context.at,
+        kind: "permanent",
+        error: `套餐生效时间（${formatTime(effectiveAtMs)}）晚于任务截止时间（${formatTime(automation.endAt)}），无法等待套餐生效后执行`,
+      });
+      return;
+    }
+
+    // 重复任务不进入等待：本轮记 skipped 推进下一周期，窗口开后正常跑，不改相位。
+    if (!isOneShotAutomation(automation)) {
+      await deps.automationRepo.skipAndReschedule({
+        automationId,
+        runId: context.runId,
+        workspaceKey: context.workspaceKey,
+        scheduledAt: context.scheduledAt,
+        reason: "entitlement-pending",
+        nextRunAt: computeAutomationNextRunAt(automation, context.at),
+      });
+      log(
+        "info",
+        `skip dispatch, entitlement pending automation=${automationId} scheduledAt=${context.scheduledAt} effectiveAt=${defer.effectiveAt}`,
+      );
+      return;
+    }
+
+    // 异常快照防护：生效时刻远得离谱（超过等待上限）时立即 permanent，防止任务被挂死。
+    if (effectiveAtMs - context.at > MAX_ENTITLEMENT_WAIT_MS) {
+      await deps.automationRepo.markDispatchFailed(automationId, {
+        failedAt: context.at,
+        kind: "permanent",
+        error: `套餐生效时间（${formatTime(effectiveAtMs)}）超出最大等待上限（${Math.round(MAX_ENTITLEMENT_WAIT_MS / 86_400_000)} 天），已终止等待`,
+      });
+      return;
+    }
+
+    if (effectiveAtMs <= context.at) {
+      // 已到生效时刻但权益仍 pending：不主动 refresh（依赖 AccountProviderService 到点自动重查），
+      // 激活宽限内按固定档重检且不计失败次数；超宽限按 permanent 终态并写明诊断。
+      if (context.at <= effectiveAtMs + ENTITLEMENT_ACTIVATION_GRACE_MS) {
+        await deferAndWait({
+          automation,
+          nextRunAt: context.at + ENTITLEMENT_RECHECK_MS,
+          defer,
+          at: context.at,
+          waitKind: "entitlement-recheck",
+        });
+        return;
+      }
+      await deps.automationRepo.markDispatchFailed(automationId, {
+        failedAt: context.at,
+        kind: "permanent",
+        error: `套餐在 ${formatTime(effectiveAtMs + ENTITLEMENT_ACTIVATION_GRACE_MS)} 后仍未生效（额度未同步），请检查套餐状态后重启任务`,
+      });
+      log(
+        "warn",
+        `entitlement activation grace exceeded automation=${automationId} effectiveAt=${defer.effectiveAt}`,
+      );
+      return;
+    }
+
+    // 首次 defer：一次性任务顺延到生效时刻；跨休眠按「补跑」语义由 claimDue 保留等待标记。
+    await deferAndWait({
+      automation,
+      nextRunAt: effectiveAtMs,
+      defer,
+      at: context.at,
+      waitKind: "entitlement-pending",
+    });
+  }
+
+  /** 写入等待态并记日志；owner 守卫失败（changes=0）说明认领已被接管，只记 warn 不覆盖。 */
+  async function deferAndWait(params: {
+    automation: ZCodeAutomation;
+    nextRunAt: number;
+    defer: { effectiveAt: number; reason: string };
+    at: number;
+    waitKind: "entitlement-pending" | "entitlement-recheck";
+  }): Promise<void> {
+    const automationId = params.automation.automationId;
+    const deferred = await deps.automationRepo.deferDispatchUntil({
+      automationId,
+      nextRunAt: params.nextRunAt,
+      reason: params.defer.reason,
+      now: params.at,
+    });
+    if (!deferred) {
+      log(
+        "warn",
+        `defer dispatch lost claim automation=${automationId} waitKind=${params.waitKind}`,
+      );
+      return;
+    }
+    log(
+      "info",
+      `defer dispatch until entitlement effective automation=${automationId} waitKind=${params.waitKind} nextRunAt=${params.nextRunAt} effectiveAt=${params.defer.effectiveAt}`,
+    );
+  }
+
   async function dispatchClaimedAutomation(automation: ZCodeAutomation, at: number): Promise<void> {
     const scheduledAt = resolveScheduledAt(automation, at);
     const runId = buildRunId(automation.automationId, scheduledAt);
@@ -237,12 +372,16 @@ export function createAutomationSchedulerLoop(
       workspaceIdentity: automation.workspaceIdentity,
     });
     const isRetry = automation.dispatchAttempts > 0;
+    // 等待型任务从 waiting_entitlement 被唤醒（next_run_at=生效时刻/重检档）。按 spec D3-D5，
+    // 它属于「补跑」语义：跳过 misfire 判定，否则 App 恰好睡过生效点会把预约任务永久终结。
+    const waitingEntitlement = automation.dispatchStatus === "waiting_entitlement";
 
     // misfire：首轮（非重试）且计划触发时间已远早于 now → 认定错过窗口。
     // 任务级 catchUpMissed=true 时不跳过：照常派发一次，scheduledAt 仍用原计划时刻，
     // runId 的幂等边界不变；补跑结束后按正常结算推进（一次性任务随之进入终态）。
     const missed =
       !isRetry &&
+      !waitingEntitlement &&
       automation.nextRunAt != null &&
       automation.nextRunAt <= at - AUTOMATION_SCHEDULER_MISFIRE_GRACE_MS;
     if (missed && automation.catchUpMissed === true) {
@@ -273,14 +412,56 @@ export function createAutomationSchedulerLoop(
       return;
     }
 
-    // 正常派发：先落/更新 run 台账（claimed），再把请求交给 executor。
+    // 已有 run 台账的重试跳过预检（spec D3 第 3 步）：固定执行事实不能被当前权益重新解释。
+    // 预检阶段的失败不建 run 行，因此「attempts>0 但无 run 行」仍按首轮走预检。
+    const existingRun = isRetry ? await deps.automationRepo.getRun(runId) : null;
+    let preflight: AutomationDispatchEntitlement | { ok: true; selection?: undefined };
+    if (existingRun) {
+      preflight = { ok: true };
+    } else if (deps.executor.preflightAutomation) {
+      preflight = await deps.executor.preflightAutomation({
+        automation,
+        ...(automation.modelSelection ? { modelSelection: automation.modelSelection } : {}),
+      });
+    } else {
+      // 旧宿主未实现预检：视为 ok，行为与无预检时一致（spec D3 第 5 步）。
+      preflight = { ok: true };
+    }
+
+    if (!preflight.ok) {
+      if (preflight.kind === "defer") {
+        await deferForEntitlement(automation, preflight, { at, runId, workspaceKey, scheduledAt });
+        return;
+      }
+      // 预检 transient/permanent 失败：不建 run 行，直接按 automation 行结算
+      // （markDispatchFailed 不依赖 run 台账，spec D3 第 7 步）。
+      await deps.automationRepo.markDispatchFailed(automation.automationId, {
+        failedAt: at,
+        error: preflight.error,
+        kind: preflight.kind,
+        // transient 达上限后循环任务跳下一个正常 next_run_at。
+        nextRunAt: await deps.automationRepo
+          .get(automation.automationId)
+          .then((row) => (row ? computeAutomationNextRunAt(row, at) : null)),
+      });
+      log(
+        preflight.kind === "permanent" ? "warn" : "info",
+        `preflight ${preflight.kind} failure automation=${automation.automationId} runId=${runId}: ${preflight.error}`,
+      );
+      return;
+    }
+
+    // ok：先落/更新 run 台账（claimed），再把请求交给 executor。预检返回的 selection 与派发
+    // 解析同源，随 runId 冻结（COALESCE 只填空行），保证预检与真正派发是同一份选择
+    // （spec D3 第 8 步）；旧宿主无 selection 时保持原语义，由目标 Host 首次派发时固定。
+    const preflightSelection = preflight.selection;
     await deps.automationRepo.upsertRunClaimed({
       runId,
       automationId: automation.automationId,
       workspaceKey,
       scheduledAt,
       trigger: "schedule",
-      // 原意图在 dispatch request 中传递，首次有效选择由目标 Host 固定；此处不提前冻结。
+      ...(preflightSelection ? { modelSelection: preflightSelection } : {}),
     });
     inFlight.set(runId, {
       automationId: automation.automationId,
@@ -288,7 +469,7 @@ export function createAutomationSchedulerLoop(
       trigger: "schedule",
     });
     const run = await deps.automationRepo.getRun(runId);
-    const modelSelection = run?.modelSelection ?? automation.modelSelection;
+    const modelSelection = preflightSelection ?? run?.modelSelection ?? automation.modelSelection;
     startAutomationDispatch({
       automation,
       runId,

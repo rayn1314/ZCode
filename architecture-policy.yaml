@@ -3125,3 +3125,7 @@ exceptions:
     paths:
       - apps/zcode-cli/packages/cli/src/browser-state-option.ts
     reason: --browser-state 与 --no-browser-state 的参数校验与来源解析（docs/browser-use/2026-11-17-cli-browser-state-spec.md §4），只被已有 unmanaged 的 CLI 入口 run.ts 调用。不新增模块边界或状态 owner；接管整个 zcode-cli 不在本次范围内。
+  - id: automation-preflight-channel-desktop-scheduler
+    rule: unmanaged-new-file
+    paths: [packages/desktop/src/scheduler/automationPreflightChannel.ts]
+    reason: Start Plan 生效窗口派发（packages/services/spec/automation-start-plan-window-dispatch.md D3）新增的 scheduler 进程内预检配对通道；请求/结果消息形状与 30s 超时所有权都在 desktop scheduler 薄壳协议内，抽成独立文件只为单测可注入毫秒级超时。desktop 为未受管模块，登记 managed 模块会连带接管同目录既有薄壳文件，不在本次范围内。

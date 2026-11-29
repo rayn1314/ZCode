@@ -8859,6 +8859,8 @@ const zhCN: Record<string, string> = {
   "automations.failure.remoteHostUnavailable": "目标远端项目当前未连接，任务未能派发",
   "automations.failure.noWindow": "没有可用窗口承接派发，任务未能运行",
   "automations.retryQueued": "第 {attempt} 次重试排队中",
+  "automations.waiting.entitlement": "待生效 · 将于 {when} 生效",
+  "automations.waiting.pending": "待生效（套餐尚未生效）",
   "automations.nextRun": "下次运行 {when}",
   "automations.project.offline": "离线",
   "automations.runCount": "已运行 {count} 次",

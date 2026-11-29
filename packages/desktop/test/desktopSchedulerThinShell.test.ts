@@ -115,6 +115,33 @@ describe("desktop scheduler 薄壳", () => {
     // main 触发 manual run 时正是用 scheduler-wake 让 scheduler 立刻补一轮。
     messageHandler?.({ data: { type: "scheduler-wake", automationId: automation.automationId } });
 
+    // P2 预检成为派发前置：先收到 automation-preflight-request，回报 ok 后才建 run 并派发。
+    const preflight = await waitFor(
+      () =>
+        findMessage(
+          posted,
+          (message: { type: string; automationId?: string }) =>
+            message.type === "automation-preflight-request" &&
+            message.automationId === automation.automationId,
+        ),
+      "automation-preflight-request",
+    );
+    expect(preflight).toMatchObject({
+      type: "automation-preflight-request",
+      automationId: automation.automationId,
+      workspacePath: "/work/shell",
+      hostId: "local",
+    });
+    expect(typeof (preflight as { preflightId?: string }).preflightId).toBe("string");
+    messageHandler?.({
+      data: {
+        type: "automation-preflight-result",
+        preflightId: (preflight as { preflightId: string }).preflightId,
+        ok: true,
+        selection: { providerId: "zcode", modelId: "glm-5", options: { reasoningLevel: "high" } },
+      },
+    });
+
     const dispatch = await waitFor(
       () =>
         findMessage(
@@ -125,12 +152,17 @@ describe("desktop scheduler 薄壳", () => {
       "cron-dispatch-request",
     );
 
-    // 字段集合与顺序沿用重构前的 postDispatchRequest（projectId 必须透传）。
+    // 字段集合沿用重构前的 postDispatchRequest（projectId 必须透传）；modelSelection 来自预检回报。
     expect(dispatch).toEqual({
       type: "cron-dispatch-request",
       automationId: automation.automationId,
       runId,
       prompt: "检查构建",
+      modelSelection: {
+        providerId: "zcode",
+        modelId: "glm-5",
+        options: { reasoningLevel: "high" },
+      },
       workspacePath: "/work/shell",
       projectId: "project-shell",
       hostId: "local",

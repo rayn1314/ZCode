@@ -397,6 +397,9 @@ export {
   InvalidCronExprError,
   // 供 Host 装配与测试确认「远端 projectId 只在其所属 Host 内解析」的口径。
   resolveAutomationProjectHostId,
+  // 立即运行命中尚未生效的 Start Plan 的可展示错误（spec automation-start-plan-window-dispatch.md D5）。
+  AutomationModelEffectiveLaterError,
+  AUTOMATION_MODEL_EFFECTIVE_LATER_ERROR_CODE,
 } from "./session/automationService.js";
 import { resolveAutomationProjectHostId } from "./session/automationService.js";
 // 闲时任务与 automation 同库不同表；类型/常量全独立。
@@ -406,6 +409,9 @@ export { OffPeakTaskRepo, OFF_PEAK_CLAIM_STALE_MS } from "./session/offPeakTaskR
 export {
   AUTOMATION_SCHEDULER_POLL_INTERVAL_MS,
   AUTOMATION_SCHEDULER_MISFIRE_GRACE_MS,
+  ENTITLEMENT_ACTIVATION_GRACE_MS,
+  ENTITLEMENT_RECHECK_MS,
+  MAX_ENTITLEMENT_WAIT_MS,
   OFF_PEAK_DISPATCH_RETRY_BASE_MS,
   OFF_PEAK_DISPATCH_RETRY_CAP_MS,
   createAutomationSchedulerLoop,
@@ -442,7 +448,12 @@ export {
   type AutomationRunLifecycleIdentity,
   type AutomationRunLifecycleRepo,
 } from "./session/automationRunLifecycle.js";
-export { resolveAutomationSubmissionModelSelection } from "./session/automationModelSelection.js";
+export {
+  classifyAutomationDispatchFailure,
+  resolveAutomationDispatchEntitlement,
+  resolveAutomationSubmissionModelSelection,
+  type AutomationDispatchEntitlement,
+} from "./session/automationModelSelection.js";
 export { watchAutomationRunBotDelivery } from "./session/automationBotDelivery.js";
 // host 域终态回填 files_changed 复用现有 task diff 汇总。
 export { buildTaskChangeSummary } from "./session/taskChangeSummary.js";

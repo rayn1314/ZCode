@@ -15,7 +15,7 @@ interface AutomationStatusLike {
 
 interface AutomationFailureLike {
   lifecycleStatus: AutomationStatusKind;
-  dispatchStatus?: "idle" | "claimed" | "dispatched" | "failed_to_dispatch";
+  dispatchStatus?: "idle" | "claimed" | "waiting_entitlement" | "dispatched" | "failed_to_dispatch";
   dispatchAttempts?: number;
   retryAt?: number;
   lastError?: string;
@@ -28,6 +28,28 @@ export function hasAutomationFailureState(automation: AutomationFailureLike): bo
     automation.dispatchStatus === "failed_to_dispatch" ||
     Boolean(automation.lastError?.trim())
   );
+}
+
+/**
+ * 等待套餐生效（spec automation-start-plan-window-dispatch.md D6）：一次性任务顺延到
+ * Start Plan 生效时刻再派发。等待不是失败（last_error 保持 NULL），AutomationStatusKind
+ * 仍是 active；数据只从 dispatch_status + next_run_at 派生，不新增列。
+ */
+export function isAutomationWaitingEntitlement(automation: AutomationFailureLike): boolean {
+  return automation.dispatchStatus === "waiting_entitlement";
+}
+
+/** 等待态卡片文案：「待生效 · 将于 X 生效」；nextRunAt 缺失/已过（重检档瞬间）只展示状态。 */
+export function describeAutomationWaitingEntitlement(
+  automation: AutomationFailureLike & { nextRunAt?: number },
+  now: number,
+  intl: IntlLike,
+): string | null {
+  if (!isAutomationWaitingEntitlement(automation)) return null;
+  const when = formatAutomationCardNextRun(automation.nextRunAt, now, intl);
+  return when
+    ? intl.formatMessage({ id: "automations.waiting.entitlement" }, { when })
+    : intl.formatMessage({ id: "automations.waiting.pending" });
 }
 
 /** 派发失败进入退避队列时，失败态旁展示真实的重试排队信息。 */

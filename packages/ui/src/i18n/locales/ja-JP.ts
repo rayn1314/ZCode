@@ -8400,6 +8400,8 @@ const jaJP: Record<string, string> = {
   "automations.lifecycle.completed": "完了",
   "automations.lifecycle.failed": "失敗",
   "automations.retryQueued": "再試行 #{attempt}がキューにあります",
+  "automations.waiting.entitlement": "発効待ち · {when}に有効になります",
+  "automations.waiting.pending": "発効待ち（プラン未発効）",
   "automations.nextRun": "次回の実行 {when}",
   "automations.runCount": "{count} 回実行",
   "automations.runCountLimited": "{count}/{max} 回実行",

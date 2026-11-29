@@ -865,10 +865,14 @@ export class AutomationRepo {
         )
         .all({ now }) as unknown as AutomationRow[];
       const claimed: ZCodeAutomation[] = [];
+      // 等待型任务被唤醒时必须保留 waiting_entitlement 标记（spec D4）：循环据此跳过 misfire
+      // 判定，按「补跑」语义重新预检。非等待行照常置 claimed。
       const claim = db.prepare(
         `UPDATE automations
         SET running = 1, claimed_at = @now, claim_owner = @owner, claim_heartbeat_at = @now,
-            dispatch_status = 'claimed', updated_at = @now
+            dispatch_status = CASE WHEN dispatch_status = 'waiting_entitlement'
+                                   THEN 'waiting_entitlement' ELSE 'claimed' END,
+            updated_at = @now
         WHERE automation_id = @id AND running = 0`,
       );
       for (const row of dueRows) {
@@ -879,7 +883,10 @@ export class AutomationRepo {
               ...row,
               running: 1,
               claimed_at: now,
-              dispatch_status: "claimed",
+              // 与 SQL 的 CASE 同步：SQL 保留了等待标记，返回对象不能硬写成 claimed，
+              // 否则循环看不到「这是从等待中被唤醒的」。
+              dispatch_status:
+                row.dispatch_status === "waiting_entitlement" ? "waiting_entitlement" : "claimed",
             }),
           );
         }
@@ -1193,6 +1200,45 @@ export class AutomationRepo {
       error: options.error,
       now,
     });
+  }
+
+  /**
+   * 预检 defer 的顺延（spec automation-start-plan-window-dispatch.md D4）：等待是独立状态而非失败。
+   * - dispatch_status = 'waiting_entitlement'，next_run_at 取生效时刻（毫秒，调用方换算 effectiveAt*1000）；
+   * - retry_at = NULL（等待不走失败退避），dispatch_attempts 不变（等待不计失败），
+   *   last_error = NULL（原因只进日志——UI 把任意非空 last_error 当失败态，写入会让卡片同时
+   *   显示「待生效」和「失败」）；
+   * - 清 running / claim 三字段，只对本实例持有的认领生效（owner 守卫），changes=0 表示
+   *   认领已被别的实例接管或释放，调用方据返回值记 warn，不得覆盖他人状态。
+   */
+  async deferDispatchUntil(params: {
+    automationId: string;
+    /** 毫秒时间戳：一次性任务为 effectiveAt*1000，宽限重检为 now + 重检间隔。 */
+    nextRunAt: number;
+    /** 仅用于调用方日志；原因不落库。 */
+    reason: string;
+    now: number;
+  }): Promise<boolean> {
+    await this.ensureReady();
+    const result = this.getDatabase()
+      .prepare(
+        `UPDATE automations
+        SET dispatch_status = 'waiting_entitlement',
+            next_run_at = @next_run_at,
+            retry_at = NULL,
+            running = 0, claimed_at = NULL,
+            claim_owner = NULL, claim_heartbeat_at = NULL,
+            last_error = NULL,
+            updated_at = @now
+        WHERE automation_id = @id AND running = 1 AND claim_owner = @owner`,
+      )
+      .run({
+        id: params.automationId,
+        next_run_at: params.nextRunAt,
+        now: params.now,
+        owner: this.claimerId,
+      });
+    return result.changes > 0;
   }
 
   /**
