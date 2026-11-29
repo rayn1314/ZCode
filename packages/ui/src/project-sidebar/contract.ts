@@ -75,6 +75,8 @@ export interface ProjectAvailability {
   upgradeEntryId?: string;
   online: boolean;
   unresolved?: boolean;
+  /** 项目读自离线摘要目录：任务行仅供浏览与重连导航。 */
+  stale?: true;
 }
 export type { Locale, Theme };
 export type ProjectSidebarView = "projects" | "grouped" | "timeline" | "unread";

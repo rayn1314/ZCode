@@ -243,6 +243,8 @@ const jaJP: Record<string, string> = {
   "project.removeHost": "接続を削除",
   "project.addHost": "接続を追加",
   "project.offline": "オフライン",
+  "project.offlineSummary":
+    "前回同期したタスク概要を表示しています。再接続すると開いたり変更できます。",
   "project.legacySingleRoot": "単一フォルダ",
   "project.legacyUpgradeRequired":
     "プロジェクトを作成・編集するにはサーバーをアップグレードしてください",

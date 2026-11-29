@@ -233,6 +233,8 @@ const ruRU: Record<string, string> = {
   "project.removeHost": "Удалить подключение",
   "project.addHost": "Добавить подключение",
   "project.offline": "Не в сети",
+  "project.offlineSummary":
+    "Показана сводка задач с последней синхронизации. Переподключитесь, чтобы открыть или изменить.",
   "project.legacySingleRoot": "Одна папка",
   "project.legacyUpgradeRequired": "Обновите сервер, чтобы создавать и изменять проекты",
   "project.unresolved": "Выберите проект",

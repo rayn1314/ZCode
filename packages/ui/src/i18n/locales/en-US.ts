@@ -387,6 +387,8 @@ const enUS: Record<string, string> = {
   "project.removeHost": "Remove connection",
   "project.addHost": "Add connection",
   "project.offline": "Offline",
+  "project.offlineSummary":
+    "Showing the last synced task summary. Reconnect to open or change tasks.",
   "project.legacySingleRoot": "Single folder",
   "project.legacyUpgradeRequired": "Upgrade the server to create and edit projects",
   "project.unresolved": "Select a project",

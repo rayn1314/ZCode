@@ -38,6 +38,13 @@ export interface ProjectTree {
   tasks: ProjectTask[];
   /** 仅显式请求时返回删除事实；离线缺席不能替代这些引用。 */
   deletedTasks?: Array<ProjectTaskRef & { hostId: string }>;
+  /**
+   * 这份树来自离线摘要目录而非所属 Host 的权威读取。消费方必须保持只读：
+   * 行可用于浏览与重连导航，不能据此认为项目在线或执行写操作。
+   */
+  sourceAvailability?: "online" | "offline";
+  /** 离线目录最后一次成功同步时刻；只在 sourceAvailability: "offline" 时出现。 */
+  snapshotAt?: number;
 }
 
 export const LEGACY_SINGLE_ROOT_PROJECT_PREFIX = "legacy-single-root:";

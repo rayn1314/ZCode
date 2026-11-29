@@ -324,6 +324,16 @@ export function getTasksIndexDatabasePath(): string {
   return join(getAppConfigDir(), "tasks-index.sqlite");
 }
 
+/**
+ * ~/.zcode/v2/hub-task-catalog.sqlite
+ *
+ * Hub/Controller 侧的离线任务摘要缓存，与来源权威的 tasks-index 分库；同机 Source Server
+ * 与本机桌面共用一个数据根时，二者仍各写各的库，不把投影写进任务真相。
+ */
+export function getTaskCatalogDatabasePath(): string {
+  return join(getAppConfigDir(), "hub-task-catalog.sqlite");
+}
+
 /** workspace 级身份键：远程优先使用 workspaceIdentity，本地回退 workspacePath。 */
 function getWorkspaceKey(workspacePath: string, workspaceIdentity?: string): string {
   return workspaceIdentity?.trim() || workspacePath;

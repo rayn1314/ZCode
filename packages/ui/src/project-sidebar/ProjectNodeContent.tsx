@@ -311,6 +311,7 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
                     {!availability.online ? (
                       <span
                         data-testid="project-status-label"
+                        title={availability.stale ? msg("offlineSummary") : undefined}
                         className={cn(
                           "text-ui-sm",
                           remotePresentation?.status === "pending" && !availability.unresolved

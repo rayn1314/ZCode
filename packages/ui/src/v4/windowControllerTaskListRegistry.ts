@@ -55,8 +55,10 @@ function directoryFacts(row: WindowHostControllerTaskRow): string {
 }
 
 function taskAddressKey(address: WindowHostControllerTaskRow["address"]): string {
+  // 稳定 Source 身份优先：离线水合行没有 remoteSessionId，必须与在线快照行落在同一键上，
+  // 否则重连换代时同一任务会被当成两行（见 offline-task-summary-catalog.md D7）。
   return JSON.stringify([
-    address.remoteSessionId ?? "local",
+    address.sourceServerId ?? address.remoteSessionId ?? "local",
     address.workspaceIdentity?.trim() || address.workspacePath,
     address.taskId,
   ]);

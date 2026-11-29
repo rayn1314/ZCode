@@ -339,6 +339,90 @@ export function createWindowHostControllerProjection(options: { createId: () => 
     return source;
   }
 
+  /**
+   * 提交一份完整快照：在线 refresh 与离线目录水合共用同一条投影写入路径，
+   * 区别只在 sourceAvailability / connectionState，避免两份行构建逻辑漂移。
+   */
+  function commitSourceSnapshot(params: {
+    scope: WindowHostControllerSourceScope;
+    taskIndex: WindowHostControllerTaskMembership[];
+    sessionsIndex: WindowHostControllerSessionOverlay[];
+    availability: "online" | "offline";
+    replacesScope?: WindowHostControllerSourceScope;
+  }): void {
+    const source = requireSource(params.scope);
+    const previousWorkspaceFact = workspaceFact(source);
+    const currentSourceKey = sourceKey(params.scope);
+    const replacementCandidate = params.replacesScope
+      ? sources.get(sourceKey(params.replacesScope))
+      : undefined;
+    const replacedSource =
+      replacementCandidate && sourceKey(replacementCandidate.scope) !== currentSourceKey
+        ? replacementCandidate
+        : undefined;
+    if (replacedSource) {
+      // 重连的 remoteSessionId 会变化；先在内存里摘掉旧 source，再用一个 task delta frame
+      // 同时发布 old removals + new upserts，消费者不会看到中间空投影。
+      sources.delete(sourceKey(replacedSource.scope));
+    }
+    const previousRows = source.rows;
+    const nextMemberships = new Map<string, WindowHostControllerTaskMembership>();
+    for (const membership of params.taskIndex) {
+      validateMembershipScope(params.scope, membership);
+      const address = addressFor(params.scope, membership.meta.taskId);
+      nextMemberships.set(taskKey(address), membership);
+    }
+    source.memberships = nextMemberships;
+    source.overlays = new Map(params.sessionsIndex.map((overlay) => [overlay.taskId, overlay]));
+    source.sourceAvailability = params.availability;
+    const nextRows = buildSourceRows(source);
+    source.rows = nextRows;
+    source.connectionState = params.availability === "online" ? "online" : "disconnected";
+
+    const deltas: WindowHostControllerTaskDelta[] = [];
+    for (const previous of replacedSource?.rows.values() ?? []) {
+      deltas.push({ op: "task.removed", address: previous.address });
+    }
+    for (const [key, previous] of previousRows) {
+      if (!nextRows.has(key)) {
+        deltas.push({ op: "task.removed", address: previous.address });
+      }
+    }
+    for (const task of nextRows.values()) {
+      const previous = previousRows.get(taskKey(task.address));
+      if (!previous || !isDeepStrictEqual(previous, task)) {
+        deltas.push({ op: "task.upserted", task });
+      }
+    }
+    publishTaskDeltas(deltas);
+    const nextWorkspaceFact = workspaceFact(source);
+    const workspaceDeltas: WindowHostControllerWorkspaceDelta[] = [
+      ...(replacedSource
+        ? [
+            {
+              op: "workspace.removed" as const,
+              ...(replacedSource.scope.kind === "remote"
+                ? {
+                    ...(replacedSource.scope.sourceServerId
+                      ? { sourceServerId: replacedSource.scope.sourceServerId }
+                      : {}),
+                    remoteSessionId: replacedSource.scope.remoteSessionId,
+                  }
+                : {}),
+              workspacePath: replacedSource.scope.workspacePath,
+              ...(replacedSource.scope.workspaceIdentity
+                ? { workspaceIdentity: replacedSource.scope.workspaceIdentity }
+                : {}),
+            },
+          ]
+        : []),
+      ...(!isDeepStrictEqual(previousWorkspaceFact, nextWorkspaceFact) || replacedSource
+        ? [{ op: "workspace.upserted" as const, workspace: nextWorkspaceFact }]
+        : []),
+    ];
+    publishWorkspaceDeltas(workspaceDeltas);
+  }
+
   return {
     registerSource(params: {
       scope: WindowHostControllerSourceScope;
@@ -376,77 +460,23 @@ export function createWindowHostControllerProjection(options: { createId: () => 
       sessionsIndex: WindowHostControllerSessionOverlay[];
       replacesScope?: WindowHostControllerSourceScope;
     }): void {
-      const source = requireSource(params.scope);
-      const previousWorkspaceFact = workspaceFact(source);
-      const currentSourceKey = sourceKey(params.scope);
-      const replacementCandidate = params.replacesScope
-        ? sources.get(sourceKey(params.replacesScope))
-        : undefined;
-      const replacedSource =
-        replacementCandidate && sourceKey(replacementCandidate.scope) !== currentSourceKey
-          ? replacementCandidate
-          : undefined;
-      if (replacedSource) {
-        // 重连的 remoteSessionId 会变化；先在内存里摘掉旧 source，再用一个 task delta frame
-        // 同时发布 old removals + new upserts，消费者不会看到中间空投影。
-        sources.delete(sourceKey(replacedSource.scope));
-      }
-      const previousRows = source.rows;
-      const nextMemberships = new Map<string, WindowHostControllerTaskMembership>();
-      for (const membership of params.taskIndex) {
-        validateMembershipScope(params.scope, membership);
-        const address = addressFor(params.scope, membership.meta.taskId);
-        nextMemberships.set(taskKey(address), membership);
-      }
-      source.memberships = nextMemberships;
-      source.overlays = new Map(params.sessionsIndex.map((overlay) => [overlay.taskId, overlay]));
-      source.sourceAvailability = "online";
-      const nextRows = buildSourceRows(source);
-      source.rows = nextRows;
-      source.connectionState = "online";
+      commitSourceSnapshot({ ...params, availability: "online" });
+    },
 
-      const deltas: WindowHostControllerTaskDelta[] = [];
-      for (const previous of replacedSource?.rows.values() ?? []) {
-        deltas.push({ op: "task.removed", address: previous.address });
-      }
-      for (const [key, previous] of previousRows) {
-        if (!nextRows.has(key)) {
-          deltas.push({ op: "task.removed", address: previous.address });
-        }
-      }
-      for (const task of nextRows.values()) {
-        const previous = previousRows.get(taskKey(task.address));
-        if (!previous || !isDeepStrictEqual(previous, task)) {
-          deltas.push({ op: "task.upserted", task });
-        }
-      }
-      publishTaskDeltas(deltas);
-      const nextWorkspaceFact = workspaceFact(source);
-      const workspaceDeltas: WindowHostControllerWorkspaceDelta[] = [
-        ...(replacedSource
-          ? [
-              {
-                op: "workspace.removed" as const,
-                ...(replacedSource.scope.kind === "remote"
-                  ? {
-                      ...(replacedSource.scope.sourceServerId
-                        ? { sourceServerId: replacedSource.scope.sourceServerId }
-                        : {}),
-                      remoteSessionId: replacedSource.scope.remoteSessionId,
-                    }
-                  : {}),
-                workspacePath: replacedSource.scope.workspacePath,
-                ...(replacedSource.scope.workspaceIdentity
-                  ? { workspaceIdentity: replacedSource.scope.workspaceIdentity }
-                  : {}),
-              },
-            ]
-          : []),
-        ...(!isDeepStrictEqual(previousWorkspaceFact, nextWorkspaceFact) || replacedSource
-          ? [{ op: "workspace.upserted" as const, workspace: nextWorkspaceFact }]
-          : []),
-      ];
-      publishWorkspaceDeltas(workspaceDeltas);
+    /**
+     * 用离线目录水合一个尚未在线过的 source。水合行是只读摘要：不带 live overlay，
+     * 也不触发任何在线读取；下一份真实快照会在同一条 taskKey 上原位替换。
+     */
+    hydrateSourceSnapshot(params: {
+      scope: WindowHostControllerSourceScope;
+      taskIndex: WindowHostControllerTaskMembership[];
+    }): void {
+      commitSourceSnapshot({
+        scope: params.scope,
+        taskIndex: params.taskIndex,
+        sessionsIndex: [],
+        availability: "offline",
+      });
     },
 
     replaceSourceSessionOverlays(

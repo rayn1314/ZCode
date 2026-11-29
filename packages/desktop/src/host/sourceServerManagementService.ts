@@ -108,6 +108,8 @@ export function createSourceServerManagementService(options: {
   resolveRelease?: SourceServerConnectionManagerOptions["resolveRelease"];
   onDirectorySnapshot?: (snapshot: SourceServerDirectorySnapshot) => void;
   onBeforeSourceServerRemoved?: (sourceServerId: string) => Promise<void>;
+  /** 目录持久化提交成功后回调；用于清理只依赖该 Source 的投影缓存。失败不影响移除结果。 */
+  onSourceServerRemoved?: (sourceServerId: string) => void;
   /** 归还未识别线路的本机成员预留；profiles 为操作完成后的线路集合。 */
   releaseUnboundProfileHost?: (
     profile: ConnectionProfile,
@@ -398,6 +400,8 @@ export function createSourceServerManagementService(options: {
           error instanceof Error ? error.message : String(error),
         );
       }
+      // 移除 Source 是用户显式删除设备的决定，离线摘要目录必须跟着消失，不能留成孤儿。
+      options.onSourceServerRemoved?.(sourceServerId);
       for (const profile of before.profiles) {
         if (profile.sourceServerId === sourceServerId)
           options.manager.removeProfile(profile.profileId);

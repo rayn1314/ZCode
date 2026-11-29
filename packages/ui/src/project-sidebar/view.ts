@@ -287,6 +287,8 @@ export function mergeProjectTrees(
     if (!retainedHosts.has(entry.hostId)) continue;
     const tree = remote.get(entry.hostId);
     const resolved = tree && resolveEntryProject(entry, tree);
+    // 离线摘要树只提供浏览用的 stale 行：项目仍按离线展示，不能因为读到了树就当作在线。
+    const stale = Boolean(resolved) && tree?.sourceAvailability === "offline";
     const source: VirtualProject = resolved ?? {
       id: entry.projectId ?? `legacy:${entry.id}`,
       hostId: entry.hostId,
@@ -307,8 +309,9 @@ export function mergeProjectTrees(
     availability.set(key, {
       entryId: entry.id,
       ...(entry.initialPosition == null ? {} : { upgradeEntryId: entry.id }),
-      online: Boolean(resolved),
+      online: Boolean(resolved) && !stale,
       ...(!resolved && tree ? { unresolved: true } : {}),
+      ...(stale ? { stale: true as const } : {}),
     });
   }
   for (const [hostId, tree] of remote) {
@@ -316,18 +319,17 @@ export function mergeProjectTrees(
     deletedTasks.push(...(tree.deletedTasks ?? []).filter((task) => task.hostId === hostId));
     for (const task of tree.tasks) {
       if (task.hostId !== hostId) continue;
-      if (
-        task.projectId == null ||
-        availability.get(projectKey({ hostId, id: task.projectId }))?.online
-      )
+      if (task.projectId == null || availability.has(projectKey({ hostId, id: task.projectId })))
         tasks.push(task);
     }
   }
   // retainedHosts 之外成员实例的树已在读取层剔除，这里再按入口名单收敛一次；
-  // local 恒成功（走到合并即本地 readTree 已返回）。
+  // local 恒成功（走到合并即本地 readTree 已返回）。离线摘要是 stale 投影，不算权威成功。
   const onlineHostIds = new Set<string>(["local"]);
-  for (const hostId of remote.keys()) {
-    if (retainedHosts.has(hostId)) onlineHostIds.add(hostId);
+  for (const [hostId, tree] of remote) {
+    if (retainedHosts.has(hostId) && tree.sourceAvailability !== "offline") {
+      onlineHostIds.add(hostId);
+    }
   }
   return {
     tree: { projects, tasks, ...(deletedTasks.length ? { deletedTasks } : {}) },

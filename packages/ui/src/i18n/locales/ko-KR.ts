@@ -234,6 +234,8 @@ const koKR: Record<string, string> = {
   "project.removeHost": "연결 제거",
   "project.addHost": "연결 추가",
   "project.offline": "오프라인",
+  "project.offlineSummary":
+    "마지막으로 동기화된 작업 요약을 표시합니다. 다시 연결하면 열거나 변경할 수 있습니다.",
   "project.legacySingleRoot": "단일 폴더",
   "project.legacyUpgradeRequired": "프로젝트를 만들고 편집하려면 서버를 업그레이드하세요",
   "project.unresolved": "프로젝트 선택",

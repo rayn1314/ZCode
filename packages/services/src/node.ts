@@ -182,6 +182,8 @@ export {
   getFeedbackAttachmentDir,
   getFeedbackLogArchiveDir,
   getGitCheckpointIndexRootDir,
+  getTasksIndexDatabasePath,
+  getTaskCatalogDatabasePath,
   copyDataDirectory,
   validateDataBaseDirTarget,
   ZCODE_WINDOWS_APP_INSTALL_DIR_ENV,

@@ -357,6 +357,7 @@ const zhCN: Record<string, string> = {
   "project.removeHost": "移除连接",
   "project.addHost": "添加连接",
   "project.offline": "离线",
+  "project.offlineSummary": "显示上次同步的任务摘要；重连后可打开或修改。",
   "project.legacySingleRoot": "单目录",
   "project.legacyUpgradeRequired": "升级服务端后可创建和编辑项目",
   "project.unresolved": "请选择项目",

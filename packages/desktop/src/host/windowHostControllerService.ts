@@ -33,6 +33,7 @@ import {
   type WindowHostControllerSessionOverlay,
   type WindowHostControllerSourceScope,
 } from "./windowHostControllerProjection.js";
+import type { TaskCatalogSourceRef, TaskCatalogStore } from "@zcode/services/task-catalog";
 import {
   createWindowHostSessionsIndexObserver,
   type WindowHostSessionsIndexObserver,
@@ -44,6 +45,12 @@ export interface ResolvedWindowHostControllerSource {
   agentService?: IZCodeAgentService;
   sourceAvailability: "online" | "offline";
 }
+
+/** Host 注入的离线摘要目录；只读写本窗口 Controller 需要的三个方法。 */
+export type WindowHostTaskCatalogPort = Pick<
+  TaskCatalogStore,
+  "hasSource" | "readSource" | "replaceSource"
+>;
 
 function sourceKey(scope: WindowHostControllerSourceScope): string {
   return `${scope.kind}\0${scope.kind === "remote" ? (scope.sourceServerId ?? scope.remoteSessionId) : "local"}\0${scope.workspaceIdentity?.trim() || scope.workspacePath}`;
@@ -158,6 +165,13 @@ export function createWindowHostControllerRuntime(options: {
     operation: "refresh" | "search",
     error: unknown,
   ) => void;
+  /** 离线任务摘要目录；缺席时行为与旧版一致（断连后仅保留内存投影）。 */
+  taskCatalog?: WindowHostTaskCatalogPort;
+  onTaskCatalogError?: (
+    scope: WindowHostControllerSourceScope,
+    operation: "read" | "write",
+    error: unknown,
+  ) => void;
   onTasksArchivedOrDeleted?: (scope: WindowHostControllerSourceScope, taskIds: string[]) => void;
 }) {
   const projection = createWindowHostControllerProjection({ createId: options.createId });
@@ -258,6 +272,65 @@ export function createWindowHostControllerRuntime(options: {
       workspacePath: scope.workspacePath,
       ...(scope.workspaceIdentity ? { workspaceIdentity: scope.workspaceIdentity } : {}),
     });
+  }
+
+  function catalogRef(scope: WindowHostControllerSourceScope): TaskCatalogSourceRef | null {
+    if (scope.kind !== "remote" || !scope.sourceServerId) {
+      return null;
+    }
+    return {
+      sourceServerId: scope.sourceServerId,
+      workspaceIdentity: scope.workspaceIdentity,
+    };
+  }
+
+  /** 首次注册的离线 remote source 从目录水合；同一进程内断连仍复用在线时留下的内存行。 */
+  function hydrateFromTaskCatalog(resolved: ResolvedWindowHostControllerSource): void {
+    const catalog = options.taskCatalog;
+    const ref = catalogRef(resolved.scope);
+    if (!catalog || !ref || resolved.sourceAvailability !== "offline") {
+      return;
+    }
+    try {
+      const snapshot = catalog.readSource(ref);
+      if (!snapshot) {
+        return;
+      }
+      projection.hydrateSourceSnapshot({
+        scope: resolved.scope,
+        taskIndex: snapshot.tasks.map((task) => ({
+          meta: normalizeTaskMeta(task.meta, resolved.scope),
+          membership: task.membership,
+        })),
+      });
+    } catch (error) {
+      options.onTaskCatalogError?.(resolved.scope, "read", error);
+    }
+  }
+
+  /** 在线快照提交后回写目录；目录永远不是权威，写失败只影响下一次离线摘要。 */
+  function writeTaskCatalogSnapshot(
+    resolved: ResolvedWindowHostControllerSource,
+    taskIndex: Array<{
+      meta: ZCodeTaskMeta;
+      membership: { pinned: boolean; archived: boolean; active: boolean };
+    }>,
+  ): void {
+    const catalog = options.taskCatalog;
+    const ref = catalogRef(resolved.scope);
+    if (!catalog || !ref) {
+      return;
+    }
+    try {
+      catalog.replaceSource({
+        ref,
+        workspacePath: resolved.scope.workspacePath,
+        tasks: taskIndex.map((entry) => ({ meta: entry.meta, membership: entry.membership })),
+        now: Date.now(),
+      });
+    } catch (error) {
+      options.onTaskCatalogError?.(resolved.scope, "write", error);
+    }
   }
 
   function notifyTasksRemoved(
@@ -361,6 +434,8 @@ export function createWindowHostControllerRuntime(options: {
         scope: resolved.scope,
         mutate: (address, mutation) => executeMutation(resolved.scope, address, mutation),
       });
+      // 重启后第一次看到离线 source：目录是唯一可展示的摘要来源。
+      hydrateFromTaskCatalog(resolved);
     }
     const previousAvailability = sourceAvailability.get(key);
     sourceAvailability.set(key, resolved.sourceAvailability);
@@ -581,6 +656,10 @@ export function createWindowHostControllerRuntime(options: {
       }
       sourceAvailability.set(key, "online");
       sourceSnapshotTaskServices.set(key, resolved.taskService!);
+      // 目录只接受仍在当前 generation 的在线快照；更新的 refresh 会自己回写，避免旧代覆盖新代。
+      if (sourceRefreshGenerations.get(key) === generation) {
+        writeTaskCatalogSnapshot(resolved, taskIndex);
+      }
     })();
     sourceRefreshFlights.set(key, { taskService: resolved.taskService, promise });
     try {

@@ -38,6 +38,7 @@ import { registerHostServiceResourceTelemetry } from "./hostServiceResourceTelem
 import { resolveResourceTelemetryEnvironmentKey } from "./hostResourceTelemetryEnvironment.js";
 import { reportHostSessionCreate } from "./hostSessionCreateTelemetry.js";
 import { createBrowserControlMainBridge } from "./browserControlMainBridge.js";
+import { createOfflineProjectService } from "./offlineProjectTree.js";
 import {
   createAppControlNavigationBridge,
   createAppControlDiscoverySourceResolver,
@@ -118,12 +119,14 @@ import {
   type WindowHostExtensions,
   getAppConfigDir,
   getZCodeDataRootDir,
+  getTaskCatalogDatabasePath,
   OffPeakModelUnavailableError,
   OffPeakPermanentDispatchError,
   type BotProjectConnection,
   type HostApiNetworkTransport,
   type OffPeakRequestAuthBuilder,
 } from "@zcode/services/node";
+import { openTaskCatalogStore, type TaskCatalogStore } from "@zcode/services/task-catalog";
 import { createHostResourceUsageResponder } from "./hostResourceUsage.js";
 import {
   assertBoundSessionDispatchable,
@@ -509,6 +512,50 @@ const logger = {
   warn: (...args: unknown[]) => writeHostLog("warn", ...args),
   error: (...args: unknown[]) => writeHostLog("error", ...args),
 };
+
+/**
+ * 离线任务摘要目录（最小集第 1 项，spec: packages/desktop/spec/offline-task-summary-catalog.md）。
+ * 懒打开：打不开就整项关闭，不影响在线任务列表；30 天没再见到的行在首次打开时清掉。
+ */
+const TASK_CATALOG_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+let taskCatalogStore: TaskCatalogStore | null = null;
+let taskCatalogUnavailable = false;
+
+function getTaskCatalogStore(): TaskCatalogStore | null {
+  if (taskCatalogUnavailable) {
+    return null;
+  }
+  if (taskCatalogStore) {
+    return taskCatalogStore;
+  }
+  try {
+    const store = openTaskCatalogStore({
+      dbPath: getTaskCatalogDatabasePath(),
+      onCorruptRow: (error) => logger.warn("hub task catalog row skipped", error),
+    });
+    const pruned = store.pruneStale(Date.now() - TASK_CATALOG_TTL_MS);
+    if (pruned > 0) {
+      logger.info(`hub task catalog pruned ${pruned} stale rows`);
+    }
+    taskCatalogStore = store;
+    return store;
+  } catch (error) {
+    taskCatalogUnavailable = true;
+    logger.error("hub task catalog unavailable; offline summaries disabled", error);
+    return null;
+  }
+}
+
+function closeTaskCatalogStore(): void {
+  const store = taskCatalogStore;
+  taskCatalogStore = null;
+  taskCatalogUnavailable = true;
+  try {
+    store?.close();
+  } catch (error) {
+    logger.warn("hub task catalog close failed", error);
+  }
+}
 
 const cronAutomationRepo = new AutomationRepo();
 
@@ -2381,6 +2428,19 @@ const windowHostControllerRuntime = createWindowHostControllerRuntime({
       error,
     );
   },
+  taskCatalog: {
+    hasSource: (ref) => getTaskCatalogStore()?.hasSource(ref) ?? false,
+    readSource: (ref) => getTaskCatalogStore()?.readSource(ref) ?? null,
+    replaceSource: (input) => {
+      getTaskCatalogStore()?.replaceSource(input);
+    },
+  },
+  onTaskCatalogError: (scope, operation, error) => {
+    logger.warn(
+      `hub task catalog ${operation} failed, scope=${scope.kind}, workspaceKey=${scope.workspaceIdentity?.trim() || scope.workspacePath}`,
+      error,
+    );
+  },
   // 归档 / 删除任务只改 task index，tab 仍挂在原任务名下：任务离开列表后没有 scope 能显示它，
   // 出声的 tab 又受 residency 保护不被逐出，页面会一直在后台播放。Controller 收到任务归档/删除事实后由这里关闭属主 tab。
   onTasksArchivedOrDeleted: (scope, taskIds) => {
@@ -2470,6 +2530,29 @@ const windowHostControllerRuntime = createWindowHostControllerRuntime({
             registered!.services.getOptional(IZCodeAgentService),
           sourceAvailability: "online" as const,
         };
+      // 没有在线连接但目录里仍有该 workspace 的摘要：返回离线 source，让 Controller 水合 stale 行。
+      if (
+        identity?.kind === "server" &&
+        identity.sourceServerId &&
+        identity.workspacePath === scope.workspacePath &&
+        getTaskCatalogStore()?.hasSource({
+          sourceServerId: identity.sourceServerId,
+          workspaceIdentity: scope.workspaceIdentity,
+        })
+      ) {
+        return {
+          scope: {
+            kind: "remote" as const,
+            sourceServerId: identity.sourceServerId,
+            ...(sourceServerDisplayNameById.get(identity.sourceServerId)
+              ? { serverDisplayName: sourceServerDisplayNameById.get(identity.sourceServerId) }
+              : {}),
+            workspacePath: scope.workspacePath,
+            workspaceIdentity: scope.workspaceIdentity,
+          },
+          sourceAvailability: "offline" as const,
+        };
+      }
       return null;
     }
     const taskService = activeServices?.getOptional(IZCodeTaskService);
@@ -2928,6 +3011,7 @@ async function disposeHostResources(reason: string): Promise<HostShutdownResult>
     disposeLocalResourceTelemetry();
     disposeAttachedServicePorts();
     windowHostControllerRuntime.dispose();
+    closeTaskCatalogStore();
     // 派发订阅（含 manual claim 心跳）由共享派发模块持有；关库前统一停掉。
     disposeAutomationRunSubscriptions();
     cronAutomationRepo.close();
@@ -3023,6 +3107,7 @@ function disposeHostResourcesBestEffort(reason: string): void {
   disposeLocalResourceTelemetry();
   disposeAttachedServicePorts();
   windowHostControllerRuntime.dispose();
+  closeTaskCatalogStore();
   // 派发订阅（含 manual claim 心跳）由共享派发模块持有；关库前统一停掉。
   disposeAutomationRunSubscriptions();
   cronAutomationRepo.close();
@@ -4202,7 +4287,27 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
                 const connection = source?.sourceServerId
                   ? sourceServerConnectionManager?.getOnlineConnection(source.sourceServerId)
                   : undefined;
-                if (!connection || !source?.sourceServerId) throw new Error("project.host-offline");
+                if (!connection || !source?.sourceServerId) {
+                  // 设备离线但目录里还有它的摘要：返回只读项目树，侧栏按 sourceAvailability
+                  // 继续显示离线标记；点击任务仍走既有重连导航，不会假装在线写入。
+                  const offlineServerId = source?.sourceServerId ?? serverId;
+                  const catalog = offlineServerId ? getTaskCatalogStore() : null;
+                  if (offlineServerId && catalog) {
+                    const directory = await initializedServices
+                      .get(IRemoteProjectService)
+                      .readDirectory();
+                    const entries = directory.entries.filter((entry) => entry.hostId === hostId);
+                    if (entries.length > 0) {
+                      return createOfflineProjectService({
+                        hostId,
+                        sourceServerId: offlineServerId,
+                        entries,
+                        catalog,
+                      });
+                    }
+                  }
+                  throw new Error("project.host-offline");
+                }
                 const sourceServerId = source.sourceServerId;
                 return bindRemoteProjectIdentities(
                   resolveServerProjectService({
@@ -4362,6 +4467,13 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
             await services.get(IRemoteProjectService).removeHost(hostId);
             windowHostAttachmentRegistry.detachSourceSettingsAttachments(sourceServerId);
             sourceServerDisplayNameById.delete(sourceServerId);
+          },
+          onSourceServerRemoved: (sourceServerId) => {
+            try {
+              getTaskCatalogStore()?.deleteSource(sourceServerId);
+            } catch (error) {
+              logger.warn(`failed to drop hub task catalog for source ${sourceServerId}`, error);
+            }
           },
           // 升级迁移会从旧 settings 重建远程项目入口；settings 丢失时该 host 的入口表为空，
           // 项目列表就再也显示不出来。连接成功是「用户仍保留该设备」的明确信号：
