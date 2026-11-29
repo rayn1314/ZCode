@@ -25,7 +25,11 @@ export interface EffectiveModelSelectionResult {
     | "provider-not-found"
     | "model-not-found"
     | "reasoning-level-missing"
-    | "reasoning-level-not-supported";
+    | "reasoning-level-not-supported"
+    /** Start Plan 在 effective_at 之前只返回 pending；这是「可预约、待生效」，不是失效。 */
+    | "start-plan-effective-later";
+  /** Unix 秒，与 AccountProviderState.effectiveAt 同单位；仅 start-plan-effective-later 携带。 */
+  readonly effectiveAt?: number;
 }
 
 export const ZCODE_MODEL_REASONING_SEPARATOR = "$";

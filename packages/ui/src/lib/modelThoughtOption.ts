@@ -1,7 +1,7 @@
 import type { ZCodeConfigOption } from "@zcode/shared";
 import type { ModelSelectionView } from "@zcode/services";
 
-/** 从 Registry 的 ModelConfig Option Specs 读取思考档位。 */
+/** 从 Registry 的 ModelConfig Option Specs 读取思考档位；预约期 Start Plan 走静态目录。 */
 export function resolveModelThoughtOption(params: {
   modelSelectionView: ModelSelectionView;
   providerId: string;
@@ -12,7 +12,12 @@ export function resolveModelThoughtOption(params: {
   const provider = params.modelSelectionView.providers.find(
     (candidate) => candidate.providerId === params.providerId,
   );
-  const model = provider?.models.find((candidate) => candidate.modelId === params.modelId);
+  const model =
+    provider?.models.find((candidate) => candidate.modelId === params.modelId) ??
+    // 预约模型不在 Registry；思考档候选必须来自预约目录的静态 optionSpecs，不能依赖 Registry。
+    params.modelSelectionView.reservableStartPlans
+      ?.find((plan) => plan.providerId === params.providerId)
+      ?.models.find((candidate) => candidate.modelId === params.modelId);
   const reasoning = model?.config.optionSpecs.reasoningLevel;
   if (!reasoning || reasoning.values.length === 0) return null;
 

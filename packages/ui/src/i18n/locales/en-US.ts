@@ -8661,6 +8661,8 @@ const enUS: Record<string, string> = {
     "Current video attachments are too large. Remove or compress videos and try again.",
   "zcode.error.ZCODE_RUNTIME_MODEL_UNAVAILABLE":
     "The current model is no longer available. Select an available model from the current model list to continue.",
+  "zcode.error.ZCODE_RUNTIME_MODEL_EFFECTIVE_LATER":
+    "The Start Plan bound to this session is not effective yet; it becomes available at {time}.",
   "zcode.error.ZCODE_BIGMODEL_TEAM_PLAN_MEMBER_REQUIRED":
     "The current model is unavailable. Check whether the current account has been added to the project member list.",
   "zcode.error.CLAUDE_UNKNOWN_COMMAND":
@@ -9258,6 +9260,8 @@ const enUS: Record<string, string> = {
     "The previous model selection is no longer available. Switched to the current default; review it before continuing.",
   "modelSelection.invalidated.reselect":
     "The previous model selection is no longer available. Choose a model again.",
+  "modelSelection.effectiveLater.notice":
+    "The Start Plan for this model is not effective yet; it becomes available at {time}.",
   "offPeak.create.submit": "Create Idle-time task",
   "offPeak.edit.save": "Save",
   "offPeak.edit.peakHoursWarning":
@@ -9548,6 +9552,7 @@ const enUS: Record<string, string> = {
     "Could not read the model catalog for the target environment. Check the connection and try again.",
   "automations.form.submit.selectionInvalid":
     "The current model configuration is unavailable. Select another model.",
+  "automations.model.effectiveLaterBadge": "Effective at {time}",
   "automations.form.submit.modelNotInCatalog":
     "The selected model is not in the current model catalog. Select another model.",
   "automations.form.submit.reasoningRequired":

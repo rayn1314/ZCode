@@ -73,7 +73,10 @@ describe("automation edit validation", () => {
     const actionsSource = editViewSource.slice(actionsStart, actionsEnd);
 
     expect(actionsStart).toBeGreaterThanOrEqual(0);
-    expect(actionsSource).toContain("disabled={!submissionContextReady || saving}");
+    // 保存按钮以 submissionContextReady 为门禁（环境阻断是并列条件），不得退化为 canSubmit 整体判定。
+    expect(actionsSource).toContain(
+      "disabled={!submissionContextReady || submissionEnvironmentBlocked || saving}",
+    );
     expect(actionsSource).toContain("!submissionContextReady ||");
     expect(actionsSource).not.toContain("!canSubmit");
   });

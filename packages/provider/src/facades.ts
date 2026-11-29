@@ -21,6 +21,7 @@ import {
 } from "./config/index.js";
 import type { ProviderRegistryView } from "./registry.js";
 import {
+  createRegistryModelConfig,
   serializeRegistryModelConfig,
   serializeRegistryProviderConfig,
   type ProviderConfigResolution,
@@ -198,10 +199,25 @@ export interface ModelSelectionViewInput {
   readonly selection: ModelSelection | null;
 }
 
+export interface ModelSelectionReservableStartPlanView {
+  readonly providerId: ProviderId;
+  readonly providerName: string;
+  /** Unix 秒，与 AccountProviderState.effectiveAt 同单位。 */
+  readonly effectiveAt: number;
+  /** 预约期候选；来自静态 built-in 配置，不来自本轮 Registry。 */
+  readonly models: readonly ModelSelectionModelView[];
+}
+
 export interface ModelSelectionView extends Partial<EffectiveModelSelectionResult> {
   readonly revision: number;
   readonly providers: readonly ModelSelectionProviderView[];
   readonly preferredSelection?: ModelSelection;
+  /**
+   * 只给自动化预约用：当前账号 pending 且 effectiveAt 可信的 Start Plan 投影。
+   * 绝不把这些 provider 加进 `providers`——providers 仍是「当前可执行的 Registry 模型」，
+   * 否则会话 composer 也会出现选不了的模型。生效后的执行权威仍是真实 Registry。
+   */
+  readonly reservableStartPlans?: readonly ModelSelectionReservableStartPlanView[];
 }
 
 export class ProviderSettingsFacade {
@@ -542,6 +558,12 @@ export class ModelSelectionFacade {
       registry,
       configuredDefault: normalizedDefault,
     });
+    const reservableStartPlans = snapshot
+      ? buildReservableStartPlanViews(snapshot, this.#classifyProvider)
+      : [];
+    const startPlanReservationModels = snapshot
+      ? (providerId: string) => resolveStaticStartPlanModelIds(snapshot, providerId)
+      : undefined;
     return Object.freeze({
       revision: revision ?? registry.revision,
       providers: Object.freeze(
@@ -550,6 +572,9 @@ export class ModelSelectionFacade {
           .map(projectModelSelectionProviderView),
       ),
       ...(initial.source === "none" ? {} : { preferredSelection: initial.selection }),
+      ...(reservableStartPlans.length > 0
+        ? { reservableStartPlans: Object.freeze(reservableStartPlans) }
+        : {}),
       ...(input
         ? resolveEffectiveModelSelection({
             selection: input.selection,
@@ -557,6 +582,8 @@ export class ModelSelectionFacade {
             accountStates: snapshot?.account.states,
             classifyProvider: this.#classifyProvider,
             resolveLegacyReasoningLevel,
+            // 预约目录与 reservableStartPlans 同源：pending 窗口内模型存在性按静态目录校验。
+            ...(startPlanReservationModels ? { startPlanReservationModels } : {}),
           })
         : {}),
     });
@@ -585,6 +612,77 @@ export function projectModelSelectionProviderView(
       ),
     ),
   });
+}
+
+/**
+ * 静态 built-in 目录里该 Start Plan 的模型清单。
+ * 账号 Overlay 会把 pending Start Plan 的 builtinModelIds 覆盖成空，所以预约候选
+ * 必须从 built-in 配置源读取，不能从 Overlay 后的规则或 Registry 拿。
+ */
+function resolveStaticStartPlanModelIds(
+  snapshot: ProviderRegistryServiceSnapshot,
+  providerId: ProviderId,
+): readonly ModelId[] | undefined {
+  return snapshot.config.zcodeBuiltinProviders.get(providerId)?.builtinModelIds ?? undefined;
+}
+
+/**
+ * 预约期 Start Plan 投影：只收 `pending + current === true + effectiveAt` 有限为正的
+ * Start Plan。模型候选按与 Registry 相同的模型规则解析（保留 `optionSpecs.reasoningLevel`），
+ * 静态候选为空时不暴露该项，避免给出无法执行的模型。
+ */
+function buildReservableStartPlanViews(
+  snapshot: ProviderRegistryServiceSnapshot,
+  classifyProvider: ModelSelectionProviderClassifier,
+): readonly ModelSelectionReservableStartPlanView[] {
+  const states = snapshot.account.states;
+  if (!states) return [];
+  const modelRules = ModelConfigRules.composeEffective(
+    snapshot.config.zcodeBuiltinModelRules,
+    snapshot.config.personalModels,
+  );
+  const plans: ModelSelectionReservableStartPlanView[] = [];
+  for (const [providerId, state] of Object.entries(states)) {
+    if (classifyProvider(providerId) !== "start-plan") continue;
+    if (state.availability !== "pending" || state.current !== true) continue;
+    const { effectiveAt } = state;
+    if (effectiveAt === undefined || !Number.isFinite(effectiveAt) || effectiveAt <= 0) continue;
+    // 模型解析与 Registry 同源：同一份规则、同一份 provider 身份（api/baseUrl/templateId）。
+    const rule = snapshot.resolution.effectiveProviders.getRule(providerId);
+    const models: ModelSelectionModelView[] = [];
+    for (const modelId of resolveStaticStartPlanModelIds(snapshot, providerId) ?? []) {
+      const resolved = modelRules.resolve({
+        providerId,
+        templateId: rule?.templateId,
+        modelId,
+        apiType: rule?.config.api?.type,
+        baseUrl: rule?.config.api?.baseUrl,
+      });
+      const registryConfig = createRegistryModelConfig(resolved, [
+        "providers",
+        providerId,
+        "models",
+        modelId,
+      ]);
+      if (!registryConfig.ok) continue;
+      models.push(
+        Object.freeze({
+          modelId,
+          config: serializeRegistryModelConfig(registryConfig.config),
+        }),
+      );
+    }
+    if (models.length === 0) continue;
+    plans.push(
+      Object.freeze({
+        providerId,
+        providerName: rule?.providerName?.trim() || providerId,
+        effectiveAt,
+        models: Object.freeze(models),
+      }),
+    );
+  }
+  return plans;
 }
 
 function requireSnapshot(source: ProviderRegistryFacadeSource): ProviderRegistryServiceSnapshot {

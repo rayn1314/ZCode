@@ -8,6 +8,7 @@ import type { ModelSelectionView } from "@zcode/services";
 import type { ModelSelectGroup, ModelSelectGroupItem } from "@/ModelConfigSelect.js";
 import {
   buildRegistryModelSelectGroups,
+  buildReservableStartPlanSelectGroups,
   type ModelProviderGroupLabelOptions,
 } from "@/lib/modelSelectionGroups.js";
 import { decodeCustomModelValue, encodeCustomModelValue } from "@/lib/zcodeCustomModelValue.js";
@@ -32,11 +33,15 @@ export function buildAutomationModelSelectGroups(params: {
   labels: ModelProviderGroupLabelOptions;
   registrySelectionView: ModelSelectionView;
 }): ModelSelectGroup[] {
-  return buildRegistryModelSelectGroups(
-    params.selectedProvider,
-    params.registrySelectionView,
-    params.labels,
-  );
+  return [
+    ...buildRegistryModelSelectGroups(
+      params.selectedProvider,
+      params.registrySelectionView,
+      params.labels,
+    ),
+    // 预约期 Start Plan 只进自动化编辑页：会话 composer 等共享入口不得出现选不了的模型。
+    ...buildReservableStartPlanSelectGroups(params.registrySelectionView, params.labels),
+  ];
 }
 
 export function buildAutomationModeOption(currentValue: string): ZCodeConfigOption {
@@ -59,6 +64,35 @@ function findDirectModelItem(
     if (item) return item;
   }
   return null;
+}
+
+/**
+ * 自动化专用补全：先在 Registry `providers` 里找，再在预约期 `reservableStartPlans.models` 里找；
+ * 默认思考档取静态 `optionSpecs.reasoningLevel.values` 的最高档。
+ * 不能复用共享 `completeNewModelSelection`——它只认 Registry，pending Start Plan 会被当成
+ * 无思考档位，预约模型的保存按钮因此永远灰掉；也不能给共享函数加预约语义影响 composer。
+ */
+export function completeAutomationModelSelection(
+  view: ModelSelectionView,
+  selection: ModelSelection,
+): ModelSelection | undefined {
+  const registryModel = view.providers
+    .find((provider) => provider.providerId === selection.providerId)
+    ?.models.find((candidate) => candidate.modelId === selection.modelId);
+  const reservableModel = registryModel
+    ? undefined
+    : view.reservableStartPlans
+        ?.find((plan) => plan.providerId === selection.providerId)
+        ?.models.find((candidate) => candidate.modelId === selection.modelId);
+  const reasoningLevel =
+    registryModel?.config.optionSpecs.reasoningLevel.values.at(-1) ??
+    reservableModel?.config.optionSpecs.reasoningLevel.values.at(-1);
+  if (!reasoningLevel) return undefined;
+  return {
+    providerId: selection.providerId,
+    modelId: selection.modelId,
+    options: { reasoningLevel },
+  };
 }
 
 export function resolveAutomationModelItem(
@@ -111,9 +145,13 @@ export function resolveAutomationModelTriggerLabel(params: {
 
   const selectedModel = decodeCustomModelValue(selectedItem.value);
   const providerId = selectedModel?.providerId;
+  // 预约期 Start Plan 不在 providers 里；providerName 从 reservableStartPlans 补齐。
   const providerName =
     params.modelSelectionView?.providers.find((provider) => provider.providerId === providerId)
-      ?.providerName ?? undefined;
+      ?.providerName ??
+    params.modelSelectionView?.reservableStartPlans?.find((plan) => plan.providerId === providerId)
+      ?.providerName ??
+    undefined;
 
   // Automations 曾自行截断 provider/model 协议值，只显示最后一级模型名，
   // 导致同一模型在会话侧和定时任务侧身份文案不一致。这里直接复用会话侧规则，

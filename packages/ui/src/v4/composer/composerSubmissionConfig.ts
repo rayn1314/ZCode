@@ -48,11 +48,29 @@ export function createComposerSubmissionConfig(
 /** 与 CLI 旧协议拒绝、restoreWarning 共用的稳定 code；ChatErrorBanner 按它本地化。 */
 export const SESSION_MODEL_UNAVAILABLE_ERROR_CODE = "ZCODE_RUNTIME_MODEL_UNAVAILABLE";
 
-/** 会话原选择在当前 Registry 视图里解析不出可执行模型的三种原因；档位问题不属于「模型不可用」。 */
+/**
+ * 「套餐待生效」横幅的结构化标记：ZCodeError 只有 code/message 两个跨进程字段，
+ * 生效时间通过 detail 前缀传递，ChatErrorBanner 据此换用带时间的本地化文案。
+ */
+export const SESSION_MODEL_EFFECTIVE_LATER_DETAIL_PREFIX = "start-plan-effective-at:";
+
+/** 从 detail 读取待生效时间（Unix 秒）；非预约横幅或缺可信时间时返回 null。 */
+export function parseSessionModelEffectiveLaterDetail(detail: string | undefined): number | null {
+  if (!detail?.startsWith(SESSION_MODEL_EFFECTIVE_LATER_DETAIL_PREFIX)) return null;
+  const seconds = Number(detail.slice(SESSION_MODEL_EFFECTIVE_LATER_DETAIL_PREFIX.length));
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+/**
+ * 会话原选择在当前 Registry 视图里解析不出可执行模型的原因；档位问题不属于「模型不可用」。
+ * pending Start Plan（start-plan-effective-later）也要进横幅：发送被禁用必须有解释，
+ * 不能静默阻塞。
+ */
 const SESSION_MODEL_UNAVAILABLE_ISSUES = new Set<ModelSelectionView["selectionIssue"]>([
   "provider-not-found",
   "model-not-found",
   "account-connection-unavailable",
+  "start-plan-effective-later",
 ]);
 
 export interface SessionModelUnavailable {
@@ -85,13 +103,18 @@ export function resolveSessionModelUnavailable(params: {
 }): SessionModelUnavailable | null {
   const { sessionId, modelSelection, modelSelectionState } = params;
   if (!sessionId || !modelSelection || modelSelectionState.status !== "ready") return null;
-  const issue = modelSelectionState.view.selectionIssue;
+  const view = modelSelectionState.view;
+  const issue = view.selectionIssue;
   if (!issue || !SESSION_MODEL_UNAVAILABLE_ISSUES.has(issue)) return null;
   return {
     key: `${issue}:${modelSelection.providerId}/${modelSelection.modelId}`,
     error: {
       code: SESSION_MODEL_UNAVAILABLE_ERROR_CODE,
       message: `The session model selection is unavailable in the current model registry (${issue}).`,
+      // 待生效不是终态失效：带生效时间让横幅解释「什么时候能用」，而不是只报不可用。
+      ...(issue === "start-plan-effective-later" && view.effectiveAt !== undefined
+        ? { detail: `${SESSION_MODEL_EFFECTIVE_LATER_DETAIL_PREFIX}${view.effectiveAt}` }
+        : {}),
     },
   };
 }

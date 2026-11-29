@@ -8216,6 +8216,8 @@ const zhCN: Record<string, string> = {
     "当前视频附件过大，请移除部分视频或压缩后重试。",
   "zcode.error.ZCODE_RUNTIME_MODEL_UNAVAILABLE":
     "当前使用的模型已不可用，请从当前模型列表中选择一个可用模型后继续。",
+  "zcode.error.ZCODE_RUNTIME_MODEL_EFFECTIVE_LATER":
+    "会话绑定的 Start Plan 尚未生效，将于 {time} 生效后可用。",
   "zcode.error.ZCODE_BIGMODEL_TEAM_PLAN_MEMBER_REQUIRED":
     "当前模型不可用，请检查是否已将当前账号添加到项目成员列表",
   "zcode.error.CLAUDE_UNKNOWN_COMMAND":
@@ -8758,6 +8760,8 @@ const zhCN: Record<string, string> = {
   "modelSelection.invalidated.fallback":
     "原来的模型选择已失效，已切换到当前默认模型，请确认后继续。",
   "modelSelection.invalidated.reselect": "原来的模型选择已失效，请重新选择模型。",
+  "modelSelection.effectiveLater.notice":
+    "该模型所属的 Start Plan 尚未生效，将于 {time} 生效，到点后自动可用。",
   "offPeak.create.submit": "创建闲时任务",
   "offPeak.edit.save": "保存",
   "offPeak.edit.peakHoursWarning": "此任务会在高峰时段运行，可能导致执行出错。",
@@ -9024,6 +9028,7 @@ const zhCN: Record<string, string> = {
   "automations.form.submit.modelLoading": "正在读取模型目录…",
   "automations.form.submit.modelUnavailable": "无法读取目标环境的模型目录，请检查连接后重试",
   "automations.form.submit.selectionInvalid": "当前模型配置不可用，请重新选择",
+  "automations.model.effectiveLaterBadge": "将于 {time} 生效",
   "automations.form.submit.modelNotInCatalog": "所选模型不在当前模型目录中，请重新选择",
   "automations.form.submit.reasoningRequired": "所选模型没有可用的思考档位，请换一个模型",
   "automations.warning.completedOnSave":

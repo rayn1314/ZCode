@@ -7782,6 +7782,8 @@ const jaJP: Record<string, string> = {
     "現在の動画の添付ファイルが大きすぎます。動画を削除または圧縮してから、もう一度お試しください。",
   "zcode.error.ZCODE_RUNTIME_MODEL_UNAVAILABLE":
     "現在のモデルは利用できなくなりました。続行するには、現在のモデル一覧から利用可能なモデルを選択してください。",
+  "zcode.error.ZCODE_RUNTIME_MODEL_EFFECTIVE_LATER":
+    "セッションに紐づく Start Plan はまだ有効ではありません。{time} に利用可能になります。",
   "zcode.error.ZCODE_BIGMODEL_TEAM_PLAN_MEMBER_REQUIRED":
     "現在のモデルは利用できません。現在のアカウントがプロジェクトのメンバー一覧に追加されているか確認してください。",
   "zcode.error.CLAUDE_UNKNOWN_COMMAND":
@@ -8305,6 +8307,8 @@ const jaJP: Record<string, string> = {
     "以前に選択したモデルは利用できなくなりました。現在のデフォルトに切り替えたので、続行する前に確認してください。",
   "modelSelection.invalidated.reselect":
     "以前に選択したモデルは利用できなくなりました。もう一度モデルを選択してください。",
+  "modelSelection.effectiveLater.notice":
+    "このモデルの Start Plan はまだ有効化されていません。{time} に利用可能になります。",
   "offPeak.create.submit": "アイドル時間タスクを作成",
   "offPeak.edit.save": "保存",
   "offPeak.edit.peakHoursWarning":
@@ -8540,6 +8544,7 @@ const jaJP: Record<string, string> = {
     "対象環境のモデルカタログを読み込めません。接続を確認してから再試行してください。",
   "automations.form.submit.selectionInvalid":
     "現在のモデル設定は利用できません。選択し直してください。",
+  "automations.model.effectiveLaterBadge": "{time} に有効化予定",
   "automations.form.submit.modelNotInCatalog":
     "選択したモデルは現在のモデルカタログにありません。選択し直してください。",
   "automations.form.submit.reasoningRequired":

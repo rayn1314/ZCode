@@ -7749,6 +7749,8 @@ const ruRU: Record<string, string> = {
     "Текущие видео слишком велики. Удалите или сожмите видео и повторите попытку.",
   "zcode.error.ZCODE_RUNTIME_MODEL_UNAVAILABLE":
     "Текущая модель больше недоступна. Чтобы продолжить, выберите доступную модель из текущего списка.",
+  "zcode.error.ZCODE_RUNTIME_MODEL_EFFECTIVE_LATER":
+    "Start Plan, привязанный к этой сессии, ещё не вступил в силу; он станет доступен в {time}.",
   "zcode.error.ZCODE_BIGMODEL_TEAM_PLAN_MEMBER_REQUIRED":
     "Текущая модель недоступна. Проверьте, добавлен ли текущий аккаунт в список участников проекта.",
   "zcode.error.CLAUDE_UNKNOWN_COMMAND":
@@ -8259,6 +8261,8 @@ const ruRU: Record<string, string> = {
     "Ранее выбранная модель больше недоступна. Выбрана текущая модель по умолчанию; проверьте её, прежде чем продолжить.",
   "modelSelection.invalidated.reselect":
     "Ранее выбранная модель больше недоступна. Выберите модель заново.",
+  "modelSelection.effectiveLater.notice":
+    "Start Plan для этой модели ещё не вступил в силу; он станет доступен в {time}.",
   "offPeak.create.submit": "Создать задачу на время простоя",
   "offPeak.edit.save": "Сохранить",
   "offPeak.edit.peakHoursWarning": "Эта задача выполняется в часы пик, что может вызывать ошибки.",
@@ -8496,6 +8500,7 @@ const ruRU: Record<string, string> = {
     "Не удалось прочитать каталог моделей целевой среды. Проверьте подключение и повторите попытку.",
   "automations.form.submit.selectionInvalid":
     "Текущая конфигурация модели недоступна. Выберите другую модель.",
+  "automations.model.effectiveLaterBadge": "Вступит в силу {time}",
   "automations.form.submit.modelNotInCatalog":
     "Выбранной модели нет в текущем каталоге моделей. Выберите другую.",
   "automations.form.submit.reasoningRequired":

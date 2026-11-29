@@ -21,6 +21,11 @@ import {
 import { AnchorIcon, InfoIcon, RocketIcon, SettingsIcon, X } from "lucide-react";
 import { useZCodeIntl } from "./i18n/IntlProvider.js";
 import type { IntlInstance } from "./i18n/IntlProvider.js";
+import { formatDateTime } from "@/settings/automationFormat.js";
+import {
+  parseSessionModelEffectiveLaterDetail,
+  SESSION_MODEL_UNAVAILABLE_ERROR_CODE,
+} from "@/v4/composer/composerSubmissionConfig.js";
 import { Button } from "./components/ui/button.js";
 import {
   Dialog,
@@ -164,6 +169,17 @@ export function resolveChatErrorBannerDisplayMessage(
 
   if (isModelNotInRegistryError(error)) {
     return intl.formatMessage({ id: "zcode.error.ZCODE_RUNTIME_MODEL_UNAVAILABLE" });
+  }
+
+  // 会话绑定 pending Start Plan：不是终态失效，横幅要说明「什么时候可用」。
+  if (error.code === SESSION_MODEL_UNAVAILABLE_ERROR_CODE) {
+    const effectiveAtSeconds = parseSessionModelEffectiveLaterDetail(error.detail);
+    if (effectiveAtSeconds !== null) {
+      return intl.formatMessage(
+        { id: "zcode.error.ZCODE_RUNTIME_MODEL_EFFECTIVE_LATER" },
+        { time: formatDateTime(effectiveAtSeconds * 1000) },
+      );
+    }
   }
 
   return error.code && LOCALIZED_ERROR_CODES.has(error.code)

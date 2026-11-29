@@ -9,6 +9,8 @@ const SUBAGENT_SELECTION_MESSAGES = {
   "model-not-found": "Model unavailable / 模型不存在或不可用",
   "reasoning-level-missing": "No reasoning level selected / 未选择思考档位",
   "reasoning-level-not-supported": "Reasoning level unsupported / 不支持所选思考档位",
+  "start-plan-effective-later":
+    "Start plan not effective yet / 套餐尚未生效，到生效时间后可用",
 } satisfies Record<NonNullable<EffectiveModelSelectionResult["selectionIssue"]>, string>;
 
 /**

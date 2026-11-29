@@ -7602,6 +7602,8 @@ const koKR: Record<string, string> = {
     "현재 동영상 첨부 파일이 너무 큽니다. 동영상을 제거하거나 압축한 후 다시 시도하세요.",
   "zcode.error.ZCODE_RUNTIME_MODEL_UNAVAILABLE":
     "현재 모델을 더 이상 사용할 수 없습니다. 계속하려면 현재 모델 목록에서 사용 가능한 모델을 선택하세요.",
+  "zcode.error.ZCODE_RUNTIME_MODEL_EFFECTIVE_LATER":
+    "세션에 연결된 Start Plan이 아직 활성화되지 않았습니다. {time}에 사용할 수 있습니다.",
   "zcode.error.ZCODE_BIGMODEL_TEAM_PLAN_MEMBER_REQUIRED":
     "현재 모델을 사용할 수 없습니다. 현재 계정이 프로젝트 구성원 목록에 추가되었는지 확인하세요.",
   "zcode.error.CLAUDE_UNKNOWN_COMMAND":
@@ -8110,6 +8112,8 @@ const koKR: Record<string, string> = {
     "이전에 선택한 모델을 더 이상 사용할 수 없습니다. 현재 기본값으로 전환했으니 계속하기 전에 확인하세요.",
   "modelSelection.invalidated.reselect":
     "이전에 선택한 모델을 더 이상 사용할 수 없습니다. 모델을 다시 선택하세요.",
+  "modelSelection.effectiveLater.notice":
+    "이 모델의 Start Plan은 아직 활성화되지 않았습니다. {time}에 사용할 수 있습니다.",
   "offPeak.create.submit": "유휴 시간 작업 만들기",
   "offPeak.edit.save": "저장",
   "offPeak.edit.peakHoursWarning": "이 작업은 피크 시간대에 실행되므로 오류가 발생할 수 있습니다.",
@@ -8338,6 +8342,7 @@ const koKR: Record<string, string> = {
     "대상 환경의 모델 카탈로그를 읽을 수 없습니다. 연결을 확인한 후 다시 시도하세요.",
   "automations.form.submit.selectionInvalid":
     "현재 모델 구성은 사용할 수 없습니다. 다시 선택하세요.",
+  "automations.model.effectiveLaterBadge": "{time}에 활성화 예정",
   "automations.form.submit.modelNotInCatalog":
     "선택한 모델이 현재 모델 카탈로그에 없습니다. 다시 선택하세요.",
   "automations.form.submit.reasoningRequired":

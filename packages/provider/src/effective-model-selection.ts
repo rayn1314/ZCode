@@ -7,7 +7,11 @@ import {
   type ProviderRegistryView,
 } from "./registry.js";
 
-export type ModelSelectionProviderKind = "ordinary" | "account-plan" | "account-offpeak";
+export type ModelSelectionProviderKind =
+  | "ordinary"
+  | "account-plan"
+  | "account-offpeak"
+  | "start-plan";
 export type ModelSelectionProviderClassifier = (providerId: string) => ModelSelectionProviderKind;
 
 /**
@@ -20,12 +24,43 @@ export function resolveEffectiveModelSelection(input: {
   readonly accountStates?: AccountProviderStates;
   readonly classifyProvider: ModelSelectionProviderClassifier;
   readonly resolveLegacyReasoningLevel?: (selection: ModelSelection) => string | undefined;
+  /**
+   * Start Plan 预约期模型目录（静态 built-in 候选）。提供时目录是 pending 窗口内的
+   * 模型存在性权威；不提供则只返回「待生效」，不做模型存在性校验。
+   */
+  readonly startPlanReservationModels?: (providerId: string) => readonly string[] | undefined;
 }): EffectiveModelSelectionResult {
   const original = input.selection;
   if (!original)
     return Object.freeze({ effectiveSelection: null, selectionIssue: "selection-missing" });
   const kind = input.classifyProvider(original.providerId);
   let providerId = original.providerId;
+  if (kind === "start-plan") {
+    // Start Plan 在 effective_at 之前只返回 pending，Registry 不会发布该 provider；
+    // 必须在 Registry 查找之前按原始 providerId 读取账号状态，否则会被误判成 provider-not-found。
+    const state = input.accountStates?.[original.providerId];
+    if (state?.availability === "pending") {
+      const catalog = input.startPlanReservationModels?.(original.providerId);
+      if (catalog && !catalog.includes(original.modelId)) {
+        // 调用方显式提供了预约目录：目录即存在性权威，模型不在目录时不进入等待。
+        return Object.freeze({ effectiveSelection: null, selectionIssue: "model-not-found" });
+      }
+      if (
+        state.effectiveAt !== undefined &&
+        Number.isFinite(state.effectiveAt) &&
+        state.effectiveAt > 0
+      ) {
+        return Object.freeze({
+          effectiveSelection: null,
+          selectionIssue: "start-plan-effective-later",
+          effectiveAt: state.effectiveAt,
+        });
+      }
+      // pending 但缺可信 effectiveAt：不返回新码，继续走 Registry 校验给出原始错误；
+      // 不得把「读不到时间」伪装成「等到某时就好」。
+    }
+    // available / unavailable / unknown 维持原 Registry 校验。
+  }
   if (kind === "account-plan") {
     const current = Object.entries(input.accountStates ?? {}).filter(
       ([id, state]) => state.current === true && input.classifyProvider(id) === "account-plan",

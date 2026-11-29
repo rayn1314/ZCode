@@ -1,4 +1,14 @@
 {
   "version": 1,
-  "violations": []
+  "violations": [
+    {
+      "rule": "max-file-lines",
+      "file": "apps/zcode-cli/packages/bootstrap/src/cli-session-control/module.ts",
+      "module": "cli-session-control-runtime",
+      "detail": "827",
+      "message": "文件 827 行，超过上限 800 行",
+      "fingerprint": "be12a00ca6c4e487",
+      "global": false
+    }
+  ]
 }

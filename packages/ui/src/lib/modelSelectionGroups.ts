@@ -1,4 +1,5 @@
 import {
+  BUILTIN_MODEL_PROVIDER_IDS,
   isZCodeAgentProvider,
   resolveModelProviderFamilySpecByProviderId,
   zcodeProviderAccountAccessSchema,
@@ -19,6 +20,8 @@ export interface ModelProviderGroupLabelOptions {
   startPlanBadgeLabel?: string;
   teamPlanBadgeLabel?: string;
   teamPlanFallbackLabel?: string;
+  /** 每个预约计划生成「将于 X 生效」徽标文案；时间格式化由调用方注入，计划间生效时刻可能不同。 */
+  startPlanEffectiveLaterBadge?: (plan: { readonly effectiveAt: number }) => string;
 }
 
 function supportsRegistryApiFormat(
@@ -75,6 +78,47 @@ export function buildRegistryModelSelectGroups(
       },
     ];
   });
+}
+
+/**
+ * 预约期 Start Plan 分组：与 Registry 分组同一呈现（Start Plan + Free 徽标），
+ * 项徽标显示「将于 X 生效」。这些 provider 不在 Registry 里，不能走 buildRegistryModelSelectGroups。
+ */
+export function buildReservableStartPlanSelectGroups(
+  view: Pick<ModelSelectionView, "reservableStartPlans">,
+  labels: ModelProviderGroupLabelOptions = {},
+): ModelSelectGroup[] {
+  return (view.reservableStartPlans ?? []).map((plan) => ({
+    key: `reservable-start-plan:${plan.providerId}`,
+    label: "Start Plan",
+    ...(labels.startPlanBadgeLabel ? { labelBadge: labels.startPlanBadgeLabel } : {}),
+    items: plan.models.map(({ modelId, config }) => ({
+      key: `reservable-start-plan:${plan.providerId}:${modelId}`,
+      value: encodeCustomModelValue(plan.providerId, modelId),
+      name: modelId,
+      ...(labels.startPlanEffectiveLaterBadge
+        ? { badgeLabel: labels.startPlanEffectiveLaterBadge(plan) }
+        : {}),
+      ...(shouldShowModelVisionBadge(
+        modelId,
+        config.properties?.inputFormat?.supportsImage,
+        startPlanAccessForBadge(plan.providerId),
+      )
+        ? { supportsVisionInput: true }
+        : {}),
+    })),
+  }));
+}
+
+/** 预约投影不携带 Provider Config；视觉徽标的展示例外需要 Start Plan 的账号访问身份。 */
+function startPlanAccessForBadge(providerId: string): ZCodeProviderAccountAccess | undefined {
+  if (providerId === BUILTIN_MODEL_PROVIDER_IDS.zaiStartPlan) {
+    return { type: "zhipu-account", accountType: "zai", mode: "start-plan", entitled: false };
+  }
+  if (providerId === BUILTIN_MODEL_PROVIDER_IDS.bigmodelStartPlan) {
+    return { type: "zhipu-account", accountType: "bigmodel", mode: "start-plan", entitled: false };
+  }
+  return undefined;
 }
 
 function getRegistryAccountProviderGroupPresentation(

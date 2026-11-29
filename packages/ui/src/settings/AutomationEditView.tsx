@@ -1,7 +1,6 @@
 /* eslint-disable max-lines -- 定时任务编辑整页集中维护 Settings/History 两个 tab、cron builder、项目/模型选择器与运行历史，集中更利于交互一致。 */
 import { useStartPlanRecommendation } from "@/hooks/useStartPlanRecommendation.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { completeNewModelSelection } from "@zcode/provider";
 import {
   ArrowLeft,
   ArrowRight,
@@ -112,6 +111,7 @@ import {
   buildAutomationModelSelectGroups,
   buildAutomationModeOption,
   buildAutomationThoughtLevelOption,
+  completeAutomationModelSelection,
   resolveAutomationModelItem,
   resolveAutomationModelTriggerLabel,
   resolveAutomationPreferredModelValue,
@@ -1549,10 +1549,20 @@ export function AutomationEditView({
   const modelSelectionView =
     modelSelectionRead.state.status === "ready" ? modelSelectionRead.state.view : null;
   const effectiveSelection = modelSelectionView?.effectiveSelection;
-  const effectiveModelValue = effectiveSelection
-    ? encodeCustomModelValue(effectiveSelection.providerId, effectiveSelection.modelId)
+  // Start Plan 预约：View 解析不出可执行选择（effectiveSelection 为 null），但「待生效」不是
+  // 失效——草稿展示与保存都回落到原始选择，不能因当前不可用而清空。
+  const draftSelection = useMemo(
+    () =>
+      effectiveSelection ??
+      (modelSelectionView?.selectionIssue === "start-plan-effective-later"
+        ? originalSelection
+        : null),
+    [effectiveSelection, modelSelectionView, originalSelection],
+  );
+  const effectiveModelValue = draftSelection
+    ? encodeCustomModelValue(draftSelection.providerId, draftSelection.modelId)
     : "";
-  const effectiveReasoningLevel = effectiveSelection?.options?.reasoningLevel ?? "";
+  const effectiveReasoningLevel = draftSelection?.options?.reasoningLevel ?? "";
   const modelSelectGroups = useMemo(() => {
     if (!modelSelectionView) return [];
     return buildAutomationModelSelectGroups({
@@ -1580,6 +1590,11 @@ export function AutomationEditView({
         teamPlanFallbackLabel: intl.formatMessage({
           id: "settings.modelProvider.connectionMode.teamPlan",
         }),
+        startPlanEffectiveLaterBadge: ({ effectiveAt }) =>
+          intl.formatMessage(
+            { id: "automations.model.effectiveLaterBadge" },
+            { time: formatDateTime(effectiveAt * 1000) },
+          ),
       },
       registrySelectionView: modelSelectionView,
     });
@@ -1607,6 +1622,7 @@ export function AutomationEditView({
     fallbackLabel: intl.formatMessage({ id: "chat.toolbar.model.label" }),
   });
   // 主动选模型才初始化最高档；历史恢复和 View 刷新仍保留缺失档位。
+  // 补全走自动化专用函数：预约期 Start Plan 的思考档来自静态 optionSpecs，不在 Registry。
   const handleModelValueChange = useCallback(
     (value: string) => {
       modelManuallyChangedRef.current = true;
@@ -1615,7 +1631,7 @@ export function AutomationEditView({
       setModel(value);
       const selection =
         value && modelSelectionView
-          ? completeNewModelSelection(modelSelectionView, parseModelPickerValue(value))
+          ? completeAutomationModelSelection(modelSelectionView, parseModelPickerValue(value))
           : undefined;
       const level = selection?.options?.reasoningLevel ?? "";
       thoughtLevelRef.current = level;
@@ -1639,8 +1655,15 @@ export function AutomationEditView({
     () => (modelSelectionView ? resolveAutomationPreferredModelValue(modelSelectionView) : null),
     [modelSelectionView],
   );
+  // 失效闸门只对真正的失效码为真；「待生效」是可预约状态，不算失效。
+  const selectionInvalid = Boolean(
+    modelSelectionView?.selectionIssue &&
+    modelSelectionView.selectionIssue !== "start-plan-effective-later",
+  );
+  const selectionPendingEffectiveLater =
+    modelSelectionView?.selectionIssue === "start-plan-effective-later";
   const persistedSelectionInvalid = Boolean(
-    originalSelection && modelSelectionView && modelSelectionView.selectionIssue,
+    originalSelection && modelSelectionView && selectionInvalid,
   );
   const invalidSelectionNoticeKeyRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1654,6 +1677,27 @@ export function AutomationEditView({
       dedupeKey: `automation-model-selection-invalidated:${editing.automationId}`,
     });
   }, [editing, intl, modelSelectionView, persistedSelectionInvalid]);
+  // 编辑已保存的待生效预约：告警改 info，说明「将于 X 生效」而不是「已失效」。
+  const effectiveLaterNoticeKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!selectionPendingEffectiveLater || !editing || !originalSelection || !modelSelectionView)
+      return;
+    const noticeKey = `${editing.automationId}:${modelSelectionView.revision}`;
+    if (effectiveLaterNoticeKeyRef.current === noticeKey) return;
+    effectiveLaterNoticeKeyRef.current = noticeKey;
+    const effectiveAt = modelSelectionView.effectiveAt;
+    toast(
+      intl.formatMessage(
+        { id: "modelSelection.effectiveLater.notice" },
+        { time: effectiveAt !== undefined ? formatDateTime(effectiveAt * 1000) : "-" },
+      ),
+      {
+        variant: "info",
+        position: "bottom-center",
+        dedupeKey: `automation-model-selection-effective-later:${editing.automationId}`,
+      },
+    );
+  }, [editing, intl, modelSelectionView, originalSelection, selectionPendingEffectiveLater]);
   useEffect(() => {
     if (
       editing ||
@@ -1736,7 +1780,8 @@ export function AutomationEditView({
     modelSelectionRead.state.status === "ready" &&
     selectedModelItem !== null &&
     Boolean(effectiveReasoningLevel) &&
-    !modelSelectionView?.selectionIssue;
+    // 「待生效」的预约项也要能通过：不算 selectionIssue 失效。
+    !selectionInvalid;
   const canSubmit =
     submissionContextReady &&
     !submissionEnvironmentBlocked &&
@@ -1754,7 +1799,7 @@ export function AutomationEditView({
       createLimitReached: targetCreateLimitReached,
       modelStatus: modelState.status,
       unavailableReason: modelState.status === "unavailable" ? modelState.reason : undefined,
-      selectionInvalid: Boolean(modelSelectionView?.selectionIssue),
+      selectionInvalid,
       modelMissing: selectedModelItem === null,
       reasoningLevel: effectiveReasoningLevel,
     });
@@ -1762,9 +1807,9 @@ export function AutomationEditView({
     effectiveReasoningLevel,
     hasValidWorkspace,
     modelSelectionRead.state,
-    modelSelectionView,
     saving,
     selectedModelItem,
+    selectionInvalid,
     targetCreateLimitReached,
     targetEnvironmentOffline,
     workspaceTargetRequired,
@@ -1841,7 +1886,9 @@ export function AutomationEditView({
 
   const buildSubmitInput = useCallback(
     ({ modeValue }: { modeValue: string }): CreateAutomationInput | UpdateAutomationInput => {
-      if (!effectiveSelection || !effectiveReasoningLevel) {
+      // 保存原始 modelSelection（providerId/modelId/reasoningLevel）：待生效的预约不能因
+      // 当前不可用（effectiveSelection 为 null）被清空或拒绝保存。
+      if (!draftSelection || !effectiveReasoningLevel) {
         throw new Error("Automation model selection is required");
       }
       // 「重复 = 不重复」就是一次性任务：recurring=false 且上限 1。
@@ -1890,7 +1937,7 @@ export function AutomationEditView({
             : {}),
         ...(editing && touchedFields.has("schedule") ? { scheduleEditedByUser: true } : {}),
         mode: modeValue,
-        modelSelection: effectiveSelection,
+        modelSelection: draftSelection,
       };
     },
     [
@@ -1899,13 +1946,13 @@ export function AutomationEditView({
       cronExpr,
       currentScheduleRule,
       deadlineMs,
+      draftSelection,
       editing,
       endAt,
       maxRunsInput,
       objective,
       preserveSessionCreatedSchedule,
       prompt,
-      effectiveSelection,
       effectiveReasoningLevel,
       targetTaskId,
       title,
@@ -3053,7 +3100,8 @@ export function AutomationEditView({
                         restoreFocusSelector={null}
                         labelVisibilityClassName="hidden @xl/composer:inline-flex"
                         onValueChange={(value) => {
-                          if (!effectiveSelection) return;
+                          // 待生效预约的草稿身份也来自 draftSelection（effectiveSelection 为 null）。
+                          if (!draftSelection) return;
                           markFieldTouched("thoughtLevel");
                           // 用户改档位时以正在显示的模型身份形成新意图；只读刷新不改表单。
                           modelSelection.current = effectiveModelValue;
