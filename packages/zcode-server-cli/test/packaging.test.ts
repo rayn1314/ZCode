@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
@@ -25,6 +25,9 @@ const execFileAsync = promisify(execFile);
 async function runTar(args: string[]): Promise<void> {
   await execFileAsync(resolveHostTarCommand(), args);
 }
+
+// 测试文件位于 <仓库根>/packages/zcode-server-cli/test/，上三级即仓库根。
+const REPO_SCRIPTS_DIR = fileURLToPath(new URL("../../../scripts/", import.meta.url));
 
 const temporaryDirs: string[] = [];
 const macIt = process.platform === "darwin" ? it : it.skip;
@@ -225,16 +228,40 @@ describe("stageRelease", () => {
     notices: { thirdParty: string; node: string; nodeSource: string };
   }> {
     const root = await makeTempDir();
-    const distDir = join(root, "dist");
+    // stage.ts 的归档前身份校验按真实仓库布局解析身份单点：distDir 恒为
+    // <packageRoot>/dist，其上两级必须是含 scripts/product-identity.mjs 的仓库根。
+    // 夹具因此镜像真实布局（<root>/repo/{scripts,packages/zcode-server-cli/dist}），
+    // 使该解析在任何 TMP 位置都与生产行为一致，而不是依赖临时目录恰好落在仓库附近。
+    const repoRoot = join(root, "repo");
+    const fixtureScriptsDir = join(repoRoot, "scripts");
+    await mkdir(fixtureScriptsDir, { recursive: true });
+    // product-identity.mjs 静态 import ./fork-build-env.mjs，身份单点必须整链落地。
+    for (const fileName of ["product-identity.mjs", "fork-build-env.mjs"]) {
+      await cp(join(REPO_SCRIPTS_DIR, fileName), join(fixtureScriptsDir, fileName));
+    }
+
+    const distDir = join(repoRoot, "packages/zcode-server-cli/dist");
     await mkdir(distDir, { recursive: true });
+    // bundle 文本需模拟 esbuild define 之后的产物：后缀从夹具内的同一份身份单点取值
+    // 烤进内容，否则 assertRemoteBundleIdentity 会按「缺身份 define」拒绝归档。
+    const { resolveBuildProductIdentity } = await import(
+      pathToFileURL(join(fixtureScriptsDir, "product-identity.mjs")).href
+    );
+    const bundlePreamble = `const ZCODE_DATA_ROOT_SUFFIX = ${JSON.stringify(
+      resolveBuildProductIdentity().dataRootSuffix,
+    )}.trim();\n`;
     await writeFile(
       join(distDir, "server-cli.js"),
-      'import "fake-dep";\nimport "node-pty";\n',
+      `${bundlePreamble}import "fake-dep";\nimport "node-pty";\n`,
       "utf8",
     );
-    await writeFile(join(distDir, "server-core.js"), 'import "node:fs";\n', "utf8");
+    await writeFile(
+      join(distDir, "server-core.js"),
+      `${bundlePreamble}import "node:fs";\n`,
+      "utf8",
+    );
 
-    const workspaceNodeModulesDir = join(root, "node_modules");
+    const workspaceNodeModulesDir = join(repoRoot, "node_modules");
     await writeFakePackage(workspaceNodeModulesDir, "fake-dep", {
       dependencies: { "fake-transitive": "*" },
     });
@@ -269,7 +296,8 @@ describe("stageRelease", () => {
       await writeFile(join(bundledSkillsDir, "skills/dynamic-workflows", name), `fixture ${name}`);
     }
     const agentBundlePath = join(root, "zcode.cjs");
-    await writeFile(agentBundlePath, "// fake agent bundle\n", "utf8");
+    // agent bundle 是身份校验的第三个入口，与 dist 产物保持同一编译期身份。
+    await writeFile(agentBundlePath, `// fake agent bundle\n${bundlePreamble}`, "utf8");
     const nodeBinaryPath = join(root, "node-binary");
     await writeFile(nodeBinaryPath, "#!/bin/sh\nexit 0\n", "utf8");
 
