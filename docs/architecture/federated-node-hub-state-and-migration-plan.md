@@ -686,6 +686,8 @@ interface NodeModelReadiness {
 
 ### 待裁决
 
+2026-11-30 暂定采纳下方「简化方案」（Secret 全部 Node-local），见「2026-11-30 裁决记录」。
+
 - 自定义 API Key 是否必须做到跨端 E2E 加密同步：
   - 推荐：Provider metadata 强同步；Secret 支持账户 E2E 同步，并允许 Provider 级设置为 Node-local。
   - 简化方案：Secret 全部 Node-local；此时各端模型目录相同，但 readiness 可能不同。
@@ -853,6 +855,8 @@ interface FederatedTaskViewProfile {
 - Node 离线时成员仍保留，显示离线摘要，不从 Group 自动删除。
 
 ### 待裁决
+
+2026-11-30 已裁决为 Hub-device-local，见「2026-11-30 裁决记录」；以下原始选项保留作背景。
 
 - A Web 与 C Desktop 是否必须共享完全相同的自定义 Group / 手工顺序：
   - 推荐：账户级同步，所有 UI 相同。
@@ -1211,7 +1215,7 @@ preflight
 
 ## 仍需产品裁决
 
-以下是产品选择，不是工程默认值。未裁决前，实现只能做可复用的合同与观察能力，不能擅自替用户决定 Secret、Group、离线或连接恢复策略。
+以下是产品选择，不是工程默认值。未裁决前，实现只能做可复用的合同与观察能力，不能擅自替用户决定 Secret、Group、离线或连接恢复策略。2026-11-30 已有部分裁决结论（Group 权威已裁决，其余暂定采纳推荐值），逐条状态以「2026-11-30 裁决记录」为准。
 
 1. **Secret 与账户边界**：自定义 API Key 是否跨端 E2E 同步，还是只同步模型 metadata、Secret 保持 Node-local？Account Control Plane 由账户服务、自托管服务还是离线本地 Profile 实现？
 2. **Group 权威**：A Web 与 C Desktop 的自定义 Group/手工顺序是否必须完全一致？若不一致，是 Hub-device-local 还是账户级同步？
@@ -1264,7 +1268,7 @@ preflight
 
 ## 待用户裁决
 
-以下清单与“仍需产品裁决”是同一组问题，这里保留原始编号方便评审引用；在裁决前不得把推荐项当成已批准行为。
+以下清单与“仍需产品裁决”是同一组问题，这里保留原始编号方便评审引用；暂定结论在正式复核前仍不得当成已批准行为，逐条状态见「2026-11-30 裁决记录」。
 
 1. 自定义 API Key 是否跨端 E2E 同步，还是只同步模型 metadata、Secret 保持 Node-local？
 2. A Web 与 C Desktop 的自定义 Group / 手工顺序是否必须完全一致？
