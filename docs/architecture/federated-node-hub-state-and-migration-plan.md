@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 文档状态：架构草案，仍等待产品裁决；本文没有宣称已批准或已实现。
+- 文档状态：架构草案。范围事实与 Group 权威已于 2026-11-30 会话裁决（见「2026-11-30 裁决记录」）；本文没有宣称已批准或已实现。
 - 复核基线：2026-11-27；4.0 同步 `a4b44451`、fork 合入 `ae3475cf`，当前代码 `main@2de173d8`，工作分支 `docs/4.0-plan-reassessment-20261127`
 - 范围：同一 Desktop 或 Browser Web 同时管理本机与多个 ZCode Lite / Server Node。
 - 本文规划统一进程模型、通信栈、状态权威、任务聚合、扩展能力和旧数据迁移；不修改现有产品代码。
@@ -28,6 +28,22 @@
 - 仍缺 Hub/Node 协议、Hub 级 registry、持久离线 catalog、Node keyset 分页、Hub k-way merge、Account Control Plane 和附件 Resource Store。
 
 因此，本文后续把工作分为“复用现有领域内核、扩展现有 Source 身份与迁移、新建 Hub/账户/资源能力”。Secret、Group、离线策略等产品选择不能被工程默认值偷偷替代。
+
+### 2026-11-30 裁决记录
+
+标注「已裁决」的是用户确认的事实；标注「暂定」的是会话结论，对应 Phase 开工前仍需正式复核。
+
+- **范围事实（已裁决）**：无多人协作计划；无 Browser Web 日常入口计划。手机远控是 Mobile remote attachment（经 relay 附着 Desktop），不属于 Browser Web，与裁决 8 不冲突。
+- **裁决 2（Group 权威）：已裁决为 Hub-device-local**（用户确认不会在手机/浏览器端整理分组）：
+  - Phase 5 与 FED-06 冻结；Account View Profile 不建设；旧 Group 多来源合并 UI 不建设。
+  - 分组继续存于各设备既有 `task_groups` 表，无迁移、无新表；对现状零改动（现有 Grouped 视图本就不聚合远端 endpoint）。
+  - device-local 不等于「分组只能包含本机任务」：Desktop 分组仍可经 `GlobalTaskRef` 引用跨 Node 任务，只是成员表不跨设备同步。
+  - 已知耦合：手机直连 Lite Hub（见最小集第 2 项）后，控制云机时展示的是云机本机分组（预期为空）；Desktop 分组不受影响。未来若需要跨端一致分组，再按「旧 Group 以 `legacyViewOrigin` 导入」路径升级账户级。
+- **派生方向（暂定）：冻结完整 Hub 建设，最小集保留三项**：
+  1. 持久化离线摘要 catalog（裁决 3 选「显示 stale 摘要」）；
+  2. Lite Hub 注册手机 relay device role（裁决 7，显式开启、默认关闭）；
+  3. NodeId 克隆检测（裁决 5，默认按克隆处理并强制生成新 NodeId）。
+- **裁决 1/3/4/6/8/9/10（暂定）**，按 2026-11-29 会话建议执行：1 选「Secret 全部 Node-local」简化方案，Control Plane 以离线本地 Profile 顶位；3 显示 stale 摘要；4 采纳 `deleted > archived > pinned > normal`；6 采纳推荐值并为 WSL/Docker 节点补 idle 退出（防常驻内存失控）；8 Browser 固定 replayable；9 允许预授权自动重连；10 保留 per-window Controller、仅共享底层连接池，不建 app-wide Hub 进程。
 
 ## Feature Impact Brief
 
