@@ -260,7 +260,13 @@ function main() {
   );
 
   try {
-    const result = spawnSync("wsl", wslArgs, { stdio: "inherit" });
+    const result = spawnSync("wsl", wslArgs, {
+      stdio: "inherit",
+      // wsl.exe 自己的提示（如「检测到 localhost 代理配置」）默认按控制台代码页输出
+      // UTF-16/GBK 字节，stdio inherit 时会原样灌进打包日志，把日志污染成非法 UTF-8
+      //（2026-11-29 打包实测）。WSL_UTF8=1 是微软官方开关，强制 wsl.exe 输出 UTF-8。
+      env: { ...process.env, WSL_UTF8: "1" },
+    });
     if (result.error) {
       console.error(`[deploy:wsl] 无法启动 wsl：${result.error.message}`);
       return 1;

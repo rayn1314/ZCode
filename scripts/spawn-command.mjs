@@ -28,14 +28,24 @@ export function quoteArgsForWindowsShell(args) {
   return args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg));
 }
 
+// shell:true 下仍传 args 数组会触发 Node 的 DEP0190 运行时弃用警告（Node 只把
+// 参数按空格拼进命令行、不转义）。与 packages/zcode-server-cli/src/packaging/runCommand.ts
+// 同一套做法：shell 路径把命令与参数（含空格的先补双引号）拼成完整命令行，
+// 以单字符串交给 cmd，不再传 args 数组。拼出的最终命令行与旧行为逐字符一致。
+function spawnSyncShellAware(command, args, options) {
+  const useShell =
+    process.platform === "win32" &&
+    (windowsShellCommandPattern.test(command) || windowsShellCommandNames.has(command));
+  return useShell
+    ? spawnSync([command, ...quoteArgsForWindowsShell(args)].join(" "), {
+        ...options,
+        shell: true,
+      })
+    : spawnSync(command, args, options);
+}
+
 export function runCommand(command, args, options = {}) {
-  const runtimeOptions = resolveSpawnRuntimeOptions(command);
-  const spawnArgs = runtimeOptions.shell ? quoteArgsForWindowsShell(args) : args;
-  const result = spawnSync(command, spawnArgs, {
-    stdio: "inherit",
-    ...options,
-    ...runtimeOptions,
-  });
+  const result = spawnSyncShellAware(command, args, { stdio: "inherit", ...options });
 
   if (result.error) {
     throw result.error;
@@ -49,13 +59,7 @@ export function runCommand(command, args, options = {}) {
 }
 
 export function runCommandAndReadStdout(command, args, options = {}) {
-  const runtimeOptions = resolveSpawnRuntimeOptions(command);
-  const spawnArgs = runtimeOptions.shell ? quoteArgsForWindowsShell(args) : args;
-  const result = spawnSync(command, spawnArgs, {
-    encoding: "utf8",
-    ...options,
-    ...runtimeOptions,
-  });
+  const result = spawnSyncShellAware(command, args, { encoding: "utf8", ...options });
 
   if (result.error) {
     throw result.error;

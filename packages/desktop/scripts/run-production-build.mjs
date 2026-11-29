@@ -3,7 +3,10 @@ import process from "node:process";
 import { spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveSpawnRuntimeOptions } from "../../../scripts/spawn-command.mjs";
+import {
+  quoteArgsForWindowsShell,
+  resolveSpawnRuntimeOptions,
+} from "../../../scripts/spawn-command.mjs";
 
 export function resolveDesktopBuildCwd() {
   // tsup / vite 配置里的入口路径都是相对 desktop 包根目录声明的。
@@ -70,12 +73,22 @@ export function createDesktopProductionBuildPlan({ cwd, baseEnv = process.env })
 
 function runCommandAsync(step) {
   return new Promise((resolveRun, rejectRun) => {
-    const child = spawn(step.command, step.args, {
-      cwd: step.cwd,
-      env: step.env,
-      stdio: "inherit",
-      ...resolveSpawnRuntimeOptions(step.command),
-    });
+    const runtimeOptions = resolveSpawnRuntimeOptions(step.command);
+    // shell:true 下仍传 args 数组会触发 Node 的 DEP0190 弃用警告。与
+    // scripts/spawn-command.mjs 的 spawnSyncShellAware 同一套做法：拼好完整命令行
+    // 单字符串交给 cmd，最终命令行与旧的 command+args 拼接结果逐字符一致。
+    const child = runtimeOptions.shell
+      ? spawn([step.command, ...quoteArgsForWindowsShell(step.args)].join(" "), {
+          cwd: step.cwd,
+          env: step.env,
+          stdio: "inherit",
+          shell: true,
+        })
+      : spawn(step.command, step.args, {
+          cwd: step.cwd,
+          env: step.env,
+          stdio: "inherit",
+        });
 
     child.on("error", rejectRun);
     child.on("exit", (code, signal) => {
