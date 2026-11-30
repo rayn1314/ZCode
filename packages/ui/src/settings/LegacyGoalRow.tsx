@@ -1,8 +1,11 @@
 import type { ZCodeSessionGoalListEntry } from "@zcode/shared";
+import { FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { goalTitle } from "@/app-shell/goalDisplay.js";
 import { AutomationGoalBadge } from "@/settings/AutomationGoalBadge.js";
+import { cn } from "@/components/lib/utils.js";
+import type { AutomationProjectDisplay } from "@/settings/automationProjectDisplay.js";
 
 /**
  * 遗留目标任务行（sessionId 未被任何目标形态 automation 的 targetTaskId 引用）：
@@ -13,6 +16,7 @@ export function LegacyGoalRow({
   entry,
   now,
   busy,
+  projectDisplay,
   onOpenGoals,
   onOpenSession,
   onClear,
@@ -20,6 +24,7 @@ export function LegacyGoalRow({
   entry: ZCodeSessionGoalListEntry;
   now: number;
   busy: boolean;
+  projectDisplay?: AutomationProjectDisplay | null;
   onOpenGoals: () => void;
   onOpenSession: () => void;
   onClear: () => void;
@@ -35,6 +40,25 @@ export function LegacyGoalRow({
         >
           {title}
         </span>
+        {projectDisplay?.label ? (
+          <span
+            data-testid="legacy-goal-project-chip"
+            data-project-resolved={projectDisplay.resolved}
+            title={projectDisplay.tooltip}
+            className={cn(
+              "inline-flex min-w-0 max-w-[35%] shrink-0 items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-ui-base font-normal text-foreground-subtle",
+              projectDisplay.offline && "opacity-60",
+            )}
+          >
+            <FolderOpen className="size-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">{projectDisplay.label}</span>
+            {projectDisplay.deviceLabel ? (
+              <span className="shrink-0 text-foreground-subtlest">
+                · {projectDisplay.deviceLabel}
+              </span>
+            ) : null}
+          </span>
+        ) : null}
         <AutomationGoalBadge goal={entry.goal} now={now} />
       </div>
       <div

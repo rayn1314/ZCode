@@ -102,6 +102,7 @@ import { AutomationEditView, type AutomationEditSubmit } from "@/settings/Automa
 import {
   resolveAutomationProjectHostId,
   useAutomationProjectDisplayResolver,
+  useLegacyGoalProjectDisplayResolver,
 } from "@/settings/automationProjectDisplay.js";
 import { AutomationScheduleBadge } from "@/settings/AutomationScheduleBadge.js";
 import {
@@ -137,6 +138,7 @@ import {
   hasAutomationWorkspaceContext,
   resolveAutomationScopeEmptyState,
   resolveCurrentWorkspaceKey,
+  resolveReferencedGoalSessionIds,
   type AutomationListScope,
 } from "@/settings/automationWorkspaceScope.js";
 import { SettingsSegmentedTabs } from "@/settings/SettingsSegmentedTabs.js";
@@ -619,6 +621,7 @@ export function AutomationsSection({
   // 「全部项目」视图混排了多个项目，卡片必须能看出各行属于哪个项目（本机与远端同一口径）。
   // 当前项目视图里所有行同属一个项目，不重复显示标签。
   const resolveProjectDisplay = useAutomationProjectDisplayResolver();
+  const resolveLegacyGoalProjectDisplay = useLegacyGoalProjectDisplayResolver();
   const showProjectBadge = effectiveListScope === "all";
   // 环境 key → 端点；行来源与目标项目都按它解析展示名与可用性。
   const environmentByKey = useMemo(
@@ -785,19 +788,26 @@ export function AutomationsSection({
     () => scopedAutomations.filter((automation) => isGoalShapeAutomation(automation)),
     [scopedAutomations],
   );
+  // 被引用判定必须基于全量行：别的项目/环境里被目标形态 automation 引用的目标，
+  // 在当前视图的 scopedAutomations 里不存在，若用它判定会把这些活跃目标误列为遗留目标。
   const referencedGoalSessionIds = useMemo(
-    () =>
-      new Set(
-        goalShapeAutomations
-          .map((automation) => automation.targetTaskId?.trim())
-          .filter((sessionId): sessionId is string => Boolean(sessionId)),
-      ),
-    [goalShapeAutomations],
+    () => resolveReferencedGoalSessionIds(automations),
+    [automations],
   );
-  // 遗留目标 = 未被任何目标形态 automation 引用的 session_target；在「全部/目标」形态下列出。
+  // 遗留目标 = 未被任何目标形态 automation 引用的 session_target。
+  // 与目标数据源同为跨项目全量，展示时按列表 scope 过滤，和定时任务卡保持同一口径。
+  const legacyGoalsInScope = useMemo(
+    () =>
+      filterAutomationsByWorkspaceScope(goals, {
+        scope: effectiveListScope,
+        workspacePath,
+        workspaceIdentity,
+      }),
+    [goals, effectiveListScope, workspacePath, workspaceIdentity],
+  );
   const legacyGoals = useMemo(
-    () => goals.filter((entry) => !referencedGoalSessionIds.has(entry.sessionId)),
-    [goals, referencedGoalSessionIds],
+    () => legacyGoalsInScope.filter((entry) => !referencedGoalSessionIds.has(entry.sessionId)),
+    [legacyGoalsInScope, referencedGoalSessionIds],
   );
   const visibleGoalShapeAutomations =
     shapeFilter === "all" || shapeFilter === "goal"
@@ -2352,6 +2362,9 @@ export function AutomationsSection({
                           goalOperationId === `goal:clear:${entry.sessionId}` ||
                           goalOperationId === `goal:pause:${entry.sessionId}` ||
                           goalOperationId === `goal:resume:${entry.sessionId}`
+                        }
+                        projectDisplay={
+                          showProjectBadge ? resolveLegacyGoalProjectDisplay(entry) : null
                         }
                         onOpenGoals={() => onOpenGoals?.()}
                         onOpenSession={() => handleOpenLegacyGoalSession(entry)}

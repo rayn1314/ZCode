@@ -80,7 +80,22 @@
 - 创建数量上限按**库（来源环境）**判断（`AUTOMATION_CREATE_LIMIT` 是每个库 20 条），
   不能拿合并后的总数去卡某一来源；表单按目标项目所属环境计数，store 与服务端事务做最终校验；
 - 深链定位（`openAutomationId`）仍对全量行解析，不受视图作用域影响；
-- 遗留目标（`legacyGoals`）只属于当前 workspace，无上下文时整段不渲染。
+- **遗留目标与定时任务共用同一套作用域与来源标识。** 遗留目标是"未被任何目标形态
+  automation 引用的 `session_target`"，数据源是 `listSessionGoals({ scope: "all" })`，
+  一次取当前环境的跨项目全量目标。三处口径必须一致：
+  1. **被引用判定基于全量 automation，不看视图 scope。** `referencedGoalSessionIds` 必须从
+     `state.automations`（本机 ∪ 各在线远端的合并行）收集，不能从过滤后的 `scopedAutomations`
+     收集——否则站在项目 A 时，项目 B 里被活跃定时任务引用的目标因为它的 automation 不在
+     当前 scope 里而减不掉，被误列为"遗留目标"。
+  2. **展示按列表 scope 过滤。** 遗留目标与定时任务卡同样过 `filterAutomationsByWorkspaceScope`，
+     身份 key 仍是 `workspaceIdentity?.trim() || workspacePath`。「当前项目」只显示本项目的
+     遗留目标；「全部项目」显示全部（范围仍是目标数据源所在的当前环境）。无 workspace 上下文
+     时整段不渲染（沿用 `hasWorkspaceContext` 前置条件）。
+  3. **行上必须标出所属项目。** 遗留目标卡复用定时任务卡的**项目徽标**（同一
+     `resolveProjectDisplay` 口径，解析不到项目名时退化为可读的 workspace 路径）。条目本身带
+     `workspacePath` / `workspaceIdentity`，不能出现"有数据但不标来源"的裸卡。遗留目标的数据源
+     是当前 tab 环境的 `goalAgentService`（单个来源），每行环境相同，故**不重复渲染环境徽标**——
+     那只会给本已拥挤的列表再加零信息量的噪声。顶部「N 个环境未连接」提示已经承担环境级说明。
 
 ## 所有权与不变式
 

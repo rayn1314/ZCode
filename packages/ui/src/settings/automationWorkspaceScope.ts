@@ -3,6 +3,7 @@
    写通道由 automationManagementStore 按行的来源环境选择。身份 key 沿用全仓唯一口径
    workspaceIdentity?.trim() || workspacePath，不另发明比较方式。 */
 import { resolveWorkspaceKey, type ZCodeAutomation } from "@zcode/shared";
+import { isGoalShapeAutomation } from "@/settings/taskShapeFilter.js";
 
 export type AutomationListScope = "current" | "all";
 
@@ -55,6 +56,28 @@ export function filterAutomationsByWorkspaceScope<
   return automations.filter(
     (automation) => resolveAutomationRowWorkspaceKey(automation) === currentKey,
   );
+}
+
+/**
+ * 被任何目标形态 automation 的 targetTaskId 引用的 session id 集合。
+ *
+ * 必须基于**全量** automation（本机 ∪ 各在线远端的合并行），不能用当前视图过滤后的行：
+ * 否则站在项目 A 时，项目 B 里被活跃定时任务引用的目标会因为它的 automation 不在当前 scope
+ * 而减不掉，被误判成"遗留目标"（见 packages/ui/spec/automation-list-workspace-scope.md）。
+ */
+export function resolveReferencedGoalSessionIds(
+  automations: readonly Pick<
+    ZCodeAutomation,
+    "cronExpr" | "objective" | "deadlineMs" | "targetTaskId"
+  >[],
+): Set<string> {
+  const ids = new Set<string>();
+  for (const automation of automations) {
+    if (!isGoalShapeAutomation(automation)) continue;
+    const sessionId = automation.targetTaskId?.trim();
+    if (sessionId) ids.add(sessionId);
+  }
+  return ids;
 }
 
 /**

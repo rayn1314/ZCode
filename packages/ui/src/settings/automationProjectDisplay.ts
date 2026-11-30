@@ -1,5 +1,11 @@
 import { useMemo } from "react";
-import { parseRemoteWorkspaceIdentity, remoteHostIdFromWorkspaceIdentity } from "@zcode/shared";
+import {
+  buildRemoteHostWorkspaceIdentity,
+  parseRemoteWorkspaceIdentity,
+  remoteHostIdFromWorkspaceIdentity,
+  resolveWorkspaceKey,
+  type ZCodeSessionGoalListEntry,
+} from "@zcode/shared";
 import type { VirtualProject } from "@zcode/services";
 import type { ProjectAvailability } from "@/project-sidebar/contract.js";
 import { projectKey, projectSourceServerId } from "@/project-sidebar/view.js";
@@ -106,5 +112,62 @@ export function useAutomationProjectDisplayResolver(): (
         deviceNames,
       }),
     [availability, deviceNames, projects],
+  );
+}
+
+/**
+ * 遗留目标行只有 workspacePath / workspaceIdentity，没有 projectId/hostId。
+ * 用全仓唯一的身份 key 直接匹配目录项目，解析出可读的项目名；解析不到时退化为 workspace 路径。
+ * 与 automation 卡片的项目徽标同源，避免同一列表里两套项目命名口径。
+ */
+export function resolveLegacyGoalProjectDisplay(params: {
+  entry: Pick<ZCodeSessionGoalListEntry, "workspacePath" | "workspaceIdentity">;
+  projects: readonly VirtualProject[];
+  deviceNames?: ReadonlyMap<string, string>;
+}): AutomationProjectDisplay {
+  const { entry, projects, deviceNames } = params;
+  const key = resolveWorkspaceKey({
+    workspacePath: entry.workspacePath,
+    ...(entry.workspaceIdentity ? { workspaceIdentity: entry.workspaceIdentity } : {}),
+  });
+  const project = projects.find((candidate) => {
+    const root = candidate.roots.find((item) => item.isPrimary)?.rootPath ?? "";
+    const identity =
+      candidate.hostId === "local"
+        ? undefined
+        : buildRemoteHostWorkspaceIdentity(candidate.hostId, root);
+    return (
+      resolveWorkspaceKey({
+        workspacePath: root,
+        ...(identity ? { workspaceIdentity: identity } : {}),
+      }) === key
+    );
+  });
+  if (!project) {
+    const label = entry.workspacePath?.trim() || "";
+    return { label, resolved: false, offline: false, tooltip: label };
+  }
+  const deviceId = project.hostId === "local" ? undefined : projectSourceServerId(project);
+  const deviceLabel = deviceId ? deviceNames?.get(deviceId) : undefined;
+  return {
+    label: project.name,
+    ...(deviceLabel ? { deviceLabel } : {}),
+    resolved: true,
+    offline: false,
+    tooltip: [project.name, deviceLabel, entry.workspacePath].filter(Boolean).join(" · "),
+  };
+}
+
+/** 遗留目标项目解析器：与 automation 卡片共用同一份项目目录。 */
+export function useLegacyGoalProjectDisplayResolver(): (
+  entry: Pick<ZCodeSessionGoalListEntry, "workspacePath" | "workspaceIdentity">,
+) => AutomationProjectDisplay {
+  const directory = useOptionalProjectDirectory();
+  const deviceNames = useSourceServerDisplayNames();
+  const projects = directory?.tree?.projects;
+  return useMemo(
+    () => (entry: Pick<ZCodeSessionGoalListEntry, "workspacePath" | "workspaceIdentity">) =>
+      resolveLegacyGoalProjectDisplay({ entry, projects: projects ?? [], deviceNames }),
+    [deviceNames, projects],
   );
 }

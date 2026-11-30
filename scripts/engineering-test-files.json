@@ -194,6 +194,7 @@
   "packages/ui/test/automationEditValidation.test.ts",
   "packages/ui/test/automationReservableStartPlan.test.ts",
   "packages/ui/test/automationWaitingEntitlement.test.ts",
+  "packages/ui/test/legacyGoalScopeAndBadge.test.ts",
   "packages/ui/test/sourceServerClonePresentation.test.ts",
   "packages/web/test/viteConfigLoad.test.ts",
   "packages/zcode-server-cli/test/bundleIdentity.test.ts",
