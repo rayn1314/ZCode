@@ -75,6 +75,17 @@
 - 「全部项目」也为 0 行（或全局总览为空）→ 沿用现有空态卡 `data-automations-empty-state`
   （`automations.empty.title`）。
 
+离线环境提示：
+
+- 条件：远端端点自身判定离线，或最近一次列表读取把该环境标成失败（`environmentStatus[key].online === false`）。
+  本机不参与——本机没有「连接」这回事。
+- 文案必须**点名到环境**（`automations.environment.offlineHint`，占位符 `{names}`）：
+  设备名来自端点 `label`（设备名 → host target 兜底），只报数量用户无法判断是哪个环境、也无从处理。
+- 多个环境时用 `Intl.ListFormat`（按当前语言连接，中文为「A、B和C」）；同一台设备的多个项目
+  label 相同，去重后只出现一次。
+- 只占一行紧凑提示，不弹框、不伪造空列表；行本身仍然不可见，也不提供「重连」按钮
+  （连接入口在设备/项目侧，不在这里复制第二套）。
+
 其它约束：
 
 - 创建数量上限按**库（来源环境）**判断（`AUTOMATION_CREATE_LIMIT` 是每个库 20 条），
@@ -95,7 +106,7 @@
      `resolveProjectDisplay` 口径，解析不到项目名时退化为可读的 workspace 路径）。条目本身带
      `workspacePath` / `workspaceIdentity`，不能出现"有数据但不标来源"的裸卡。遗留目标的数据源
      是当前 tab 环境的 `goalAgentService`（单个来源），每行环境相同，故**不重复渲染环境徽标**——
-     那只会给本已拥挤的列表再加零信息量的噪声。顶部「N 个环境未连接」提示已经承担环境级说明。
+     那只会给本已拥挤的列表再加零信息量的噪声。顶部「未连接的环境」提示已经承担环境级说明。
 
 ## 所有权与不变式
 

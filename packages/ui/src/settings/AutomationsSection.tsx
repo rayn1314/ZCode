@@ -66,9 +66,11 @@ import {
 } from "@/store/automationManagementStore.js";
 import {
   AUTOMATION_LOCAL_ENVIRONMENT_KEY,
+  formatOfflineAutomationEnvironmentNames,
   isLegacyLocalAutomationRow,
   resolveAutomationEnvironmentForWorkspace,
   resolveAutomationEnvironmentKey,
+  resolveOfflineAutomationEnvironments,
   shouldShowAutomationEnvironmentChip,
   useAutomationEnvironments,
 } from "@/settings/automationEnvironments.js";
@@ -634,11 +636,15 @@ export function AutomationsSection({
     [automations, originByAutomationId],
   );
   // 离线环境：端点已判定不可用，或最近一次读取把它标成失败。只给一行提示，不弹框、不伪造空列表。
-  const offlineEnvironmentCount = environments.filter(
-    (environment) =>
-      environment.kind === "remote" &&
-      (!environment.online || environmentStatus[environment.key]?.online === false),
-  ).length;
+  // 提示里点名到设备——只报数量的话，用户没法判断是哪个环境，也没法去处理它。
+  const offlineEnvironments = useMemo(
+    () => resolveOfflineAutomationEnvironments(environments, environmentStatus),
+    [environments, environmentStatus],
+  );
+  const offlineEnvironmentNames = useMemo(
+    () => formatOfflineAutomationEnvironmentNames(offlineEnvironments, locale),
+    [offlineEnvironments, locale],
+  );
   const loading = useAutomationManagementStore((state) => state.loading);
   const operationId = useAutomationManagementStore((state) => state.operationId);
   const runsCache = useAutomationManagementStore((state) => state.runsCache);
@@ -1744,7 +1750,7 @@ export function AutomationsSection({
       ) : null}
 
       {/* 离线环境只给一行紧凑提示：行本来就不可见，不伪造空列表、不弹错误框。 */}
-      {offlineEnvironmentCount > 0 ? (
+      {offlineEnvironments.length > 0 ? (
         <p
           data-testid="automation-environments-offline"
           className="mt-3 flex items-center gap-1.5 text-ui-sm leading-4 text-foreground-subtle"
@@ -1753,7 +1759,7 @@ export function AutomationsSection({
           <span>
             {intl.formatMessage(
               { id: "automations.environment.offlineHint" },
-              { count: String(offlineEnvironmentCount) },
+              { names: offlineEnvironmentNames },
             )}
           </span>
         </p>

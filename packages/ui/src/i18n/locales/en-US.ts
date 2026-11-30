@@ -9334,7 +9334,7 @@ const enUS: Record<string, string> = {
   "automations.environment.local": "This device",
   "automations.environment.chipTitle": "Runs on: {name}",
   "automations.environment.offlineHint":
-    "{count} environment(s) not connected — their scheduled tasks are hidden.",
+    "Not connected: {names} — their scheduled tasks are hidden.",
   "automations.environment.offlineActions":
     "{name} is not connected; its tasks can't be changed right now",
   "automations.environment.legacyRow": "Legacy row · runs on this device",

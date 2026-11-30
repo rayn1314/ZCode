@@ -166,6 +166,44 @@ export function shouldShowAutomationEnvironmentChip(params: {
   );
 }
 
+export interface OfflineAutomationEnvironment {
+  key: string;
+  /** 提示文案里用的设备名；label 为空时退回 key，保证一定有可指认的名字。 */
+  label: string;
+}
+
+/**
+ * 未连接的环境：远端端点已判定不可用，或最近一次读取把它标成失败。
+ * 本机不参与——本机没有「连接」这回事，它的失败走列表自身的错误提示。
+ */
+export function resolveOfflineAutomationEnvironments(
+  environments: readonly AutomationEnvironmentEndpoint[],
+  environmentStatus: Readonly<Record<string, { online: boolean } | undefined>> = {},
+): OfflineAutomationEnvironment[] {
+  return environments
+    .filter(
+      (environment) =>
+        environment.kind === "remote" &&
+        (!environment.online || environmentStatus[environment.key]?.online === false),
+    )
+    .map((environment) => ({
+      key: environment.key,
+      label: environment.label.trim() || environment.key,
+    }));
+}
+
+/**
+ * 提示文案里的设备名：同名设备只出现一次（同一台机器挂了多个项目时 label 相同），
+ * 连接符交给 Intl.ListFormat，避免手写「、」在别的语言里出错。
+ */
+export function formatOfflineAutomationEnvironmentNames(
+  environments: readonly OfflineAutomationEnvironment[],
+  locale: string,
+): string {
+  const labels = [...new Set(environments.map((environment) => environment.label))];
+  return new Intl.ListFormat(locale, { type: "conjunction" }).format(labels);
+}
+
 function workspaceBasename(workspacePath: string | null | undefined): string {
   const normalized = workspacePath?.trim()?.replace(/\\/g, "/") ?? "";
   const segments = normalized.split("/").filter(Boolean);

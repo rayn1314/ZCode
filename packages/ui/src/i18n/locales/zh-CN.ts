@@ -8824,7 +8824,7 @@ const zhCN: Record<string, string> = {
   "automations.runNowEnvironmentOffline": "目标环境未连接，暂时不能立即运行",
   "automations.environment.local": "本机",
   "automations.environment.chipTitle": "执行环境：{name}",
-  "automations.environment.offlineHint": "{count} 个环境未连接，其中的定时任务不可见。",
+  "automations.environment.offlineHint": "{names} 未连接，其中的定时任务不可见。",
   "automations.environment.offlineActions": "「{name}」未连接，暂时不能操作其中的任务",
   "automations.environment.legacyRow": "旧版行 · 仍由本机执行",
   "automations.environment.legacyMigrationHint":
