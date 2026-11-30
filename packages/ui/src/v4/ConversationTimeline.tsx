@@ -91,6 +91,7 @@ import {
   anchorActionAfterContentChange,
   historyPrefetchTriggerPx,
   initialFollowing,
+  isContentShrinkClamp,
   prependVirtualAnchorAdjustment,
   reconcileFollowingForContentAnchor,
   resolveFollowingAfterScroll,
@@ -610,6 +611,8 @@ function ConversationTimelineImpl({
   const pendingPrependVirtualAnchorRef = useRef<PrependVirtualAnchor | null>(null);
   /** 行身份空间基线（见 RowSpaceBaseline）；会话切换与每 commit 末更新。 */
   const rowSpaceBaselineRef = useRef<RowSpaceBaseline | null>(null);
+  // 内容高度塌陷后被夹走的阅读锚点：等锚 unit 重新可表示再写回原位置（见下方保持效应）。
+  const pendingContentAnchorRef = useRef<RowSpaceBaseline["anchor"]>(null);
   const heightCacheRef = useRef<TimelineRowHeightCache | null>(null);
   if (heightCacheRef.current === null) {
     heightCacheRef.current = new TimelineRowHeightCache();
@@ -1435,10 +1438,22 @@ function ConversationTimelineImpl({
       programmaticScrollFrameRef.current !== null &&
       Math.abs(element.scrollTop - lastObservedScrollTopRef.current) < 1;
     const userScrollIntent = getActiveUserScrollIntent();
+    // 内容变矮时浏览器会把 scrollTop 夹到新的最大值并派发 scroll 事件；这不是用户上滚。
+    // 若按 user 处理，会解除吸底并把夹取后的 0 记成阅读位置（视口永久停在第一条消息）。
+    const contentShrinkClamp = isContentShrinkClamp({
+      scrollTop: element.scrollTop,
+      contentHeight: element.scrollHeight,
+      viewportHeight: element.clientHeight,
+      lastObservedScrollTop: lastObservedScrollTopRef.current,
+    });
     // 用户输入优先；其余 scroll 若落在内容/测高 guard 内视为布局补偿，guard 外的
     // 未分类事件继续按真实用户滚动处理，兼容原生滚动条和辅助技术。
-    const scrollSource =
-      userScrollIntent !== "none"
+    // 夹取优先于「刚发生过的滚轮/touch 意图」：那种意图有 1.2s 的 TTL，恰好覆盖
+    // 「用户翻几下 → 几秒内补全落地」这个真实场景；而几何上落点已超出当前可滚动
+    // 范围，只可能是内容变矮被夹，用户不可能滚到那里。
+    const scrollSource = contentShrinkClamp
+      ? "layout"
+      : userScrollIntent !== "none"
         ? "user"
         : programmaticScroll
           ? "programmatic"
@@ -1450,8 +1465,12 @@ function ConversationTimelineImpl({
     if (scrollSource !== "layout") {
       suppressVirtualizerAdjustmentDuringRestoreRef.current = false;
     }
-    lastObservedScrollTopRef.current = element.scrollTop;
-    captureRowSpaceBaseline();
+    // 夹取不是一次真实的位置变化：保留夹取前的已入账位置，作为「被偷走的阅读位置」，
+    // 供下方锚点保持效应恢复；同时不要把夹取后的落点记成基线。
+    if (!contentShrinkClamp) {
+      lastObservedScrollTopRef.current = element.scrollTop;
+      captureRowSpaceBaseline();
+    }
     syncTurnNavigatorViewport(element);
     const following = resolveFollowingAfterScroll({
       following: followingRef.current,
@@ -1465,6 +1484,7 @@ function ConversationTimelineImpl({
     commitFollowing(following);
     if (scrollSource === "user") {
       pendingDetachedScrollRestoreRef.current = null;
+      pendingContentAnchorRef.current = null;
       userAdjustedScrollSinceRestoreRef.current = true;
       saveCurrentScrollMemory();
     }
@@ -2025,6 +2045,72 @@ function ConversationTimelineImpl({
     totalSize,
   ]);
 
+  // 内容塌陷后的阅读锚点保持（overflowAnchor: none 之后必须由组件自己兜）。
+  //
+  // `overflow-anchor: none` 关掉了浏览器原生滚动锚定，前插补偿只覆盖「上方插入行」。
+  // 内容整体变矮（行窗口瞬时空、编辑投影交接、totalSize 收紧）时浏览器会把 scrollTop
+  // 夹到新的最大值——极端情况就是 0，视口直接落到第一条消息，之后没有任何机制把它拽回。
+  // 这里在「已解除跟随 + 无用户输入」时，记住被夹取前的 turnId 与视口内偏移；等该 turn
+  // 的 measurement 重新可表示后写回绝对位置。只有在「位置被夹到可滚动尽头、且低于上一笔
+  // 已入账位置」时才介入，正常阅读、程序化跳转都不受影响。
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    if (contentMeasurementPendingRef.current) return;
+    if (followingRef.current) {
+      pendingContentAnchorRef.current = null;
+      return;
+    }
+    // 手指按在屏幕上 / 正拖原生滚动条：滚动权在用户手里，任何自动回写都会打断操作。
+    // 滚轮/触控板的 TTL 意图不能作为拦截条件——它恰好覆盖「用户翻几下、几秒内补全
+    // 落地」这个真实场景；真正的取消由 handleScroll 把该事件判成 user 时清空待恢复。
+    if (touchClientYRef.current !== null || scrollbarPointerIdRef.current !== null) return;
+    // 恢复窗口由 pendingRestore / suppress 自己接管，锚点保持不得插手。
+    if (suppressVirtualizerAdjustmentDuringRestoreRef.current) return;
+    if (pendingDetachedScrollRestoreRef.current !== null) return;
+
+    const maxScrollTop = Math.max(element.scrollHeight - element.clientHeight, 0);
+    if (pendingContentAnchorRef.current === null) {
+      const lastObserved = lastObservedScrollTopRef.current;
+      const clampedByShrink =
+        element.scrollTop < lastObserved - 1 &&
+        element.scrollTop >= maxScrollTop - 1 &&
+        lastObserved > maxScrollTop + 1;
+      if (!clampedByShrink) return;
+      const anchor = rowSpaceBaselineRef.current?.anchor;
+      if (!anchor) return;
+      pendingContentAnchorRef.current = anchor;
+    }
+    const pendingAnchor = pendingContentAnchorRef.current;
+    const measurement = virtualizer.measurementsCache.find(
+      (item) => item.key === pendingAnchor.key,
+    );
+    // 行已经回来但锚 turn 不在窗口里（rewind 删掉了它 / 权威尾窗换了内容）：
+    // 无从恢复，放弃这次保持，交回常规滚动逻辑（不强行贴底）。
+    if (!measurement) {
+      if (rows.length > 0) pendingContentAnchorRef.current = null;
+      return;
+    }
+    const desired = Math.max(0, Math.round(measurement.start - pendingAnchor.offsetTop));
+    // 内容还不够高：位置先由浏览器停在可滚动尽头，等撑高到能表示目标位置再写回。
+    if (desired > maxScrollTop + 1) return;
+    markLayoutScrollGuard();
+    element.scrollTop = desired;
+    lastObservedScrollTopRef.current = element.scrollTop;
+    syncTurnNavigatorViewport(element);
+    cacheCurrentScrollMemoryState(element);
+    notifyScrollObserversAfterCommit(element);
+    pendingContentAnchorRef.current = null;
+  }, [
+    cacheCurrentScrollMemoryState,
+    markLayoutScrollGuard,
+    notifyScrollObserversAfterCommit,
+    rows,
+    syncTurnNavigatorViewport,
+    totalSize,
+    virtualizer,
+  ]);
+
   // 行身份空间基线：每 commit 末记录一次（必须声明在翻转效应之后，见 captureRowSpaceBaseline）。
   // 刻意不写依赖数组：只依赖 callback 身份会退化成「仅挂载时记录一次」，而窗口态快照到达时
   // 若挂载发生在 rows 为空的首帧，基线会停在 coldWindow=false，补全翻转就检测不到（不进
@@ -2049,8 +2135,11 @@ function ConversationTimelineImpl({
 
   // 行清空（如 editUserQuery 大范围 rewind）：重置为跟随并收起按钮，
   // 后续重新出现的行走上面的锚定 effect 贴底。
+  // 例外：塌陷保持效应已经记录了被夹走的阅读锚点——那是「行只是瞬时空了一帧」，
+  // 不是 rewind，重置 following 会让恢复提交先贴底，把刚记住的位置冲掉。
   useEffect(() => {
     if (rowCount === 0) {
+      if (pendingContentAnchorRef.current !== null) return;
       if (pendingDetachedScrollRestoreRef.current?.key === scrollMemoryKey) {
         return;
       }

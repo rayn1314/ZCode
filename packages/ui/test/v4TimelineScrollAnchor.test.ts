@@ -10,6 +10,7 @@ import {
   historyPrefetchTriggerPx,
   initialFollowing,
   isAtBottom,
+  isContentShrinkClamp,
   nextFollowingAfterScroll,
   prependScrollAdjustment,
   prependVirtualAnchorAdjustment,
@@ -456,6 +457,50 @@ describe("shouldTriggerLoadOlder", () => {
         scrollTop: 0,
         canLoadOlder: true,
         loadingOlder: true,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("isContentShrinkClamp：内容变矮的浏览器夹取 vs 用户上滚", () => {
+  const base = {
+    viewportHeight: 300,
+    lastObservedScrollTop: 2_400,
+  };
+
+  it("内容收缩后落点被夹到新的最大可滚动距离 → 是夹取", () => {
+    // 内容从 3000 掉到 300（不足一屏），maxScrollTop=0，落点 0。
+    expect(isContentShrinkClamp({ ...base, scrollTop: 0, contentHeight: 300 })).toBe(true);
+    // 内容掉到 800，maxScrollTop=500，浏览器把 2400 夹到 500。
+    expect(isContentShrinkClamp({ ...base, scrollTop: 500, contentHeight: 800 })).toBe(true);
+  });
+
+  it("用户在当前可滚动范围内上滚 → 不是夹取", () => {
+    // 内容没变矮，2400 → 1200 是用户自己滚的。
+    expect(isContentShrinkClamp({ ...base, scrollTop: 1_200, contentHeight: 3_000 })).toBe(false);
+  });
+
+  it("上一笔位置本就没超出可滚动范围 / 落点不在尽头 → 不是夹取", () => {
+    // 上一笔位置在范围内（内容不足一屏时本来就在 0）：只是没移动。
+    expect(
+      isContentShrinkClamp({
+        scrollTop: 0,
+        contentHeight: 300,
+        viewportHeight: 300,
+        lastObservedScrollTop: 0,
+      }),
+    ).toBe(false);
+    // 收缩了但落点没被顶到尽头（例如还留有余量），交给真实滚动判定。
+    expect(isContentShrinkClamp({ ...base, scrollTop: 100, contentHeight: 800 })).toBe(false);
+  });
+
+  it("epsilon 容差内（亚像素抖动）不算夹取", () => {
+    expect(
+      isContentShrinkClamp({
+        scrollTop: 0,
+        contentHeight: 300,
+        viewportHeight: 300,
+        lastObservedScrollTop: 0.5,
       }),
     ).toBe(false);
   });

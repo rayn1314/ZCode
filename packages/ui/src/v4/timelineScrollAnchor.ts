@@ -62,6 +62,33 @@ export function resolveFollowingAfterScroll(input: {
 }
 
 /**
+ * scroll 事件是否只是「内容变矮后浏览器做的夹取」，而不是用户往上滚。
+ *
+ * 内容高度收缩（行窗口瞬时空、编辑投影交接、totalSize 收紧）时，浏览器会把
+ * scrollTop 静默夹到新的最大可滚动距离并派发 scroll 事件。判据有两条：
+ * - 落点恰好等于新的 maxScrollTop（被顶到可滚动范围的尽头）；
+ * - 组件上一笔已入账的位置比这个新的 maxScrollTop 还深——只可能来自此前更高的内容。
+ *
+ * 真正的用户上滚不满足第二条：用户是在当前可滚动范围内移动。若不区分，这次夹取会被
+ * 当成「用户滚到顶」：解除吸底并把夹取后的 0 写进滚动记忆，视口就永久停在第一条消息。
+ */
+export function isContentShrinkClamp(input: {
+  scrollTop: number;
+  contentHeight: number;
+  viewportHeight: number;
+  lastObservedScrollTop: number;
+  epsilonPx?: number;
+}): boolean {
+  const epsilon = input.epsilonPx ?? 1;
+  const maxScrollTop = Math.max(input.contentHeight - input.viewportHeight, 0);
+  return (
+    input.scrollTop < input.lastObservedScrollTop - epsilon &&
+    input.lastObservedScrollTop > maxScrollTop + epsilon &&
+    input.scrollTop >= maxScrollTop - epsilon
+  );
+}
+
+/**
  * 内容变化（新行追加 / 流式 delta 撑高 / 动态测高修正）后的动作：
  * 跟随中 → 贴底；已解除 → 保持阅读位置（绝不拉回）。
  */

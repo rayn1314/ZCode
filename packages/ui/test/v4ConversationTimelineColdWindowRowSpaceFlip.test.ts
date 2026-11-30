@@ -545,4 +545,25 @@ describe("冷打开行身份空间翻转（窗口态 → 权威态）", () => {
     expect(timeline.getAttribute("data-following")).toBe("false");
     expect(timeline.scrollTop).toBeLessThan(maxScrollTop());
   });
+
+  it("内容高度瞬时空一帧再恢复：不得把阅读位置留在第一条消息", () => {
+    const { timeline } = mountWindowStateWithUserScroll();
+    const before = timeline.scrollTop;
+    expect(before).toBeGreaterThan(0);
+
+    // 行窗口瞬时空一帧（投影交接/编辑重发会短暂走到 rows=[]）：可滚动范围归零，
+    // 浏览器把 scrollTop 夹到 0，并派发一次「落点在尽头」的 scroll 事件。
+    act(() => renderTimeline(mountedRoot!, "session-cold", KEY, []));
+    settle();
+    act(() => dispatchScroll(timeline));
+
+    // 行回来：必须按 turnId 锚点把视口找回原阅读位置，而不是停在第一条消息；
+    // 夹取也不能被误判成用户上滚而解除跟随或写进滚动记忆。
+    act(() => renderTimeline(mountedRoot!, "session-cold", KEY, ROWS_WINDOW));
+    settle();
+
+    expect(timeline.getAttribute("data-following")).toBe("false");
+    expect(timeline.scrollTop).toBeGreaterThan(0);
+    expect(Math.abs(timeline.scrollTop - before)).toBeLessThanOrEqual(2);
+  });
 });
