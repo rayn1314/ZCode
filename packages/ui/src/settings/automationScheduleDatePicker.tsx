@@ -94,8 +94,9 @@ export function EndDatePicker({
           className={cn(
             "inline-flex shrink-0 items-center justify-center gap-1.5 tabular-nums text-foreground transition-colors disabled:cursor-not-allowed disabled:opacity-40",
             variant === "pill"
-              ? // 主行是 36px 高的输入框，内容区只有 26px：胶囊必须比容器矮，否则会被 overflow-hidden 裁掉。
-                "h-6 rounded-full bg-hover pl-2 pr-1.5 text-ui-base leading-5 hover:bg-selected aria-expanded:bg-selected focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-input-border-focused"
+              ? // 主行是 36px 高的输入框，内容区只有 26px：胶囊高度必须与频率/时间胶囊一致，
+                // 用 h-auto + py-px（而不是固定 h-6），避免比相邻胶囊高出一截。
+                "h-auto rounded-full bg-hover py-px pl-2 pr-1.5 text-ui-base leading-5 hover:bg-selected aria-expanded:bg-selected focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-input-border-focused"
               : "h-9 w-[135px] gap-1.5 rounded-lg border border-input-border bg-input pl-3 pr-3.5 text-ui-base font-normal leading-5 tracking-[-0.18px] hover:border-input-border-hover hover:bg-input/80 data-[state=open]:border-input-border-hover data-[state=open]:bg-input/80 disabled:hover:border-input-border disabled:hover:bg-input",
           )}
         >
