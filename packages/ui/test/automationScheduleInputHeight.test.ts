@@ -42,7 +42,7 @@ describe("automation schedule input height", () => {
     );
 
     // 主行只保留可编辑控件；第二行是一句话摘要按钮，开始/结束/补跑全部移入弹窗。
-    const secondRowStart = selectedScheduleSource.indexOf("第二行：一句话摘要");
+    const secondRowStart = selectedScheduleSource.indexOf("第二行只对重复任务有意义");
     const secondRowEnd = selectedScheduleSource.indexOf("{oneShotScheduleInvalid", secondRowStart);
     expect(secondRowStart).toBeGreaterThan(0);
     expect(secondRowEnd).toBeGreaterThan(secondRowStart);
@@ -56,7 +56,6 @@ describe("automation schedule input height", () => {
     expect(scheduleBarSource).not.toContain("rounded-md");
     expect(scheduleBarSource).not.toContain("rounded-[8px]");
     expect(scheduleBarSource).toContain("overflow-hidden");
-    expect(scheduleBarSource).toContain("automations.schedule.timezone.local");
     expect(scheduleBarSource).not.toContain("min-h-9");
     expect(scheduleBarSource).not.toContain("flex-wrap");
     expect(scheduleBarSource).not.toContain("basis-full");
@@ -65,10 +64,26 @@ describe("automation schedule input height", () => {
     expect(scheduleBarSource).not.toContain("automations.form.ends.maxRunsPrefix");
     expect(scheduleBarSource).not.toContain("catchUpMissed");
 
+    // 日期控件在主行用 24px 胶囊：容器内容区只有 26px，36px 的带框样式会被上下裁掉。
+    expect(scheduleBarSource).toContain('variant="pill"');
+    // 时区口径改挂时间控件的悬停提示，不再常驻主行挤占横向空间。
+    expect(scheduleBarSource).not.toContain("automations.schedule.timezone.local");
+    expect(scheduleBarSource).toContain("title={scheduleTimezoneLabel}");
+    // 删除是破坏性操作：28px 热区 + 危险色，而不是 20px 的无色图标。
+    expect(scheduleBarSource).toContain("size-7");
+    expect(scheduleBarSource).toContain("hover:bg-destructive-surface");
+    expect(scheduleBarSource).toContain("automations.schedule.remove");
+    // text-danger 没有对应 token，不会被生成任何样式；错误文案必须用 text-destructive。
+    expect(scheduleBarSource).not.toContain("text-danger");
+
     expect(summarySource).toContain("TID_AUTOMATION_SCHEDULE_OPTIONS_OPEN");
     expect(summarySource).toContain("TID_AUTOMATION_SCHEDULE_PREVIEW");
     expect(summarySource).toContain("automations.schedule.summary.edit");
-    expect(summarySource).toContain("AutomationChevronDownIcon");
+    // 入口打开的是弹窗，不用下拉箭头误导「就地展开」。
+    expect(summarySource).toContain("ChevronRight");
+    expect(summarySource).not.toContain("AutomationChevronDownIcon");
+    // 一次性任务的日期与时刻已经全在主行，第二行必须消失，避免复述同一份信息。
+    expect(summarySource).toContain('builder.frequency !== "none"');
     expect(summarySource).not.toContain("EndDatePicker");
     expect(summarySource).not.toContain("automations.form.start.label");
     expect(summarySource).not.toContain("automations.form.ends.label");

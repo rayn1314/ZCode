@@ -46,17 +46,22 @@ function parseDateParts(value: string): [number, number, number] | null {
 }
 
 export function EndDatePicker({
+  ariaLabel,
   disabled,
   intl,
   min,
   onChange,
   value,
+  variant = "field",
 }: {
+  ariaLabel?: string;
   disabled: boolean;
   intl: ReturnType<typeof useZCodeIntl>["intl"];
   min: string;
   onChange: (value: string) => void;
   value: string;
+  /** field：弹窗里与单选项同排的带框输入；pill：调度主行内与频率/时间一致的胶囊。 */
+  variant?: "field" | "pill";
 }) {
   const [open, setOpen] = useState(false);
   const selectedDate = parseDateInputValue(value);
@@ -84,11 +89,24 @@ export function EndDatePicker({
       <PopoverTrigger asChild>
         <button
           type="button"
+          aria-label={ariaLabel}
           disabled={disabled}
-          className="inline-flex h-9 w-[135px] items-center justify-center gap-1.5 rounded-lg border border-input-border bg-input pl-3 pr-3.5 text-ui-base font-normal leading-5 tracking-[-0.18px] text-foreground transition-colors hover:border-input-border-hover hover:bg-input/80 data-[state=open]:border-input-border-hover data-[state=open]:bg-input/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-input-border disabled:hover:bg-input"
+          className={cn(
+            "inline-flex shrink-0 items-center justify-center gap-1.5 tabular-nums text-foreground transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+            variant === "pill"
+              ? // 主行是 36px 高的输入框，内容区只有 26px：胶囊必须比容器矮，否则会被 overflow-hidden 裁掉。
+                "h-6 rounded-full bg-hover pl-2 pr-1.5 text-ui-base leading-5 hover:bg-selected aria-expanded:bg-selected focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-input-border-focused"
+              : "h-9 w-[135px] gap-1.5 rounded-lg border border-input-border bg-input pl-3 pr-3.5 text-ui-base font-normal leading-5 tracking-[-0.18px] hover:border-input-border-hover hover:bg-input/80 data-[state=open]:border-input-border-hover data-[state=open]:bg-input/80 disabled:hover:border-input-border disabled:hover:bg-input",
+          )}
         >
-          <CalendarDays className="size-5 shrink-0 text-foreground-subtle" strokeWidth={2} />
-          <span className="tabular-nums">
+          <CalendarDays
+            className={cn(
+              "shrink-0 text-foreground-subtle",
+              variant === "pill" ? "size-4" : "size-5",
+            )}
+            strokeWidth={2}
+          />
+          <span>
             {selectedDate
               ? [
                   String(selectedDate.getFullYear()),

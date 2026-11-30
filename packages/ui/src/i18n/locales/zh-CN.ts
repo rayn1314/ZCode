@@ -8891,7 +8891,7 @@ const zhCN: Record<string, string> = {
   "automations.delete": "删除",
   "automations.delete.title": "删除定时任务",
   "automations.delete.description": "确定删除“{title}”？此操作无法撤销。",
-  "automations.frequency.none": "不重复",
+  "automations.frequency.none": "一次性",
   "automations.frequency.hourly": "每小时",
   "automations.frequency.daily": "每天",
   "automations.frequency.weekdays": "每工作日",
@@ -8954,6 +8954,7 @@ const zhCN: Record<string, string> = {
   "automations.schedule.options.catchUp.hint":
     "到点时本机没开，开机后补跑一次；不勾选则跳过这一轮。",
   "automations.schedule.undoRemove": "撤销移除",
+  "automations.schedule.remove": "移除调度",
   // 该值会填入“下次运行”模板；使用明确时间短语，避免拼成不通顺的“下次运行 即将”。
   "automations.time.soon": "1 分钟内",
   "automations.time.justNow": "刚刚",
@@ -8989,6 +8990,8 @@ const zhCN: Record<string, string> = {
   "automations.form.schedule.invalidStart": "一次性任务的开始时间必须晚于当前时间",
   "automations.form.schedule.preview": "运行时间：{summary}",
   "automations.form.schedule.at": "于",
+  "automations.form.schedule.date": "执行日期",
+  "automations.form.schedule.time": "执行时间",
   "automations.form.schedule.monthDayValue": "{month} 月 {day} 日",
   "automations.form.schedule.yearDateLabel": "选择月份和日期",
   "automations.form.schedule.minutePrefix": "第",

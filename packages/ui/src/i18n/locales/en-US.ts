@@ -9476,6 +9476,7 @@ const enUS: Record<string, string> = {
   "automations.schedule.options.catchUp.hint":
     "If the machine is off at the scheduled time, run once after it starts; uncheck to skip that round.",
   "automations.schedule.undoRemove": "Undo remove",
+  "automations.schedule.remove": "Remove schedule",
   "automations.time.soon": "soon",
   "automations.time.justNow": "just now",
   "automations.time.minutes": "{value}m",
@@ -9510,6 +9511,8 @@ const enUS: Record<string, string> = {
   "automations.form.schedule.invalidStart": "A one-time task needs a start time in the future",
   "automations.form.schedule.preview": "Runs {summary}",
   "automations.form.schedule.at": "at",
+  "automations.form.schedule.date": "Run date",
+  "automations.form.schedule.time": "Run time",
   "automations.form.schedule.monthDayValue": "{month}/{day}",
   "automations.form.schedule.yearDateLabel": "Select month and day",
   "automations.form.schedule.minutePrefix": "at minute",

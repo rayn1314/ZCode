@@ -345,8 +345,9 @@ export function describeCronBuilder(state: CronBuilderState, intl: IntlLike): st
   const time = `${pad2(state.hour)}:${pad2(state.minute)}`;
   switch (state.frequency) {
     case "none": {
+      // 展示统一用斜杠日期，和主行的日期控件保持同一种分隔符。
       const start = parseStartDateValue(state.startDate) ?? new Date();
-      const dateLabel = `${start.getFullYear()}-${pad2(start.getMonth() + 1)}-${pad2(start.getDate())}`;
+      const dateLabel = `${start.getFullYear()}/${pad2(start.getMonth() + 1)}/${pad2(start.getDate())}`;
       return intl.formatMessage({ id: "automations.schedule.onceAt" }, { date: dateLabel, time });
     }
     case "hourly":
@@ -444,10 +445,10 @@ export function describeCronBuilder(state: CronBuilderState, intl: IntlLike): st
   }
 }
 
-/** 本地日期戳 → YYYY-MM-DD（摘要里只展示日期，不展示时分）。 */
+/** 本地日期戳 → YYYY/MM/DD（摘要里只展示日期，不展示时分）。 */
 function formatLocalDateValue(timestamp: number): string {
   const date = new Date(timestamp);
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+  return `${date.getFullYear()}/${pad2(date.getMonth() + 1)}/${pad2(date.getDate())}`;
 }
 
 /**
@@ -467,8 +468,13 @@ export function describeAutomationScheduleSummary(
   if (recurring) {
     const startDate = builder.startDate?.trim();
     if (startDate) {
+      // 状态里存 YYYY-MM-DD，展示统一成 YYYY/MM/DD，避免同一屏出现两种分隔符。
+      const start = parseStartDateValue(startDate);
+      const displayDate = start
+        ? `${start.getFullYear()}/${pad2(start.getMonth() + 1)}/${pad2(start.getDate())}`
+        : startDate;
       parts.push(
-        intl.formatMessage({ id: "automations.schedule.summary.startFrom" }, { date: startDate }),
+        intl.formatMessage({ id: "automations.schedule.summary.startFrom" }, { date: displayDate }),
       );
     }
 
@@ -501,6 +507,53 @@ export function describeAutomationScheduleSummary(
     parts.push(intl.formatMessage({ id: "automations.schedule.summary.catchUp" }));
   }
   return parts.join(intl.formatMessage({ id: "automations.schedule.summary.separator" }));
+}
+
+/**
+ * 「一次性」的默认触发时刻：下一个整点。
+ * 用户下午新建时若沿用固定的 09:00，默认值本身就已经过期，表单会直接不可提交。
+ */
+export function nextOneShotDefault(now = Date.now()): {
+  startDate: string;
+  hour: number;
+  minute: number;
+} {
+  const next = new Date(now);
+  next.setMinutes(0, 0, 0);
+  next.setHours(next.getHours() + 1);
+  return {
+    startDate: `${next.getFullYear()}-${pad2(next.getMonth() + 1)}-${pad2(next.getDate())}`,
+    hour: next.getHours(),
+    minute: 0,
+  };
+}
+
+/**
+ * 切到「一次性」时的时刻：保留用户已选的未来时刻，已过期或没填就顺延到下一个整点。
+ * 只在切换频率时调用；编辑已有任务时真实值来自 scheduleRule，不经过这里。
+ */
+export function resolveOneShotDefaults(
+  current: Pick<CronBuilderState, "startDate" | "hour" | "minute">,
+  now = Date.now(),
+): { startDate: string; hour: number; minute: number } {
+  const date = parseStartDateValue(current.startDate);
+  if (date) {
+    const at = new Date(
+      date.getFullYear(),
+      date.getMonth(),
+      date.getDate(),
+      current.hour,
+      current.minute,
+    ).getTime();
+    if (at > now) {
+      return {
+        startDate: current.startDate ?? "",
+        hour: current.hour,
+        minute: current.minute,
+      };
+    }
+  }
+  return nextOneShotDefault(now);
 }
 
 export type AutomationScheduleOptionsError =

@@ -9,8 +9,10 @@ import {
   formatGmtOffset,
   hasAutomationFailureState,
   hasAutomationRetryQueueState,
+  nextOneShotDefault,
   parseCronToBuilder,
   resolveAutomationStatusKind,
+  resolveOneShotDefaults,
 } from "../src/settings/automationFormat.js";
 import { describeAutomationCardSchedule } from "../src/settings/automationCardSchedule.js";
 
@@ -463,7 +465,7 @@ describe("automationFormat", () => {
 
     it("摘要显示具体日期与时刻，而不是「自定义」", () => {
       const text = describeCronBuilder({ ...oneShotBuilder, startDate: "2026-11-20" }, onceIntl);
-      expect(text).toBe("automations.schedule.onceAt|2026-11-20|15:00");
+      expect(text).toBe("automations.schedule.onceAt|2026/11/20|15:00");
     });
 
     it("兼容 cron 按所选年月日与时分组装", () => {
@@ -480,7 +482,7 @@ describe("automationFormat", () => {
         },
         onceIntl,
       );
-      expect(text).toBe("automations.schedule.onceAt|2026-11-20|15:00");
+      expect(text).toBe("automations.schedule.onceAt|2026/11/20|15:00");
     });
 
     it("卡片摘要优先用 scheduleRule.startAt 而不是兼容 cron", () => {
@@ -500,7 +502,44 @@ describe("automationFormat", () => {
         },
         onceIntl,
       );
-      expect(text).toBe("automations.schedule.onceAt|2026-11-20|09:30");
+      expect(text).toBe("automations.schedule.onceAt|2026/11/20|09:30");
+    });
+  });
+
+  describe("一次性任务默认时刻", () => {
+    it("下午新建时顺延到下一个整点，不会落到当天已过去的 09:00", () => {
+      const now = new Date(2026, 11, 1, 15, 42, 0, 0).getTime();
+      expect(nextOneShotDefault(now)).toEqual({ startDate: "2026-12-01", hour: 16, minute: 0 });
+    });
+
+    it("接近午夜时日期一起进位", () => {
+      const now = new Date(2026, 11, 1, 23, 10, 0, 0).getTime();
+      expect(nextOneShotDefault(now)).toEqual({ startDate: "2026-12-02", hour: 0, minute: 0 });
+    });
+
+    it("切到「一次性」时保留用户已选的未来时刻", () => {
+      const now = new Date(2026, 11, 1, 8, 0, 0, 0).getTime();
+      expect(
+        resolveOneShotDefaults({ startDate: "2026-12-01", hour: 15, minute: 30 }, now),
+      ).toEqual({
+        startDate: "2026-12-01",
+        hour: 15,
+        minute: 30,
+      });
+    });
+
+    it("已过期或没填日期时改用下一个整点", () => {
+      const now = new Date(2026, 11, 1, 15, 42, 0, 0).getTime();
+      expect(resolveOneShotDefaults({ startDate: "2026-12-01", hour: 9, minute: 0 }, now)).toEqual({
+        startDate: "2026-12-01",
+        hour: 16,
+        minute: 0,
+      });
+      expect(resolveOneShotDefaults({ hour: 9, minute: 0 }, now)).toEqual({
+        startDate: "2026-12-01",
+        hour: 16,
+        minute: 0,
+      });
     });
   });
 });

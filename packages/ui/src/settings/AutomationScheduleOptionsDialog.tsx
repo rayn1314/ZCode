@@ -210,7 +210,7 @@ export function AutomationScheduleOptionsDialog({
               </span>
             </label>
             {errors.has("startDateRequired") || errors.has("startDateNotFuture") ? (
-              <p className="text-ui-base leading-5 text-danger">
+              <p className="text-ui-base leading-5 text-destructive">
                 {intl.formatMessage({
                   id: errors.has("startDateNotFuture")
                     ? "automations.schedule.options.start.futureRequired"
@@ -273,7 +273,7 @@ export function AutomationScheduleOptionsDialog({
                   </span>
                 </label>
                 {errors.has("maxRunsInvalid") ? (
-                  <p className="text-ui-base leading-5 text-danger">
+                  <p className="text-ui-base leading-5 text-destructive">
                     {intl.formatMessage({ id: "automations.schedule.options.end.runsInvalid" })}
                   </p>
                 ) : null}
@@ -317,7 +317,7 @@ export function AutomationScheduleOptionsDialog({
                   </span>
                 </label>
                 {errors.has("endDatePast") ? (
-                  <p className="text-ui-base leading-5 text-danger">
+                  <p className="text-ui-base leading-5 text-destructive">
                     {intl.formatMessage({ id: "automations.schedule.options.end.dateInvalid" })}
                   </p>
                 ) : null}

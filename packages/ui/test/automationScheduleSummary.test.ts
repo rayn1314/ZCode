@@ -74,12 +74,12 @@ describe("describeAutomationScheduleSummary", () => {
         false,
         intl,
       ),
-    ).toBe("每天 03:00，从 2026-11-23 开始");
+    ).toBe("每天 03:00，从 2026/11/23 开始");
     expect(describeAutomationScheduleSummary(baseBuilder, undefined, "10", false, intl)).toBe(
       "每天 03:00，最多 10 次",
     );
     expect(describeAutomationScheduleSummary(baseBuilder, endAt, "", false, intl)).toBe(
-      "每天 03:00，到 2026-12-01 结束",
+      "每天 03:00，到 2026/12/01 结束",
     );
     expect(describeAutomationScheduleSummary(baseBuilder, undefined, "", true, intl)).toBe(
       "每天 03:00，错过也补跑",
@@ -89,7 +89,7 @@ describe("describeAutomationScheduleSummary", () => {
   it("次数与结束日期同时存在时标注「先到者生效」", () => {
     const text = describeAutomationScheduleSummary(baseBuilder, endAt, "10", true, intl);
 
-    expect(text).toBe("每天 03:00，最多 10 次，到 2026-12-01 结束（先到者生效），错过也补跑");
+    expect(text).toBe("每天 03:00，最多 10 次，到 2026/12/01 结束（先到者生效），错过也补跑");
   });
 
   it("一次性任务不再追加开始/结束条件，时间与日期都在规则里", () => {
@@ -101,7 +101,7 @@ describe("describeAutomationScheduleSummary", () => {
       intl,
     );
 
-    expect(text).toBe("一次性 · 2026-11-23 15:00");
+    expect(text).toBe("一次性 · 2026/11/23 15:00");
   });
 
   it("自定义大间隔仍保留间隔数字与时间（桌面 E2E 依赖）", () => {

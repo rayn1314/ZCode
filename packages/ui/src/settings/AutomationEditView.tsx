@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   FolderOpen,
   MessageCircle,
@@ -162,6 +163,7 @@ import {
   parseStartDateValue,
   resolveAutomationStatusKind,
   resolveAutomationSubmitDisabledReason,
+  resolveOneShotDefaults,
   WEEKDAY_ORDER,
   type AutomationStatusKind,
   type CronBuilderState,
@@ -306,11 +308,14 @@ function TimeOfDayPicker({
   minute,
   onChange,
   ariaLabel,
+  title,
 }: {
   hour: number;
   minute: number;
   onChange: (hour: number, minute: number) => void;
   ariaLabel?: string;
+  /** 悬停提示（时区口径）。常驻文字会挤压主行，改为按需出现。 */
+  title?: string;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -319,6 +324,7 @@ function TimeOfDayPicker({
         <button
           type="button"
           aria-label={ariaLabel}
+          title={title}
           className="inline-flex h-auto items-center gap-1 rounded-full bg-hover py-px pl-2 pr-1.5 text-ui-base leading-5 tabular-nums text-foreground transition-colors hover:bg-selected focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-input-border-focused"
         >
           {pad2(hour)}:{pad2(minute)}
@@ -1434,6 +1440,15 @@ export function AutomationEditView({
     () => describeAutomationScheduleSummary(builder, endAt, maxRunsInput, catchUpMissed, intl),
     [builder, catchUpMissed, endAt, intl, maxRunsInput],
   );
+  // 时区口径不再常驻主行（挤压横向空间且对一次性任务无意义），改为时间控件的悬停提示。
+  const scheduleTimezoneLabel = useMemo(
+    () =>
+      intl.formatMessage(
+        { id: "automations.schedule.timezone.local" },
+        { offset: formatGmtOffset() },
+      ),
+    [intl],
+  );
   const selectedWorkspace: AutomationWorkspaceOption | null =
     findAutomationWorkspaceOptionByKey(workspaceOptions, workspaceKey) ??
     (editing
@@ -2460,8 +2475,8 @@ export function AutomationEditView({
                     type="button"
                     data-testid={TID_AUTOMATION_SCHEDULE_DELETE}
                     onClick={handleRemoveSchedule}
-                    className="absolute right-2 top-2 flex size-5 items-center justify-center text-foreground-subtle transition-colors hover:text-foreground"
-                    aria-label={intl.formatMessage({ id: "common.delete" })}
+                    className="absolute right-1 top-1 flex size-7 items-center justify-center rounded-full text-foreground-subtle transition-colors hover:bg-destructive-surface hover:text-destructive-surface-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-destructive/40"
+                    aria-label={intl.formatMessage({ id: "automations.schedule.remove" })}
                   >
                     <AutomationTrashIcon />
                   </button>
@@ -2510,11 +2525,8 @@ export function AutomationEditView({
                               ...previous,
                               frequency,
                               ...(frequency === "weekdays" ? { weekdays: [1, 2, 3, 4, 5] } : {}),
-                              ...(frequency === "none"
-                                ? {
-                                    startDate: previous.startDate ?? toDateInputValue(Date.now()),
-                                  }
-                                : {}),
+                              // 一次性必须有未来时刻：已选值过期就顺延到下一个整点，不能留住上午 09:00。
+                              ...(frequency === "none" ? resolveOneShotDefaults(previous) : {}),
                             }));
                             setScheduleRemoved(false);
                           }}
@@ -2553,12 +2565,10 @@ export function AutomationEditView({
                             ...prev,
                             frequency: value,
                             ...(value === "weekdays" ? { weekdays: [1, 2, 3, 4, 5] } : {}),
-                            // 一次性必须有具体日期：默认落到今天，用户再按需改。
-                            ...(value === "none"
-                              ? { startDate: prev.startDate ?? toDateInputValue(Date.now()) }
-                              : {}),
+                            // 一次性必须有未来时刻：保留用户已选的未来值，否则顺延到下一个整点。
+                            ...(value === "none" ? resolveOneShotDefaults(prev) : {}),
                           }));
-                          // 从「不重复」切回某个频率时清掉一次性遗留的 1 次上限，否则新频率会变成只跑一次。
+                          // 从「一次性」切回某个频率时清掉遗留下来的 1 次上限，否则新频率会变成只跑一次。
                           if (builder.frequency === "none" && value !== "none") {
                             setMaxRunsInput("");
                           }
@@ -2676,6 +2686,10 @@ export function AutomationEditView({
                       {/* 一次性任务的「开始」就是它的执行日期，直接放在时间前面。 */}
                       {builder.frequency === "none" ? (
                         <EndDatePicker
+                          variant="pill"
+                          ariaLabel={intl.formatMessage({
+                            id: "automations.form.schedule.date",
+                          })}
                           value={builder.startDate ?? toDateInputValue(Date.now())}
                           min={toDateInputValue(Date.now())}
                           disabled={false}
@@ -2698,20 +2712,15 @@ export function AutomationEditView({
                           <TimeOfDayPicker
                             hour={builder.hour}
                             minute={builder.minute}
+                            title={scheduleTimezoneLabel}
                             ariaLabel={intl.formatMessage({
-                              id: "automations.form.schedule.label",
+                              id: "automations.form.schedule.time",
                             })}
                             onChange={(hour, minute) => {
                               markFieldTouched("schedule");
                               setBuilder((prev) => ({ ...prev, hour, minute }));
                             }}
                           />
-                          <span className="whitespace-nowrap text-foreground-subtle">
-                            {intl.formatMessage(
-                              { id: "automations.schedule.timezone.local" },
-                              { offset: formatGmtOffset() },
-                            )}
-                          </span>
                         </>
                       ) : null}
 
@@ -2821,17 +2830,15 @@ export function AutomationEditView({
                           <TimeOfDayPicker
                             hour={builder.hour}
                             minute={builder.minute}
+                            title={scheduleTimezoneLabel}
+                            ariaLabel={intl.formatMessage({
+                              id: "automations.form.schedule.time",
+                            })}
                             onChange={(hour, minute) => {
                               markFieldTouched("schedule");
                               setBuilder((prev) => ({ ...prev, hour, minute }));
                             }}
                           />
-                          <span className="whitespace-nowrap text-foreground-subtle">
-                            {intl.formatMessage(
-                              { id: "automations.schedule.timezone.local" },
-                              { offset: formatGmtOffset() },
-                            )}
-                          </span>
                         </>
                       ) : null}
 
@@ -2839,37 +2846,42 @@ export function AutomationEditView({
                         type="button"
                         data-testid={TID_AUTOMATION_SCHEDULE_DELETE}
                         onClick={handleRemoveSchedule}
-                        className="absolute right-2 top-2 flex size-5 items-center justify-center text-foreground-subtle transition-colors hover:text-foreground"
-                        aria-label={intl.formatMessage({ id: "common.delete" })}
+                        className="absolute right-1 top-1 flex size-7 items-center justify-center rounded-full text-foreground-subtle transition-colors hover:bg-destructive-surface hover:text-destructive-surface-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-destructive/40"
+                        aria-label={intl.formatMessage({ id: "automations.schedule.remove" })}
                       >
                         <AutomationTrashIcon />
                       </button>
                     </div>
 
-                    {/* 第二行：一句话摘要。开始/结束/错过全部收进「调度选项」弹窗，
-                        主行保持 36px 单行；摘要整体是弹窗入口，不再重复主行已经展示的频率与时间。 */}
-                    <button
-                      type="button"
-                      data-testid={TID_AUTOMATION_SCHEDULE_OPTIONS_OPEN}
-                      aria-label={intl.formatMessage({
-                        id: "automations.schedule.summary.edit",
-                      })}
-                      onClick={() => setScheduleOptionsOpen(true)}
-                      className="flex min-w-0 items-center gap-1 rounded-full pl-1 pt-1 text-left text-ui-base leading-5 text-foreground-subtle transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-input-border-focused"
-                    >
-                      <span
-                        data-testid={TID_AUTOMATION_SCHEDULE_PREVIEW}
-                        className="min-w-0 truncate"
+                    {/* 第二行只对重复任务有意义：一次性任务的日期与时刻已经全部在主行，
+                        再复述一遍既占高度又让「调度选项」这个入口看着像还有更多设置。 */}
+                    {builder.frequency !== "none" ? (
+                      <button
+                        type="button"
+                        data-testid={TID_AUTOMATION_SCHEDULE_OPTIONS_OPEN}
+                        aria-label={intl.formatMessage({
+                          id: "automations.schedule.summary.edit",
+                        })}
+                        onClick={() => setScheduleOptionsOpen(true)}
+                        className="flex min-w-0 items-center gap-1 rounded-full pl-1 pt-1 text-left text-ui-base leading-5 text-foreground-subtle transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-input-border-focused"
                       >
-                        {scheduleSummary}
-                      </span>
-                      <span className="shrink-0 text-foreground-subtle" aria-hidden="true">
-                        <AutomationChevronDownIcon />
-                      </span>
-                    </button>
+                        <span
+                          data-testid={TID_AUTOMATION_SCHEDULE_PREVIEW}
+                          className="min-w-0 truncate"
+                        >
+                          {scheduleSummary}
+                        </span>
+                        {/* 这个入口打开的是弹窗，不是就地展开：用右向箭头表达跳转，避免误导。 */}
+                        <ChevronRight
+                          className="size-3.5 shrink-0 text-foreground-subtle"
+                          strokeWidth={2}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    ) : null}
 
                     {oneShotScheduleInvalid ? (
-                      <p className="pl-1 pt-1 text-ui-base leading-5 text-danger">
+                      <p className="pl-1 pt-1 text-ui-base leading-5 text-destructive">
                         {intl.formatMessage({ id: "automations.form.schedule.invalidStart" })}
                       </p>
                     ) : null}
