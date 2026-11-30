@@ -4,11 +4,11 @@
 
 涉及的其他包：
 
-- `packages/shared`：会话消息投影策略（`conversation-message-projection-policy.ts`）、v4 只读读端命令 schema。
-- `apps/zcode-cli/packages/bootstrap`：投影已下发 `summaryRef`；新增只读读端 handler。
+- `packages/shared`：会话消息投影策略（`conversation-message-projection-policy.ts`）、v4 只读读端命令 schema、压缩块分叉按钮的 test id。
+- `apps/zcode-cli/packages/bootstrap`：投影已下发 `summaryRef`；新增只读读端 handler；压缩完成当轮即判定活动压缩边界（供分叉入口）。
 - `apps/zcode-cli/packages/core`：摘要消息的落库形态（不改）。
 
-本文与 `apps/zcode-cli/packages/core/spec/fork-at-current-context.md` 是**两件正交的事**：本文只管"摘要怎么显示"。摘要块的展开状态不落库、不进协议、不参与分叉复制口径 —— 关着也能以当前状态分叉。
+本文管"摘要怎么显示"，`apps/zcode-cli/packages/core/spec/fork-at-current-context.md` 管"分叉复制什么"。摘要块的**展开状态**与分叉正交（关着也能以当前状态分叉）；但块头上的「从压缩后继续」按钮是分叉入口，见 §3.5。
 
 ---
 
@@ -68,6 +68,21 @@
 - 点击块头（或展开指示）切换展开/折叠；折叠态与展开态都可点击。
 - 展开是只读展示，不提供编辑、不复制进输入框（与工具输出卡的既有交互区分）。
 - 键盘可达：块头是 `<button>`，`Enter`/`Space` 可切换。
+
+### 3.5 块头「从压缩后继续」入口
+
+压缩块块头右侧常驻一个「从压缩后继续」按钮（`TID_V4_COMPACT_FORK`），点一下直接以**当前模型可见上下文**分叉出新会话（`forkCurrentContext`，无 row target），不展开摘要、不弹二级菜单。目的是让"压缩之后就在这个干净上下文上继续"成为一次点击可达的操作，而不是回到助手行动作栏里找菜单。
+
+| 面           | 规则                                                                                                                                    |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 出现条件     | 最近一个成功的压缩块（rowId 由宿主下发），且宿主提供 `onForkCurrentContext`（分叉能力可用的 pane 形态）。多次压缩只在最后一个块上出现。 |
+| 不出现       | running/failed/cancelled/noop 状态的块、没有 `summaryRef` 的纯分隔线、只读/辅助对话等无分叉能力的形态。                                |
+| 点击         | 直接派发 `forkCurrentContext`，成功后原地切到子会话；失败走与助手行分叉相同的 toast/日志。                                            |
+| 禁用态       | 会话级闸门 `availability.fork` 拒绝时（如压缩进行中）按钮置灰，理由经 `forkDisabledReason` 显示在 tooltip；不隐藏，避免入口忽隐忽现。 |
+| 与展开的关系 | 按钮与整行块头 `<button>` **并列**（不是嵌套），点按钮不会触发展开；二者互不改变对方状态。                                            |
+| 复制口径     | 与助手行的「以当前状态分叉」完全同源，见 `fork-at-current-context.md` D2；本文不定义复制内容。                                        |
+
+时序不变式：压缩完成的**当轮**就要能点到这个按钮并让助手行的二级菜单就绪。投影的 `hasActiveCompactBoundary` 必须读本事件归约后的候选行，不能读已提交的旧快照——后者在压缩完成那轮还没有成功 marker，会误判成"没压缩过"。
 
 ### 3.4 文案与 i18n
 

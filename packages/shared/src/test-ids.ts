@@ -848,6 +848,9 @@ export const TID_V4_FORK_CURRENT_CONTEXT = "v4-session-fork-current-context";
 /** v4 分叉菜单项「从这一轮完整回溯分叉」（按轮回溯 = `forkAssistant`）。
  *  与上一条同属分叉菜单；值同样避开 `v4-fork-` 前缀。 */
 export const TID_V4_FORK_BY_TURN = "v4-session-fork-by-turn";
+/** 压缩摘要块上的「从压缩后继续」按钮（直接以当前上下文分叉，无需行锚点）。
+ *  同样避开 `v4-fork-` 前缀，防止被助手行的行级 fork 定位器误命中。 */
+export const TID_V4_COMPACT_FORK = "v4-compact-fork";
 /** 侧栏会话项上下文菜单「在分屏打开」（仅桌面 shell，收尾） */
 export const TID_V4_TASK_OPEN_IN_SPLIT = "v4-task-open-in-split";
 /** v4 时间线「加载更早」按钮（游标分页；窗口首行未到全序首行时出现） */

@@ -3405,6 +3405,32 @@ export function SessionPane({
     ],
   );
 
+  // 压缩块「从压缩后继续」的桥接：rowContext 在 handleFork 之前构造，不能提前引用它。
+  // 这里放一个稳定函数，真实实现（依赖 handleFork）在下方定义后写进 ref；调用时读最新值。
+  const forkCurrentContextRef = useRef<(() => void) | null>(null);
+  const forkCurrentContextBridge = useCallback(() => {
+    forkCurrentContextRef.current?.();
+  }, []);
+
+  // 压缩块上的「从压缩后继续」只挂在最近一个成功压缩块上：多次压缩时旧块的按钮点了
+  // 也会复制到最新上下文，显示出来是误导。marker 行少，直接倒序扫一次即可。
+  const latestCompactRowId = useMemo(() => {
+    const rows = snapshot?.rows.window ?? [];
+    for (let index = rows.length - 1; index >= 0; index -= 1) {
+      const row = rows[index];
+      if (
+        row?.kind === "timelineMarker" &&
+        row.marker.type === "compact" &&
+        row.marker.status === "success"
+      ) {
+        return row.rowId;
+      }
+    }
+    return undefined;
+  }, [snapshot?.rows.window]);
+  // 真正下发给行的 rowId：可分才给。只读/辅助对话形态拿不到，按钮不渲染。
+  const [compactForkRowId, setCompactForkRowId] = useState<number | undefined>(undefined);
+
   const rowContext = useMemo<ConversationRowRenderContext>(
     () => ({
       workspacePath,
@@ -3421,6 +3447,8 @@ export function SessionPane({
       chatLoadingBlockedByActiveWork,
       chatLoadingBlockedByInteraction,
       forkDisabledReason,
+      onForkCurrentContext: forkCurrentContextBridge,
+      compactForkRowId,
       messageStreamShowReasoning,
       messageStreamShowTodos,
       onNavigateToRow: handleNavigateToRow,
@@ -3505,6 +3533,8 @@ export function SessionPane({
       chatLoadingBlockedByActiveWork,
       chatLoadingBlockedByInteraction,
       forkDisabledReason,
+      forkCurrentContextBridge,
+      compactForkRowId,
       messageStreamShowReasoning,
       messageStreamShowTodos,
       handleNavigateToRow,
@@ -4618,6 +4648,13 @@ export function SessionPane({
     },
     [dispatchCommand, intl, onSessionCreated, sessionId],
   );
+  /**
+   * 压缩块上的「从压缩后继续」：直接以当前上下文分叉，无 row target。
+   * 与 handleFork 的 currentContext 分支同源，但入口不依赖消息行，故单独给行渲染上下文。
+   */
+  const handleForkCurrentContextFromCompact = useCallback(() => {
+    handleFork({ rowId: 0, entityId: "" }, "currentContext");
+  }, [handleFork]);
   const handleForkToWorktree = useCallback(
     (target: ConversationRowTarget) => {
       const current = snapshotRef.current;
@@ -5715,6 +5752,15 @@ export function SessionPane({
     capabilities.fork &&
     Boolean(sessionId) &&
     snapshot?.availability.fork.allowed !== false;
+  // 桥接 ref 的写入点放在 fork 可用性裁决之后：只有可分时才把真实 handler 挂上，
+  // 禁用形态下 ref 为 null，桥接调用空转，压缩块按钮对不可用会话等于不存在。
+  useEffect(() => {
+    forkCurrentContextRef.current = forkActionsEnabled ? handleForkCurrentContextFromCompact : null;
+    setCompactForkRowId(forkActionsEnabled ? latestCompactRowId : undefined);
+    return () => {
+      forkCurrentContextRef.current = null;
+    };
+  }, [forkActionsEnabled, handleForkCurrentContextFromCompact, latestCompactRowId]);
   const forkToWorktreeSupport = useWorktreeSupport(
     workspacePath,
     workspaceIdentity,

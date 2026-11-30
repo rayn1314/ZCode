@@ -7233,6 +7233,7 @@ const enUS: Record<string, string> = {
   "chat.contextCompaction.retry": "Retry",
   "chat.contextCompaction.expandSummary": "Expand context summary",
   "chat.contextCompaction.collapseSummary": "Collapse context summary",
+  "chat.contextCompaction.forkAfterCompact": "Continue after compaction",
   "chat.contextCompaction.summaryLoading": "Loading context summary…",
   "chat.contextCompaction.summaryEmpty": "Context summary is empty",
   "chat.contextCompaction.summaryFailed": "Failed to load context summary",

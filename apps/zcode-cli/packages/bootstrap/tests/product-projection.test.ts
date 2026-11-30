@@ -922,6 +922,69 @@ describe("ProductProjection 黄金测试（L1）", () => {
     });
   });
 
+  it("压缩在对话末尾、之后无新消息时，压缩完成当轮就要下发 canForkCurrentContext", () => {
+    // 回归：hasActiveCompactBoundary 曾读已提交的旧快照，压缩完成那轮 marker 还只在
+    // 待提交 deltas 里（状态仍是 running），于是判成「没压缩过」——菜单不下发，用户
+    // 点分叉按钮只能走按轮回溯，把压缩掉的历史又带回来。这里锁住修复：判据读候选行。
+    const log = new EventLog();
+    log.push(SessionEventType.SessionCreated, { mode: "default", contextWindow: 200_000 });
+    log.push(
+      SessionEventType.TurnStarted,
+      { turnNumber: 1, input: "问", messageId: "user-1" },
+      { turnId: "turn-1" },
+    );
+    log.push(
+      SessionEventType.ModelStreaming,
+      { kind: "text_start", delta: "", done: false, assistantMessageId: "assistant-1" },
+      { turnId: "turn-1" },
+    );
+    log.push(
+      SessionEventType.ModelStreaming,
+      { kind: "text_end", delta: "", done: false },
+      { turnId: "turn-1" },
+    );
+    log.push(
+      SessionEventType.TurnComplete,
+      { response: "答", tokenCount: 1, toolCallCount: 0, duration: 1, resultType: "success" },
+      { turnId: "turn-1" },
+    );
+    log.push(SessionEventType.CompactStarted, {
+      operationId: "op-1",
+      messageId: "compact-1",
+      status: "started",
+      trigger: "manual",
+      display: "separator",
+      sourceCommandId: "command-compact",
+    });
+    log.push(SessionEventType.CompactCompleted, {
+      operationId: "op-1",
+      messageId: "compact-1",
+      status: "completed",
+      trigger: "manual",
+      display: "separator",
+      preCompactTokenCount: 150,
+      postCompactTokenCount: 50,
+    });
+    // 压缩后没有再发消息——这条助手行就是最后一行，也是唯一的分叉锚点。
+
+    const { deltasPerEvent, projection } = runAll(log.events);
+    const compactCompletedDeltas = deltasPerEvent.at(-1)!;
+    const forkUpsert = compactCompletedDeltas.find(
+      (delta) =>
+        delta.op === "row.upserted" &&
+        delta.row.kind === "assistantText" &&
+        delta.row.actions?.canForkCurrentContext === true,
+    );
+    expect(forkUpsert).toBeDefined();
+    const lastAssistant = projection
+      .getSnapshot()
+      .rows.window.find((row) => row.kind === "assistantText");
+    expect(
+      lastAssistant?.kind === "assistantText" &&
+        lastAssistant.actions?.canForkCurrentContext === true,
+    ).toBe(true);
+  });
+
   it("PV4-08：成功轮固化 fork 能力时不复制并反转完整 rows 窗口", () => {
     const log = new EventLog();
     log.push(SessionEventType.SessionCreated, { mode: "default", contextWindow: 200_000 });

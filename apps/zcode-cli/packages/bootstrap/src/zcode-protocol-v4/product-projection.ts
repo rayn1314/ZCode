@@ -1860,6 +1860,7 @@ export class ProductProjection {
   private materializeCommandRowActions(reduced: ConversationDelta[]): ConversationDelta[] {
     const prospective = applyConversationDeltas(this.snapshot, reduced);
     const rows = prospective.rows.window;
+    const canForkCurrentContext = this.hasActiveCompactBoundary(prospective.rows.window);
     const availabilityContext = availabilityContextOf(prospective);
     const compactActive = availabilityContext.compacting;
     const completionBlockingActive = availabilityContext.activeWorkCount > 0;
@@ -1976,7 +1977,7 @@ export class ProductProjection {
           canFork,
           // 入口点开后要不要让用户选「方式」，只取决于两种方式会不会给出不同结果：
           // 活动上下文起点是压缩边界时，按行回溯会连被压缩掉的旧内容一起复制，两者分叉。
-          canFork && this.hasActiveCompactBoundary(),
+          canFork && canForkCurrentContext,
         ]);
       } else {
         continue;
@@ -6767,7 +6768,8 @@ export class ProductProjection {
     if (!row || !this.messageIdByRowId.has(row.rowId)) return [];
     // 与 materialize 里的 canFork 重算保持一致：两个键同进同出（该处会按同一组条件清除）。
     const canForkActions = { ...row.actions, canFork: true as const };
-    const actions = this.hasActiveCompactBoundary()
+    // 这里的判断会被 materializeCommandRowActions 用候选行重算覆盖，传当前窗口保持一致即可。
+    const actions = this.hasActiveCompactBoundary(rows)
       ? { ...canForkActions, canForkCurrentContext: true as const }
       : canForkActions;
     return [{ op: "row.upserted", row: { ...row, state: "complete", actions } }];
@@ -6785,12 +6787,17 @@ export class ProductProjection {
    * （`row.removed` 带 `fromRowId`），被切掉的 marker 会随行一起从存储消失，所以这里直接
    * 按 rowId 查存储即可，不需要另外维护失效标记，也不会被 state 里的其它字段带偏。
    *
+   * 入参是**本事件归约后的候选行**（物化时传 `prospective.rows.window`），不能改读
+   * `this.snapshot`：压缩完成的当轮 marker 只存在于待提交 deltas，旧快照里还没有它，
+   * 那时读旧快照会误判成「没压缩过」，导致菜单不下发、分叉退回带全量历史的旧路径。
+   * 行索引 `rowIndexById` 同样滞后于候选，故这里按 rowId 线性查候选行（marker 数量极少）。
+   *
    * 边界：冷打开只水合窗口内的行，压缩边界落在窗口外时这里暂时读不到（随补全恢复）；
    * 这个方向只会**少**给一个选项，不会凭空多给。
    */
-  private hasActiveCompactBoundary(): boolean {
+  private hasActiveCompactBoundary(rows: readonly ConversationRow[]): boolean {
     for (const rowId of this.compactMarkerRowIdByOperationId.values()) {
-      const row = this.findRow(rowId);
+      const row = rows.find((candidate) => candidate.rowId === rowId);
       if (row?.kind !== "timelineMarker" || row.marker.type !== "compact") continue;
       // 无 status 的是历史载荷（早于 status 字段），按成功处理，与 UI 的显示门槛一致。
       if (row.marker.status === undefined || row.marker.status === "success") return true;

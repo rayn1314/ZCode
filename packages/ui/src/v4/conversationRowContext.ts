@@ -69,6 +69,16 @@ export interface ConversationRowRenderContext {
    * 与「此刻能不能分叉」是两件事，UI 不得用后者反推前者。
    */
   forkDisabledReason?: string;
+  /**
+   * 压缩块上的「从压缩后继续」入口：以当前模型可见上下文分叉（`forkCurrentContext`）。
+   * 是稳定桥接函数，宿主在 fork 回调定义后把真实实现写入其 ref；缺席即压缩块不显示按钮。
+   */
+  onForkCurrentContext?: () => void;
+  /**
+   * 最近一个成功压缩标记的 rowId。压缩块按钮只在该行渲染：多次压缩时旧块上的按钮点了
+   * 也会复制到最新上下文，显示出来会误导。缺席（窗口外/无压缩）即所有压缩块都不显示按钮。
+   */
+  compactForkRowId?: number;
   /** 常规设置：是否在对话消息流中渲染 reasoning / thought 行。 */
   messageStreamShowReasoning?: boolean;
   /** 当前 assistant 轮次的第一条 reasoning row；关闭完整思考时仍需展示。 */

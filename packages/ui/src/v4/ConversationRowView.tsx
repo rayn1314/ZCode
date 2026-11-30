@@ -40,6 +40,7 @@ import {
   TID_V4_EDIT_IN_COMPOSER_HINT,
   TID_V4_FEEDBACK_DISLIKE,
   TID_V4_FEEDBACK_LIKE,
+  TID_V4_COMPACT_FORK,
   TID_V4_FORK,
   TID_V4_FORK_BY_TURN,
   TID_V4_FORK_CURRENT_CONTEXT,
@@ -2062,6 +2063,8 @@ const CompactSummaryMarkerRow = memo(function CompactSummaryMarkerRow({
   icon,
   label,
   markerSourceCommandId,
+  onForkCurrentContext,
+  forkDisabledReason,
 }: {
   rowId: number;
   marker: CompactMarkerPayload;
@@ -2071,8 +2074,11 @@ const CompactSummaryMarkerRow = memo(function CompactSummaryMarkerRow({
   icon: React.ReactNode;
   label: React.ReactNode;
   markerSourceCommandId?: string;
+  onForkCurrentContext?: () => void;
+  forkDisabledReason?: string;
 }) {
   const { intl, locale } = useZCodeIntl();
+  const compactForkLabel = intl.formatMessage({ id: "chat.contextCompaction.forkAfterCompact" });
   const [expanded, setExpanded] = useState(false);
   const [shouldRenderContent, setShouldRenderContent] = useState(false);
   const unmountDelayRef = useRef<number | null>(null);
@@ -2153,20 +2159,57 @@ const CompactSummaryMarkerRow = memo(function CompactSummaryMarkerRow({
     </span>
   );
 
+  // 一键「从压缩后继续」：直接以当前上下文分叉，不展开摘要、不选菜单。
+  // 与 MarkerDividerRow（整行 button）并列而非嵌在里面——button 嵌套非法且点击会被外层吞掉。
+  const forkButton = onForkCurrentContext ? (
+    <ControlHintTooltip title={forkDisabledReason ?? compactForkLabel} side="bottom">
+      {forkDisabledReason === undefined ? (
+        <button
+          type="button"
+          data-testid={testId(TID_V4_COMPACT_FORK, String(rowId))}
+          aria-label={compactForkLabel}
+          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-ui-xs text-foreground-subtle hover:text-foreground"
+          onClick={onForkCurrentContext}
+        >
+          <TrendingUpDownIcon className="size-3.5" aria-hidden="true" />
+          {compactForkLabel}
+        </button>
+      ) : (
+        <span className="inline-flex shrink-0" data-disabled-tooltip-trigger="true">
+          <button
+            type="button"
+            data-testid={testId(TID_V4_COMPACT_FORK, String(rowId))}
+            aria-label={compactForkLabel}
+            disabled
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-ui-xs text-foreground-subtlest"
+          >
+            <TrendingUpDownIcon className="size-3.5" aria-hidden="true" />
+            {compactForkLabel}
+          </button>
+        </span>
+      )}
+    </ControlHintTooltip>
+  ) : null;
+
   return (
     <Collapsible open={expanded} className="w-full">
-      <MarkerDividerRow
-        rowId={rowId}
-        markerType="compact"
-        markerStatus={marker.status}
-        markerOrigin={marker.origin}
-        markerSourceCommandId={markerSourceCommandId}
-        icon={icon}
-        label={label}
-        trailing={trailing}
-        expanded={expanded}
-        onClick={() => setExpanded((current) => !current)}
-      />
+      <div className="flex w-full items-center gap-1">
+        <div className="min-w-0 flex-1">
+          <MarkerDividerRow
+            rowId={rowId}
+            markerType="compact"
+            markerStatus={marker.status}
+            markerOrigin={marker.origin}
+            markerSourceCommandId={markerSourceCommandId}
+            icon={icon}
+            label={label}
+            trailing={trailing}
+            expanded={expanded}
+            onClick={() => setExpanded((current) => !current)}
+          />
+        </div>
+        {forkButton}
+      </div>
       <CollapsibleContent>
         {shouldRenderContent ? (
           <div data-compaction-summary-body="" className="px-4 pb-3">
@@ -2339,6 +2382,10 @@ const TimelineMarkerRowView = memo(function TimelineMarkerRowView({
         icon={view.icon}
         label={view.label}
         markerSourceCommandId={row.sourceCommandId}
+        onForkCurrentContext={
+          context.compactForkRowId === row.rowId ? context.onForkCurrentContext : undefined
+        }
+        forkDisabledReason={context.forkDisabledReason}
       />
     );
   }

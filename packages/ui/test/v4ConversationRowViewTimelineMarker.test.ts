@@ -14,6 +14,12 @@ import { resetCompactionSummaryCache } from "@/hooks/useCompactionSummary.js";
 import { ConversationRowView } from "@/v4/ConversationRowView.js";
 import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
 
+// 压缩块分叉按钮用 ControlHintTooltip 承接禁用态 hover；本测试不挂载应用根的
+// TooltipProvider，按仓库既有惯例替换为透传桩，避免渲染期抛 context 缺失。
+vi.mock("@/ControlHintTooltip.js", () => ({
+  ControlHintTooltip: ({ children }: { children?: React.ReactNode }) => children,
+}));
+
 const modelSelectionMock = vi.hoisted(() => ({ view: null as ModelSelectionView | null }));
 
 const context: ConversationRowRenderContext = {
@@ -321,6 +327,55 @@ describe("ConversationRowView 压缩摘要块契约", () => {
   beforeEach(() => {
     readCompactionSummary.mockClear();
     resetCompactionSummaryCache();
+  });
+
+  it("压缩块分叉按钮只在最近一个成功块上出现，点击直接分叉且不触发展开", () => {
+    const onForkCurrentContext = vi.fn();
+    const view = renderCompact(compactRow(), {
+      compactForkRowId: 21,
+      onForkCurrentContext,
+    });
+    const forkButton = view.container.querySelector('[data-testid="v4-compact-fork-21"]');
+    expect(forkButton).not.toBeNull();
+    expect(forkButton?.textContent).toContain("从压缩后继续");
+
+    fireEvent.click(forkButton!);
+
+    expect(onForkCurrentContext).toHaveBeenCalledTimes(1);
+    // 与展开正交：点分叉按钮不应把摘要展开，也不该触发读取。
+    expect(
+      view.container
+        .querySelector('button[data-marker-type="compact"]')
+        ?.getAttribute("aria-expanded"),
+    ).toBe("false");
+    expect(readCompactionSummary).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("非最近压缩块不显示分叉按钮；宿主缺席回调时也不显示", () => {
+    const onForkCurrentContext = vi.fn();
+    const wrongRow = renderCompact(compactRow(), {
+      compactForkRowId: 99,
+      onForkCurrentContext,
+    });
+    expect(wrongRow.container.querySelector('[data-testid="v4-compact-fork-21"]')).toBeNull();
+    wrongRow.unmount();
+
+    const noCallback = renderCompact(compactRow(), { compactForkRowId: 21 });
+    expect(noCallback.container.querySelector('[data-testid="v4-compact-fork-21"]')).toBeNull();
+    noCallback.unmount();
+  });
+
+  it("会话级闸门拒绝时分叉按钮置灰但仍在原地", () => {
+    const html = renderCompactMarkup(compactRow(), {
+      compactForkRowId: 21,
+      onForkCurrentContext: () => {},
+      forkDisabledReason: "压缩进行中，暂不能分叉",
+    });
+    expect(html).toContain('data-testid="v4-compact-fork-21"');
+    expect(html).toMatch(
+      /data-testid="v4-compact-fork-21"[^>]*disabled|disabled[^>]*data-testid="v4-compact-fork-21"/,
+    );
   });
 
   it("终态成功且有 summaryRef 时块头可展开，默认折叠且显示 token 变化", () => {
