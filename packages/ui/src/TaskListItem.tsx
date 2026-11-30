@@ -41,6 +41,7 @@ import { TaskListItemContextMenu } from "@/TaskListItemContextMenu.js";
 import { TaskInteractionBadge } from "@/TaskInteractionBadge.js";
 import { useTaskListItemContextActions } from "@/useTaskListItemContextActions.js";
 import { useFeedbackStore } from "@/feedback/feedbackStore.js";
+import { useAutomationManagementStore } from "@/store/automationManagementStore.js";
 import { useModelTrajectoryStore } from "@/store/modelTrajectoryStore.js";
 import { useSessionSubagentConfigDialogStore } from "@/store/sessionSubagentConfigDialogStore.js";
 import { ProjectTaskListContext } from "@/project-sidebar/ProjectTaskListContext.js";
@@ -963,7 +964,8 @@ export function TaskListItemContextMenuContent({
     ? (disabledReason ?? intl.formatMessage({ id: "workspaceSidebar.unavailableLocalDirectory" }))
     : undefined;
   // 侧栏实例的 workspace 键：弹窗宿主挂在侧栏级，按它消费请求，避免多窗口串开。
-  const sidebarWorkspaceKey = useContext(ProjectTaskListContext).activeWorkspaceKey;
+  const taskListContext = useContext(ProjectTaskListContext);
+  const sidebarWorkspaceKey = taskListContext.activeWorkspaceKey;
   const openFeedbackSubmit = useFeedbackStore((state) => state.openSubmit);
   const {
     taskSessionFile,
@@ -1026,6 +1028,17 @@ export function TaskListItemContextMenuContent({
     taskTitle,
     workspacePath,
   ]);
+
+  const openAutomationsForTask = taskListContext.onOpenAutomations;
+  const handleCreateAutomation = useCallback(() => {
+    // 侧栏只写一次性意图并切主视图；创建页消费它把该会话预选进「目标会话」。
+    useAutomationManagementStore.getState().setPendingCreateTarget({
+      taskId: task.taskId,
+      workspacePath,
+      ...(task.workspaceIdentity ? { workspaceIdentity: task.workspaceIdentity } : {}),
+    });
+    openAutomationsForTask?.();
+  }, [openAutomationsForTask, task.taskId, task.workspaceIdentity, workspacePath]);
 
   return (
     <TaskListItemContextMenu
@@ -1097,6 +1110,11 @@ export function TaskListItemContextMenuContent({
           title: taskTitle,
         });
       }}
+      onCreateAutomation={
+        taskListContext.onOpenAutomations && !taskListContext.isWebRemoteControl
+          ? handleCreateAutomation
+          : undefined
+      }
       onOpenProviderConfig={() => {
         void handleOpenProviderConfig();
       }}

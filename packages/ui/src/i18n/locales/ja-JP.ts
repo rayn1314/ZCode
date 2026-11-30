@@ -3363,6 +3363,7 @@ const jaJP: Record<string, string> = {
   "taskList.feedback": "問題を報告",
   "taskList.viewModelTrajectory": "モデルの軌跡を表示",
   "taskList.subagentConfig": "サブエージェント設定",
+  "taskList.createAutomation": "この会話の定期タスクを作成",
   "sessionSubagentConfig.title": "サブエージェント設定",
   "sessionSubagentConfig.description":
     "この会話にのみ適用されます。以後に起動するサブエージェントはここのモデルを使用します。",

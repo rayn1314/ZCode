@@ -3336,6 +3336,7 @@ const ruRU: Record<string, string> = {
   "taskList.feedback": "Сообщить о проблеме",
   "taskList.viewModelTrajectory": "Траектория модели",
   "taskList.subagentConfig": "Настройки субагента",
+  "taskList.createAutomation": "Создать задачу по расписанию для этого чата",
   "sessionSubagentConfig.title": "Настройки субагента",
   "sessionSubagentConfig.description":
     "Действует только для этого диалога: запускаемые далее субагенты используют эти модели.",

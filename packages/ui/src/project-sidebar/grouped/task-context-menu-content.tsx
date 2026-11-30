@@ -27,6 +27,7 @@ export function GroupedTaskContextMenuContent({
   onArchiveTask,
   onMarkTaskAsUnread,
   onConfigureSubagents,
+  onCreateAutomation,
   onOpenTaskPathInFileManager,
   onCopyText,
   onOpenProviderConfig,
@@ -51,6 +52,8 @@ export function GroupedTaskContextMenuContent({
   onMarkTaskAsUnread: (task: ZCodeTaskMeta) => void;
   /** 会话级「子智能体配置」弹窗；不跳转会话。 */
   onConfigureSubagents?: () => void;
+  /** 切到自动化创建页，并把该会话预选为「目标会话」。 */
+  onCreateAutomation?: () => void;
   onOpenTaskPathInFileManager: () => void;
   onCopyText: (label: string, text: string | null) => void;
   onOpenProviderConfig: () => void;
@@ -170,6 +173,20 @@ export function GroupedTaskContextMenuContent({
             }}
           >
             {intl.formatMessage({ id: "taskList.subagentConfig" })}
+          </ContextMenuItem>
+        </SidebarNativeTooltip>
+      ) : null}
+      {onCreateAutomation ? (
+        <SidebarNativeTooltip>
+          <ContextMenuItem
+            data-testid="task-create-automation"
+            disabled={Boolean(disabledReason)}
+            title={disabledReason}
+            onSelect={() => {
+              if (!disabledReason) onCreateAutomation();
+            }}
+          >
+            {intl.formatMessage({ id: "taskList.createAutomation" })}
           </ContextMenuItem>
         </SidebarNativeTooltip>
       ) : null}

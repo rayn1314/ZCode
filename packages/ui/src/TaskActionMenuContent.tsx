@@ -34,6 +34,7 @@ export function TaskActionMenuContent({
   onRestartTask,
   restartPending = false,
   onConfigureSubagents,
+  onCreateAutomation,
   onOpenTaskFeedback,
   onOpenTaskPathInFileManager,
   onCopyWorkspacePath,
@@ -75,6 +76,8 @@ export function TaskActionMenuContent({
   restartPending?: boolean;
   /** 打开该会话的「子智能体配置」弹窗（会话级模型覆盖，不跳转会话）。 */
   onConfigureSubagents?: () => void;
+  /** 切到自动化创建页，并把该会话预选为「目标会话」。 */
+  onCreateAutomation?: () => void;
   onOpenTaskFeedback?: () => void;
   onOpenTaskPathInFileManager: () => void;
   onCopyWorkspacePath: () => void;
@@ -153,6 +156,18 @@ export function TaskActionMenuContent({
           }}
         >
           {intl.formatMessage({ id: "taskList.subagentConfig" })}
+        </Item>
+      ) : null}
+      {onCreateAutomation ? (
+        <Item
+          data-testid="task-create-automation"
+          disabled={taskTargetActionsDisabled || !activeSessionId}
+          title={disabledReason}
+          onSelect={() => {
+            if (!taskTargetActionsDisabled && activeSessionId) onCreateAutomation();
+          }}
+        >
+          {intl.formatMessage({ id: "taskList.createAutomation" })}
         </Item>
       ) : null}
       <Separator />

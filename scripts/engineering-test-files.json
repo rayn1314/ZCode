@@ -192,6 +192,7 @@
   "packages/services/test/automationTargetProjectBinding.test.ts",
   "packages/services/test/taskCatalogRepo.test.ts",
   "packages/ui/test/automationEditValidation.test.ts",
+  "packages/ui/test/automationManagementStorePendingCreateTarget.test.ts",
   "packages/ui/test/automationReservableStartPlan.test.ts",
   "packages/ui/test/automationWaitingEntitlement.test.ts",
   "packages/ui/test/legacyGoalScopeAndBadge.test.ts",

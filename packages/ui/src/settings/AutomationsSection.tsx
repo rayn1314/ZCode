@@ -62,6 +62,7 @@ import {
 import {
   countAutomationsByEnvironment,
   useAutomationManagementStore,
+  type AutomationCreateTarget,
   type AutomationRunNowResult,
 } from "@/store/automationManagementStore.js";
 import {
@@ -275,7 +276,12 @@ export interface AutomationDraft {
 /** 主视图内部路由:列表 / 新建 / 编辑。 */
 type AutomationsView =
   | { mode: "list" }
-  | { mode: "create"; draft: AutomationDraft | null }
+  | {
+      mode: "create";
+      draft: AutomationDraft | null;
+      /** 会话右键菜单带来的目标：打开即预选该会话，不给调度再加默认值。 */
+      target?: AutomationCreateTarget;
+    }
   | { mode: "edit"; automation: ZCodeAutomation }
   | { mode: "offpeak-create"; draft?: OffPeakCreateDraft }
   | { mode: "offpeak-edit"; task: ZCodeOffPeakTask };
@@ -900,6 +906,40 @@ export function AutomationsSection({
       disposed = true;
     };
   }, [listScopeWorkspacePath, workspaceIdentity, environments, initialize]);
+
+  // 会话右键菜单「为此对话创建定时任务」：订阅待消费目标而不是只读挂载时快照，
+  // 因为用户可能已经停在自动化页，导航动作不会让本组件重新挂载。
+  const pendingCreateTarget = useAutomationManagementStore((state) => state.pendingCreateTarget);
+  const consumePendingCreateTarget = useAutomationManagementStore(
+    (state) => state.consumePendingCreateTarget,
+  );
+  useEffect(() => {
+    if (!pendingCreateTarget) return;
+    consumePendingCreateTarget();
+    // 目标会话可能属于另一个项目：切到「全部项目」视图，创建/保存后能看到这条新任务，
+    // 而不是在当前项目列表里「什么都没发生」。
+    if (hasWorkspaceContext) {
+      const targetWorkspaceKey = resolveCurrentWorkspaceKey({
+        workspacePath: pendingCreateTarget.workspacePath,
+        workspaceIdentity: pendingCreateTarget.workspaceIdentity,
+      });
+      if (targetWorkspaceKey !== resolveCurrentWorkspaceKey({ workspacePath, workspaceIdentity })) {
+        setListScope("all");
+      }
+    }
+    setTab("scheduled");
+    setPageTab("automation");
+    // 调度仍从空白开始（scheduleRemoved 保持 true），只把「目标会话」预选好。
+    setView({ mode: "create", draft: null, target: pendingCreateTarget });
+  }, [
+    consumePendingCreateTarget,
+    hasWorkspaceContext,
+    pendingCreateTarget,
+    setPageTab,
+    setTab,
+    workspaceIdentity,
+    workspacePath,
+  ]);
 
   // 目标列表与 automation 列表共用 workspace 生命周期：切换/进入时初始化一次，
   // 刷新跟随列表手动刷新；与 GoalsPanel 一样只读投影，不做乐观更新。
@@ -1638,13 +1678,23 @@ export function AutomationsSection({
 
   // 创建/编辑整页(带 Settings/History tab)。
   if (view.mode !== "list") {
+    // 来自会话右键菜单时，默认目标项目是该会话所属项目，而不是当前列表所在项目。
+    const createTargetWorkspacePath =
+      view.mode === "create"
+        ? (view.target?.workspacePath ?? editorWorkspacePath)
+        : editorWorkspacePath;
+    const createTargetWorkspaceIdentity =
+      view.mode === "create"
+        ? (view.target?.workspaceIdentity ?? workspaceIdentity)
+        : workspaceIdentity;
     return (
       <>
         <AutomationEditView
           editing={view.mode === "edit" ? view.automation : null}
           initialDraft={view.mode === "create" ? view.draft : null}
-          defaultWorkspacePath={editorWorkspacePath}
-          defaultWorkspaceIdentity={workspaceIdentity}
+          initialTargetTaskId={view.mode === "create" ? view.target?.taskId : undefined}
+          defaultWorkspacePath={createTargetWorkspacePath}
+          defaultWorkspaceIdentity={createTargetWorkspaceIdentity}
           editingOriginKey={
             view.mode === "edit" ? originByAutomationId[view.automation.automationId] : undefined
           }

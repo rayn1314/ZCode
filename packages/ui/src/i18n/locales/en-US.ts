@@ -3742,6 +3742,7 @@ const enUS: Record<string, string> = {
   "taskList.feedback": "Report issue",
   "taskList.viewModelTrajectory": "View model trajectory",
   "taskList.subagentConfig": "Subagent configuration",
+  "taskList.createAutomation": "Create scheduled task for this chat",
   "sessionSubagentConfig.title": "Subagent configuration",
   "sessionSubagentConfig.description":
     "Applies to this conversation only: subagents launched from now on use these models.",

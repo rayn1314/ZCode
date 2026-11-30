@@ -95,6 +95,16 @@ export interface UpdateAutomationInput {
   targetTaskId?: string | null;
 }
 
+/**
+ * 从会话右键菜单发起「为该对话创建定时任务」的一次性意图：
+ * 侧栏只记录目标并切到自动化主视图，创建页打开时消费它并把会话预选进「目标会话」。
+ */
+export interface AutomationCreateTarget {
+  taskId: string;
+  workspacePath: string;
+  workspaceIdentity?: string;
+}
+
 export interface AutomationManagementState {
   workspacePath: string | null;
   workspaceIdentity: string | null;
@@ -127,6 +137,10 @@ export interface AutomationManagementState {
   runAutomationNow: (automationId: string) => Promise<AutomationRunNowResult>;
   loadRuns: (automationId: string, force?: boolean) => Promise<void>;
   deleteRun: (automationId: string, runId: string) => Promise<void>;
+  /** 会话右键菜单 → 「为这个对话创建定时任务」的待消费目标。 */
+  pendingCreateTarget: AutomationCreateTarget | null;
+  setPendingCreateTarget: (target: AutomationCreateTarget) => void;
+  consumePendingCreateTarget: () => AutomationCreateTarget | null;
 }
 
 function toMessage(error: unknown): string {
@@ -365,6 +379,7 @@ export const useAutomationManagementStore = create<AutomationManagementState>((s
   error: null,
   operationId: null,
   runsCache: {},
+  pendingCreateTarget: null,
 
   async initialize({ workspacePath, workspaceIdentity, environments }) {
     const normalizedIdentity = workspaceIdentity?.trim() || null;
@@ -784,6 +799,16 @@ export const useAutomationManagementStore = create<AutomationManagementState>((s
     } finally {
       set({ operationId: null });
     }
+  },
+
+  setPendingCreateTarget(target) {
+    set({ pendingCreateTarget: target });
+  },
+
+  consumePendingCreateTarget() {
+    const target = get().pendingCreateTarget;
+    if (target) set({ pendingCreateTarget: null });
+    return target;
   },
 }));
 

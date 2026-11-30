@@ -3489,6 +3489,7 @@ const zhCN: Record<string, string> = {
   "taskList.feedback": "反馈问题",
   "taskList.viewModelTrajectory": "查看调用轨迹",
   "taskList.subagentConfig": "子智能体配置",
+  "taskList.createAutomation": "为此对话创建定时任务",
   "sessionSubagentConfig.title": "子智能体配置",
   "sessionSubagentConfig.description": "仅对当前对话生效：之后新派发的子智能体使用这里的模型。",
   "sessionSubagentConfig.descriptionWithTitle":

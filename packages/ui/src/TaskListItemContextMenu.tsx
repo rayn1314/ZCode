@@ -27,6 +27,7 @@ export function TaskListItemContextMenu({
   onCopySessionId,
   onViewModelTrajectory,
   onConfigureSubagents,
+  onCreateAutomation,
   onOpenProviderConfig,
   disableTaskActions = false,
   disabledReason,
@@ -59,6 +60,7 @@ export function TaskListItemContextMenu({
   onCopySessionId?: () => void;
   onViewModelTrajectory?: () => void;
   onConfigureSubagents?: () => void;
+  onCreateAutomation?: () => void;
   onOpenProviderConfig: () => void;
   disableTaskActions?: boolean;
   disabledReason?: string;
@@ -90,6 +92,7 @@ export function TaskListItemContextMenu({
         onCopySessionId={onCopySessionId}
         onViewModelTrajectory={onViewModelTrajectory}
         onConfigureSubagents={onConfigureSubagents}
+        onCreateAutomation={onCreateAutomation}
         onOpenProviderConfig={onOpenProviderConfig}
         disableTaskActions={disableTaskActions}
         disabledReason={disabledReason}

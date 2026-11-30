@@ -29,6 +29,7 @@ import {
 import { GroupedTaskContextMenuContent } from "@/project-sidebar/grouped/task-context-menu-content.js";
 import { ProjectTaskListContext } from "@/project-sidebar/ProjectTaskListContext.js";
 import { useSessionSubagentConfigDialogStore } from "@/store/sessionSubagentConfigDialogStore.js";
+import { useAutomationManagementStore } from "@/store/automationManagementStore.js";
 import { TaskRowActionButton } from "@/workspace-grouped-tasks/task-row-action-button.js";
 import { TaskInteractionBadge } from "@/TaskInteractionBadge.js";
 import { TaskRowIdentityHoverCard } from "@/task-row-hover/index.js";
@@ -343,6 +344,15 @@ function GroupedTaskRowComponent({
       title: taskTitle,
     });
   };
+  const handleCreateAutomation = () => {
+    // 与普通列表行同一语义：写一次性目标后切到自动化主视图，创建页预选该会话。
+    useAutomationManagementStore.getState().setPendingCreateTarget({
+      taskId: task.taskId,
+      workspacePath: task.workspacePath,
+      ...(task.workspaceIdentity ? { workspaceIdentity: task.workspaceIdentity } : {}),
+    });
+    presentation.onOpenAutomations?.();
+  };
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) {
       return;
@@ -533,6 +543,11 @@ function GroupedTaskRowComponent({
           onArchiveTask={onArchiveTask}
           onMarkTaskAsUnread={onMarkTaskAsUnread}
           onConfigureSubagents={handleConfigureSubagents}
+          onCreateAutomation={
+            presentation.onOpenAutomations && !presentation.isWebRemoteControl
+              ? handleCreateAutomation
+              : undefined
+          }
           onOpenTaskPathInFileManager={() => void handleOpenTaskPathInFileManager()}
           onCopyText={(label, text) => void handleCopyText(label, text)}
           onOpenProviderConfig={() => void handleOpenProviderConfig()}

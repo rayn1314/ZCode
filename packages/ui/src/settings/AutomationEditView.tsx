@@ -951,6 +951,8 @@ export interface AutomationEditViewProps {
   editing: ZCodeAutomation | null;
   /** 新建预填(来自 More ideas 模板)。 */
   initialDraft?: { title: string; cronExpr: string; prompt: string } | null;
+  /** 会话右键菜单带来的承载会话：只预选「目标会话」，标题与调度仍按空白新建。 */
+  initialTargetTaskId?: string;
   /** 当前列表所在项目,作为新建的默认目标项目。 */
   defaultWorkspacePath: string;
   defaultWorkspaceIdentity?: string;
@@ -1101,6 +1103,7 @@ function normalizeAutomationScheduleRule(
 export function AutomationEditView({
   editing,
   initialDraft,
+  initialTargetTaskId,
   defaultWorkspacePath,
   defaultWorkspaceIdentity,
   editingOriginKey,
@@ -1183,7 +1186,9 @@ export function AutomationEditView({
   // 「设为会话目标」段：执行截止（墙钟 ms，未来）、目标描述、承载会话（可选，不选=触发时新建会话）。
   const [deadlineMs, setDeadlineMs] = useState<number | undefined>(() => editing?.deadlineMs);
   const [objective, setObjective] = useState(() => editing?.objective ?? "");
-  const [targetTaskId, setTargetTaskId] = useState<string | undefined>(() => editing?.targetTaskId);
+  const [targetTaskId, setTargetTaskId] = useState<string | undefined>(
+    () => editing?.targetTaskId ?? initialTargetTaskId,
+  );
   // 目标项目 key(仅新建时可改;编辑锁定为 automation 所属项目)。
   const [workspaceKey, setWorkspaceKey] = useState<string | null>(null);
 
@@ -1277,7 +1282,7 @@ export function AutomationEditView({
       setEndAt(undefined);
       setDeadlineMs(undefined);
       setObjective("");
-      setTargetTaskId(undefined);
+      setTargetTaskId(initialTargetTaskId);
       setWorkspaceKey(
         reconcileAutomationWorkspaceSelectionKey(
           workspaceOptionsRef.current,
@@ -1290,7 +1295,7 @@ export function AutomationEditView({
         ),
       );
     }
-  }, [editing, initialDraft, defaultWorkspacePath, defaultWorkspaceIdentity]);
+  }, [editing, initialDraft, initialTargetTaskId, defaultWorkspacePath, defaultWorkspaceIdentity]);
 
   useEffect(() => {
     const nextTitle = resolveLocalizedAutomationCreateTitle({

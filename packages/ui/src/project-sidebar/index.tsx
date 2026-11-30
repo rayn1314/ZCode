@@ -145,11 +145,13 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
       mobileActiveTaskKey,
       onPin: pin,
       onOpenTaskFiles: openTaskFiles,
+      onOpenAutomations: props.onOpenAutomations,
     }),
     [
       props.isWebRemoteControl,
       props.workspacePath,
       props.workspaceIdentity,
+      props.onOpenAutomations,
       mobileActiveTaskKey,
       pin,
       openTaskFiles,

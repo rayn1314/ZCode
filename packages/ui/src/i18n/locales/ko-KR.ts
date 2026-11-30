@@ -3274,6 +3274,7 @@ const koKR: Record<string, string> = {
   "taskList.feedback": "문제 신고",
   "taskList.viewModelTrajectory": "모델 호출 기록 보기",
   "taskList.subagentConfig": "서브에이전트 설정",
+  "taskList.createAutomation": "이 대화의 예약 작업 만들기",
   "sessionSubagentConfig.title": "서브에이전트 설정",
   "sessionSubagentConfig.description":
     "이 대화에만 적용됩니다. 이후 실행되는 서브에이전트가 여기의 모델을 사용합니다.",

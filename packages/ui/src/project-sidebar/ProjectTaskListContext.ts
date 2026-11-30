@@ -8,4 +8,6 @@ export const ProjectTaskListContext = createContext<{
   mobileActiveTaskKey?: string | null;
   onOpenTaskFiles?: (task: ProjectTask, remoteSessionId?: string) => Promise<void>;
   onPin?: (task: ProjectTask, pinned: boolean, commit: () => Promise<unknown>) => Promise<void>;
+  /** 切到自动化主视图；行右键「为此对话创建定时任务」先写 pending 目标再调它。 */
+  onOpenAutomations?: () => void;
 }>({});
