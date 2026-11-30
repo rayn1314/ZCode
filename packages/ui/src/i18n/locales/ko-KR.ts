@@ -1827,6 +1827,7 @@ const koKR: Record<string, string> = {
   "sidePane.launcher.terminal": "명령을 실행하고 출력을 확인합니다.",
   "sidePane.launcher.browser": "웹사이트를 탐색하고 앱을 미리 봅니다.",
   "sidePane.launcher.developer-tools": "앱을 검사하고 디버그합니다.",
+  "sidePane.launcher.model-trajectory": "이 대화의 모델 요청과 응답을 확인합니다.",
   "sidePane.launcher.viewAllPlugins": "모든 플러그인 보기",
   "sidePane.launcher.empty": "아직 추천 앱 플러그인이 없습니다",
   "sidePane.openFile": "파일 열기",

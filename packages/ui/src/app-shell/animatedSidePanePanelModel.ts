@@ -7,6 +7,7 @@ export type OpenTabLauncherItemId =
   | "sites"
   | "selection-side-conversation"
   | "selection-side-conversation-history"
+  | "model-trajectory"
   | "files"
   | "review"
   | "terminal"
@@ -17,12 +18,14 @@ export function resolveOpenTabLauncherItemIds({
   developerToolsEnabled,
   hasReviewTab,
   canOpenSelectionSideConversation = false,
+  canOpenModelTrajectory = false,
   canOpenSites = false,
   supportsEmbeddedBrowser = true,
 }: {
   developerToolsEnabled: boolean;
   hasReviewTab: boolean;
   canOpenSelectionSideConversation?: boolean;
+  canOpenModelTrajectory?: boolean;
   canOpenSites?: boolean;
   supportsEmbeddedBrowser?: boolean;
 }): OpenTabLauncherItemId[] {
@@ -46,6 +49,11 @@ export function resolveOpenTabLauncherItemIds({
   if (canOpenSelectionSideConversation) {
     itemIds.push("selection-side-conversation");
     itemIds.push("selection-side-conversation-history");
+  }
+
+  // 调用轨迹按 task（sessionId）取数，草稿态没有任务可看，因此只在有 activeTaskId 时提供。
+  if (canOpenModelTrajectory) {
+    itemIds.push("model-trajectory");
   }
 
   if (developerToolsEnabled) {

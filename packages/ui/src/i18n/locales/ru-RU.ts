@@ -1863,6 +1863,7 @@ const ruRU: Record<string, string> = {
   "sidePane.launcher.terminal": "Выполнять команды и смотреть вывод.",
   "sidePane.launcher.browser": "Просматривать сайты и приложения.",
   "sidePane.launcher.developer-tools": "Инспектировать и отлаживать приложение.",
+  "sidePane.launcher.model-trajectory": "Просмотреть запросы и ответы модели в этом диалоге.",
   "sidePane.launcher.viewAllPlugins": "Все плагины",
   "sidePane.launcher.empty": "Рекомендуемых плагинов приложений пока нет",
   "sidePane.openFile": "Открыть файл",

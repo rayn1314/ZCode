@@ -2277,6 +2277,7 @@ const enUS: Record<string, string> = {
   "sidePane.launcher.terminal": "Run commands and view output.",
   "sidePane.launcher.browser": "Browse websites and preview apps.",
   "sidePane.launcher.developer-tools": "Inspect and debug the app.",
+  "sidePane.launcher.model-trajectory": "Inspect model requests and responses for this chat.",
   "sidePane.launcher.viewAllPlugins": "View all plugins",
   "sidePane.launcher.empty": "No recommended app plugins yet",
   "sidePane.openFile": "Open file",

@@ -132,6 +132,7 @@ import {
   MessageSquareTextIcon,
   PlusIcon,
   SquareTerminalIcon,
+  WaypointsIcon,
   type LucideIcon,
 } from "lucide-react";
 
@@ -360,6 +361,7 @@ export function AnimatedSidePanePanel({
   onOpenTerminalTab,
   onOpenReviewTab,
   onOpenSelectionSideConversation,
+  onOpenModelTrajectory,
   onLoadSelectionSideChatHistory,
   onOpenSelectionSideChatTab,
   onRevealGitFileInTree,
@@ -456,6 +458,8 @@ export function AnimatedSidePanePanel({
   onOpenTerminalTab: () => void;
   onOpenReviewTab: () => void;
   onOpenSelectionSideConversation: () => void;
+  /** 在侧栏打开当前任务（activeTaskId）的模型调用轨迹；无活动任务时启动器不展示该入口。 */
+  onOpenModelTrajectory?: () => void;
   /** 历史辅助对话查询（由宿主用 loadSelectionSideChatHistory 注入）；缺省时列表为空。 */
   onLoadSelectionSideChatHistory?: () => Promise<SelectionSideChatHistoryEntry[]>;
   /** 打开历史列表里选中的 child 会话（宿主按 activeTaskId 组装 tab）。 */
@@ -820,6 +824,13 @@ export function AnimatedSidePanePanel({
         void refreshSelectionSideChatHistory();
       },
     },
+    "model-trajectory": {
+      id: "model-trajectory",
+      label: intl.formatMessage({ id: "modelTrajectory.title" }),
+      description: intl.formatMessage({ id: "sidePane.launcher.model-trajectory" }),
+      icon: WaypointsIcon,
+      onOpen: () => onOpenModelTrajectory?.(),
+    },
     files: {
       id: "files",
       label: intl.formatMessage({ id: "fileManager.title" }),
@@ -858,6 +869,7 @@ export function AnimatedSidePanePanel({
   };
   const openTabLauncherItems: OpenTabLauncherItem[] = resolveOpenTabLauncherItemIds({
     canOpenSelectionSideConversation,
+    canOpenModelTrajectory: Boolean(activeTaskId && onOpenModelTrajectory),
     canOpenSites,
     developerToolsEnabled,
     hasReviewTab,

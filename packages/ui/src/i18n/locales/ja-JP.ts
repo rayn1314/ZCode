@@ -1885,6 +1885,7 @@ const jaJP: Record<string, string> = {
   "sidePane.launcher.terminal": "コマンドを実行して出力を確認します。",
   "sidePane.launcher.browser": "Web サイトを閲覧し、アプリをプレビューします。",
   "sidePane.launcher.developer-tools": "アプリを検査・デバッグします。",
+  "sidePane.launcher.model-trajectory": "この会話のモデル要求と応答を確認します。",
   "sidePane.launcher.viewAllPlugins": "すべてのプラグインを表示",
   "sidePane.launcher.empty": "おすすめのアプリプラグインはまだありません",
   "sidePane.openFile": "ファイルを開く",

@@ -251,6 +251,7 @@ export function App({
     handleCodeViewerFocusRequestApplied,
     handleOpenPluginMarket,
     handleOpenTerminalTab,
+    handleOpenModelTrajectory,
     handleOpenSubagentSession,
     handleOpenBackgroundBash,
     handleOpenSubagentDirectory,
@@ -1440,6 +1441,7 @@ export function App({
             handleCodeViewerFocusRequestApplied={handleCodeViewerFocusRequestApplied}
             handleOpenPluginMarket={handleOpenPluginMarket}
             handleOpenTerminalTab={handleOpenTerminalTabIfWritable}
+            handleOpenModelTrajectory={handleOpenModelTrajectory}
             handleToggleGit={handleToggleGitIfWritable}
             handleToggleSidePane={handleToggleSidePane}
             handleOpenBrowserUrl={handleOpenBrowserUrl}

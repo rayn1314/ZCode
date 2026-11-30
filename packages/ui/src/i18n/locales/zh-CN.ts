@@ -2100,6 +2100,7 @@ const zhCN: Record<string, string> = {
   "sidePane.launcher.terminal": "运行命令和查看输出。",
   "sidePane.launcher.browser": "浏览网页和预览应用。",
   "sidePane.launcher.developer-tools": "检查和调试应用。",
+  "sidePane.launcher.model-trajectory": "查看本次对话的模型请求与响应记录。",
   "sidePane.launcher.viewAllPlugins": "查看所有插件",
   "sidePane.launcher.empty": "暂无推荐的应用插件",
   "sidePane.openFile": "打开文件",

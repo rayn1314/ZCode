@@ -370,6 +370,7 @@ export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackS
   handleCodeViewerFocusRequestApplied: (tabId: string, requestId: string) => void;
   handleOpenPluginMarket: () => void;
   handleOpenTerminalTab: () => void;
+  handleOpenModelTrajectory: (params: { taskId: string; title?: string | null }) => void;
   handleToggleGit: () => void;
   handleOpenGitReview: (sourceId?: GitChangeSourceId) => void;
   handleToggleSidePane: () => void;

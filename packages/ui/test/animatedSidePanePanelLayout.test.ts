@@ -154,6 +154,23 @@ describe("AnimatedSidePanePanel layout", () => {
     ).toEqual(["files", "browser", "terminal", "review"]);
   });
 
+  it("adds the model trajectory launcher only when an active task can be read", () => {
+    expect(
+      resolveOpenTabLauncherItemIds({
+        canOpenModelTrajectory: true,
+        developerToolsEnabled: false,
+        hasReviewTab: false,
+      }),
+    ).toEqual(["files", "browser", "terminal", "review", "model-trajectory"]);
+    expect(
+      resolveOpenTabLauncherItemIds({
+        canOpenModelTrajectory: false,
+        developerToolsEnabled: false,
+        hasReviewTab: false,
+      }),
+    ).toEqual(["files", "browser", "terminal", "review"]);
+  });
+
   it("hides the side conversation entry without an active task and on mobile", () => {
     expect(
       shouldOfferSelectionSideConversation({

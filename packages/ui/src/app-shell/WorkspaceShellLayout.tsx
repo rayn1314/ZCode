@@ -442,6 +442,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   handleCodeViewerFocusRequestApplied,
   handleOpenPluginMarket,
   handleOpenTerminalTab,
+  handleOpenModelTrajectory,
   handleToggleGit,
   handleOpenGitReview,
   handleToggleSidePane,
@@ -2251,6 +2252,10 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       });
     }
   }, [activeTaskId, workspaceKey]);
+  const handleOpenModelTrajectoryLauncher = useCallback(() => {
+    if (!activeTaskId) return;
+    handleOpenModelTrajectory({ taskId: activeTaskId });
+  }, [activeTaskId, handleOpenModelTrajectory]);
   const handleOpenSelectionSideChatHistoryTab = useCallback(
     (childSessionId: string) => {
       if (!activeTaskId) return;
@@ -2382,6 +2387,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       onOpenTerminalTab={handleOpenTerminalTab}
       onOpenReviewTab={handleToggleGit}
       onOpenSelectionSideConversation={handleOpenSelectionSideConversationLauncher}
+      onOpenModelTrajectory={handleOpenModelTrajectoryLauncher}
       onLoadSelectionSideChatHistory={handleLoadSelectionSideChatHistory}
       onOpenSelectionSideChatTab={handleOpenSelectionSideChatHistoryTab}
       onRevealGitFileInTree={handleRevealGitFileInTree}

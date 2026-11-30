@@ -52,9 +52,13 @@ UI 层：
 
 - 入口：`TaskActionMenuContent.tsx` 新增「查看调用轨迹」项，经 `TaskListItemContextMenu` →
   `TaskListItem`（任务列表）与 `WorkspaceHeaderSections`（Header）两处接入。
+- 固定入口：右侧栏「新标签页」启动器提供「模型调用轨迹」，等价于对当前对话执行右键菜单的
+  「查看调用轨迹」。该入口按 `activeTaskId` 取数，只在有活动对话时出现；草稿态（无 task）
+  不展示，也不允许壳层自行拼 taskId。
 - 桥接：`store/modelTrajectoryStore.ts` 单例 store + `hooks/useModelTrajectoryOpenBridge.ts`。
   菜单深处通过 store 发起「打开轨迹」请求；目标 workspace 的 `useAppPanels` 订阅，按 `workspaceKey`
   匹配后打开侧边栏 tab，避免把回调贯穿整棵任务列表树，也避免多 workspace 实例串开。
+  启动器入口走 `useAppPanels` 直接暴露的 `handleOpenModelTrajectory`，不经过 store。
 - 侧边栏 tab：`lib/workspaceSidePane.ts` 新增 `model-trajectory` tab 类型与 `openModelTrajectorySidePane`；
   `app-shell/AnimatedSidePanePanel.tsx` 渲染 `ModelTrajectoryPane`；
   `app-shell/SidePaneTabTrigger.tsx` / `SidePaneTabOverview.tsx` 补图标与标题。

@@ -14,6 +14,7 @@ import {
 } from "#e2e/helpers/v4-conversation";
 
 const paths = getE2EAppDataPaths();
+const SIDE_PANE_TOGGLE_SELECTOR = '[data-testid="side-pane-toggle"]';
 const LONG_MARKER = "E2E_TRJ07_VIRTUAL_FOLDED_TARGET";
 const SEARCH_MARKER = "E2E_TRJ06_SHARED_MATCH";
 const DELTA_MARKER = "E2E_TRJ02_DELTA_USER";
@@ -55,6 +56,9 @@ describe("模型调用轨迹查看器 E2E", () => {
 
     await seedTrajectory(taskId, actualTrajectoryFile.filePath);
     await seedUnreadableTrajectoryCandidate(actualTrajectoryFile.filePath);
+    // 固定入口：右侧栏「新标签页」启动器与右键菜单必须落到同一个 model-trajectory tab。
+    await openTrajectoryThroughLauncher();
+    await waitForTrajectory();
     await openTrajectoryThroughTaskMenu(taskId);
     await waitForTrajectory();
 
@@ -422,6 +426,29 @@ function createRecord(taskId: string, index: number) {
         ? { name: "ProviderError", message: "E2E_TRJ02_RECORD_ERROR", stack: "stack:2:1" }
         : undefined,
   };
+}
+
+async function openTrajectoryThroughLauncher(): Promise<void> {
+  // 侧栏收起时没有 tab 栏，先展开，才能点到“新增标签”。
+  const add = await $("[data-side-pane-add-trigger]");
+  if (!(await add.isDisplayed())) {
+    await $(SIDE_PANE_TOGGLE_SELECTOR).click();
+  }
+  await add.waitForClickable({ timeout: 15_000 });
+  await add.click();
+  const item = await $('[data-state="active"] [data-side-pane-open-tab-item="model-trajectory"]');
+  await item.waitForClickable({ timeout: 15_000 });
+  await item.click();
+  await browser.waitUntil(
+    async () =>
+      browser.execute(() => {
+        const activeTab = document.querySelector<HTMLElement>(
+          '[data-side-pane-tab-id][data-state="active"]',
+        );
+        return activeTab?.dataset.sidePaneTabId?.startsWith("model-trajectory:") ?? false;
+      }),
+    { timeout: 30_000, timeoutMsg: "启动器没有打开 model-trajectory tab" },
+  );
 }
 
 async function openTrajectoryThroughTaskMenu(taskId: string) {
