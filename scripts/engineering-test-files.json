@@ -195,6 +195,7 @@
   "packages/ui/test/automationManagementStorePendingCreateTarget.test.ts",
   "packages/ui/test/automationReservableStartPlan.test.ts",
   "packages/ui/test/automationWaitingEntitlement.test.ts",
+  "packages/ui/test/favoriteModels.test.ts",
   "packages/ui/test/legacyGoalScopeAndBadge.test.ts",
   "packages/ui/test/sourceServerClonePresentation.test.ts",
   "packages/web/test/viteConfigLoad.test.ts",

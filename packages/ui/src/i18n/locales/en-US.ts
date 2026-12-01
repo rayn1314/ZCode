@@ -5451,6 +5451,8 @@ const enUS: Record<string, string> = {
   "settings.modelProvider.modelDefaultsLoaded": "Smart configuration matched for this model",
   "settings.modelProvider.modelConfigIncomplete": "Model configuration is incomplete",
   "settings.modelProvider.models": "Model list",
+  "settings.modelProvider.favoriteModelAction": "Add to favorites",
+  "settings.modelProvider.unfavoriteModelAction": "Remove from favorites",
   "settings.modelProvider.modelsEmpty": "No models are configured. Add a model to use it in chat.",
   "settings.modelProvider.addModel": "Add model",
   "settings.modelProvider.fetchModels": "Fetch models",
@@ -7278,6 +7280,9 @@ const enUS: Record<string, string> = {
   "chat.toolbar.combined.effort": "Effort",
   "chat.toolbar.combined.selectModel": "Select model",
   "chat.toolbar.model.label": "Choose model",
+  "chat.toolbar.model.favoriteGroup": "Favorite models",
+  "chat.toolbar.model.favoriteAction": "Add to favorites",
+  "chat.toolbar.model.unfavoriteAction": "Remove from favorites",
   "chat.toolbar.draftConfigWriteFailed": "Failed to update configuration. Please try again.",
   "chat.toolbar.model.description":
     "Choose the model used by this task. The shortcut opens the model menu.",

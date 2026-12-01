@@ -44,6 +44,7 @@ import {
   ChevronDownIcon,
   LoaderCircle,
   PackageIcon,
+  StarIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -212,6 +213,12 @@ interface ModelConfigSelectProps {
    * 缺省即无。
    */
   leadingItems?: readonly ModelSelectGroupItem[];
+  favoriteIds?: ReadonlySet<string>;
+  onToggleFavorite?: (value: string) => void;
+  favoriteLabels?: {
+    add: string;
+    remove: string;
+  };
   /** 触发器里标签之后的小徽标（如「会话模型」「不可用」）；缺省即无。 */
   triggerBadge?: ReactNode;
 }
@@ -256,6 +263,9 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
   contentSide = "top",
   contentAlign = "start",
   leadingItems,
+  favoriteIds,
+  onToggleFavorite,
+  favoriteLabels,
   triggerBadge,
 }: ModelConfigSelectProps) {
   const presentation = useRef({ composerOptions, modelGroups, normalizedValue, triggerLabel });
@@ -375,6 +385,39 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
     (item: ModelSelectGroupItem) => {
       const itemLocked = isItemLocked(item.value);
       const itemSelected = item.value === normalizedValue;
+      const itemFavorite = Boolean(favoriteIds?.has(item.value));
+      const favoriteLabel = favoriteLabels
+        ? itemFavorite
+          ? favoriteLabels.remove
+          : favoriteLabels.add
+        : item.name;
+      const favoriteButton = onToggleFavorite ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          className={cn(
+            "shrink-0 rounded-full text-foreground-subtlest hover:bg-transparent hover:text-foreground-subtle focus-visible:border-border",
+            itemFavorite && "text-warning hover:text-warning",
+          )}
+          aria-label={favoriteLabel}
+          title={favoriteLabel}
+          aria-pressed={itemFavorite}
+          disabled={Boolean(pending) || itemLocked}
+          data-model-favorite-value={item.value}
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onToggleFavorite(item.value);
+          }}
+        >
+          <StarIcon aria-hidden="true" className={cn("size-3.5", itemFavorite && "fill-current")} />
+        </Button>
+      ) : null;
       // React 的 key 不能跟随 props spread 传入，否则开发环境会在 CDP console 报警。
       const itemKey = item.key;
       const commonProps = {
@@ -420,6 +463,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
               </Tooltip>
             </TooltipProvider>
           ) : null}
+          {!composerOptions ? favoriteButton : null}
           {itemLocked && itemSelected ? (
             <CheckIcon className="size-4 text-foreground-subtle" />
           ) : null}
@@ -428,35 +472,41 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
 
       if (composerOptions) {
         return (
-          <RovingFocusGroup.Item
-            key={itemKey}
-            asChild
-            active={itemSelected}
-            focusable={!pending && !itemLocked}
-          >
-            <button
-              {...commonProps}
-              type="button"
-              role="option"
-              aria-selected={itemSelected}
-              aria-disabled={itemLocked || Boolean(pending)}
-              className={cn(
-                "relative flex w-full min-h-8 items-center gap-2 rounded-md py-1.5 pl-2 pr-8 text-left text-ui-base outline-none hover:bg-menu-hover focus-visible:bg-menu-hover disabled:pointer-events-none",
-                itemLocked && "cursor-not-allowed text-foreground-subtlest",
-              )}
-              onClick={() => {
-                if (!itemLocked && !pending) handleModelValueChange(item.value);
-              }}
+          <div key={itemKey} className="relative flex w-full items-center">
+            <RovingFocusGroup.Item
+              asChild
+              active={itemSelected}
+              focusable={!pending && !itemLocked}
             >
-              {content}
-              {itemSelected && !itemLocked ? (
-                <CheckIcon
-                  aria-hidden="true"
-                  className="absolute right-2 size-4 text-foreground-subtle"
-                />
-              ) : null}
-            </button>
-          </RovingFocusGroup.Item>
+              <button
+                {...commonProps}
+                type="button"
+                role="option"
+                aria-selected={itemSelected}
+                aria-disabled={itemLocked || Boolean(pending)}
+                className={cn(
+                  "relative flex w-full min-h-8 items-center gap-2 rounded-md py-1.5 pl-2 text-left text-ui-base outline-none hover:bg-menu-hover focus-visible:bg-menu-hover disabled:pointer-events-none",
+                  favoriteButton ? "pr-14" : "pr-8",
+                  itemLocked && "cursor-not-allowed text-foreground-subtlest",
+                )}
+                onClick={() => {
+                  if (!itemLocked && !pending) handleModelValueChange(item.value);
+                }}
+              >
+                {content}
+                {itemSelected && !itemLocked ? (
+                  <CheckIcon
+                    aria-hidden="true"
+                    className={cn(
+                      "absolute size-4 text-foreground-subtle",
+                      favoriteButton ? "right-8" : "right-2",
+                    )}
+                  />
+                ) : null}
+              </button>
+            </RovingFocusGroup.Item>
+            {favoriteButton ? <div className="absolute right-1">{favoriteButton}</div> : null}
+          </div>
         );
       }
 
@@ -478,7 +528,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
           key={itemKey}
           {...commonProps}
           value={item.value}
-          className="min-h-8 gap-2 pl-2 pr-8 text-ui-base"
+          className={cn("min-h-8 gap-2 pl-2 text-ui-base", favoriteButton ? "pr-14" : "pr-8")}
           onSelect={() => {
             handleModelValueChange(item.value);
             handlePopoverOpenChange(false);
@@ -490,11 +540,14 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
     },
     [
       composerOptions,
+      favoriteIds,
+      favoriteLabels,
       handleModelValueChange,
       handlePopoverOpenChange,
       isItemLocked,
       lockReasonMessage,
       normalizedValue,
+      onToggleFavorite,
       pending,
     ],
   );

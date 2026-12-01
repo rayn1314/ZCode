@@ -4936,6 +4936,8 @@ const jaJP: Record<string, string> = {
   "settings.modelProvider.modelDefaultsLoaded": "このモデルのスマート構成が適用されました",
   "settings.modelProvider.modelConfigIncomplete": "モデルの構成が不完全です",
   "settings.modelProvider.models": "モデル一覧",
+  "settings.modelProvider.favoriteModelAction": "お気に入りに追加",
+  "settings.modelProvider.unfavoriteModelAction": "お気に入りから削除",
   "settings.modelProvider.modelsEmpty":
     "モデルが構成されていません。モデルを追加すると、チャットで使用できます。",
   "settings.modelProvider.addModel": "モデルを追加",
@@ -6443,6 +6445,9 @@ const jaJP: Record<string, string> = {
   "chat.toolbar.combined.effort": "強度",
   "chat.toolbar.combined.selectModel": "モデルを選択",
   "chat.toolbar.model.label": "モデルを選択",
+  "chat.toolbar.model.favoriteGroup": "よく使うモデル",
+  "chat.toolbar.model.favoriteAction": "お気に入りに追加",
+  "chat.toolbar.model.unfavoriteAction": "お気に入りから削除",
   "chat.toolbar.draftConfigWriteFailed": "構成の更新に失敗しました。もう一度お試しください。",
   "chat.toolbar.model.description":
     "このタスクで使用するモデルを選択します。ショートカットでモデルメニューを開けます。",

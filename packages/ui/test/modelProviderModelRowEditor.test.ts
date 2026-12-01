@@ -26,6 +26,8 @@ import {
   ProviderModelsSection,
 } from "@/settings/model-provider-section/ProviderCardSections.js";
 import { ModelRowInput } from "@/settings/model-provider-section/ProviderFormControls.js";
+import { FAVORITE_MODELS_STORAGE_KEY } from "@/lib/modelSelectionGroups.js";
+import { encodeCustomModelValue } from "@/lib/zcodeCustomModelValue.js";
 import { confirmAndDeleteModelProvider } from "@/settings/model-provider-section/modelProviderActions.js";
 import {
   createProviderModelDraftValues,
@@ -74,6 +76,8 @@ vi.mock("@/i18n/IntlProvider.js", () => ({
           "settings.modelProvider.modelApiFormat.openaiCompatible": "OpenAI Compatible",
           "settings.modelProvider.modelApiFormat.openaiResponses": "OpenAI Responses",
           "settings.modelProvider.models": "模型列表",
+          "settings.modelProvider.favoriteModelAction": "收藏模型",
+          "settings.modelProvider.unfavoriteModelAction": "取消收藏",
           "settings.modelProvider.modelsEmpty": "当前没有配置模型，添加模型后可在聊天中使用。",
           "settings.modelProvider.testModel": "测试模型",
           "settings.modelProvider.testModel.connectingWithIdentity":
@@ -204,6 +208,35 @@ function createProvider(
 }
 
 describe("ProviderModelsSection compact model rows", () => {
+  it("模型行星标只更新本机收藏，不提交模型草稿", () => {
+    window.localStorage.clear();
+    const onModelCommit = vi.fn();
+    render(
+      createElement(ProviderModelsSection, {
+        providerId: "provider-demo",
+        models: [createModelProviderModelConfig({ id: "model-a" })],
+        onModelCommit,
+        onDeleteModel: vi.fn(),
+        onAddModel: vi.fn(),
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "收藏模型" }));
+    expect(screen.getByRole("button", { name: "取消收藏" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(JSON.parse(window.localStorage.getItem(FAVORITE_MODELS_STORAGE_KEY) ?? "[]")).toEqual([
+      encodeCustomModelValue("provider-demo", "model-a"),
+    ]);
+    expect(onModelCommit).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "取消收藏" }));
+    expect(screen.getByRole("button", { name: "收藏模型" }).getAttribute("aria-pressed")).toBe(
+      "false",
+    );
+    expect(onModelCommit).not.toHaveBeenCalled();
+    window.localStorage.clear();
+  });
   it.each(["individual-coding-plan", "team-coding-plan", "start-plan", "manual", "standard"])(
     "设置页共享视觉标判断，连接=%s",
     (mode) => {

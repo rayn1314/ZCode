@@ -4817,6 +4817,8 @@ const koKR: Record<string, string> = {
   "settings.modelProvider.modelDefaultsLoaded": "이 모델에 대한 스마트 구성이 매칭되었습니다",
   "settings.modelProvider.modelConfigIncomplete": "모델 구성이 완전하지 않습니다",
   "settings.modelProvider.models": "모델 목록",
+  "settings.modelProvider.favoriteModelAction": "즐겨찾기에 추가",
+  "settings.modelProvider.unfavoriteModelAction": "즐겨찾기에서 삭제",
   "settings.modelProvider.modelsEmpty":
     "구성된 모델이 없습니다. 채팅에서 사용하려면 모델을 추가하세요.",
   "settings.modelProvider.addModel": "모델 추가",
@@ -6291,6 +6293,9 @@ const koKR: Record<string, string> = {
   "chat.toolbar.combined.effort": "강도",
   "chat.toolbar.combined.selectModel": "모델 선택",
   "chat.toolbar.model.label": "모델 선택",
+  "chat.toolbar.model.favoriteGroup": "자주 쓰는 모델",
+  "chat.toolbar.model.favoriteAction": "즐겨찾기에 추가",
+  "chat.toolbar.model.unfavoriteAction": "즐겨찾기에서 삭제",
   "chat.toolbar.draftConfigWriteFailed": "구성을 업데이트하지 못했습니다. 다시 시도하세요.",
   "chat.toolbar.model.description":
     "이 작업에 사용할 모델을 선택합니다. 단축키로 모델 메뉴를 열 수 있습니다.",

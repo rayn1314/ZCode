@@ -49,6 +49,8 @@ export interface ComposerModelOptions {
   levels: readonly { value: string; label: string }[];
   value: string;
   onValueChange: (value: string) => void;
+  /** 只浏览收藏模型，不触发供应商连接切换。 */
+  favoriteGroupKey?: string;
 }
 
 export function getComposerThoughtDisplay(options: ComposerModelOptions) {
@@ -172,7 +174,9 @@ export function ComposerModelMenu({
           options.providerMenu
             ? menuGroups.find(
                 (candidate) =>
-                  !candidate.connection && !candidate.key.startsWith("registry-provider:account:"),
+                  candidate.key !== options.favoriteGroupKey &&
+                  !candidate.connection &&
+                  !candidate.key.startsWith("registry-provider:account:"),
               )?.key
             : undefined
         }
@@ -182,6 +186,10 @@ export function ComposerModelMenu({
         onSelect={(candidate) => {
           setSearch({ groupKey: candidate.key, query: "" });
           if (options.providerMenu) {
+            if (candidate.key === options.favoriteGroupKey) {
+              setBrowse({ key: candidate.key, selection: normalizedValue });
+              return;
+            }
             options.providerMenu.onSelect(candidate as ComposerPlanGroup);
             return;
           }

@@ -64,6 +64,8 @@ import { SortableProviderModelList } from "@/settings/model-provider-section/Sor
 import { useProviderModelDraft } from "@/settings/model-provider-section/useProviderModelDraft.js";
 import { ProviderLogo } from "@/settings/model-provider-section/ProviderLogo.js";
 import { ProviderModelFetchDialog } from "@/settings/model-provider-section/ProviderModelFetchDialog.js";
+import { useFavoriteModels } from "@/lib/modelSelectionGroups.js";
+import { encodeCustomModelValue } from "@/lib/zcodeCustomModelValue.js";
 
 export {
   resolveProviderConnectionApiFormatDisplayLabel,
@@ -558,6 +560,7 @@ export function ProviderModelsSection({
   apiFormat?: ProviderApiType;
 }) {
   const { intl } = useZCodeIntl();
+  const { favoriteIds, toggleFavorite } = useFavoriteModels();
   const { providerSettingsService } = useServices();
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [fetchDialogOpen, setFetchDialogOpen] = useState(false);
@@ -734,6 +737,10 @@ export function ProviderModelsSection({
                       );
                     }}
                     onTest={onTestModel}
+                    favorite={favoriteIds.has(encodeCustomModelValue(providerId, model.modelId))}
+                    onToggleFavorite={() =>
+                      toggleFavorite(encodeCustomModelValue(providerId, model.modelId))
+                    }
                   />
                   {!completeProperties && (
                     <div className="px-3 pb-2 text-ui-sm text-destructive">

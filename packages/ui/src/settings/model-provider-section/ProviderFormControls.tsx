@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { ProviderSettingsFormModel } from "@/lib/providerSettingsFormTypes.js";
 import type { ModelConnectivityResult } from "@zcode/shared";
-import { LoaderCircle, Trash2, Unplug } from "lucide-react";
+import { LoaderCircle, StarIcon, Trash2, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { ModelInputCapabilityBadge } from "@/components/ModelInputCapabilityBadge.js";
 import { Switch } from "@/components/ui/switch.js";
@@ -27,6 +27,8 @@ export function ModelRowInput({
   onDelete,
   onEnabledChange,
   onTest,
+  favorite = false,
+  onToggleFavorite,
 }: {
   model: ProviderSettingsFormModel;
   providerId: string;
@@ -44,6 +46,8 @@ export function ModelRowInput({
   onDelete?: () => void;
   onEnabledChange?: (enabled: boolean) => void;
   onTest?: (model: string) => Promise<ModelConnectivityResult>;
+  favorite?: boolean;
+  onToggleFavorite?: () => void;
 }) {
   const { intl, locale } = useZCodeIntl();
   const { showFeedback } = useProviderDetailFeedback();
@@ -241,6 +245,11 @@ export function ModelRowInput({
     { id: "settings.modelProvider.contextWindowBadgeLabel" },
     { value: contextWindowLabel },
   );
+  const favoriteLabel = intl.formatMessage({
+    id: favorite
+      ? "settings.modelProvider.unfavoriteModelAction"
+      : "settings.modelProvider.favoriteModelAction",
+  });
 
   return (
     <div className="space-y-2 px-3 py-2">
@@ -267,6 +276,27 @@ export function ModelRowInput({
             <ModelInputCapabilityBadge />
           ) : null}
         </div>
+        {onToggleFavorite ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className={`shrink-0 p-0 ${favorite ? "text-warning" : "text-foreground-subtle"}`}
+            data-no-model-drag
+            aria-label={favoriteLabel}
+            title={favoriteLabel}
+            aria-pressed={favorite}
+            onMouseDown={(event) => {
+              event.preventDefault();
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleFavorite();
+            }}
+          >
+            <StarIcon aria-hidden="true" className={`size-3.5 ${favorite ? "fill-current" : ""}`} />
+          </Button>
+        ) : null}
         {shouldShowTestButton ? (
           <Button
             type="button"

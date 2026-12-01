@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import {
   BUILTIN_MODEL_PROVIDER_IDS,
   isZCodeAgentProvider,
@@ -7,9 +8,144 @@ import {
   type ZCodeProvider,
 } from "@zcode/shared";
 import type { ModelSelectionView } from "@zcode/services";
-import type { ModelSelectGroup } from "@/ModelConfigSelect.js";
+import type { ModelSelectGroup, ModelSelectGroupItem } from "@/ModelConfigSelect.js";
+import type { BrowserStorageLike } from "@/lib/browserEnvironment.js";
+import { getSafeLocalStorage } from "@/lib/browserEnvironment.js";
 import { decodeCustomModelValue, encodeCustomModelValue } from "@/lib/zcodeCustomModelValue.js";
 import { shouldShowModelVisionBadge } from "@/lib/modelVisionBadge.js";
+
+export const FAVORITE_MODELS_STORAGE_KEY = "zcode-favorite-models";
+export const FAVORITE_MODEL_GROUP_KEY = "favorite-models";
+
+function normalizeFavoriteModelIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [
+    ...new Set(
+      value
+        .filter((entry): entry is string => typeof entry === "string")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0),
+    ),
+  ];
+}
+
+export function readFavoriteModelIds(
+  storage: BrowserStorageLike | null = getSafeLocalStorage(),
+): ReadonlySet<string> {
+  let rawValue: string | null = null;
+  try {
+    rawValue = storage?.getItem(FAVORITE_MODELS_STORAGE_KEY) ?? null;
+  } catch {
+    rawValue = null;
+  }
+  if (!rawValue) return new Set();
+
+  try {
+    return new Set(normalizeFavoriteModelIds(JSON.parse(rawValue)));
+  } catch {
+    return new Set();
+  }
+}
+
+export function persistFavoriteModelIds(
+  favoriteModelIds: ReadonlySet<string>,
+  storage: BrowserStorageLike | null = getSafeLocalStorage(),
+): void {
+  try {
+    storage?.setItem(
+      FAVORITE_MODELS_STORAGE_KEY,
+      JSON.stringify(normalizeFavoriteModelIds([...favoriteModelIds])),
+    );
+  } catch {
+    // 受限浏览器或 SSR 测试里 storage 可能不可写；收藏仍保留到当前页面结束。
+  }
+}
+
+const EMPTY_FAVORITE_MODEL_IDS: ReadonlySet<string> = new Set();
+let favoriteModelIdsSnapshot: ReadonlySet<string> | null = null;
+const favoriteModelListeners = new Set<() => void>();
+let storageListenerAttached = false;
+
+function getFavoriteModelIdsSnapshot(): ReadonlySet<string> {
+  favoriteModelIdsSnapshot ??= readFavoriteModelIds();
+  return favoriteModelIdsSnapshot;
+}
+
+function notifyFavoriteModelListeners(): void {
+  for (const listener of favoriteModelListeners) listener();
+}
+
+function handleFavoriteModelsStorage(event: StorageEvent): void {
+  if (event.key !== null && event.key !== FAVORITE_MODELS_STORAGE_KEY) return;
+  favoriteModelIdsSnapshot = readFavoriteModelIds();
+  notifyFavoriteModelListeners();
+}
+
+export function subscribeFavoriteModels(listener: () => void): () => void {
+  favoriteModelListeners.add(listener);
+  if (!storageListenerAttached && typeof window !== "undefined") {
+    window.addEventListener("storage", handleFavoriteModelsStorage);
+    storageListenerAttached = true;
+  }
+  return () => {
+    favoriteModelListeners.delete(listener);
+    if (
+      favoriteModelListeners.size === 0 &&
+      storageListenerAttached &&
+      typeof window !== "undefined"
+    ) {
+      window.removeEventListener("storage", handleFavoriteModelsStorage);
+      storageListenerAttached = false;
+    }
+  };
+}
+
+export function toggleFavoriteModel(value: string): void {
+  const normalizedValue = value.trim();
+  if (!normalizedValue) return;
+  const current = getFavoriteModelIdsSnapshot();
+  const next = new Set(current);
+  if (next.has(normalizedValue)) next.delete(normalizedValue);
+  else next.add(normalizedValue);
+  persistFavoriteModelIds(next);
+  favoriteModelIdsSnapshot = next;
+  notifyFavoriteModelListeners();
+}
+
+export function useFavoriteModels(): {
+  favoriteIds: ReadonlySet<string>;
+  toggleFavorite: (value: string) => void;
+} {
+  const favoriteIds = useSyncExternalStore(
+    subscribeFavoriteModels,
+    getFavoriteModelIdsSnapshot,
+    () => EMPTY_FAVORITE_MODEL_IDS,
+  );
+  return { favoriteIds, toggleFavorite: toggleFavoriteModel };
+}
+
+export function buildFavoriteModelSelectGroup(
+  groups: readonly ModelSelectGroup[],
+  favoriteIds: ReadonlySet<string>,
+  label: string,
+): ModelSelectGroup | null {
+  const seen = new Set<string>();
+  const items: ModelSelectGroupItem[] = [];
+  for (const group of groups) {
+    for (const item of group.items) {
+      if (!favoriteIds.has(item.value) || seen.has(item.value)) continue;
+      seen.add(item.value);
+      items.push(item);
+    }
+  }
+  if (items.length === 0) return null;
+  return {
+    key: FAVORITE_MODEL_GROUP_KEY,
+    label,
+    directItems: true,
+    items,
+  };
+}
 
 export interface ModelProviderGroupLabelOptions {
   apiKeyLabel?: string;

@@ -86,6 +86,7 @@ import {
   buildComposerPlanGroups,
   composerConnectionKey,
   chooseConnectionModel,
+  type ComposerPlanGroup,
 } from "@/lib/composerPlanGroups.js";
 import { useZCodeStoreWithDefault } from "@/store/StoreProvider.js";
 import { useSettings } from "@/hooks/useSettingService.js";
@@ -104,7 +105,12 @@ import { logger } from "@/logger.js";
 import { useCodingPlanUpgradeDialog } from "@/settings/CodingPlanUpgradeDialogProvider.js";
 import { useCodingPlanEntitlements } from "@/settings/model-provider-section/useCodingPlanEntitlements.js";
 import { decodeCustomModelValue, encodeCustomModelValue } from "@/lib/zcodeCustomModelValue.js";
-import { buildRegistryModelSelectGroups } from "@/lib/modelSelectionGroups.js";
+import {
+  FAVORITE_MODEL_GROUP_KEY,
+  buildFavoriteModelSelectGroup,
+  buildRegistryModelSelectGroups,
+  useFavoriteModels,
+} from "@/lib/modelSelectionGroups.js";
 import {
   buildCodingPlanUsageSources,
   type CodingPlanUsageSource,
@@ -480,6 +486,7 @@ function V4ComposerModelControlsImpl({
   modelGuide = null,
 }: V4ComposerToolbarProps) {
   const { intl, locale } = useZCodeIntl();
+  const { favoriteIds, toggleFavorite } = useFavoriteModels();
   const { openCodingPlanUpgrade } = useCodingPlanUpgradeDialog();
   const displayProvider = provider ?? ZCODE_AGENT_PROVIDER;
   // 配置面读取：workspace 缺省目录（taskId=null），不读旧会话态。
@@ -898,10 +905,24 @@ function V4ComposerModelControlsImpl({
     }),
     [intl],
   );
+  const favoriteModelGroupLabel = intl.formatMessage({
+    id: "chat.toolbar.model.favoriteGroup",
+  });
+  const favoriteLabels = useMemo(
+    () => ({
+      add: intl.formatMessage({ id: "chat.toolbar.model.favoriteAction" }),
+      remove: intl.formatMessage({ id: "chat.toolbar.model.unfavoriteAction" }),
+    }),
+    [intl],
+  );
   const modelSelectGroups = useMemo<ModelSelectGroup[]>(() => {
     if (!modelSelectionView) return [];
     return buildRegistryModelSelectGroups(displayProvider, modelSelectionView, modelGroupLabels);
   }, [displayProvider, modelGroupLabels, modelSelectionView]);
+  const favoriteModelGroup = useMemo(
+    () => buildFavoriteModelSelectGroup(modelSelectGroups, favoriteIds, favoriteModelGroupLabel),
+    [favoriteIds, favoriteModelGroupLabel, modelSelectGroups],
+  );
 
   // 修复：恢复「管理模型」入口（老版 onManageModels = 打开设置页并定位模型供应商区）。
   const handleOpenModelProviderSettings = useCallback(() => {
@@ -1040,25 +1061,25 @@ function V4ComposerModelControlsImpl({
     ],
   );
 
-  const planGroups = useMemo(
-    () =>
-      buildComposerPlanGroups(
-        modelSelectGroups,
-        subscribedTeamProducts,
-        providerSettingsView,
-        displayProvider,
-        modelGroupLabels,
-        sharedSettings?.providerFamilyConnectionSelections,
-      ),
-    [
+  const planGroups = useMemo<ComposerPlanGroup[]>(() => {
+    const groups = buildComposerPlanGroups(
       modelSelectGroups,
       subscribedTeamProducts,
       providerSettingsView,
       displayProvider,
       modelGroupLabels,
       sharedSettings?.providerFamilyConnectionSelections,
-    ],
-  );
+    );
+    return favoriteModelGroup ? [favoriteModelGroup, ...groups] : groups;
+  }, [
+    displayProvider,
+    favoriteModelGroup,
+    modelGroupLabels,
+    modelSelectGroups,
+    providerSettingsView,
+    sharedSettings?.providerFamilyConnectionSelections,
+    subscribedTeamProducts,
+  ]);
   const connectionSwitch = useComposerConnectionSwitch({
     scopeId: sessionId ?? undefined,
     onPendingChange: onConnectionPendingChange,
@@ -1093,6 +1114,7 @@ function V4ComposerModelControlsImpl({
       // 团队共用模型 value；当前过期行隐藏后，不能误选另一团队并阻止用户点击它。
       planGroups.find(
         (group) =>
+          group.key !== FAVORITE_MODEL_GROUP_KEY &&
           group.connection?.selection?.kind !== "team-coding-plan" &&
           group.items.some((item) => item.value === normalizedModelValue),
       )?.key);
@@ -1220,8 +1242,10 @@ function V4ComposerModelControlsImpl({
         })) ?? [],
       value: String(thoughtOption?.currentValue ?? ""),
       onValueChange: handleThoughtValueChange,
+      favoriteGroupKey: favoriteModelGroup ? FAVORITE_MODEL_GROUP_KEY : undefined,
     }),
     [
+      favoriteModelGroup,
       planGroups,
       selectedPlanKey,
       connectionSwitch.pending,
@@ -1378,6 +1402,9 @@ function V4ComposerModelControlsImpl({
           })}
           isItemLocked={isModelOptionLocked}
           onValueChange={handleModelValueChange}
+          favoriteIds={favoriteIds}
+          onToggleFavorite={toggleFavorite}
+          favoriteLabels={favoriteLabels}
           pending={modelSelectionPending || connectionSwitch.pending}
           disabled={
             disabled ||

@@ -4921,6 +4921,8 @@ const ruRU: Record<string, string> = {
   "settings.modelProvider.modelDefaultsLoaded": "Для этой модели подобрана умная настройка",
   "settings.modelProvider.modelConfigIncomplete": "Конфигурация модели неполная",
   "settings.modelProvider.models": "Список моделей",
+  "settings.modelProvider.favoriteModelAction": "Добавить в избранное",
+  "settings.modelProvider.unfavoriteModelAction": "Удалить из избранного",
   "settings.modelProvider.modelsEmpty":
     "Модели не настроены. Добавьте модель, чтобы использовать её в чате.",
   "settings.modelProvider.addModel": "Добавить модель",
@@ -6421,6 +6423,9 @@ const ruRU: Record<string, string> = {
   "chat.toolbar.combined.effort": "Рассуждение",
   "chat.toolbar.combined.selectModel": "Выбрать модель",
   "chat.toolbar.model.label": "Выбор модели",
+  "chat.toolbar.model.favoriteGroup": "Избранные модели",
+  "chat.toolbar.model.favoriteAction": "Добавить в избранное",
+  "chat.toolbar.model.unfavoriteAction": "Удалить из избранного",
   "chat.toolbar.draftConfigWriteFailed": "Не удалось обновить конфигурацию. Повторите попытку.",
   "chat.toolbar.model.description":
     "Выберите модель для этой задачи. Сочетание клавиш открывает меню моделей.",

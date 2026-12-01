@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, LoaderCircle } from "lucide-react";
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, LoaderCircle, StarIcon } from "lucide-react";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { ModelSelectGroup } from "@/ModelConfigSelect.js";
 import { ProviderLogo } from "@/settings/model-provider-section/ProviderLogo.js";
@@ -7,6 +7,7 @@ import * as RovingFocusGroup from "@radix-ui/react-roving-focus";
 import { Button } from "@/components/ui/button.js";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
 import { TID_CHAT_MODEL_SELECT_GROUP, testId } from "@zcode/shared/test-ids";
+import { FAVORITE_MODEL_GROUP_KEY } from "@/lib/modelSelectionGroups.js";
 
 const query = "(max-width: 639px)";
 function subscribe(listener: () => void) {
@@ -140,7 +141,14 @@ export function ComposerProviderMenu({
                     setOpen(false);
                   }}
                 >
-                  <ProviderLogo logo={candidate.logo} className="size-4 rounded-sm" />
+                  {candidate.key === FAVORITE_MODEL_GROUP_KEY ? (
+                    <StarIcon
+                      aria-hidden="true"
+                      className="size-4 shrink-0 fill-current text-warning"
+                    />
+                  ) : (
+                    <ProviderLogo logo={candidate.logo} className="size-4 rounded-sm" />
+                  )}
                   {/* 名称不占满剩余空间，避免把接入标签推到行尾。 */}
                   <span className="min-w-0 whitespace-normal break-words">{candidate.label}</span>
                   <ProviderAccessBadge group={candidate} />
@@ -168,7 +176,13 @@ export function ComposerProviderMenu({
   );
   const title = (
     <span className="flex min-w-0 flex-1 items-center gap-1.5">
-      {group ? <ProviderLogo logo={group.logo} className="size-4 rounded-sm" /> : null}
+      {group ? (
+        group.key === FAVORITE_MODEL_GROUP_KEY ? (
+          <StarIcon aria-hidden="true" className="size-4 shrink-0 fill-current text-warning" />
+        ) : (
+          <ProviderLogo logo={group.logo} className="size-4 rounded-sm" />
+        )
+      ) : null}
       <span className="truncate">{group?.label ?? "—"}</span>
       {group ? <ProviderAccessBadge group={group} /> : null}
     </span>
