@@ -44,9 +44,13 @@ export interface LedgerToolbarProps {
   onPrefs: (patch: Partial<LedgerPrefs>) => void;
   onRefresh: () => void;
   sourceButtonLabel: string;
+  /** 当前设备已勾选的来源；null = 全部来源。 */
+  selectedSourceKeys: string[] | null;
   toggleSource: (key: string) => void;
   selectSourceGroup: (variant: LedgerSource["variant"] | "all") => void;
   customRangeInvalid?: boolean;
+  /** 远端账本不自动刷新：隐藏间隔选择，只保留手动刷新。默认 true（本机行为不变）。 */
+  showAutoRefresh?: boolean;
 }
 
 export function LedgerToolbar({
@@ -55,9 +59,11 @@ export function LedgerToolbar({
   onPrefs,
   onRefresh,
   sourceButtonLabel,
+  selectedSourceKeys,
   toggleSource,
   selectSourceGroup,
   customRangeInvalid,
+  showAutoRefresh = true,
 }: LedgerToolbarProps) {
   const { intl, locale } = useZCodeIntl();
   const providers = snapshot?.facets.providers ?? [];
@@ -194,7 +200,7 @@ export function LedgerToolbar({
                         <Checkbox
                           checked={
                             source.ok &&
-                            (!prefs.sourceKeys || prefs.sourceKeys.includes(source.key))
+                            (!selectedSourceKeys || selectedSourceKeys.includes(source.key))
                           }
                           disabled={!source.ok}
                           onCheckedChange={() => toggleSource(source.key)}
@@ -219,37 +225,43 @@ export function LedgerToolbar({
         </div>
 
         <div className="flex items-center gap-2">
-          <Select
-            value={String(prefs.refreshIntervalMs)}
-            onValueChange={(value) => onPrefs({ refreshIntervalMs: Number(value) })}
-          >
-            <SelectTrigger size="sm" className="h-8 w-28">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {LEDGER_REFRESH_OPTIONS.map((option) => (
-                <SelectItem key={option} value={String(option)}>
-                  {intl.formatMessage(
-                    { id: "settings.usage.ledger.refreshInterval" },
-                    {
-                      value:
-                        option === 0
-                          ? intl.formatMessage({ id: "settings.usage.ledger.refreshOff" })
-                          : option >= 60_000
-                            ? intl.formatMessage(
-                                { id: "settings.usage.ledger.refreshMinutes" },
-                                { count: option / 60_000 },
-                              )
-                            : intl.formatMessage(
-                                { id: "settings.usage.ledger.refreshSeconds" },
-                                { count: option / 1000 },
-                              ),
-                    },
-                  )}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {showAutoRefresh ? (
+            <Select
+              value={String(prefs.refreshIntervalMs)}
+              onValueChange={(value) => onPrefs({ refreshIntervalMs: Number(value) })}
+            >
+              <SelectTrigger size="sm" className="h-8 w-28">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {LEDGER_REFRESH_OPTIONS.map((option) => (
+                  <SelectItem key={option} value={String(option)}>
+                    {intl.formatMessage(
+                      { id: "settings.usage.ledger.refreshInterval" },
+                      {
+                        value:
+                          option === 0
+                            ? intl.formatMessage({ id: "settings.usage.ledger.refreshOff" })
+                            : option >= 60_000
+                              ? intl.formatMessage(
+                                  { id: "settings.usage.ledger.refreshMinutes" },
+                                  { count: option / 60_000 },
+                                )
+                              : intl.formatMessage(
+                                  { id: "settings.usage.ledger.refreshSeconds" },
+                                  { count: option / 1000 },
+                                ),
+                      },
+                    )}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <span className="text-ui-sm text-foreground-subtle">
+              {intl.formatMessage({ id: "settings.usage.ledger.device.readOnlyHint" })}
+            </span>
+          )}
           <Button
             type="button"
             variant="outline"

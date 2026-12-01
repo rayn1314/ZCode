@@ -1,606 +1,304 @@
-import { lazy, useEffect, useMemo, useState } from "react";
-import type { LedgerSource } from "@zcode/shared";
-import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { useLedgerSources, useLedgerStats } from "@/hooks/useLedgerStats.js";
-import type { LedgerSnapshotRequest } from "@zcode/shared";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { IServiceAccessor } from "@zcode/services";
 import { Button } from "@/components/ui/button.js";
-import { Checkbox } from "@/components/ui/checkbox.js";
-import { UsageChartLoadBoundary } from "@/settings/usage-stats/UsageChartLoadBoundary.js";
-import { UsageStatsErrorNotice } from "@/settings/usage-stats/UsageStatsErrorNotice.js";
+import { Spinner } from "@/components/ui/spinner.js";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select.js";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { useOptionalPlatform } from "@/hooks/usePlatform.js";
+import { useSourceServerDisplayNames } from "@/hooks/useSourceServerDisplayNames.js";
+import {
+  useRemoteDevicePresentationInputs,
+  useRemoteDevicePresentationInputsReady,
+} from "@/hooks/useSourceServerStatuses.js";
+import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { UsageEmptyState } from "@/settings/usage-stats/usageStatsUiParts.js";
 import {
-  loadLedgerPrefs,
-  saveLedgerPrefs,
-  type LedgerDailyMetric,
-  type LedgerDonutMetric,
-  type LedgerPrefs,
-} from "./ledgerPrefs.js";
-import { formatLedgerClock, formatLedgerDuration } from "./ledgerFormat.js";
-import { LedgerToolbar } from "./LedgerToolbar.js";
-import { LedgerFixedKpiStrip, LedgerHourlyStrip, LedgerKpiCards } from "./LedgerKpiCards.js";
-import { LedgerRecentTable, LedgerErrorSummary } from "./LedgerTables.js";
-import { LedgerSessionsTable } from "./LedgerSessionsTable.js";
-import { LedgerModelsTable } from "./LedgerModelsTable.js";
-import { LedgerPriceDialog } from "./LedgerPriceDialog.js";
+  ensureSourceSettingsServices,
+  getSourceSettingsServices,
+  useSourceSettingsServices,
+} from "@/store/sourceSettingsServiceStore.js";
+import { logger } from "@/logger.js";
+import { loadLedgerPrefs, saveLedgerPrefs, type LedgerPrefs } from "./ledgerPrefs.js";
+import {
+  buildLedgerTargets,
+  findLedgerTarget,
+  resolveSelectableTargetKey,
+  type LedgerTarget,
+} from "./ledgerDeviceTargets.js";
+import {
+  loadLedgerDevicePrefs,
+  saveLedgerLastTargetKey,
+  type LedgerDevicePrefs,
+} from "./ledgerDevicePrefs.js";
+import { LedgerTargetView } from "./LedgerTargetView.js";
 
-// Recharts 初始化会在 Linux 容器阻断 renderer 启动（与 App Usage 相同的按需加载边界）。
-const LedgerTrendChart = lazy(() =>
-  import("./LedgerTrendChart.js").then((m) => ({ default: m.LedgerTrendChart })),
-);
-const LedgerModelDonutChart = lazy(() =>
-  import("./LedgerModelDonutChart.js").then((m) => ({ default: m.LedgerModelDonutChart })),
-);
-const LedgerAgentBarChart = lazy(() =>
-  import("./LedgerAgentBarChart.js").then((m) => ({ default: m.LedgerAgentBarChart })),
-);
-
-const SOURCE_GROUPS: LedgerSource["variant"][] = ["official", "self"];
-
-function sourceGroupLabelId(variant: LedgerSource["variant"]): string {
-  return variant === "self"
-    ? "settings.usage.ledger.sourceGroup.self"
-    : "settings.usage.ledger.sourceGroup.official";
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message || error.name || String(error) : String(error);
 }
 
+type RemoteConnectionPhase = "connecting" | "ready" | "failed" | "unsupported";
+
+interface RemoteAttachState {
+  sourceServerId: string;
+  phase: "connecting" | "failed";
+  error?: string;
+}
+
+/**
+ * 用量账本默认页：只负责「查看哪台设备 + 解析该设备的账本服务」，数据流程在 LedgerTargetView。
+ *
+ * 所有远端读取都走该设备的 source-settings attachment；本机走 base host。
+ * 组件按目标 key 重挂载内层视图，切换设备时不会带着上一台设备的 snapshot 或错误。
+ */
 export function LedgerPanel() {
-  const { intl, locale } = useZCodeIntl();
+  const { intl } = useZCodeIntl();
   const [prefs, setPrefs] = useState<LedgerPrefs>(loadLedgerPrefs);
-  const [nowTick, setNowTick] = useState(() => Date.now());
-  const discovery = useLedgerSources();
-  const [pendingSourceKeys, setPendingSourceKeys] = useState<string[]>([]);
-  // 已确认过来源就直接读，避免每次进页面都重新勾选；未确认前先走探测卡片。
-  const [readEnabled, setReadEnabled] = useState(() => prefs.sourcesConfirmed);
+  // 设备偏好只在挂载时读一次；来源选择的读写由内层按目标 key 负责。
+  const [devicePrefs, setDevicePrefs] = useState<LedgerDevicePrefs>(loadLedgerDevicePrefs);
+  const [explicitTargetKey, setExplicitTargetKey] = useState<string | null>(null);
+  // 设备列表首次就绪后才确定初始目标，避免列表未到时把上次的远端错误地回落成本机。
+  const selectionInitializedRef = useRef(false);
+
+  const baseServices = useBaseWorkspaceServices();
+  const localUsageLedgerService = baseServices.usageLedgerService;
+  const requestAttachment = useOptionalPlatform()?.requestSourceSettingsAttachment;
+  const inputs = useRemoteDevicePresentationInputs();
+  const inputsReady = useRemoteDevicePresentationInputsReady();
+  const displayNames = useSourceServerDisplayNames();
+
+  const canAttachRemote = Boolean(requestAttachment);
+  const targets = useMemo(
+    () =>
+      buildLedgerTargets({
+        inputs,
+        displayNames,
+        canAttachRemote,
+        localLabel: intl.formatMessage({ id: "settings.usage.ledger.device.local" }),
+      }),
+    [inputs, displayNames, canAttachRemote, intl],
+  );
+
+  // 没有显式选择时跟随上次记录；记录指向离线的远端会自然回落本机。
+  const selectedKey = resolveSelectableTargetKey(
+    explicitTargetKey ?? devicePrefs.lastTargetKey,
+    targets,
+  );
+  const selected = findLedgerTarget(targets, selectedKey) ?? targets[0];
+  const selectedRemoteId = selected.kind === "remote" ? selected.sourceServerId : undefined;
+  const remoteAccessor = useSourceSettingsServices(selectedRemoteId);
+
+  const [attach, setAttach] = useState<RemoteAttachState | null>(null);
+  const [attachAttempt, setAttachAttempt] = useState(0);
+
+  // 恢复上次查看的设备：设备列表就绪后只决定一次；离线远端回落到本机后不再自动跳回。
+  useEffect(() => {
+    if (selectionInitializedRef.current || !inputsReady) return;
+    selectionInitializedRef.current = true;
+    if (explicitTargetKey !== null) return;
+    setExplicitTargetKey(resolveSelectableTargetKey(devicePrefs.lastTargetKey, targets));
+  }, [inputsReady, explicitTargetKey, devicePrefs.lastTargetKey, targets]);
+
+  useEffect(() => {
+    if (explicitTargetKey === null || explicitTargetKey === selectedKey) return;
+    // 选中的远端离线或被移除：页面已经回到本机，锁定这个结果，避免设备恢复在线时擅自跳走。
+    setExplicitTargetKey(selectedKey);
+  }, [explicitTargetKey, selectedKey]);
+
+  // 远端首次进入才申请 attachment；注册事件由 store 的订阅送达（macrotask），不做轮询。
+  useEffect(() => {
+    if (!selectedRemoteId || remoteAccessor || !requestAttachment) {
+      return;
+    }
+    let alive = true;
+    setAttach({ sourceServerId: selectedRemoteId, phase: "connecting" });
+    void ensureSourceSettingsServices(selectedRemoteId, requestAttachment).catch(
+      (error: unknown) => {
+        if (!alive) return;
+        const message = getErrorMessage(error);
+        logger.warn("[ledger] 申请设备账本连接失败", {
+          sourceServerId: selectedRemoteId,
+          error: message,
+        });
+        setAttach({ sourceServerId: selectedRemoteId, phase: "failed", error: message });
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [selectedRemoteId, remoteAccessor, requestAttachment, attachAttempt]);
+
+  const remoteService = remoteAccessor?.usageLedgerService;
+  const remotePhase: RemoteConnectionPhase | null = selectedRemoteId
+    ? remoteAccessor
+      ? remoteService
+        ? "ready"
+        : "unsupported"
+      : attach && attach.sourceServerId === selectedRemoteId
+        ? attach.phase
+        : "connecting"
+    : null;
+  const remoteError =
+    attach && attach.sourceServerId === selectedRemoteId ? (attach.error ?? null) : null;
 
   const update = (patch: Partial<LedgerPrefs>) => {
     setPrefs((current) => ({ ...current, ...patch }));
     saveLedgerPrefs(patch);
   };
 
-  const handleDiscover = () => {
-    void discovery.discover().then((found) => {
-      if (!found) {
-        return;
+  const selectTarget = (key: string) => {
+    setExplicitTargetKey(key);
+    setDevicePrefs((current) => ({ ...current, lastTargetKey: key }));
+    saveLedgerLastTargetKey(key);
+  };
+
+  const retryRemoteAttachment = () => {
+    setAttach(null);
+    setAttachAttempt((attempt) => attempt + 1);
+  };
+
+  const localTarget = targets[0];
+  const remoteTargets = targets.filter((target) => target.kind === "remote");
+  const showRemoteLoading = canAttachRemote && !inputsReady;
+
+  // 已选设备的服务身份防护：attachment 换代后旧请求结果不能写进新页面。
+  const isCurrentRemote = (accessor: IServiceAccessor | undefined) => () =>
+    Boolean(selectedRemoteId) && getSourceSettingsServices(selectedRemoteId) === accessor;
+
+  const deviceStatusText = (target: LedgerTarget): string => {
+    if (target.kind === "local") {
+      return intl.formatMessage({ id: "settings.usage.ledger.device.online" });
+    }
+    if (target.disabled) {
+      return intl.formatMessage({ id: "settings.usage.ledger.device.offline" });
+    }
+    if (target.sourceServerId === selectedRemoteId) {
+      if (remotePhase === "failed") {
+        return intl.formatMessage({ id: "settings.usage.ledger.device.failed" });
       }
-      const available = found.filter((source) => source.ok);
-      const preferred = (prefs.sourceKeys ?? []).filter((key) =>
-        available.some((source) => source.key === key),
-      );
-      setPendingSourceKeys(
-        preferred.length > 0 ? preferred : available.map((source) => source.key),
-      );
-    });
-  };
-
-  const togglePendingSource = (key: string) => {
-    setPendingSourceKeys((current) =>
-      current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
-    );
-  };
-
-  const selectAllPendingSources = () => {
-    setPendingSourceKeys(
-      (discovery.sources ?? []).filter((source) => source.ok).map((source) => source.key),
-    );
-  };
-
-  const handleReadSources = () => {
-    if (pendingSourceKeys.length === 0) {
-      return;
-    }
-    // 显式存数组而非 null：后续新增数据根不自动纳入，读取范围始终是用户确认过的那批。
-    update({ sourceKeys: pendingSourceKeys, sourcesConfirmed: true });
-    setReadEnabled(true);
-  };
-
-  // 读取失败且没有快照时回到探测步骤，避免停在一个读不出数据的工具栏里。
-  const handleReopenDiscovery = () => {
-    update({ sourcesConfirmed: false });
-    setReadEnabled(false);
-    handleDiscover();
-  };
-
-  const request = useMemo<LedgerSnapshotRequest>(
-    () => ({
-      range: prefs.range,
-      customStart: prefs.range === "custom" ? prefs.customStart || null : null,
-      customEnd: prefs.range === "custom" ? prefs.customEnd || null : null,
-      providerLabel: prefs.providerLabel || null,
-      modelId: prefs.modelId || null,
-      sourceKeys: prefs.sourceKeys && prefs.sourceKeys.length > 0 ? prefs.sourceKeys : null,
-    }),
-    [
-      prefs.range,
-      prefs.customStart,
-      prefs.customEnd,
-      prefs.providerLabel,
-      prefs.modelId,
-      prefs.sourceKeys,
-    ],
-  );
-
-  const { snapshot, loading, error, unavailable, refresh, syncPrices } = useLedgerStats(request, {
-    enabled: readEnabled,
-  });
-
-  // 价格基准手动同步：按钮 → 服务拉 models.dev 写同步层 → 刷新快照用新价。
-  const [priceSyncState, setPriceSyncState] = useState<"idle" | "syncing" | "success" | "error">(
-    "idle",
-  );
-  const [priceSyncError, setPriceSyncError] = useState<string | null>(null);
-  const [priceDialogOpen, setPriceDialogOpen] = useState(false);
-  const handleSyncPrices = () => {
-    if (priceSyncState === "syncing") {
-      return;
-    }
-    setPriceSyncState("syncing");
-    setPriceSyncError(null);
-    void syncPrices().then((result) => {
-      if (!result) {
-        setPriceSyncState("error");
-        setPriceSyncError(intl.formatMessage({ id: "settings.usage.ledger.unavailableTitle" }));
-        return;
+      if (remotePhase === "unsupported") {
+        return intl.formatMessage({ id: "settings.usage.ledger.device.statusUnsupported" });
       }
-      if (result.ok) {
-        setPriceSyncState("success");
-        void refresh();
-        // 成功态短暂展示后回到普通按钮；失败态保留到下次操作，让用户能读到原因
-        window.setTimeout(
-          () => setPriceSyncState((current) => (current === "success" ? "idle" : current)),
-          3_000,
-        );
-      } else {
-        setPriceSyncState("error");
-        setPriceSyncError(result.error ?? null);
-      }
-    });
+    }
+    return intl.formatMessage({ id: "settings.usage.ledger.device.online" });
   };
 
-  // 自动刷新：仅页面可见时轮询，切回可见立即刷新一次。尚未确认读取来源时不轮询。
-  useEffect(() => {
-    const intervalMs = prefs.refreshIntervalMs;
-    if (!readEnabled || !intervalMs) {
-      return;
-    }
-    const tick = () => {
-      if (document.visibilityState === "visible") {
-        setNowTick(Date.now());
-        void refresh();
-      }
-    };
-    const timer = window.setInterval(tick, intervalMs);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") {
-        tick();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [prefs.refreshIntervalMs, readEnabled, refresh]);
-
-  const sources = snapshot?.sources ?? [];
-  const availableSources = sources.filter((s) => s.ok);
-  const selectedKeys = prefs.sourceKeys;
-  const includedCount = sources.filter(
-    (s) => s.ok && (!selectedKeys || selectedKeys.includes(s.key)),
-  ).length;
-
-  const sourceButtonLabel = useMemo(() => {
-    if (!selectedKeys) {
-      return intl.formatMessage({ id: "settings.usage.ledger.sourceAll" });
-    }
-    if (selectedKeys.length === 0 || includedCount === 0) {
-      return intl.formatMessage({ id: "settings.usage.ledger.sourceNone" });
-    }
-    if (availableSources.length > 0 && selectedKeys.length === availableSources.length) {
-      return intl.formatMessage({ id: "settings.usage.ledger.sourceAll" });
-    }
-    return intl.formatMessage(
-      { id: "settings.usage.ledger.sourceCount" },
-      { count: includedCount },
-    );
-  }, [intl, selectedKeys, includedCount, availableSources.length]);
-
-  const toggleSource = (key: string) => {
-    const base = selectedKeys ?? availableSources.map((s) => s.key);
-    const next = base.includes(key) ? base.filter((k) => k !== key) : [...base, key];
-    // 回到全选时存 null，让以后新增的数据源自动纳入
-    const isAll =
-      availableSources.length > 0 && availableSources.every((s) => next.includes(s.key));
-    update({
-      sourceKeys: isAll ? null : next.filter((k) => availableSources.some((s) => s.key === k)),
-    });
-  };
-
-  const selectSourceGroup = (variant: LedgerSource["variant"] | "all") => {
-    if (variant === "all") {
-      update({ sourceKeys: null });
-      return;
-    }
-    update({ sourceKeys: availableSources.filter((s) => s.variant === variant).map((s) => s.key) });
-  };
-
-  const currency = snapshot?.priceMeta?.currency === "CNY" ? "CNY" : "USD";
-  const customRangeInvalid = prefs.range === "custom" && (!prefs.customStart || !prefs.customEnd);
-  const discoveredSources = discovery.sources;
-
-  if (discovery.unavailable) {
-    return (
-      <UsageEmptyState
-        title={intl.formatMessage({ id: "settings.usage.ledger.unavailableTitle" })}
-        description={intl.formatMessage({ id: "settings.usage.ledger.unavailableDescription" })}
-      />
-    );
-  }
-
-  // 首次进入不自动读：先让用户手动探测来源，再勾选并确认读取。
-  if (!readEnabled) {
-    if (discovery.loading) {
+  const renderTargetStatus = () => {
+    if (remotePhase === "failed") {
       return (
-        <UsageEmptyState
-          title={intl.formatMessage({ id: "settings.usage.loadingTitle" })}
-          description={intl.formatMessage({ id: "settings.usage.ledger.discover.loading" })}
-        />
-      );
-    }
-
-    if (discoveredSources === null) {
-      return (
-        <div className="space-y-4">
-          {discovery.error ? <UsageStatsErrorNotice error={discovery.error} /> : null}
-          <div className="rounded-xl border border-dashed border-border px-4 py-10 text-center">
-            <div className="text-ui-base font-medium text-foreground">
-              {intl.formatMessage({ id: "settings.usage.ledger.discover.title" })}
-            </div>
-            <div className="mt-2 text-ui-base text-foreground-subtle">
-              {intl.formatMessage({ id: "settings.usage.ledger.discover.description" })}
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="mt-4"
-              onClick={handleDiscover}
-            >
-              {intl.formatMessage({ id: "settings.usage.ledger.discover.button" })}
-            </Button>
-          </div>
-        </div>
-      );
-    }
-
-    return (
-      <div className="space-y-4">
-        {discovery.error ? <UsageStatsErrorNotice error={discovery.error} /> : null}
-        <div className="rounded-xl border border-border p-4">
+        <div className="rounded-xl border border-dashed border-border px-4 py-10 text-center">
           <div className="text-ui-base font-medium text-foreground">
-            {intl.formatMessage({ id: "settings.usage.ledger.discover.title" })}
+            {intl.formatMessage({ id: "settings.usage.ledger.device.loadFailed" })}
           </div>
-          <div className="mt-1 text-ui-sm text-foreground-subtle">
-            {intl.formatMessage({ id: "settings.usage.ledger.discover.description" })}
+          <div className="mt-2 break-words text-ui-sm text-foreground-subtle">
+            {remoteError ||
+              intl.formatMessage({ id: "settings.usage.ledger.device.loadFailedDescription" })}
           </div>
-
-          {discoveredSources.length === 0 ? (
-            <div className="mt-4 text-ui-sm text-foreground-subtle">
-              {intl.formatMessage({ id: "settings.usage.ledger.discover.empty" })}
-            </div>
-          ) : (
-            <div className="mt-3 max-h-80 space-y-3 overflow-y-auto">
-              {SOURCE_GROUPS.map((variant) => {
-                const items = discoveredSources.filter((source) => source.variant === variant);
-                if (items.length === 0) {
-                  return null;
-                }
-                return (
-                  <div key={variant} className="space-y-0.5">
-                    <div className="px-2 text-ui-sm font-medium text-foreground-subtle">
-                      {intl.formatMessage({ id: sourceGroupLabelId(variant) })}
-                    </div>
-                    {items.map((source) => (
-                      <label
-                        key={source.key}
-                        className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-ui-sm ${
-                          source.ok ? "hover:bg-surface" : "opacity-50"
-                        }`}
-                        title={source.error ?? source.rootPath}
-                      >
-                        <Checkbox
-                          checked={source.ok && pendingSourceKeys.includes(source.key)}
-                          disabled={!source.ok}
-                          onCheckedChange={() => togglePendingSource(source.key)}
-                        />
-                        <span className="min-w-0 flex-1 truncate">{source.label}</span>
-                        <span className="shrink-0 text-foreground-subtle">
-                          {source.ok
-                            ? source.rootPath
-                            : intl.formatMessage({
-                                id: "settings.usage.ledger.sourceUnavailable",
-                              })}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={selectAllPendingSources}
-                disabled={discoveredSources.every((source) => !source.ok)}
-              >
-                {intl.formatMessage({ id: "settings.usage.ledger.discover.selectAll" })}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setPendingSourceKeys([])}
-              >
-                {intl.formatMessage({ id: "settings.usage.ledger.discover.clear" })}
-              </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={handleDiscover}>
-                {intl.formatMessage({ id: "settings.usage.ledger.discover.rediscover" })}
-              </Button>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleReadSources}
-              disabled={pendingSourceKeys.length === 0}
-            >
-              {intl.formatMessage(
-                { id: "settings.usage.ledger.discover.read" },
-                { count: pendingSourceKeys.length },
-              )}
-            </Button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (unavailable) {
-    return (
-      <UsageEmptyState
-        title={intl.formatMessage({ id: "settings.usage.ledger.unavailableTitle" })}
-        description={intl.formatMessage({ id: "settings.usage.ledger.unavailableDescription" })}
-      />
-    );
-  }
-
-  if (loading && !snapshot) {
-    return (
-      <div className="space-y-5">
-        <LedgerToolbar
-          prefs={prefs}
-          snapshot={null}
-          onPrefs={update}
-          onRefresh={() => {}}
-          sourceButtonLabel={sourceButtonLabel}
-          toggleSource={toggleSource}
-          selectSourceGroup={selectSourceGroup}
-        />
-        <UsageEmptyState
-          title={intl.formatMessage({ id: "settings.usage.loadingTitle" })}
-          description={intl.formatMessage({ id: "settings.usage.ledger.loadingDescription" })}
-        />
-      </div>
-    );
-  }
-
-  if (!snapshot) {
-    return (
-      <div className="space-y-5">
-        <LedgerToolbar
-          prefs={prefs}
-          snapshot={null}
-          onPrefs={update}
-          onRefresh={() => {
-            void refresh();
-          }}
-          sourceButtonLabel={sourceButtonLabel}
-          toggleSource={toggleSource}
-          selectSourceGroup={selectSourceGroup}
-        />
-        {error ? <UsageStatsErrorNotice error={error} /> : null}
-        <UsageEmptyState
-          title={intl.formatMessage({ id: "settings.usage.emptyTitle" })}
-          description={intl.formatMessage({ id: "settings.usage.ledger.emptyDescription" })}
-        />
-        <div className="text-center">
-          <Button type="button" variant="outline" size="sm" onClick={handleReopenDiscovery}>
-            {intl.formatMessage({ id: "settings.usage.ledger.discover.rediscover" })}
+          <Button type="button" size="sm" className="mt-4" onClick={retryRemoteAttachment}>
+            {intl.formatMessage({ id: "common.retry" })}
           </Button>
         </div>
-      </div>
+      );
+    }
+    if (remotePhase === "unsupported") {
+      return (
+        <UsageEmptyState
+          title={intl.formatMessage({ id: "settings.usage.ledger.device.unsupported" })}
+          description={intl.formatMessage({
+            id: "settings.usage.ledger.device.unsupportedDescription",
+          })}
+        />
+      );
+    }
+    return (
+      <UsageEmptyState
+        title={intl.formatMessage({ id: "settings.usage.ledger.device.connecting" })}
+        description={intl.formatMessage({
+          id: "settings.usage.ledger.device.connectingDescription",
+        })}
+      />
     );
-  }
-
-  const overview = snapshot.overview;
-  const units = {
-    second: intl.formatMessage({ id: "settings.usage.ledger.unit.second" }),
-    minute: intl.formatMessage({ id: "settings.usage.duration.minute" }),
-    hour: intl.formatMessage({ id: "settings.usage.duration.hour" }),
   };
-  const unpricedCalls = overview.unpricedCalls ?? 0;
 
   return (
     <div className="space-y-5">
-      <LedgerToolbar
-        prefs={prefs}
-        snapshot={snapshot}
-        onPrefs={update}
-        onRefresh={() => {
-          void refresh();
-          setNowTick(Date.now());
-        }}
-        sourceButtonLabel={sourceButtonLabel}
-        toggleSource={toggleSource}
-        selectSourceGroup={selectSourceGroup}
-        customRangeInvalid={customRangeInvalid}
-      />
-
-      {error ? <UsageStatsErrorNotice error={error} /> : null}
-      {sources.some((s) => !s.ok) ? (
-        <div className="rounded-lg bg-surface px-4 py-2 text-ui-sm text-foreground-subtle">
-          {intl.formatMessage(
-            { id: "settings.usage.ledger.unavailableSources" },
-            {
-              names: sources
-                .filter((s) => !s.ok)
-                .map((s) => s.label)
-                .join("、"),
-            },
-          )}
-        </div>
-      ) : null}
-
-      <LedgerKpiCards
-        overview={overview}
-        currency={currency}
-        locale={locale}
-        formatDuration={(ms) => formatLedgerDuration(locale, ms, units)}
-      />
-
-      <LedgerFixedKpiStrip snapshot={snapshot} locale={locale} currency={currency} />
-
-      <LedgerHourlyStrip snapshot={snapshot} />
-
-      <UsageChartLoadBoundary
-        scope="settings.usage.ledger-trend"
-        resetKeys={[snapshot.generatedAt, prefs.dailyMetric]}
-        loadingDescription={intl.formatMessage({ id: "settings.usage.ledger.loadingDescription" })}
-      >
-        <LedgerTrendChart
-          snapshot={snapshot}
-          metric={prefs.dailyMetric}
-          onMetricChange={(metric: LedgerDailyMetric) => update({ dailyMetric: metric })}
-        />
-      </UsageChartLoadBoundary>
-
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 [&>*]:min-w-0">
-        <UsageChartLoadBoundary
-          scope="settings.usage.ledger-donut"
-          resetKeys={[snapshot.generatedAt, prefs.donutMetric]}
-          loadingDescription={intl.formatMessage({
-            id: "settings.usage.ledger.loadingDescription",
-          })}
-        >
-          <LedgerModelDonutChart
-            snapshot={snapshot}
-            metric={prefs.donutMetric}
-            onMetricChange={(metric: LedgerDonutMetric) => update({ donutMetric: metric })}
-          />
-        </UsageChartLoadBoundary>
-        <UsageChartLoadBoundary
-          scope="settings.usage.ledger-agents"
-          resetKeys={[snapshot.generatedAt]}
-          loadingDescription={intl.formatMessage({
-            id: "settings.usage.ledger.loadingDescription",
-          })}
-        >
-          <LedgerAgentBarChart snapshot={snapshot} currency={currency} />
-        </UsageChartLoadBoundary>
-      </div>
-
-      <LedgerModelsTable
-        snapshot={snapshot}
-        locale={locale}
-        currency={currency}
-        pageSize={prefs.tablePageSize}
-        onPageSizeChange={(size) => update({ tablePageSize: size })}
-      />
-      <LedgerSessionsTable
-        snapshot={snapshot}
-        locale={locale}
-        currency={currency}
-        nowTick={nowTick}
-        pageSize={prefs.tablePageSize}
-        onPageSizeChange={(size) => update({ tablePageSize: size })}
-      />
-      <LedgerErrorSummary snapshot={snapshot} />
-      <LedgerRecentTable
-        snapshot={snapshot}
-        locale={locale}
-        currency={currency}
-        pageSize={prefs.tablePageSize}
-        onPageSizeChange={(size) => update({ tablePageSize: size })}
-      />
-
-      <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm text-foreground-subtle">
-        <span title={sources.map((s) => `${s.label} · ${s.rootPath}`).join("\n")}>
-          {intl.formatMessage(
-            { id: "settings.usage.ledger.footerSources" },
-            { count: availableSources.length },
-          )}
-        </span>
-        <span className="flex items-center gap-1.5">
-          {intl.formatMessage(
-            { id: "settings.usage.ledger.footerPriceBaseline" },
-            { date: snapshot.priceMeta?.date ?? "—" },
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            disabled={priceSyncState === "syncing"}
-            onClick={handleSyncPrices}
-          >
-            {priceSyncState === "syncing"
-              ? intl.formatMessage({ id: "settings.usage.ledger.pricesSync.syncing" })
-              : priceSyncState === "success"
-                ? intl.formatMessage({ id: "settings.usage.ledger.pricesSync.success" })
-                : intl.formatMessage({ id: "settings.usage.ledger.pricesSync.button" })}
-          </Button>
-          <Button type="button" variant="ghost" size="xs" onClick={() => setPriceDialogOpen(true)}>
-            {intl.formatMessage({ id: "settings.usage.ledger.prices.button" })}
-          </Button>
-          {priceSyncState === "error" ? (
-            <span className="text-destructive" title={priceSyncError ?? undefined}>
-              {intl.formatMessage({ id: "settings.usage.ledger.pricesSync.failed" })}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="text-ui-sm text-foreground-subtle">
+            {intl.formatMessage({ id: "settings.usage.ledger.device.title" })}
+          </span>
+          <Select value={selected.key} onValueChange={selectTarget}>
+            <SelectTrigger size="sm" className="h-8 max-w-64 min-w-32">
+              <SelectValue>
+                <span className="truncate">
+                  {selected.label}
+                  {selected.kind === "remote" ? (
+                    <span className="ml-1.5 text-foreground-subtle">
+                      · {deviceStatusText(selected)}
+                    </span>
+                  ) : null}
+                </span>
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={localTarget.key}>{localTarget.label}</SelectItem>
+              {remoteTargets.map((target) => (
+                <SelectItem key={target.key} value={target.key} disabled={target.disabled}>
+                  <span className="truncate">{target.label}</span>
+                  <span className="ml-2 text-ui-sm text-foreground-subtle">
+                    {deviceStatusText(target)}
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {showRemoteLoading ? (
+            <span
+              role="status"
+              className="flex items-center gap-1.5 text-ui-sm text-foreground-subtle"
+            >
+              <Spinner className="size-3.5" />
+              {intl.formatMessage({ id: "settings.usage.ledger.device.loadingDevices" })}
             </span>
           ) : null}
-        </span>
-        <span>
-          {intl.formatMessage(
-            { id: "settings.usage.ledger.footerRefreshedAt" },
-            { time: formatLedgerClock(locale, snapshot.generatedAt) },
-          )}
-        </span>
+        </div>
+        {selected.kind === "remote" ? (
+          <span
+            className="rounded-full bg-surface px-2 py-0.5 text-ui-sm text-foreground-subtle"
+            title={intl.formatMessage({ id: "settings.usage.ledger.device.readOnlyHint" })}
+          >
+            {intl.formatMessage({ id: "settings.usage.ledger.device.readOnly" })}
+          </span>
+        ) : null}
       </div>
-      {loading ? (
-        <div
-          className="h-0.5 overflow-hidden rounded-full bg-border"
-          role="status"
-          aria-label={intl.formatMessage({ id: "settings.usage.loadingTitle" })}
-        >
-          <div className="h-full w-1/3 animate-pulse rounded-full bg-primary/60" />
-        </div>
-      ) : null}
-      {unpricedCalls > 0 ? (
-        <div className="text-ui-sm text-foreground-subtle">
-          {intl.formatMessage(
-            { id: "settings.usage.ledger.unpricedNotice" },
-            { count: unpricedCalls },
-          )}
-        </div>
-      ) : null}
-      <LedgerPriceDialog
-        open={priceDialogOpen}
-        onOpenChange={setPriceDialogOpen}
-        unpricedModelIds={overview.unpricedModelIds ?? []}
-        onChanged={() => {
-          void refresh();
-        }}
-      />
+
+      {selected.kind === "local" ? (
+        <LedgerTargetView
+          key={localTarget.key}
+          targetKey={localTarget.key}
+          isRemote={false}
+          usageLedgerService={localUsageLedgerService}
+          prefs={prefs}
+          onPrefs={update}
+        />
+      ) : remotePhase === "ready" ? (
+        <LedgerTargetView
+          key={selected.key}
+          targetKey={selected.key}
+          isRemote
+          usageLedgerService={remoteService}
+          isCurrent={isCurrentRemote(remoteAccessor)}
+          prefs={prefs}
+          onPrefs={update}
+        />
+      ) : (
+        renderTargetStatus()
+      )}
     </div>
   );
 }

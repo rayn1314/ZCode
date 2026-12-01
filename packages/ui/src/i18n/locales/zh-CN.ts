@@ -5211,9 +5211,29 @@ const zhCN: Record<string, string> = {
   "settings.usage.ledger.sourceCount": "{count} 个来源",
   "settings.usage.ledger.sourceUnavailable": "不可用",
   "settings.usage.ledger.sourceNotRead": "未读取",
+  "settings.usage.ledger.device.title": "设备",
+  "settings.usage.ledger.device.local": "本机",
+  "settings.usage.ledger.device.online": "已连接",
+  "settings.usage.ledger.device.offline": "未连接",
+  "settings.usage.ledger.device.failed": "连接失败",
+  "settings.usage.ledger.device.statusUnsupported": "账本不可用",
+  "settings.usage.ledger.device.connecting": "正在连接设备账本…",
+  "settings.usage.ledger.device.connectingDescription": "连接建立后即可查看这台设备的账本。",
+  "settings.usage.ledger.device.readOnly": "只读 · 手动刷新",
+  "settings.usage.ledger.device.readOnlyHint":
+    "远端账本只读，也不会自动刷新；需要最新数据时点「刷新」。",
+  "settings.usage.ledger.device.loadFailed": "无法读取该设备的用量账本",
+  "settings.usage.ledger.device.loadFailedDescription":
+    "连接或读取时出错了，可以重试。本机账本不受影响。",
+  "settings.usage.ledger.device.unsupported": "该设备当前版本不支持用量账本",
+  "settings.usage.ledger.device.unsupportedDescription":
+    "请先更新这台设备上的 ZCode；现在仍可以切回本机查看。",
+  "settings.usage.ledger.device.loadingDevices": "正在获取设备…",
   "settings.usage.ledger.discover.title": "选择账本来源",
   "settings.usage.ledger.discover.description":
     "先探测本机数据根，不会读取账本内容；勾选来源后点「读取选中来源」。",
+  "settings.usage.ledger.discover.descriptionRemote":
+    "先探测这台设备的数据根，不会读取账本内容；勾选来源后点「读取选中来源」。",
   "settings.usage.ledger.discover.loading": "正在探测账本来源…",
   "settings.usage.ledger.discover.button": "探测来源",
   "settings.usage.ledger.discover.rediscover": "重新探测",

@@ -1,7 +1,7 @@
 import type { LedgerRange } from "@zcode/shared";
 
-// 账本面板的偏好记忆：localStorage 版本化键，全部 try/catch 容错（隐私模式下退化为不记忆）。
-// 「全部来源」存 null——新增数据根时自动纳入，不需要用户重新勾选。
+// 账本面板的全局偏好记忆：localStorage 版本化键，全部 try/catch 容错（隐私模式下退化为不记忆）。
+// 来源选择按设备存放在 ledgerDevicePrefs，这里只保留筛选/刷新/图表口径。
 
 export const LEDGER_PREFS_KEY = "zcode.ledger.prefs.v1";
 
@@ -22,10 +22,6 @@ export interface LedgerPrefs {
   /** 空串 = 不过滤。 */
   providerLabel: string;
   modelId: string;
-  /** null = 全部来源（跟随新增数据源）；数组 = 选中的来源 key。 */
-  sourceKeys: string[] | null;
-  /** 用户是否已确认过读取来源；未确认前不自动读，进入面板先走来源探测。 */
-  sourcesConfirmed: boolean;
   refreshIntervalMs: number;
   dailyMetric: LedgerDailyMetric;
   donutMetric: LedgerDonutMetric;
@@ -39,8 +35,6 @@ export const DEFAULT_LEDGER_PREFS: LedgerPrefs = {
   customEnd: "",
   providerLabel: "",
   modelId: "",
-  sourceKeys: null,
-  sourcesConfirmed: false,
   refreshIntervalMs: 30_000,
   dailyMetric: "tokens",
   donutMetric: "calls",
@@ -66,10 +60,6 @@ export function loadLedgerPrefs(): LedgerPrefs {
       customEnd: typeof parsed.customEnd === "string" ? parsed.customEnd : "",
       providerLabel: typeof parsed.providerLabel === "string" ? parsed.providerLabel : "",
       modelId: typeof parsed.modelId === "string" ? parsed.modelId : "",
-      sourceKeys: Array.isArray(parsed.sourceKeys)
-        ? parsed.sourceKeys.filter((k): k is string => typeof k === "string")
-        : null,
-      sourcesConfirmed: parsed.sourcesConfirmed === true,
       refreshIntervalMs: (LEDGER_REFRESH_OPTIONS as readonly number[]).includes(interval)
         ? interval
         : DEFAULT_LEDGER_PREFS.refreshIntervalMs,

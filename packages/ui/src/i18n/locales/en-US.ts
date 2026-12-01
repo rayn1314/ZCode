@@ -5561,9 +5561,31 @@ const enUS: Record<string, string> = {
   "settings.usage.ledger.sourceCount": "{count} source(s)",
   "settings.usage.ledger.sourceUnavailable": "Unavailable",
   "settings.usage.ledger.sourceNotRead": "Not read",
+  "settings.usage.ledger.device.title": "Device",
+  "settings.usage.ledger.device.local": "This computer",
+  "settings.usage.ledger.device.online": "Connected",
+  "settings.usage.ledger.device.offline": "Not connected",
+  "settings.usage.ledger.device.failed": "Connection failed",
+  "settings.usage.ledger.device.statusUnsupported": "Ledger unavailable",
+  "settings.usage.ledger.device.connecting": "Connecting to the device ledger…",
+  "settings.usage.ledger.device.connectingDescription":
+    "Once connected, you can view this device's ledger.",
+  "settings.usage.ledger.device.readOnly": "Read-only · manual refresh",
+  "settings.usage.ledger.device.readOnlyHint":
+    "Remote ledgers are read-only and do not refresh automatically; use Refresh for the latest data.",
+  "settings.usage.ledger.device.loadFailed": "Could not read this device's usage ledger",
+  "settings.usage.ledger.device.loadFailedDescription":
+    "Something went wrong while connecting or reading. Try again; your local ledger is unaffected.",
+  "settings.usage.ledger.device.unsupported":
+    "This device's version does not support the usage ledger",
+  "settings.usage.ledger.device.unsupportedDescription":
+    "Update ZCode on that device first. You can still switch back to this computer.",
+  "settings.usage.ledger.device.loadingDevices": "Loading devices…",
   "settings.usage.ledger.discover.title": "Choose ledger sources",
   "settings.usage.ledger.discover.description":
     "Probe local data roots first; nothing is read until you select sources and confirm.",
+  "settings.usage.ledger.discover.descriptionRemote":
+    "Probe this device's data roots first; nothing is read until you select sources and confirm.",
   "settings.usage.ledger.discover.loading": "Discovering ledger sources…",
   "settings.usage.ledger.discover.button": "Discover sources",
   "settings.usage.ledger.discover.rediscover": "Discover again",

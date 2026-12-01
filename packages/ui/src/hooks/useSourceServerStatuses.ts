@@ -44,3 +44,19 @@ export function useRemoteDevicePresentationInput(sourceServerId?: string) {
   const inputs = useRemoteDevicePresentationInputs();
   return sourceServerId ? inputs.get(sourceServerId) : undefined;
 }
+
+const getReady = () => true;
+
+/** 首次设备快照是否已就绪；没有管理服务（Web / 手机）视为已就绪，不显示设备加载态。 */
+export function useRemoteDevicePresentationInputsReady(): boolean {
+  const management = useBaseWorkspaceServices().sourceServerManagementService;
+  const registry = useMemo(
+    () => (management ? getSourceServerStatusRegistry(management) : null),
+    [management],
+  );
+  return useSyncExternalStore(
+    registry?.subscribe ?? subscribeToNothing,
+    registry?.getReady ?? getReady,
+    registry?.getReady ?? getReady,
+  );
+}
