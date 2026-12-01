@@ -103,6 +103,11 @@ export interface AutomationCreateTarget {
   taskId: string;
   workspacePath: string;
   workspaceIdentity?: string;
+  /**
+   * 会话标题：创建页的默认标题，避免每条从会话发起的任务都叫「未命名定时任务」。
+   * 会话无标题时缺省（不传占位文案），表单回落新建默认值。
+   */
+  title?: string;
 }
 
 export interface AutomationManagementState {

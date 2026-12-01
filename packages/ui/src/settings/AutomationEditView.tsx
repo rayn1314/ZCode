@@ -103,7 +103,10 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area.js";
 import { cn } from "@/components/lib/utils.js";
 import { SETTINGS_FRAME_CONTENT_CLASSNAME } from "@/settings/SettingsPageParts.js";
-import { resolveLocalizedAutomationCreateTitle } from "@/settings/automationEditLocalizedTitle.js";
+import {
+  resolveAutomationCreateInitialTitle,
+  resolveLocalizedAutomationCreateTitle,
+} from "@/settings/automationEditLocalizedTitle.js";
 import { ModelConfigSelect } from "@/ModelConfigSelect.js";
 import { ThoughtLevelCycleControl } from "@/chat-input-toolbar/ThoughtLevelCycleControl.js";
 import { ConfigSelect } from "@/chat-input-toolbar/display.js";
@@ -957,7 +960,9 @@ export interface AutomationEditViewProps {
   editing: ZCodeAutomation | null;
   /** 新建预填(来自 More ideas 模板)。 */
   initialDraft?: { title: string; cronExpr: string; prompt: string } | null;
-  /** 会话右键菜单带来的承载会话：只预选「目标会话」，标题与调度仍按空白新建。 */
+  /** 会话右键菜单带来的默认标题：会话标题；空则回落新建默认值。 */
+  initialTitle?: string;
+  /** 会话右键菜单带来的承载会话：只预选「目标会话」，调度仍按空白新建。 */
   initialTargetTaskId?: string;
   /** 当前列表所在项目,作为新建的默认目标项目。 */
   defaultWorkspacePath: string;
@@ -1109,6 +1114,7 @@ function normalizeAutomationScheduleRule(
 export function AutomationEditView({
   editing,
   initialDraft,
+  initialTitle,
   initialTargetTaskId,
   defaultWorkspacePath,
   defaultWorkspaceIdentity,
@@ -1272,11 +1278,17 @@ export function AutomationEditView({
       setWorkspaceKey(resolveAutomationWorkspaceSelectionKey(editing));
     } else {
       setScheduleRemoved(!initialDraft);
-      // 新建页的默认标题可随 locale 更新；模板标题仍属于用户明确选择的内容。
+      // 新建页的默认标题可随 locale 更新；模板标题、会话预填标题仍属于用户明确上下文的内容。
       titleTouchedRef.current = false;
       modelManuallyChangedRef.current = false;
       thoughtManuallyChangedRef.current = false;
-      setTitle(initialDraft?.title ?? localizedDefaultCreateTitle);
+      setTitle(
+        resolveAutomationCreateInitialTitle({
+          draftTitle: initialDraft?.title,
+          initialTitle,
+          defaultTitle: localizedDefaultCreateTitle,
+        }),
+      );
       setPrompt(initialDraft?.prompt ?? "");
       modelSelection.current = "";
       setModel("");
@@ -1301,12 +1313,20 @@ export function AutomationEditView({
         ),
       );
     }
-  }, [editing, initialDraft, initialTargetTaskId, defaultWorkspacePath, defaultWorkspaceIdentity]);
+  }, [
+    editing,
+    initialDraft,
+    initialTitle,
+    initialTargetTaskId,
+    defaultWorkspacePath,
+    defaultWorkspaceIdentity,
+  ]);
 
   useEffect(() => {
     const nextTitle = resolveLocalizedAutomationCreateTitle({
       currentTitle: title,
-      hasInitialDraft: Boolean(initialDraft),
+      // 会话预填标题与模板草稿同属业务数据，切换语言时同样不能被覆盖。
+      hasInitialDraft: Boolean(initialDraft) || Boolean(initialTitle),
       isEditing: Boolean(editing),
       nextDefaultTitle: localizedDefaultCreateTitle,
       previousDefaultTitle: previousLocalizedDefaultTitleRef.current,
@@ -1316,7 +1336,7 @@ export function AutomationEditView({
     if (nextTitle !== title) {
       setTitle(nextTitle);
     }
-  }, [editing, initialDraft, localizedDefaultCreateTitle, title]);
+  }, [editing, initialDraft, initialTitle, localizedDefaultCreateTitle, title]);
 
   useEffect(() => {
     if (editing) return;

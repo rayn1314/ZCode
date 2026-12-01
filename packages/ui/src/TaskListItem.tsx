@@ -1031,14 +1031,17 @@ export function TaskListItemContextMenuContent({
 
   const openAutomationsForTask = taskListContext.onOpenAutomations;
   const handleCreateAutomation = useCallback(() => {
-    // 侧栏只写一次性意图并切主视图；创建页消费它把该会话预选进「目标会话」。
+    // 侧栏只写一次性意图并切主视图；创建页消费它把该会话预选进「目标会话」，
+    // 并用会话标题做默认标题（title 传原值，占位文案由创建页自己兜底）。
+    const automationTitle = task.title?.trim();
     useAutomationManagementStore.getState().setPendingCreateTarget({
       taskId: task.taskId,
       workspacePath,
       ...(task.workspaceIdentity ? { workspaceIdentity: task.workspaceIdentity } : {}),
+      ...(automationTitle ? { title: automationTitle } : {}),
     });
     openAutomationsForTask?.();
-  }, [openAutomationsForTask, task.taskId, task.workspaceIdentity, workspacePath]);
+  }, [openAutomationsForTask, task.taskId, task.title, task.workspaceIdentity, workspacePath]);
 
   return (
     <TaskListItemContextMenu

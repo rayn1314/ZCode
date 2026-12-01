@@ -345,11 +345,14 @@ function GroupedTaskRowComponent({
     });
   };
   const handleCreateAutomation = () => {
-    // 与普通列表行同一语义：写一次性目标后切到自动化主视图，创建页预选该会话。
+    // 与普通列表行同一语义：写一次性目标后切到自动化主视图，创建页预选该会话；
+    // 会话标题做默认标题（title 传原值，占位文案由创建页自己兜底）。
+    const automationTitle = task.title?.trim();
     useAutomationManagementStore.getState().setPendingCreateTarget({
       taskId: task.taskId,
       workspacePath: task.workspacePath,
       ...(task.workspaceIdentity ? { workspaceIdentity: task.workspaceIdentity } : {}),
+      ...(automationTitle ? { title: automationTitle } : {}),
     });
     presentation.onOpenAutomations?.();
   };

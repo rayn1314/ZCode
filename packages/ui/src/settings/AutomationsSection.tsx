@@ -929,7 +929,8 @@ export function AutomationsSection({
     }
     setTab("scheduled");
     setPageTab("automation");
-    // 调度仍从空白开始（scheduleRemoved 保持 true），只把「目标会话」预选好。
+    // 调度仍从空白开始（scheduleRemoved 保持 true）；预选「目标会话」，并把会话标题
+    // 带进创建页做默认标题（target.title，无标题时为空，创建页回落未命名默认值）。
     setView({ mode: "create", draft: null, target: pendingCreateTarget });
   }, [
     consumePendingCreateTarget,
@@ -1692,6 +1693,7 @@ export function AutomationsSection({
         <AutomationEditView
           editing={view.mode === "edit" ? view.automation : null}
           initialDraft={view.mode === "create" ? view.draft : null}
+          initialTitle={view.mode === "create" ? view.target?.title : undefined}
           initialTargetTaskId={view.mode === "create" ? view.target?.taskId : undefined}
           defaultWorkspacePath={createTargetWorkspacePath}
           defaultWorkspaceIdentity={createTargetWorkspaceIdentity}

@@ -191,6 +191,7 @@
   "packages/services/test/automationSchedulerLoop.test.ts",
   "packages/services/test/automationTargetProjectBinding.test.ts",
   "packages/services/test/taskCatalogRepo.test.ts",
+  "packages/ui/test/automationEditLocalizedTitle.test.ts",
   "packages/ui/test/automationEditValidation.test.ts",
   "packages/ui/test/automationManagementStorePendingCreateTarget.test.ts",
   "packages/ui/test/automationReservableStartPlan.test.ts",

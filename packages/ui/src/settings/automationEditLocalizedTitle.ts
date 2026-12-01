@@ -24,3 +24,21 @@ export function resolveLocalizedAutomationCreateTitle({
   }
   return nextDefaultTitle;
 }
+
+/**
+ * 新建页的初始标题：模板草稿 > 会话预填标题 > 界面默认值。
+ *
+ * 模板草稿与会话标题都是业务数据，只有最后一级的界面默认值属于可随 locale 漂移的文案
+ * （漂移由 resolveLocalizedAutomationCreateTitle 负责）。
+ */
+export function resolveAutomationCreateInitialTitle({
+  draftTitle,
+  initialTitle,
+  defaultTitle,
+}: {
+  draftTitle?: string | null;
+  initialTitle?: string | null;
+  defaultTitle: string;
+}): string {
+  return draftTitle || initialTitle || defaultTitle;
+}
