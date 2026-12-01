@@ -119,8 +119,8 @@ export class RemoteServiceAccess implements IServiceAccessor {
   readonly extensionGrantsService?: IExtensionGrantsService;
   readonly voiceInputService?: IVoiceInputService;
   readonly usageStatsService: IUsageStatsService;
-  // 用量账本只在桌面本地 host 注册；远端 workspace 的 host 没有此 descriptor，
-  // 代理调用会 reject，账本面板需捕获并显示「当前环境不支持」。
+  // 代理是惰性的：字段存在不代表远端已注册该 channel，调用前不能据此判断能力。
+  // 远端账本访问走 source-settings attachment 的只读 facade，不要经 workspace accessor 透传。
   readonly usageLedgerService: IUsageLedgerService;
   // 迁移服务由 createLocalServices 统一注册，本地与远端 host 都有此 descriptor；
   // 设置页固定用本地 host 渲染迁移面板（见 packages/services/spec/identity-data-migration.md）。

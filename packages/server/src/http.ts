@@ -18,6 +18,9 @@ import {
   createZCodeAgentConnectionScope,
   IBotsService,
   IProviderProvisioningTargetService,
+  IUsageLedgerService,
+  createReadOnlyUsageLedgerService,
+  shouldExposeUsageLedgerReadOnly,
 } from "@zcode/services";
 import {
   botProviders,
@@ -90,6 +93,15 @@ function setupChannelServer(
         throw new Error("Provider Provisioning 仅支持受信 Desktop Host");
       },
     });
+  }
+  // 账本读取对所有连接开放，但价格写操作会改对端主机文件：Web/手机即使知道 channel 名，
+  // 也只能拿到只读 facade。desktop-continuous（受信 Desktop Host）保持原服务。
+  const usageLedgerService = services.getOptional(IUsageLedgerService);
+  if (usageLedgerService && shouldExposeUsageLedgerReadOnly(clientMode)) {
+    overrides.set(
+      IUsageLedgerService.channelName,
+      createReadOnlyUsageLedgerService(usageLedgerService),
+    );
   }
   services.exposeOnChannelServer(server, overrides);
   socket.onClose(() => {

@@ -27,7 +27,9 @@ import {
   ISubagentsService,
   ISystemService,
   ITaskGroupService,
+  IUsageLedgerService,
   IUsageStatsService,
+  REMOTE_USAGE_LEDGER_READONLY_ERROR,
   type BroadcastMessage,
   type IServiceAccessor,
   ServiceCollection,
@@ -45,13 +47,35 @@ import {
 
 const clientConfigService = { getSnapshot: vi.fn(async () => ({ pluginStoreOrder: null })) };
 
-function makeServerRemoteServices(): IServiceAccessor {
+function createUsageLedgerStub(): IUsageLedgerService {
   return {
-    ...Object.fromEntries(
-      REMOTE_WORKSPACE_RPC_CHANNELS.map((channel) => [channel, { remote: channel }]),
-    ),
-    systemService: { info: vi.fn(async () => ({ platform: "linux", homedir: "/home/remote" })) },
-  } as unknown as IServiceAccessor;
+    listLedgerSources: vi.fn(async () => []),
+    getLedgerSnapshot: vi.fn(async () => ({}) as never),
+    listLedgerPrices: vi.fn(async () => ({}) as never),
+    setLedgerPrice: vi.fn(async () => ({}) as never),
+    deleteLedgerPrice: vi.fn(async () => ({}) as never),
+    setLedgerPriceAlias: vi.fn(async () => ({}) as never),
+    syncLedgerPrices: vi.fn(async () => ({}) as never),
+  };
+}
+
+function makeServerRemoteServices(options: { withUsageLedger?: boolean } = {}): IServiceAccessor {
+  const services: Record<string, unknown> = Object.fromEntries(
+    REMOTE_WORKSPACE_RPC_CHANNELS.map((channel) => [channel, { remote: channel }]),
+  );
+  services.systemService = {
+    info: vi.fn(async () => ({ platform: "linux", homedir: "/home/remote" })),
+  };
+  // 频道占位对象不能被 exposeOnChannelServer 直接发布：凭据服务会做 RPC 作用域包装，
+  // 需要真实的 load/save/delete 方法；否则远程 attachment 一暴露就 TypeError。
+  services.credentialService = {
+    load: vi.fn(async () => null),
+    save: vi.fn(async () => {}),
+    delete: vi.fn(async () => {}),
+  };
+  // 旧 Server 可能没有该 channel：默认给 stub，需要时显式移除来覆盖缺失路径。
+  if (options.withUsageLedger !== false) services.usageLedgerService = createUsageLedgerStub();
+  return services as unknown as IServiceAccessor;
 }
 
 function createBaseGenUiService() {
@@ -156,11 +180,48 @@ describe("server remote workspace host service wiring", () => {
     expect(services.get(IPluginsService)).toBe(remoteServices.pluginsService);
     expect(services.get(ISubagentsService)).toBe(remoteServices.subagentsService);
     expect(services.get(ISettingsSyncService)).toBe(remoteServices.settingsSyncService);
-    // 模型设置页永远绑定本地 Environment，远端 Provider 事实只经 Provisioning 单向下发，
-    // 不再借 source-settings attachment 暴露给设置页编辑。
+    // 模型设置页永远绑定本地 Environment，远端 Provider 事实只经 Provisioning 单向下发。
+    // model-selection 只放行脱敏派生视图，不把远端原始视图（可能含凭据字段）交给设置页。
     expect(services.getOptional(IProviderSettingsService)).toBeUndefined();
-    expect(services.getOptional(IModelSelectionService)).toBeUndefined();
+    expect(services.getOptional(IModelSelectionService)).toBeDefined();
+    expect(services.get(IModelSelectionService)).not.toBe(remoteServices.modelSelectionService);
     expect(services.getOptional(IFileService)).toBeUndefined();
+  });
+
+  it("exposes the Source usage ledger on the settings attachment as a read-only facade", async () => {
+    const remoteServices = makeServerRemoteServices();
+    const ledger = remoteServices.usageLedgerService!;
+    const services = createSourceSettingsServiceCollection(remoteServices);
+    const exposed = services.get(IUsageLedgerService);
+
+    // 引用不同：attachment 暴露的是包装层，不是完整可写服务。
+    expect(exposed).not.toBe(ledger);
+    await exposed.listLedgerSources();
+    expect(ledger.listLedgerSources).toHaveBeenCalledTimes(1);
+
+    await expect(exposed.setLedgerPrice({} as never)).rejects.toThrow(
+      REMOTE_USAGE_LEDGER_READONLY_ERROR,
+    );
+    await expect(exposed.deleteLedgerPrice({} as never)).rejects.toThrow(
+      REMOTE_USAGE_LEDGER_READONLY_ERROR,
+    );
+    await expect(exposed.setLedgerPriceAlias({} as never)).rejects.toThrow(
+      REMOTE_USAGE_LEDGER_READONLY_ERROR,
+    );
+    await expect(exposed.syncLedgerPrices()).rejects.toThrow(REMOTE_USAGE_LEDGER_READONLY_ERROR);
+    // 拒绝必须在 facade 内短路，不能先触达远端再来回一次超时。
+    expect(ledger.setLedgerPrice).not.toHaveBeenCalled();
+    expect(ledger.deleteLedgerPrice).not.toHaveBeenCalled();
+    expect(ledger.setLedgerPriceAlias).not.toHaveBeenCalled();
+    expect(ledger.syncLedgerPrices).not.toHaveBeenCalled();
+  });
+
+  it("skips the usage ledger when the Source does not expose it", () => {
+    const remoteServices = makeServerRemoteServices({ withUsageLedger: false });
+    expect(remoteServices.usageLedgerService).toBeUndefined();
+    // 旧 Server 没有该 channel 时构造必须成功，不能因为可选能力缺失拖垮整个 attachment。
+    const services = createSourceSettingsServiceCollection(remoteServices);
+    expect(services.getOptional(IUsageLedgerService)).toBeUndefined();
   });
 
   it("keeps the Source Server runtime authoritative for every forwarded service family", () => {
@@ -181,7 +242,8 @@ describe("server remote workspace host service wiring", () => {
     expect(services.get(IBotsService)).toBe(remoteServices.botsService);
     expect(services.get(IOAuthService)).toBe(remoteServices.oauthService);
     expect(services.get(IProviderSettingsService)).toBe(remoteServices.providerSettingsService);
-    expect(services.get(IModelSelectionService)).toBe(remoteServices.modelSelectionService);
+    // 运行时仍以 Source 为准，但跨 Host 只读模型目录必须脱敏，不能复用远端原始视图对象。
+    expect(services.get(IModelSelectionService)).not.toBe(remoteServices.modelSelectionService);
     expect(services.get(ISourceServerWorkspaceService)).toBe(
       remoteServices.sourceServerWorkspaceService,
     );
@@ -415,6 +477,8 @@ describe("server remote workspace host service wiring", () => {
     expect(settings.get(ISubagentsService)).toBe(remoteServices.subagentsService);
     expect(settings.getOptional(IProjectService)).toBeUndefined();
     expect(settings.getOptional(IFileService)).toBeUndefined();
+    // ServiceCollection 输入也走可选读取：registry 没注册账本时不抛错。
+    expect(settings.getOptional(IUsageLedgerService)).toBeUndefined();
   });
 
   it("registers a host-private provider provisioning executor for every Source connection", async () => {

@@ -274,6 +274,7 @@ export { IUsageLedgerService } from "./usage-ledger/usageLedger.js";
 // 远端账本的只读 facade：纯 Promise 封装，浏览器安全，Server/Host 接线共用同一份拒绝语义。
 export {
   createReadOnlyUsageLedgerService,
+  shouldExposeUsageLedgerReadOnly,
   REMOTE_USAGE_LEDGER_READONLY_ERROR,
 } from "./usage-ledger/readOnlyUsageLedgerService.js";
 

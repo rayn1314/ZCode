@@ -20,6 +20,8 @@ import {
   IModelSelectionService,
   IOutputStyleService,
   ISettingsSyncService,
+  IUsageLedgerService,
+  createReadOnlyUsageLedgerService,
   type IServiceAccessor,
   type ServiceDescriptor,
 } from "@zcode/services";
@@ -38,13 +40,22 @@ export function shouldDetachSourceSettingsAttachment(state: SourceServerConnecti
  *
  * model-selection 是**只读派生视图**，不构成配置事实；但要经 Host 边界脱敏后转发，
  * 否则远端凭据会随视图回到桌面。规则依据见 spec `remote-model-catalog-read.md`。
+ *
+ * 用量账本在该 attachment 上只读：远端价格写的是对端主机上的文件，桌面只查看数据，
+ * 不吃价格编辑。它同时必须是可选能力——旧 Server / 旧 attachment 没有该 channel，
+ * 惰性代理也无法提前证明远端已注册，缺失时静默跳过，不能拖垮整个设置 attachment。
  */
 export function createSourceSettingsServiceCollection(
   services: IServiceAccessor | ServiceCollection,
 ): ServiceCollection {
   const read = <T>(descriptor: ServiceDescriptor<T>, get: (accessor: IServiceAccessor) => T): T =>
     services instanceof ServiceCollection ? services.get(descriptor) : get(services);
-  return new ServiceCollection()
+  const readOptional = <T>(
+    descriptor: ServiceDescriptor<T>,
+    get: (accessor: IServiceAccessor) => T | undefined,
+  ): T | undefined =>
+    services instanceof ServiceCollection ? services.getOptional(descriptor) : get(services);
+  const collection = new ServiceCollection()
     .register(
       ICredentialService,
       read(ICredentialService, (accessor) => accessor.credentialService),
@@ -127,4 +138,13 @@ export function createSourceSettingsServiceCollection(
       ISettingsSyncService,
       read(ISettingsSyncService, (accessor) => accessor.settingsSyncService),
     );
+
+  const usageLedgerService = readOptional(
+    IUsageLedgerService,
+    (accessor) => accessor.usageLedgerService,
+  );
+  if (usageLedgerService) {
+    collection.register(IUsageLedgerService, createReadOnlyUsageLedgerService(usageLedgerService));
+  }
+  return collection;
 }

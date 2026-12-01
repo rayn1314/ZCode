@@ -11,5 +11,6 @@ export {
 } from "./usageLedgerService.js";
 export {
   createReadOnlyUsageLedgerService,
+  shouldExposeUsageLedgerReadOnly,
   REMOTE_USAGE_LEDGER_READONLY_ERROR,
 } from "./readOnlyUsageLedgerService.js";

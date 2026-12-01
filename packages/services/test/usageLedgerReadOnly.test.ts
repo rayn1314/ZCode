@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import {
   createReadOnlyUsageLedgerService,
+  shouldExposeUsageLedgerReadOnly,
   REMOTE_USAGE_LEDGER_READONLY_ERROR,
 } from "../src/usage-ledger/readOnlyUsageLedgerService.js";
 import type { IUsageLedgerService } from "../src/usage-ledger/usageLedger.js";
@@ -45,4 +46,10 @@ test("只读 facade 委托读方法并拒绝全部价格写方法", async () => 
   assert.equal(inner.deleteLedgerPrice.mock.calls.length, 0);
   assert.equal(inner.setLedgerPriceAlias.mock.calls.length, 0);
   assert.equal(inner.syncLedgerPrices.mock.calls.length, 0);
+});
+
+// HTTP 暴露面的安全边界：只有受信 Desktop Host 可写；Web/手机一律只读。
+test("只有 desktop-continuous 连接保留可写账本", () => {
+  assert.equal(shouldExposeUsageLedgerReadOnly("desktop-continuous"), false);
+  assert.equal(shouldExposeUsageLedgerReadOnly("web-remote-replayable"), true);
 });

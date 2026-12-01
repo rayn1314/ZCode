@@ -98,11 +98,11 @@ export function buildServerRemoteWorkspaceSessionServices(
 ): IServiceAccessor {
   // Server remote 连接的是完整运行中的 ZCode server；workspace/runtime/model-provider
   // 等状态以 server 为准，本地 renderer 只保留窗口与 UI shell 状态。
-  // 用量账本只在桌面本地 host 注册（usageLedger.ts 合同注释），远端 server 没有该 channel。
-  // RemoteServiceAccess 的 ProxyChannel 是惰性代理，不管远端是否注册都"看似存在"，
-  // 直接透传会让 useLedgerStats 的 undefined 降级分支永远不生效，调用落到远端变成
-  // "Unknown channel" 超时，最终被归一成误导性的「检查网络和供应商配置」报错。
-  // 这里显式剥掉该键，让 UI 走设计好的「当前环境没有账本服务」降级说明。
+  // 远端账本的唯一访问路径是 source-settings attachment 上的只读 facade
+  // （sourceSettingsServiceCollection.ts）。这里显式剥掉 workspace accessor 的同名键，
+  // 避免出现第二条写权限路径；RemoteServiceAccess 的 ProxyChannel 还是惰性代理，
+  // 存在不代表远端真的注册了该 channel，透传只会把调用变成 "Unknown channel" 超时。
+  // UI 应基于 attachment 是否存在账本来决定是否展示远端账本入口。
   const { usageLedgerService: _remoteUsageLedgerService, ...serverAuthoritative } = remoteServices;
   return serverAuthoritative;
 }

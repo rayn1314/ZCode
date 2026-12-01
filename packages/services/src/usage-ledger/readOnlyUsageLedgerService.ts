@@ -26,3 +26,16 @@ export function createReadOnlyUsageLedgerService(inner: IUsageLedgerService): IU
     syncLedgerPrices: rejectWrite,
   };
 }
+
+/**
+ * 纯判定：该连接是否必须把账本服务收敛为只读 facade。
+ *
+ * Server 的 HTTP 暴露面（/ws 与 /ws/host）共用这一条规则，避免两个入口各自判断后漂移。
+ * 只有受信 Desktop Host（desktop-continuous）能写远端价格文件；Web/手机即使猜到
+ * channel 名也必须只读——这是安全边界，不能靠 UI 是否隐藏按钮。
+ */
+export function shouldExposeUsageLedgerReadOnly(
+  clientMode: "desktop-continuous" | "web-remote-replayable",
+): boolean {
+  return clientMode !== "desktop-continuous";
+}
