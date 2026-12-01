@@ -2170,17 +2170,20 @@ export function AutomationsSection({
                                     data-testid="automation-project-chip"
                                     data-project-resolved={projectDisplay.resolved}
                                     title={projectDisplay.tooltip}
-                                    className="inline-flex min-w-0 max-w-[28%] shrink-0 items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-ui-base font-normal text-foreground-subtle"
+                                    className="inline-flex min-w-0 max-w-[28%] shrink-0 items-center gap-1 overflow-hidden rounded-md bg-surface px-1.5 py-0.5 text-ui-base font-normal text-foreground-subtle"
                                   >
                                     <FolderOpen className="size-3 shrink-0" aria-hidden="true" />
-                                    <span className="truncate">{projectDisplay.label}</span>
+                                    <span className="min-w-0 truncate">{projectDisplay.label}</span>
+                                    {/* 设备名/离线后缀必须可压缩：胶囊被 max-w 限宽时，
+                                        shrink-0 的子项会把文字挤出胶囊背景外（项目名被压成
+                                        0 宽、设备名溢出白框）。次要信息先让位给项目名。 */}
                                     {projectDisplay.deviceLabel ? (
-                                      <span className="shrink-0 text-foreground-subtlest">
+                                      <span className="min-w-0 shrink-[2] truncate text-foreground-subtlest">
                                         · {projectDisplay.deviceLabel}
                                       </span>
                                     ) : null}
                                     {projectDisplay.offline ? (
-                                      <span className="shrink-0 text-foreground-subtlest">
+                                      <span className="min-w-0 shrink-[2] truncate text-foreground-subtlest">
                                         ·{" "}
                                         {intl.formatMessage({ id: "automations.project.offline" })}
                                       </span>

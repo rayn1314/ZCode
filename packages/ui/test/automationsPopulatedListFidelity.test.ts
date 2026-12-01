@@ -125,9 +125,9 @@ describe("Automations populated-list Figma contract", () => {
       /formatAutomationCardNextRun\(\s*automation\.nextRunAt/,
     );
     // completed/paused/失败态调度不再推进；有限次任务跑完后 nextRunAt 仍可能指向
-    // 未来时刻，不能再拼进卡片文案。
-    expect(automationsSectionSource).toContain(
-      'status === "active" && !hasFailure && formattedNextRun',
+    // 未来时刻，不能再拼进卡片文案。格式化器会把长条件折行，按语义形态匹配。
+    expect(automationsSectionSource).toMatch(
+      /status === "active" &&\s+!hasFailure &&\s+!waitingEntitlement &&\s+formattedNextRun/,
     );
   });
 });
