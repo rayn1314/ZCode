@@ -75,10 +75,10 @@ export interface ProjectSessionSubagentsInput {
   parentProjection?: SessionProjection;
   parentEvents?: readonly SessionEvent[];
   /**
-   * 父会话 `runtime/subagent_lifecycle` entry 的 agentId 索引（见 buildSubagentLifecycleIndex）。
-   * 进程重启后注册表/投影全部清零，它是唯一跨进程存活的终态证据；缺席时保持既有投影行为。
+   * 父会话 `runtime/subagent_lifecycle` entry 的结构化索引（见 buildSubagentLifecycleIndex）：
+   * agentId 与首次/最新父工具调用键分别命中。进程重启后它既补旧 part 身份，也是唯一跨进程存活的终态证据。
    */
-  lifecycleByAgentId?: ReadonlyMap<string, SubagentLifecycleEvidence>;
+  lifecycleIndex?: SubagentLifecycleIndex;
   /**
    * 当前 runtime 进程的启动时间（`performance.timeOrigin`）。给出时，启动早于本进程、且本进程
    * 没有任何活事实的 Agent 判为上一代 runtime 的遗留，不再算 running。缺省时不做该判断。
@@ -94,12 +94,26 @@ export interface ProjectSessionSubagentsInput {
 
 /** 目录查询可消费的一条 lifecycle 证据。status 为 `running` 表示只有 spawn、尚无终态。 */
 export interface SubagentLifecycleEvidence {
+  agentId: string;
+  childSessionId?: string;
+  parentToolCallId?: string;
+  initialParentToolCallId?: string;
+  agentType?: string;
+  description?: string;
+  startedAt?: number;
   status: SubagentTaskStatus;
   endedAt?: number;
 }
 
+/** agentId 与父工具调用键分属不同命名空间，避免两者字符串相同时互相覆写。 */
+export interface SubagentLifecycleIndex {
+  byAgentId: ReadonlyMap<string, SubagentLifecycleEvidence>;
+  byParentToolCallId: ReadonlyMap<string, SubagentLifecycleEvidence>;
+}
+
 /**
- * 从父会话 entry 里构建 agentId → lifecycle 证据索引。供两个目录查询调用方共用。
+ * 从父会话 entry 里构建 lifecycle 证据索引：agentId 供状态查询，parentToolCallId 供旧 part 恢复身份。
+ * 供两个目录查询调用方共用。
  *
  * spawn-only entry（只有 SubagentSpawned、status 为 `running`）保持原词不归一成 lost：
  * 它不是终态证据——活体进程里父投影可能暂时缺 background task（上游 fallback 的设计场景），
@@ -107,8 +121,22 @@ export interface SubagentLifecycleEvidence {
  */
 export function buildSubagentLifecycleIndex(
   entries: readonly SessionEntryInfo[],
-): ReadonlyMap<string, SubagentLifecycleEvidence> {
-  const index = new Map<string, SubagentLifecycleEvidence>();
+): SubagentLifecycleIndex {
+  const byAgentId = new Map<string, SubagentLifecycleEvidence>();
+  const byParentToolCallId = new Map<string, SubagentLifecycleEvidence>();
+  const ambiguousCallIds = new Set<string>();
+  const indexCallId = (callId: string | undefined, evidence: SubagentLifecycleEvidence): void => {
+    if (!callId || ambiguousCallIds.has(callId)) return;
+    const existing = byParentToolCallId.get(callId);
+    // 修复原因：旧实现把 agentId 与 callID 放进同一个 Map，撞键时会静默串身份；重复 callID
+    // 同样不能“最后一个赢”，必须让该键永久失去索引资格。
+    if (existing && existing.agentId !== evidence.agentId) {
+      byParentToolCallId.delete(callId);
+      ambiguousCallIds.add(callId);
+      return;
+    }
+    byParentToolCallId.set(callId, evidence);
+  };
   for (const entry of entries) {
     if (entry.type !== SESSION_ENTRY_SUBAGENT_LIFECYCLE) continue;
     const data = asRecord(entry.data);
@@ -117,9 +145,29 @@ export function buildSubagentLifecycleIndex(
     const raw = nonEmptyString(data.status);
     const status = !raw || raw === "running" ? "running" : mapSubagentLifecycleStatus(raw);
     const endedAt = typeof data.endedAt === "number" ? data.endedAt : undefined;
-    index.set(agentId, { status, ...(endedAt === undefined ? {} : { endedAt }) });
+    const childSessionId = nonEmptyString(data.childSessionId);
+    const parentToolCallId = nonEmptyString(data.parentToolCallId);
+    const initialParentToolCallId =
+      nonEmptyString(data.initialParentToolCallId) ?? parentToolCallId;
+    const agentType = nonEmptyString(data.agentType);
+    const description = nonEmptyString(data.description);
+    const startedAt = typeof data.startedAt === "number" ? data.startedAt : undefined;
+    const evidence: SubagentLifecycleEvidence = {
+      agentId,
+      ...(childSessionId ? { childSessionId } : {}),
+      ...(parentToolCallId ? { parentToolCallId } : {}),
+      ...(initialParentToolCallId ? { initialParentToolCallId } : {}),
+      ...(agentType ? { agentType } : {}),
+      ...(description ? { description } : {}),
+      ...(startedAt === undefined ? {} : { startedAt }),
+      status,
+      ...(endedAt === undefined ? {} : { endedAt }),
+    };
+    byAgentId.set(agentId, evidence);
+    indexCallId(parentToolCallId, evidence);
+    indexCallId(initialParentToolCallId, evidence);
   }
-  return index;
+  return { byAgentId, byParentToolCallId };
 }
 
 function terminalLifecycle(
@@ -254,6 +302,7 @@ function activeBranchMessages(
 function candidateFromToolPart(
   part: ToolPart,
   relation?: SubagentEventRelation,
+  lifecycleIndex?: SubagentLifecycleIndex,
 ): SubagentCandidate | null {
   if (!SUBAGENT_TOOL_NAMES.has(part.tool)) return null;
   const completedOutput =
@@ -268,25 +317,68 @@ function candidateFromToolPart(
   // 修复原因（2026-11-11，!3624 评审 CR-01）：升级前写下的旧 part 没有这些字段，只读结构化字段时旧 Agent
   // 在子会话目录里不再列出；没有这些字段时按原来的逻辑读回执文本，与之前一模一样。
   const legacyReceipt = !hasStructuredSubagentFacts(part.metadata);
-  const agentId = legacyReceipt
-    ? (stringField(output ?? {}, "agentId") ??
-      agentIdFromLaunchAcknowledgement(completedOutput) ??
-      stringField(metadata, "agentId") ??
-      relation?.agentId)
-    : (stringField(metadata, "agentId") ??
-      stringField(output ?? {}, "agentId") ??
-      relation?.agentId);
+  const structuredAgentId = stringField(metadata, "agentId");
+  const outputAgentId = stringField(output ?? {}, "agentId");
+  const receiptAgentId = agentIdFromLaunchAcknowledgement(completedOutput);
+  const relationAgentId = relation?.agentId;
+  const explicitIdentityCandidates = [
+    { agentId: outputAgentId, childSessionId: stringField(output ?? {}, "childSessionId") },
+    { agentId: structuredAgentId, childSessionId: stringField(metadata, "childSessionId") },
+    { agentId: relationAgentId, childSessionId: relation?.childSessionId },
+    { agentId: legacyReceipt ? receiptAgentId : undefined, childSessionId: undefined },
+  ];
+  const explicitAgentIds = new Set(
+    explicitIdentityCandidates.flatMap((candidate) =>
+      candidate.agentId ? [candidate.agentId] : [],
+    ),
+  );
+  // 修复原因：显式来源互相冲突时，旧实现仍按优先级挑一个 agentId，再读取另一个来源的
+  // description/summary，可能拼出 A 的身份与 B 的正文。身份是候选的根，冲突时必须整条拒绝。
+  if (explicitAgentIds.size > 1) return null;
+  const explicitAgentId = explicitAgentIds.values().next().value as string | undefined;
+  const explicitChildSessionIds = new Set(
+    explicitIdentityCandidates.flatMap((candidate) =>
+      candidate.childSessionId &&
+      (!explicitAgentId || !candidate.agentId || candidate.agentId === explicitAgentId)
+        ? [candidate.childSessionId]
+        : [],
+    ),
+  );
+  if (explicitChildSessionIds.size > 1) return null;
+  const explicitChildSessionId = explicitChildSessionIds.values().next().value as
+    | string
+    | undefined;
+  // 冷恢复后父事件 relation 可能已清空；lifecycle 的首次/最新调用键与 part.callID 相同。
+  // 只有 lifecycle 与全部显式身份一致时才采用；否则整条证据丢弃，不能拿 B 的 child 配 A 的 agentId。
+  const lifecycle = [
+    explicitAgentId ? lifecycleIndex?.byAgentId.get(explicitAgentId) : undefined,
+    lifecycleIndex?.byParentToolCallId.get(part.callID),
+  ].find(
+    (candidate) =>
+      candidate &&
+      (!explicitAgentId || candidate.agentId === explicitAgentId) &&
+      (!explicitChildSessionId || candidate.childSessionId === explicitChildSessionId),
+  );
+  const trustedRelation =
+    relation &&
+    (!explicitAgentId || !relation.agentId || relation.agentId === explicitAgentId) &&
+    (!explicitChildSessionId ||
+      !relation.childSessionId ||
+      relation.childSessionId === explicitChildSessionId)
+      ? relation
+      : undefined;
+  const agentId = explicitAgentId ?? lifecycle?.agentId;
   const childSessionId =
-    stringField(output ?? {}, "childSessionId") ??
-    stringField(metadata, "childSessionId") ??
-    relation?.childSessionId ??
+    explicitChildSessionId ??
+    lifecycle?.childSessionId ??
     (agentId ? createSessionId(`subagent_${agentId}`) : undefined);
   if (!childSessionId) return null;
   const title =
     stringField(output ?? {}, "description") ??
-    stringField(input, "description") ??
     stringField(metadata, "description") ??
-    relation?.description ??
+    trustedRelation?.description ??
+    lifecycle?.description ??
+    stringField(input, "description") ??
     stringField(input, "prompt") ??
     "Subagent";
   const launchAcknowledged = legacyReceipt
@@ -298,6 +390,7 @@ function candidateFromToolPart(
       ? // 取到行尾：Windows 的用户目录可能带空格。
         nonEmptyString(completedOutput?.match(/(?:^|\n)output_file:[ \t]*([^\r\n]+)/)?.[1]?.trim())
       : stringField(metadata, "outputFile");
+  const startedAt = trustedRelation?.startedAt ?? lifecycle?.startedAt;
   return {
     childSessionId,
     launchAcknowledged,
@@ -305,11 +398,12 @@ function candidateFromToolPart(
     ...(outputFile ? { outputFile } : {}),
     part,
     output,
-    agentId: agentId ?? part.callID,
+    ...(agentId ? { agentId } : {}),
     subagentType:
       stringField(output ?? {}, "agentType") ??
       stringField(metadata, "agentType") ??
-      relation?.subagentType ??
+      trustedRelation?.subagentType ??
+      lifecycle?.agentType ??
       stringField(input, "subagent_type", "agent", "agentType") ??
       "subagent",
     title,
@@ -317,10 +411,10 @@ function candidateFromToolPart(
       contentBlocksToText(output?.content) ??
       stringField(output ?? {}, "result", "summary") ??
       (part.state.status === "error" ? nonEmptyString(part.state.error) : undefined) ??
-      relation?.summary,
-    ...(relation?.startedAt !== undefined ? { startedAt: relation.startedAt } : {}),
-    ...(relation?.stoppedAt !== undefined ? { stoppedAt: relation.stoppedAt } : {}),
-    ...(relation?.stoppedStatus ? { stoppedStatus: relation.stoppedStatus } : {}),
+      trustedRelation?.summary,
+    ...(startedAt !== undefined ? { startedAt } : {}),
+    ...(trustedRelation?.stoppedAt !== undefined ? { stoppedAt: trustedRelation.stoppedAt } : {}),
+    ...(trustedRelation?.stoppedStatus ? { stoppedStatus: trustedRelation.stoppedStatus } : {}),
   };
 }
 
@@ -328,13 +422,14 @@ function collectCandidates(
   session: SessionInfo,
   messages: readonly MessageWithParts[],
   parentEvents?: readonly SessionEvent[],
+  lifecycleIndex?: SubagentLifecycleIndex,
 ): SubagentCandidate[] {
   const candidates = new Map<string, SubagentCandidate>();
   const relations = subagentEventRelations(parentEvents);
   for (const message of activeBranchMessages(session, messages)) {
     for (const part of message.parts) {
       if (part.type !== "tool") continue;
-      const candidate = candidateFromToolPart(part, relations.get(part.callID));
+      const candidate = candidateFromToolPart(part, relations.get(part.callID), lifecycleIndex);
       if (candidate) {
         const previous = candidates.get(candidate.childSessionId);
         candidates.set(candidate.childSessionId, {
@@ -354,9 +449,10 @@ export function collectSubagentParentMessageIds(
   session: SessionInfo,
   messages: readonly MessageWithParts[],
   parentEvents?: readonly SessionEvent[],
+  lifecycleIndex?: SubagentLifecycleIndex,
 ): Record<string, string[]> {
   return Object.fromEntries(
-    collectCandidates(session, messages, parentEvents).map((candidate) => [
+    collectCandidates(session, messages, parentEvents, lifecycleIndex).map((candidate) => [
       candidate.childSessionId,
       candidate.parentMessageIds ?? [],
     ]),
@@ -367,8 +463,9 @@ export function collectSubagentChildSessionIds(
   session: SessionInfo,
   messages: readonly MessageWithParts[],
   parentEvents?: readonly SessionEvent[],
+  lifecycleIndex?: SubagentLifecycleIndex,
 ): string[] {
-  return collectCandidates(session, messages, parentEvents).map(
+  return collectCandidates(session, messages, parentEvents, lifecycleIndex).map(
     (candidate) => candidate.childSessionId,
   );
 }
@@ -629,6 +726,7 @@ export async function loadPreviousRuntimeRunMetadata(input: {
   parentSession: SessionInfo;
   messages: readonly MessageWithParts[];
   parentEvents?: readonly SessionEvent[];
+  lifecycleIndex?: SubagentLifecycleIndex;
   runtimeStartedAt: number;
   resolveOutputRootDir?: () => string | undefined;
 }): Promise<Map<string, SubagentRunMetadata>> {
@@ -637,6 +735,7 @@ export async function loadPreviousRuntimeRunMetadata(input: {
     input.parentSession,
     input.messages,
     input.parentEvents,
+    input.lifecycleIndex,
   ).filter((candidate) => {
     const launchedAt = candidateLaunchedAt(candidate);
     return (
@@ -685,15 +784,16 @@ export function projectSessionSubagents(
     input.parentSession,
     input.messages,
     input.parentEvents,
+    input.lifecycleIndex,
   )) {
     const childSession = input.childSessionsById.get(candidate.childSessionId);
     if (!childSession || childSession.taskType !== "subagent_child") continue;
     const childProjection = input.childProjectionsById.get(candidate.childSessionId);
     const background = findBackgroundTask(input.parentProjection, candidate);
     const childOutcome = lastChildOutcome(input.childMessagesById.get(candidate.childSessionId));
-    // lifecycle entry 按 agentId 寻址；candidate 无 agentId 时（历史遗留 part）拿不到即保持原行为。
+    // candidate 已优先用 relation / lifecycle 恢复真实 agentId；仍缺失时不猜身份。
     const lifecycle = candidate.agentId
-      ? input.lifecycleByAgentId?.get(candidate.agentId)
+      ? input.lifecycleIndex?.byAgentId.get(candidate.agentId)
       : undefined;
     const fromPreviousRuntime = isFromPreviousRuntime({
       candidate,

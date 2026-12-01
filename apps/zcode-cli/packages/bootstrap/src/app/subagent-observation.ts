@@ -47,7 +47,20 @@ export function createSubagentObservation(deps: ObservationDeps) {
         return { revision: 0, childSessionIds: [], running: [], ended: { total: 0, items: [] } };
       const messages = await deps.sessionStore.messages({ sessionID: deps.sessionId });
       const parentEvents = await eventStore.getEvents(deps.sessionId);
-      const ids = collectSubagentChildSessionIds(parentSession, messages, parentEvents);
+      // lifecycle 必须先于候选收集：旧 part 没有 metadata 时，要靠 parentToolCallId 找回真实 childSessionId。
+      const lifecycleEntries = deps.sessionStore.sessionEntries
+        ? await deps.sessionStore.sessionEntries({
+            sessionID: deps.sessionId,
+            type: SESSION_ENTRY_SUBAGENT_LIFECYCLE,
+          })
+        : [];
+      const lifecycleIndex = buildSubagentLifecycleIndex(lifecycleEntries);
+      const ids = collectSubagentChildSessionIds(
+        parentSession,
+        messages,
+        parentEvents,
+        lifecycleIndex,
+      );
       const children = await Promise.all(
         ids.map(async (id) => {
           const sessionId = id as SessionId;
@@ -70,18 +83,12 @@ export function createSubagentObservation(deps: ObservationDeps) {
         }),
       );
       const valid = children.filter((child) => child !== null);
-      // lifecycle entry 是唯一跨进程存活的终态证据；store 不支持 entry 读取时保持既有行为。
-      const lifecycleEntries = deps.sessionStore.sessionEntries
-        ? await deps.sessionStore.sessionEntries({
-            sessionID: deps.sessionId,
-            type: SESSION_ENTRY_SUBAGENT_LIFECYCLE,
-          })
-        : [];
       const runtimeStartedAt = performance.timeOrigin;
       const previousRuntimeRunMetadata = await loadPreviousRuntimeRunMetadata({
         parentSession,
         messages,
         parentEvents,
+        lifecycleIndex,
         runtimeStartedAt,
         resolveOutputRootDir: () =>
           deps.configResult
@@ -96,7 +103,7 @@ export function createSubagentObservation(deps: ObservationDeps) {
         messages,
         parentEvents,
         parentProjection: await deps.runtime.getProjection(),
-        lifecycleByAgentId: buildSubagentLifecycleIndex(lifecycleEntries),
+        lifecycleIndex,
         runtimeStartedAt,
         previousRuntimeRunMetadata,
         childSessionsById: new Map(valid.map((child) => [child.session.id, child.session])),

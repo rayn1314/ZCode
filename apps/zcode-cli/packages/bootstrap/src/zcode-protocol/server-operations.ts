@@ -2011,11 +2011,30 @@ export async function listSessionSubagents(
   const parentEvents = liveParent
     ? await liveParent.eventStore.getEvents(parentSession.id).catch(() => [])
     : [];
-  const childSessionIds = collectSubagentChildSessionIds(parentSession, messages, parentEvents);
+  // lifecycle 必须先于候选收集：旧 part 没有 metadata 时，要靠 parentToolCallId 找回真实 childSessionId。
+  const lifecycleEntries = store.sessionEntries
+    ? await store.sessionEntries({
+        sessionID: parentSession.id,
+        type: SESSION_ENTRY_SUBAGENT_LIFECYCLE,
+      })
+    : [];
+  const lifecycleIndex = buildSubagentLifecycleIndex(lifecycleEntries);
+  const childSessionIds = collectSubagentChildSessionIds(
+    parentSession,
+    messages,
+    parentEvents,
+    lifecycleIndex,
+  );
   const childEntries = await Promise.all(
     childSessionIds.map(async (childSessionId) => {
       const childSession = await store.getSession(childSessionId as SessionId);
-      if (!childSession || childSession.taskType !== "subagent_child") return null;
+      if (
+        !childSession ||
+        childSession.parentID !== parentSession.id ||
+        childSession.taskType !== "subagent_child"
+      ) {
+        return null;
+      }
       const childMessages = await store.messages({
         sessionID: childSession.id,
       });
@@ -2032,18 +2051,12 @@ export async function listSessionSubagents(
   const parentProjection = liveParent
     ? await liveParent.app.runtime.getProjection().catch(() => undefined)
     : undefined;
-  // lifecycle entry 是唯一跨进程存活的终态证据；store 不支持 entry 读取时保持既有行为。
-  const lifecycleEntries = store.sessionEntries
-    ? await store.sessionEntries({
-        sessionID: parentSession.id,
-        type: SESSION_ENTRY_SUBAGENT_LIFECYCLE,
-      })
-    : [];
   const runtimeStartedAt = performance.timeOrigin;
   const previousRuntimeRunMetadata = await loadPreviousRuntimeRunMetadata({
     parentSession,
     messages,
     parentEvents,
+    lifecycleIndex,
     runtimeStartedAt,
     // 与 create-app 写入时同一目录规则；只有 launch ACK 不带 output_file 时才解析配置。
     resolveOutputRootDir: () => {
@@ -2064,7 +2077,7 @@ export async function listSessionSubagents(
     revision: liveParent?.stateRevision ?? parentSession.time.updated,
     parentSession,
     messages,
-    lifecycleByAgentId: buildSubagentLifecycleIndex(lifecycleEntries),
+    lifecycleIndex,
     childSessionsById: new Map(
       persistedChildren.map((entry) => [entry.childSessionId, entry.childSession]),
     ),
@@ -2092,6 +2105,7 @@ export async function listSessionSubagents(
             parentSession,
             messages,
             parentEvents,
+            lifecycleIndex,
           ),
         }
       : {}),

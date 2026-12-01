@@ -58,6 +58,7 @@ import {
   CompactTrigger,
   PLUGIN_DISCOVERY_INPUT,
   SESSION_ENTRY_MODEL_SELECTION,
+  SESSION_ENTRY_SUBAGENT_LAUNCH_SPEC,
   SessionEventType,
   type CompactBoundaryPayload,
 } from "@zcode/contracts";
@@ -1068,6 +1069,7 @@ function createColdFakeApp(
           updatedAt: new Date(1),
         }) as never,
       getActiveTurnInfo: () => undefined,
+      emitModelSelected: () => undefined,
       initializeSessionShellEnvironmentIfNeeded: () => false,
       subscribeEvents: (sink) => {
         runtimeSink = sink;
@@ -1115,13 +1117,14 @@ function createColdFakeApp(
       throw new Error("Targets are not available in fake app");
     },
     setModel: async (nextModel) => {
+      const nextModelRef = `${nextModel.providerId}/${nextModel.modelId}`;
       if (
-        !models.some((option) => `${option.ref.providerId}/${option.ref.modelId}` === nextModel)
+        !models.some((option) => `${option.ref.providerId}/${option.ref.modelId}` === nextModelRef)
       ) {
-        throw new Error(`Unsupported model in fake app: ${nextModel}`);
+        throw new Error(`Unsupported model in fake app: ${nextModelRef}`);
       }
       const previousModel = model;
-      model = nextModel;
+      model = nextModelRef;
       return { model, previousModel, traceId };
     },
     setThoughtLevel: async (level) => {
@@ -2703,6 +2706,86 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
     }
   });
 
+  it("SAT28: 有完整 launch spec 的失败子会话冷恢复后可直接换模型续写", async () => {
+    const dbPath = join(tempRoot, "sessions.db");
+    await seedPersistedSession(dbPath, undefined, "subagent_child");
+    const seedStore = await createSqliteSessionStore({ dbPath });
+    try {
+      await seedStore.saveSessionEntry({
+        id: `subagent-launch-spec:${SESSION_ID}`,
+        sessionID: SESSION_ID,
+        type: SESSION_ENTRY_SUBAGENT_LAUNCH_SPEC,
+        time: { created: 1, updated: 1 },
+        data: {
+          agentType: "general-purpose",
+          agentName: "zcode-general-purpose",
+          agentId: "agent_cold_child",
+          description: "cold resume child",
+          profileName: "general-purpose",
+          profileSource: "built-in",
+          toolset: "main",
+          toolAllowlist: ["Read"],
+          background: true,
+        },
+      });
+    } finally {
+      seedStore.close();
+    }
+    const sentInputs: Array<{ text: string }> = [];
+    const { server, store } = await bootRestartedServer(dbPath, sentInputs);
+    try {
+      await requestResult(server, {
+        id: "open-child",
+        method: V4_METHODS.conversationSubscribe,
+        params: {
+          topic: conversationTopic(SESSION_ID),
+          connectionId: "cold-child",
+          clientMode: "desktop-continuous",
+        },
+      });
+      const child = conversationTopicFrameSchema.parse(
+        takeInitialFrameParams(server, "open-child"),
+      );
+      if (child.payload.kind !== "snapshot") throw new Error("expected child snapshot");
+      expect(child.payload.snapshot.rows.window.length).toBeGreaterThan(0);
+      expect(child.payload.snapshot.inputRouting).toMatchObject({ mode: "startNow" });
+      const modelSwitchAck = commandAckSchema.parse(
+        await requestResult(server, {
+          id: "cold-switch-model",
+          method: V4_METHODS.command,
+          params: {
+            commandId: "cold-switch-model",
+            clientId: "cold-child",
+            sessionId: SESSION_ID,
+            type: "switchModelConfig",
+            baseRevision: child.payload.snapshot.revision,
+            baseLogEpoch: child.payload.snapshot.logEpoch,
+            payload: { provider: "glm", model: "glm-4-air", thought: "medium" },
+            issuedAt: Date.now(),
+          },
+        }),
+      );
+      expect(modelSwitchAck.message).toBeUndefined();
+      expect(modelSwitchAck.reasonCode).toBeUndefined();
+      expect(modelSwitchAck.status).toBe("accepted");
+      const result = await server.handleMessage({
+        id: "cold-send",
+        method: zcodeProtocolMethods.sessionSend,
+        params: {
+          sessionId: SESSION_ID,
+          content: "continue child",
+          queryId: "cold-child-send",
+        },
+      });
+      expect(result).not.toHaveProperty("error");
+      await vi.waitFor(() =>
+        expect(sentInputs).toContainEqual(expect.objectContaining({ text: "continue child" })),
+      );
+    } finally {
+      store.close();
+    }
+  });
+
   // 一等子会话（workflow_child / nested_workflow_child）可续聊：hidden 只影响列表，
   // 输入面由角色策略裁决（spec `subagent-session-as-first-class.md` S2）。
   it.each(["workflow_child", "nested_workflow_child"] as const)(
@@ -4107,7 +4190,9 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
         }),
       );
       expect(subscribed.ack.mode).toBe("snapshot");
-      const frame = conversationTopicFrameSchema.parse(takeInitialFrameParams(server, "window-first"));
+      const frame = conversationTopicFrameSchema.parse(
+        takeInitialFrameParams(server, "window-first"),
+      );
       if (frame.payload.kind !== "snapshot") throw new Error("Expected snapshot initial frame");
       const windowSnapshot = frame.payload.snapshot;
       // 窗口态纯预览：wire 只发尾部 60 行，行号是负数空间；totalCount 取 store 口径

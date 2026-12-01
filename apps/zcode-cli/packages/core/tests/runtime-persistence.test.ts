@@ -1509,6 +1509,134 @@ describe("AgentRuntime session persistence", () => {
     expect(providerText).toContain("continue after stale revert resume");
   });
 
+  it("restores the initial subagent handle after a resume changes the latest call key", async () => {
+    const { buildSubagentLifecycleEntry } =
+      await import("../src/runtime/methods/subagent-lifecycle-persistence.js");
+    const sessionId = createSessionId("runtime-persistence-subagent-initial-handle");
+    const workingDirectory = resolve("/tmp/zcode-runtime-subagent-initial-handle");
+    const store = createRecordingSessionStore();
+    await store.createSession({
+      directory: workingDirectory,
+      id: sessionId,
+      projectID: createProjectId("runtime-persistence-subagent-handle"),
+      slug: "runtime-persistence-subagent-initial-handle",
+      title: "subagent handle resume",
+      version: "test",
+      time: { created: 1, updated: 1 },
+    });
+
+    const userId = createMessageId("user-subagent-handle");
+    await store.saveMessage({
+      agent: "zcode-agent",
+      id: userId,
+      model: { modelID: "model-test", providerID: "provider-test" },
+      role: "user",
+      sessionID: sessionId,
+      time: { created: 10 },
+    });
+    await store.savePart({
+      id: createPartId("part-user-subagent-handle"),
+      messageID: userId,
+      sessionID: sessionId,
+      text: "survey the codebase",
+      type: "text",
+    });
+
+    const assistantId = createMessageId("assistant-subagent-handle");
+    const initialCallId = createToolCallId("call-initial-agent");
+    const latestCallId = createToolCallId("call-latest-resume");
+    await store.saveMessage({
+      agent: "zcode-agent",
+      cost: 0,
+      id: assistantId,
+      mode: "build",
+      modelID: "model-test",
+      parentID: userId,
+      path: { cwd: workingDirectory, root: workingDirectory },
+      providerID: "provider-test",
+      role: "assistant",
+      sessionID: sessionId,
+      time: { created: 20 },
+      tokens: { cache: { read: 0, write: 0 }, input: 0, output: 0, reasoning: 0 },
+    });
+    await store.savePart({
+      callID: initialCallId,
+      id: createPartId("part-agent-subagent-handle"),
+      messageID: assistantId,
+      sessionID: sessionId,
+      state: {
+        input: { description: "survey", prompt: "survey the codebase" },
+        status: "running",
+        time: { start: 30 },
+      },
+      tool: "Agent",
+      type: "tool",
+    });
+
+    const initialLifecycle = buildSubagentLifecycleEntry({
+      event: createSessionEvent(SessionEventType.SubagentSpawned, sessionId, {
+        agentId: "agent_initial_handle",
+        childSessionId: "sess_subagent_agent_initial_handle",
+        agentType: "explore",
+        parentToolCallId: initialCallId,
+        executionId: "execution_initial_handle",
+      }),
+    });
+    const stoppedLifecycle = buildSubagentLifecycleEntry({
+      event: createSessionEvent(SessionEventType.SubagentStopped, sessionId, {
+        agentId: "agent_initial_handle",
+        status: "failed",
+        executionId: "execution_initial_handle",
+      }),
+      existing: initialLifecycle,
+    });
+    const lifecycle = buildSubagentLifecycleEntry({
+      event: createSessionEvent(SessionEventType.SubagentSpawned, sessionId, {
+        agentId: "agent_initial_handle",
+        childSessionId: "sess_subagent_agent_initial_handle",
+        agentType: "explore",
+        parentToolCallId: latestCallId,
+        executionId: "execution_resumed_handle",
+      }),
+      existing: stoppedLifecycle,
+    });
+    expect(lifecycle).toBeDefined();
+    await store.saveSessionEntry!(lifecycle!);
+
+    let providerMessages: ModelInputMessage[] = [];
+    const runtime = createTestAgentRuntime(
+      sessionId,
+      { mode: "build", workingDirectory },
+      {
+        eventStore: createTestSessionEventStore(),
+        sessionStore: store,
+        modelFactory: createTestModelFactory({
+          async generateText(request) {
+            providerMessages = request.messages;
+            return {
+              text: "resumed answer",
+              finishReason: "stop",
+              usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+            };
+          },
+        }),
+      },
+    );
+
+    await runtime.resumeFromStore();
+    expect(store.savedSessionEntries.at(-1)?.data).toMatchObject({
+      agentId: "agent_initial_handle",
+      initialParentToolCallId: initialCallId,
+      parentToolCallId: latestCallId,
+    });
+    await runtime.executeTurn("continue after cold resume");
+
+    expect(providerMessagesToText(providerMessages)).toContain(
+      "SendMessage with to: 'agent_initial_handle'",
+    );
+    runtime.beginShutdown();
+  });
+
   it("hydrates read file state into the resumed runtime tool executor", async () => {
     const sessionId = createSessionId("runtime-persistence-read-state-resume");
     const workingDirectory = resolve("/tmp/zcode-runtime-read-state-resume");
@@ -4205,7 +4333,9 @@ describe("AgentRuntime session persistence", () => {
     expect(store.createdSessions[0]?.title).toBe("加一个退货功能");
     expect(store.savedMessages.filter((message) => message.role === "user")).toHaveLength(0);
     // objective 走标题 user 消息的 <query> 数据段，格式指令在数据之后。
-    expect(String(titleRequest?.messages.at(-1)?.content)).toContain("<query>\n加一个退货功能\n</query>");
+    expect(String(titleRequest?.messages.at(-1)?.content)).toContain(
+      "<query>\n加一个退货功能\n</query>",
+    );
     expect(session?.titleSource).toBe("generated");
     expect(generatedTitleEvent?.payload).toMatchObject({
       source: "generated",

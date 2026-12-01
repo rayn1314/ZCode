@@ -6,6 +6,7 @@ import {
   AgentErrorCode,
   CoreErrorType,
   SEND_MESSAGE_TOOL_NAME,
+  SESSION_ENTRY_SUBAGENT_LIFECYCLE,
   SessionEventType,
   createSessionEvent,
   createSessionId,
@@ -19,6 +20,10 @@ import {
   type SessionId,
 } from "@zcode/contracts";
 import { createTurnFailureError } from "../src/runtime/helpers/turn-errors.js";
+import {
+  persistSubagentLifecycleEntry,
+  readPersistedSubagentTask,
+} from "../src/runtime/methods/subagent-lifecycle-persistence.js";
 import {
   createExploreSubagentPort,
   type ExploreSubagentPortOptions,
@@ -177,6 +182,14 @@ function childModelStep(sessionId: SessionId, text: string, toolCallCount: numbe
   });
 }
 
+function createDeferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((innerResolve) => {
+    resolve = innerResolve;
+  });
+  return { promise, resolve };
+}
+
 describe("sync subagent failure hand-back", () => {
   it("gives the parent model the partial report and agentId while the call stays failed", async () => {
     const { eventStore, parentRequests, runtime, sessionId } = createFailingChildScenario(
@@ -234,15 +247,131 @@ describe("sync subagent failure hand-back", () => {
     expect(modelText).not.toContain("[Subagent hand-back]");
   });
 
-  it("adds no hand-back when the child fails before its session is ready", async () => {
-    const { rejection } = await runPortChild("agent_pre_ready_failure", async () => {
-      throw new Error(PROVIDER_FAILURE);
+  it("awaits Spawned before handing back a ready failure so immediate SendMessage finds the address", async () => {
+    const agentId = "agent_ready_failure";
+    const sessionId = createSessionId(`parent_${agentId}`);
+    const sessionStore = createRecordingSubagentSessionStore();
+    const events: SessionEvent[] = [];
+    const spawnedWriteStarted = createDeferred<void>();
+    const spawnedWriteMayFinish = createDeferred<void>();
+    let spawnedPersisted = false;
+    let runCount = 0;
+    const { port, rejection } = await runPortChild(
+      agentId,
+      async (request) => {
+        runCount += 1;
+        if (runCount > 1) {
+          await request.onSessionReady?.();
+          return { events: [], response: "Resumed findings.", traceId: "trace_resumed" };
+        }
+        request.onEvent?.(childModelStep(request.sessionId, "Ready findings.", 1));
+        request.onEvent?.(
+          createSessionEvent(SessionEventType.ModelNetworkStatus, request.sessionId, {
+            type: "model_request_failed",
+            usage: { inputTokens: 6, outputTokens: 3, totalTokens: 9 },
+          }),
+        );
+        // 不等待 ready 回调，模拟 child 已落盘但 Spawned 仍在写时执行失败。
+        void request.onSessionReady?.();
+        throw new Error(PROVIDER_FAILURE);
+      },
+      {
+        findPersistedSubagentTask: (id) => readPersistedSubagentTask(sessionStore, sessionId, id),
+        async emitParentEvent(event, traceContext) {
+          events.push(event);
+          if (event.type === SessionEventType.SubagentSpawned && !spawnedPersisted) {
+            spawnedWriteStarted.resolve();
+            await spawnedWriteMayFinish.promise;
+          }
+          await persistSubagentLifecycleEntry({ sessionStore } as never, event, traceContext);
+          if (event.type === SessionEventType.SubagentSpawned) spawnedPersisted = true;
+        },
+      },
+    );
+    await spawnedWriteStarted.promise;
+    let settled = false;
+    void rejection.then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).toBe(false);
+
+    spawnedWriteMayFinish.resolve();
+    const error = await rejection;
+    expect(spawnedPersisted).toBe(true);
+    expect(isCoreError(error)).toBe(true);
+    if (isCoreError(error)) {
+      expect(error.context?.modelGuidance).toContain("Failure kind:");
+    }
+    expect(readAgentFailureHandback(error)).toMatchObject({
+      agentId,
+      report: "Ready findings.",
+      totalTokens: 14,
+      totalToolUseCount: 1,
+    });
+    const modelText = String(agentToolEntry.formatErrorModelContent?.(error));
+    expect(modelText).toContain("  Ready findings.");
+    expect(modelText).toMatch(AGENT_ID_LINE);
+    expect(modelText).toContain("subagent_tokens: 14");
+
+    const resumed = await port.sendMessage!(continueRequest(agentId));
+    expect(resumed).toMatchObject({ status: "success", delivery: "resumed_background" });
+    await port.waitForTask?.(agentId);
+    await vi.waitFor(() => {
+      expect(
+        events.filter((event) => event.type === SessionEventType.SubagentStopped),
+      ).toHaveLength(2);
+    });
+    await port.close?.();
+
+    const lifecycleEvents = events.filter(
+      (event) =>
+        event.type === SessionEventType.SubagentSpawned ||
+        event.type === SessionEventType.SubagentStopped,
+    );
+    expect(lifecycleEvents.map((event) => event.type)).toEqual([
+      SessionEventType.SubagentSpawned,
+      SessionEventType.SubagentStopped,
+      SessionEventType.SubagentSpawned,
+      SessionEventType.SubagentStopped,
+    ]);
+    expect(lifecycleEvents[1]?.payload).toMatchObject({
+      agentId,
+      childSessionId: createSessionId(`subagent_${agentId}`),
+      parentToolCallId: createToolCallId(`call_${agentId}`),
+      status: "failed",
+      error: PROVIDER_FAILURE,
+    });
+    const entries = await sessionStore.sessionEntries({
+      sessionID: sessionId,
+      type: SESSION_ENTRY_SUBAGENT_LIFECYCLE,
+    });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.data).toMatchObject({
+      agentId,
+      childSessionId: createSessionId(`subagent_${agentId}`),
+      initialParentToolCallId: createToolCallId(`call_${agentId}`),
+      parentToolCallId: createToolCallId(`call_continue_${agentId}`),
+      status: "completed",
+    });
+  });
+
+  it("keeps a pre-ready CoreError identity and stack without a hand-back", async () => {
+    const providerError = Object.assign(new Error(PROVIDER_FAILURE), {
+      code: "model_rate_limited",
+      name: "AiSdkModelAdapterError",
+    });
+    const turnError = createTurnFailureError(providerError, undefined, "Turn execution failed");
+    const originalStack = turnError.stack;
+    const { port, rejection } = await runPortChild("agent_pre_ready_core_error", async () => {
+      throw turnError;
     });
     const error = await rejection;
+    await port.close?.();
 
-    expect(error).toBeInstanceOf(Error);
+    expect(error).toBe(turnError);
+    expect((error as Error).stack).toBe(originalStack);
     expect(readAgentFailureHandback(error)).toBeUndefined();
-    expect(agentToolEntry.formatErrorModelContent?.(error)).toBeUndefined();
   });
 
   it("keeps the original CoreError, its stack and its UI summary when it attaches the hand-back", async () => {

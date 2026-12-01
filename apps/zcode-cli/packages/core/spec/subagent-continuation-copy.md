@@ -1,8 +1,8 @@
 # 子代理协作语义进系统提示词与终态通知（继跑优先，不重开）
 
 涉及包：`core`（本 spec 主责：Agent 工具描述、SendMessage 工具描述、Session guidance 段、
-`formatLocalAgentTaskNotification`）、`bootstrap`（不改：通知经既有队列入父会话）、`packages/ui`
-（不改：只读通知正文）。
+`formatLocalAgentTaskNotification`、前台失败交接与持久化寻址）、`bootstrap`（子代理目录查询按
+lifecycle 恢复旧 tool part 身份；通知仍经既有队列入父会话）、`packages/ui`（不改：只读通知与目录投影）。
 
 前置事实均来自当前源码，不是推测：
 
@@ -112,6 +112,29 @@ agent`）只覆盖面板直发路径，SendMessage 续跑的工具回执里那�
   可读，`classifySubagentFailure` 拿不到事实。所以这里给的是句柄 + 条件式判据（D4 的
   `unknown` 档姿态），不编造失败类型。
 
+- **D4d child 就绪后的启动失败必须交接。** `readyGate` 在 child `onSessionReady` 前失败时，
+  先区分 child 是否已经真实落盘：尚未就绪的错误保留原始错误，不返回不可续跑的 agentId；已经
+  就绪的非取消失败与就绪后的前台 catch 共用同一份交接构造，保留原 CoreError 的身份与 stack，
+  并给出分类指引、部分报告与 usage。确认任务仍属本次 execution 且不是用户停止后，若尚未写过
+  `SubagentSpawned`，补写 `SubagentSpawned` + `SubagentStopped(failed)`；失败结果返回前等待
+  Spawned 写链完成，确保父模型立即 SendMessage 时地址已经可用。`SubagentSpawned` 自身写失败时
+  不再补 stop。用户停止、owner close 与已属于另一 execution 的任务不伪造失败或交接；取消无论发生在
+  Spawned 写入期间还是 child 就绪后的执行期间，都只补 `stopped`，不能写成 `failed`，不能构造失败
+  交接，也不能与 stopTask 的终态重复。
+
+- **D9b lifecycle 缺失时从孤儿 child session 重建寻址。** 旧版本可能在 child session 已落盘、但
+  lifecycle entry 尚未写出时失败。`readPersistedSubagentTask` 在 entry 缺失时用确定性
+  ``childSessionId = createSessionId(`subagent_${agentId}`)`` 读 session；只有
+  `parentID === 当前父会话` 且 `taskType === "subagent_child"` 才接受，据 session 事实重建
+  `lost` 终态快照。快照的 `agentType` / `description` / `background` 从 child 的
+  `runtime/subagent_launch_spec` 恢复，并校验其中的 `agentId`；规格缺失、损坏或身份不匹配时
+  返回 `undefined`，不得编造 `subagent` profile。存储读失败只 warn 并返回 `undefined`，不得猜
+  跨会话身份。
+- **D9c lifecycle 同时保留首次派发键与最新续跑键。** `parentToolCallId` 继续表示最近一次
+  spawn/resume 的父工具调用，兼容既有读取方；新增不可变的 `initialParentToolCallId` 保存首次
+  Agent 派发键。旧 entry 没有该字段时，读取侧以 `parentToolCallId` 回退，不能凭空补键。bootstrap
+  冷恢复目录同时索引这两个键，SendMessage 续跑覆盖最新键后，原始 Agent part 仍能恢复真实身份。
+
 - **D5 续跑的消息内容由父代理写，且必须包含判断。** 复用 `SendMessage(agent_*)`：
   终态走 `resumeTerminalAgentInBackground`，消息以 `coordinator` 身份 steer 进新轮的输入
   （`message-steering.ts` 的 guide 投递），子会话 `resumeFromStore` 恢复历史。因此父代理写的
@@ -198,9 +221,14 @@ agent`）只覆盖面板直发路径，SendMessage 续跑的工具回执里那�
 所有新增文案只走 `formatLocalAgentTaskNotification` 一支，不影响 bash / workflow 通知。
 文本仍受 `truncateTaskNotification` 的 120k 上限约束。
 
-**前台**：失败抛 CoreError 时挂 `context.modelGuidance`，由 `createErrorResult` 追加到模型面
-（见 D4b）。内容与后台同源，都由 `formatSubagentFailureGuidance` 生成，只是多带一句
-「工具结果里没有 agentId，所以这里给你」的语义。
+**前台（含启动阶段）**：非取消失败抛 CoreError 时挂 `context.modelGuidance`，由
+`createErrorResult` 追加到模型面（见 D4b、D4d）。内容与后台同源，都由
+`formatSubagentFailureGuidance` 生成，只是多带一句「工具结果里没有 agentId，所以这里给你」的语义。
+启动阶段只有在 `onSessionReady` 入口已确认 child 真实就绪后才允许交接；更早的失败保留原错误，
+不补事件、不给不可续跑的 agentId。已就绪失败若尚未写过 `SubagentSpawned`，在确认 execution 归属后
+补写，并等待这条 Spawned 写链完成才返回失败结果；Spawned 写失败时返回原错误且不补 stop。
+终态 stop 只经 `track` 收尾，owner close 等待它落地。取消发生在 Spawned 写入期间时只补 `stopped`，
+不能写成 `failed`，也不能与 `stopTask` 的终态重复。
 
 ### 5. 冷恢复的中断 tool result（D4c）
 
@@ -210,7 +238,9 @@ agent`）只覆盖面板直发路径，SendMessage 续跑的工具回执里那�
 
 - **句柄来源**：hydration 调用方传入可选的 `subagentHandles`（`Map<parentToolCallId, agentId>`），
   由 `resumeFromStore` 从父会话的 `runtime/subagent_lifecycle` entry 读出后传入。hydration
-  自身不读存储——它只消费调用方给的事实，保持纯函数与可测性。
+  自身不读存储——它只消费调用方给的事实，保持纯函数与可测性。建表时同时消费
+  `initialParentToolCallId` 与最新 `parentToolCallId`；同一个调用键指向不同 agent 时拒绝猜配，
+  不建立该键的句柄。
 - **寻址**：tool part 的 `state.input` 里没有 agentId（那是模型的入参），所以**不能**从
   part 自身反推。用 `callID` 反查：spawn 事件 payload 带 `parentToolCallId`，而它正是父侧
   那次派发的工具调用 id，与 tool part 的 `callID` 同一个值。
@@ -221,6 +251,22 @@ agent`）只覆盖面板直发路径，SendMessage 续跑的工具回执里那�
 
 其余工具（Read / Bash / MCP …）的文案**逐字节不变**——它们本来就没有「续跑」这回事。
 
+### 6. 冷恢复目录查询的旧 part 身份恢复
+
+bootstrap 的 lifecycle 索引是结构化的 `{ byAgentId, byParentToolCallId }`，两个命名空间不相撞；
+证据保留 `agentId`、`childSessionId`、`parentToolCallId`、`initialParentToolCallId`、
+`agentType`、`description` 与时间事实。`parentToolCallId` 与 `initialParentToolCallId` 都进入
+调用键索引，因此 SendMessage 续跑覆盖最新键后，首次 Agent part 仍可命中。候选解析在父事件
+relation 缺失时用 `part.callID` 命中 lifecycle，恢复真实 `agentId` / `childSessionId` /
+`subagentType` / `title`，不再把 tool call id 冒充 agentId。调用方必须先读 lifecycle 再收集
+child session 候选，否则冷恢复会在加载真实子会话之前就用假 id 去查询。活体事件、结构化 part
+metadata 与子会话事实仍按原优先级获胜；显式 `agentId` / `childSessionId` 与 lifecycle 冲突时
+丢弃整条 lifecycle 证据，不能拼出「agentId 属于 A、childSessionId 属于 B」的撕裂身份。多个显式
+`childSessionId` 互相冲突时整条候选失败关闭；身份冲突的来源不得再贡献 description、agentType
+或 summary。同一个调用键指向不同 agent 时视为歧义，不建立该键的索引。无法恢复真实 agentId 时
+保持字段缺席，不再回落成 tool call id。服务端加载 child 后还必须校验
+`parentID === parentSession.id`，与 TUI 观察路径同源。
+
 ## 所有权与不变式
 
 - **口径唯一来源**：续跑语义的表述分布在 Agent 描述、SendMessage 描述、Session guidance 三处，
@@ -230,10 +276,29 @@ agent`）只覆盖面板直发路径，SendMessage 续跑的工具回执里那�
 - **D4c 冷恢复路径的句柄来自 lifecycle entry，不来自 tool part。** tool part 的 `state.input`
   是模型入参（description/prompt/subagent_type/wait/model），结构上没有 agentId；句柄只能从
   父会话的 `runtime/subagent_lifecycle` entry 读。hydration 因此接受调用方传入的句柄表，
-  自己不碰存储。表的键是 `parentToolCallId`（spawn 事件 payload 的字段），值与 tool part 的
-  `callID` 同一个。
+  自己不碰存储。表的键同时包含首次 `initialParentToolCallId` 与最新 `parentToolCallId`，旧 entry
+  缺首次键时回退到当时的最新键；值与 tool part 的 `callID` 同一个。重复键指向不同 agent 时
+  不建立句柄，避免冷恢复后把原 Agent part 接到另一个子代理。
 - **不新增发送通道**：续跑只经 `SendMessage(agent_*)`，不为「自愈」新增自动化重试。
   runner 的重试/看门狗保持不变。
+- **启动失败的事件顺序**：先确认 child 已就绪、registry 仍属本次 execution 且未被停止，再按需
+  补写 `SubagentSpawned`；失败结果返回前等待这条写链完成，成功后才 `track` 补写
+  `SubagentStopped(failed)`。未就绪失败不写事件、不交接；移除记录后迟到的 `onSessionReady`
+  必须拒绝，不能再写出排在终态之后的 Spawned。同一 agent 的 Spawned/Stopped 由端口内唯一
+  写链按 agentId 串行，前一条写失败不得毒化后一条；`stopTask` 的终态因此天然排在已发起的
+  Spawned 后。取消在写链期间发生时只补 `stopped`，已由 `stopTask` 认领终态时不再补。
+- **持久化身份不能跨父会话猜**：lifecycle 缺失时的 child session 回退必须同时校验确定性 id、
+  父会话与 `subagent_child` 类型；任一事实不匹配就返回 `undefined`。服务端目录查询加载 child
+  后也必须校验 `parentID`，与 TUI 观察路径同源。
+- **生命周期写入按 agent 串行且带 execution 身份**：同一 agent 的 Spawned/Stopped 经唯一写链
+  排序，停止与续跑都不能越过已发起的 Spawned。lifecycle entry 保存 `executionId`；新 execution
+  的 Spawned 可以更新行，旧 execution 的 Stopped 不得覆写新行。进程接管的孤儿对账是唯一例外：
+  它用不来自 execution 的 `SubagentStopped(interrupted)` 收口旧行，允许缺少 `executionId`，但必须
+  保留行上原有的执行身份；真实执行的 Stopped 仍严格匹配当前 execution。
+- **可续跑身份以 child 与 launch spec 已就绪为前提**：只有 `onSessionReady` 已确认 child 落盘，
+  启动失败才补写 lifecycle 并返回可续跑的 agentId；更早的失败保留原始错误，不伪造 child。
+  孤儿 session 回退必须从 launch spec 恢复真实 `agentType`，取不到时失败关闭，不能编造
+  `subagent` profile。
 - **不碰终态所有权**：通知的 `notified` 幂等闸、复活时的 `notified: false` 重置、
   `isSupersededTaskNotificationRuntimeCommand` 的消解规则全部不变——新增的 `<next-steps>`
   只是文案，不参与消解判定（无 `taskId` 语义变化）。
@@ -259,12 +324,18 @@ agent`）只覆盖面板直发路径，SendMessage 续跑的工具回执里那�
   不在本 spec 改。
 - 续跑本身失败（profile 缺失、子会话构造失败）由既有路径还原旧 snapshot 并回fail，
   父代理看到的是失败回执，不是假成功。
+- 启动阶段的已就绪非取消失败按需补写 `SubagentSpawned`，失败结果返回前等待该写链完成，成功后才
+  补写终态事件；若该 Spawned 写入失败，不补 stop，避免父会话出现无始无终的半条记录。未就绪失败、
+  用户停止、owner close、父级取消和另一 execution 不新增失败交接或伪造 failed 事件。
+- lifecycle entry 缺失时的孤儿 session 回退只接受当前父会话的 `subagent_child`；存储异常按
+  `warn + undefined` 降级，不把读失败解释为跨会话可寻址。
 
 ## 迁移边界
 
 - 不改 `SendMessage` 的输出 schema、不改 `TaskNotification` 的 XML schema（新增的
   `<next-steps>` 是 local_agent 分支内的字符串节，UI 只读 result/summary，不受影响）。
-- 不改 runner 的三态分派、不改 ready gate、不改 Seat Gate。
+- 不改 runner 的三态分派、不改 ready gate 的同步判定、不改 Seat Gate；只改 ready gate 失败后的
+  交接与生命周期补写。
 - 不改 workflow / bash 的通知文案。
 - hydration 的 `subagentHandles` 是**可选入参**：旧调用方（rewind 重建分支）不传即维持现状，
   不构成行为回归。
@@ -290,6 +361,8 @@ agent`）只覆盖面板直发路径，SendMessage 续跑的工具回执里那�
   `[Tool execution was interrupted before resume]` 逐字节不变。
 - A4 句柄缺席（旧会话没有 lifecycle entry）时，Agent 的中断 tool result 退回原文案，
   不出现编造的 agentId。
+- A3b **续跑后的再次冷恢复**：lifecycle 的最新键已变成 SendMessage 调用键时，建表仍保留首次
+  Agent 派发键；原 Agent part 冷恢复后继续带正确句柄。重复调用键指向不同 agent 时不猜配。
 - A2b 前台失败的工具结果里同时出现根因文案、`Failure kind: …` 与 `SendMessage with to: 'agent_x'`
   ——父代理不再因为拿不到句柄而只能重开。
 - A2c 分类来自错误链：wrapper → cause 两层时仍能读出 `server_error` / `retryable`。
@@ -297,6 +370,24 @@ agent`）只覆盖面板直发路径，SendMessage 续跑的工具回执里那�
 for Nms)` 且**不出现**「provider 请求失败」；父轮取消（`turn_cancelled` / `tool_cancelled`）
   → `Failure kind: cancelled`；上下文超窗 → `configuration`。默认的 `retryable: false`
   不出现在文案里。
+- A2e **启动阶段失败**：child 尚未就绪时保留原始错误，不写子代理事件、不返回不可续跑的
+  agentId；child 已就绪后抛 provider 错误时，父模型仍拿到 `agentId`、分类指引、部分报告与
+  usage，CoreError 对象与 stack 不变。事件为 `SubagentSpawned` + `SubagentStopped(failed)`，
+  失败返回前 Spawned 已写完，立即 SendMessage 能命中地址；Spawned 写失败时返回原错误且不补 stop。
+- A2f **取消不伪造失败**：用户在 ready 前停止时不写子代理事件、不给失败交接；ready 后父级取消
+  与 Spawned 写入期间的取消都只补 `stopped`，不写 `failed`、不构造失败交接，且 stopTask 的终态
+  不重复。owner close 与另一 execution 继续由原停止/归属规则收口。
+- A2g **生命周期顺序与 execution 隔离**：延迟写入 Spawned 时停止，事件顺序必须 Spawned 在前、
+  Stopped 在后；同一 agent 的写链按 options 隔离且失败后可继续写入；旧 execution 的迟到 Stopped
+  不能覆盖新 execution 的 Spawned。
+- A4b **孤儿 session 回退**：lifecycle 缺失但确定性 child session 属于当前父会话且类型为
+  `subagent_child` 时，从 child 的 launch spec 恢复真实 agentType、description 与 background 并
+  重建 `lost` 快照；spec.agentId 存在时必须匹配。规格缺失/损坏、身份、父会话或类型不匹配、存储
+  读失败均返回 `undefined`，不得编造 `subagent` profile。
+- A4c **冷恢复旧 part**：父 tool part 没有 metadata、父事件 relation 也缺失，但 lifecycle 完好时，
+  目录查询按 `part.callID` 命中首次或最新派发键，显示真实 agentId、childSessionId、subagentType
+  与 title，不产生 tool call id 假冒的 agent 行。SendMessage 续跑覆盖最新键后，首次派发键仍能
+  恢复；重复调用键或显式身份冲突时不猜配，agentId 保持缺席。服务端拒绝挂到另一父会话的 child。
 - A3 stopped 通知按发起方分三档：`user` 明说「用户的决定、不要续跑/重派」；`model` 明说
   「你自己停的、不是失败」并给出续跑与改范围重派两条路；未填（系统）明说「系统停的、
   不要续跑」——三档都不得出现「如果还想要就续跑」这类交给模型猜的措辞。

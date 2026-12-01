@@ -333,7 +333,7 @@ wrapper 的 `context` 里，executor 不把 `context` 给模型；子 turn 的�
 "执行失败"与 hover 都不变；部分报告不进 `context`，日志里没有它；`message-mapper` 发给 App 前剥掉 `modelContent`。工具 schema、描述、
 权限、registry / metadata / `SubagentStopped` 的 failed 状态都不变；只影响新产生的结果。回归覆盖：子代理写过正文后模型请求失败，
 父模型看到原文、截断说明、部分报告和 `agentId` 行，UI 摘要只有原文；没有正文时只追加 `agentId` 行和 `<usage>`；CoreError 透传时错误对象与
-stack 不变、wrapper 分支同样带交接；watchdog 超时追加且类型仍是超时；启动前失败与用户停止不追加；父模型用拿到的 agentId 经 SendMessage
+stack 不变、wrapper 分支同样带交接；watchdog 超时追加且类型仍是超时；child 已就绪后的启动阶段非取消失败也追加，并在未写 Spawned 时补写 Spawned + Stopped(failed)，失败返回前等待 Spawned 写链完成；尚未就绪的失败不追加、不补事件；用户停止、owner close、父级取消与另一 execution 不追加，取消发生在 Spawned 写入期间时只补 stopped；父模型用拿到的 agentId 经 SendMessage
 续接子代理；用量计入已计费的失败请求，其他 session 的事件不算。规则见 07-subagent.md「同步失败」。
 
 后台运行（显式后台、前台转后台、SendMessage 续接）失败时用同一个收集器：`finalizeBackgroundFailure` 取本次运行最近一段非空 step 正文写进
@@ -380,6 +380,19 @@ Agent 工具再记一次，结算写 `part.metadata.background: true`（与启�
 原样保留；同名的 `readSubagentRunMetadata` 现在只按记录的 `outputFile` 读，只给新 part 用）；续接时 task 快照没有 `outputFile` 也照旧按配置推算目录。修复原因（2026-11-11，!3624 评审 CR-01）：只读结构化字段时升级前的 Agent 行
 冷加载后没有子会话入口、子会话目录不列出它们；崩溃对账跳过旧 part，升级前崩溃遗留的后台 Agent 收不到「被中断」提醒，界面却已按旧逻辑显示它结束（staging 原有的 15 个对账用例在只认结构化字段时 7 个失败）。App 侧 Agent 卡片的输出文件、legacy 任务流的后台启动判断仍读回执文本，没有改。回归覆盖：同步与后台的 part 都带 `outputFile`，后台启动与前台转后台的 part 还带
 `background`，同步的不带；staging 上原有的冷加载、目录查询与崩溃对账旧夹具用例原样保留并通过，结构化字段的用例另外新增。
+
+## 冷恢复旧 Agent part 由 lifecycle 恢复身份（2026-12-01）
+
+父会话冷恢复后，内存事件 relation 可能已经清空；旧 Agent tool part 又没有 `metadata.agentId` /
+`childSessionId`。目录查询原来会把 `part.callID` 冒充 agentId，并按假 id 推导 childSessionId，导致
+真实 lifecycle entry 匹配不上、子会话查询落空。现在 bootstrap 先读 lifecycle 再收集候选，索引是
+`{ byAgentId, byParentToolCallId }`，调用键同时覆盖首次 `initialParentToolCallId` 与最新
+`parentToolCallId`；relation 缺失时用 `part.callID` 命中 lifecycle，恢复真实 `agentId` /
+`childSessionId` / `subagentType` / `title`。重复调用键指向不同 agent 时不建索引；显式身份与 lifecycle
+冲突时丢弃 lifecycle 证据；没有真实 agentId 时不再用 tool call id 冒充。活体事件、结构化 part metadata
+与子会话事实仍按原优先级获胜，服务端加载 child 后校验父会话。工具 schema、描述、模型可见文本、权限与
+UI 均不变，只修复冷恢复目录投影。回归：bootstrap `subagent-session-query.test.ts` 覆盖无 part metadata、
+无父事件但 lifecycle 完好的查询链路，以及首次/最新双键、重复键和显式身份冲突。
 
 ## Agent 空报告回退到最近一段正文（2026-11-09）
 
@@ -573,17 +586,18 @@ runner 注册判断函数。这个原因到达时 executor（前台等待中还�
 
 ## 前台 Agent 启动阶段停止的终态事件（2026-10-29）
 
-前台 Agent 在 child 就绪前被停止、超时或启动失败时，父会话的子代理事件和 Agent 结果都只按 registry 决定，
-与就绪后的主 catch 用同一个判断：
+前台 Agent 在 child 就绪后的启动阶段失败、或就绪前被停止时，父会话的子代理事件和 Agent 结果都只按 registry 与
+child-ready 事实决定，与就绪后的主 catch 用同一个判断：
 
-- `onSessionReady` 发起 `SubagentSpawned` 写入前同步读 registry。本次执行的任务已移除、换了执行或已是终态
-  （`stopTask` 已收口为 killed）时，不写 Spawned，并拒绝，让 child 收尾。
+- `onSessionReady` 入口先置 child-ready 事实，发起 `SubagentSpawned` 写入前同步读 registry。本次执行的任务已移除、
+  换了执行或已是终态（`stopTask` 已收口为 killed）时，不写 Spawned，并拒绝，让 child 收尾。
 - 启动阶段的 catch 读 registry。本次执行已是 killed：保留这条记录，由 `stopTask` 写 `SubagentStopped(stopped)`，
   Agent 结果是 `ToolCancelled`（`Subagent was stopped by user`，与主 catch 相同），不看先到的是哪个错误。
-  其他情况：移除记录（记录已属于另一次执行时不碰它）；Spawned 已开始写时，等它写完再补一条 `SubagentStopped`（`failed`，错误文字与前台失败
-  相同，取 `selectExecutionErrorMessage`）；没开始写就不补。
-- 读 registry 与发起写入、`stopTask` 改 registry、catch 读与移除 registry 各在一段同步代码里，event store 在
-  发起写入时分配序号，所以不需要计时，也不会出现 Spawned 排在终态之后。
+- child 尚未就绪：移除本次记录，保留原错误，不补事件、不给 handback。child 已就绪且仍属本次 execution：移除记录；
+  需要补 Spawned 时先写并等待，成功后才补一条 `SubagentStopped(failed)`。Spawned 写失败时返回原错误且不补 stop；
+  取消发生在写入期间时只补 `stopped`，不补 `failed`。记录已属于另一次执行时不碰它，也不伪造终态。
+- 同一 agent 的 Spawned/Stopped 由端口内唯一写链按 agentId 串行，写链按 options 隔离，前一条失败不毒化后一条。
+  `stopTask` 的终态因此排在已发起的 Spawned 后；lifecycle 再用 executionId 拒绝旧 execution 的迟到 stop。
 
 修复原因：2026-10-29，child 的持久化照样做完并写出 Spawned，却没有终态，投影留下一个一直运行的子代理。
 2026-10-30，`stopTask` 先收口时 catch 又补写 failed，同一个子代理有两条终态。2026-11-12，`stopTask` 要等

@@ -28,6 +28,7 @@ import {
   createTurnId,
   isCoreError,
   modelMessageContentToText,
+  readAgentFailureHandback,
 } from "@zcode/contracts";
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
 import { toMcpToolName } from "../src/mcp/index.js";
@@ -273,6 +274,7 @@ describe("Explore subagent", () => {
       expect(result.error.type).toBe(CoreErrorType.ToolTimeout);
     }
     expect(emittedEvents).toEqual([]);
+    expect(readAgentFailureHandback(result.error)).toBeUndefined();
     await expect(port.getTask?.("agent_pre_ready_inactive")).resolves.toBeUndefined();
   });
 
@@ -323,6 +325,13 @@ describe("Explore subagent", () => {
 
     // 用用例超时检测无法取消；80ms 墙钟竞速会把并行测试的调度延迟误报成死锁。
     const result = await runPromise;
+    await waitForCondition(() =>
+      emittedEvents.some(
+        (event) =>
+          event.type === SessionEventType.SubagentStopped &&
+          (event.payload as any).status === "stopped",
+      ),
+    );
 
     expect(result.kind).toBe("failed");
     if (result.kind !== "failed") return;
@@ -330,13 +339,21 @@ describe("Explore subagent", () => {
     if (isCoreError(result.error)) {
       expect(result.error.type).toBe(CoreErrorType.ToolCancelled);
     }
+    expect(readAgentFailureHandback(result.error)).toBeUndefined();
+    expect(
+      emittedEvents.some(
+        (event) =>
+          event.type === SessionEventType.SubagentStopped &&
+          (event.payload as any).status === "stopped",
+      ),
+    ).toBe(true);
     expect(
       emittedEvents.some(
         (event) =>
           event.type === SessionEventType.SubagentStopped &&
           (event.payload as any).status === "failed",
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("stops waiting when the parent aborts before the child session is ready", async () => {
@@ -556,7 +573,7 @@ describe("Explore subagent", () => {
     expect(parentFirstRequestText).not.toContain("Project context:");
     expect(parentFirstRequestText).not.toContain("- Package manager: pnpm");
     expect(parentFirstRequestText).not.toContain("- `test`: vitest");
-    expect(parentFirstRequestText).toContain("Today's date is 2026-06-04.");
+    expect(parentFirstRequestText).toMatch(/Today's date is \d{4}-\d{2}-\d{2}\./);
     expect(parentFirstToolNames).toContain("Agent");
     expect(parentFirstToolNames).not.toContain("Task");
     expect(parentFirstToolNames).not.toContain("Glob");
@@ -568,7 +585,7 @@ describe("Explore subagent", () => {
     expect(childRequestText).not.toContain("# user_instructions");
     expect(childRequestText).not.toContain("Project context:");
     expect(childRequestText).not.toContain("- Package manager: pnpm");
-    expect(childRequestText).toContain("Today's date is 2026-06-04.");
+    expect(childRequestText).toMatch(/Today's date is \d{4}-\d{2}-\d{2}\./);
     expect(childObservations[0].model).toMatchObject({
       providerId: modelSelection.providerId,
       modelId: modelSelection.modelId,

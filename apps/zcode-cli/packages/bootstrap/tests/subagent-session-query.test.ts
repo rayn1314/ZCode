@@ -148,7 +148,12 @@ function subagentEvent(
   };
 }
 
-function lifecycleEntry(agentId: string, status: string, endedAt?: number): SessionEntryInfo {
+function lifecycleEntry(
+  agentId: string,
+  status: string,
+  endedAt?: number,
+  facts: Record<string, unknown> = {},
+): SessionEntryInfo {
   return {
     id: `entry-${agentId}` as never,
     sessionID: "parent" as never,
@@ -159,6 +164,7 @@ function lifecycleEntry(agentId: string, status: string, endedAt?: number): Sess
       childSessionId: `sess_subagent_${agentId}`,
       status,
       ...(endedAt === undefined ? {} : { endedAt }),
+      ...facts,
     },
   };
 }
@@ -171,7 +177,8 @@ describe("subagent session query", () => {
       toolMessage({ id: "new", childSessionId: "new-child" }),
     ];
     const store = {
-      getSession: async (id: string) => (id === "parent" ? parent : session(id)),
+      getSession: async (id: string) =>
+        id === "parent" ? parent : { ...session(id), parentID: parent.id },
       messages: async ({ sessionID }: { sessionID: string }) =>
         sessionID === "parent" ? messages : [{ ...toolMessage({ id: "child-result" }), parts: [] }],
     };
@@ -416,7 +423,9 @@ describe("subagent session query", () => {
       childSessionsById: new Map([[childSessionId, session(childSessionId)]]),
       childMessagesById: new Map([[childSessionId, []]]),
       childProjectionsById: new Map(),
-      lifecycleByAgentId: buildSubagentLifecycleIndex([lifecycleEntry("agent-dead", "interrupted", 999)]),
+      lifecycleIndex: buildSubagentLifecycleIndex([
+        lifecycleEntry("agent-dead", "interrupted", 999),
+      ]),
     });
 
     expect(result.running).toEqual([]);
@@ -444,7 +453,7 @@ describe("subagent session query", () => {
       childSessionsById: new Map([[childSessionId, session(childSessionId)]]),
       childMessagesById: new Map([[childSessionId, []]]),
       childProjectionsById: new Map(),
-      lifecycleByAgentId: buildSubagentLifecycleIndex([lifecycleEntry("agent-keepalive", "running")]),
+      lifecycleIndex: buildSubagentLifecycleIndex([lifecycleEntry("agent-keepalive", "running")]),
     });
 
     expect(result.ended).toEqual([]);
@@ -472,7 +481,9 @@ describe("subagent session query", () => {
       childSessionsById: new Map([[childSessionId, session(childSessionId)]]),
       childMessagesById: new Map([[childSessionId, []]]),
       childProjectionsById: new Map([[childSessionId, projection("running")]]),
-      lifecycleByAgentId: buildSubagentLifecycleIndex([lifecycleEntry("agent-revived", "interrupted", 999)]),
+      lifecycleIndex: buildSubagentLifecycleIndex([
+        lifecycleEntry("agent-revived", "interrupted", 999),
+      ]),
     });
 
     expect(result.ended).toEqual([]);
@@ -481,23 +492,303 @@ describe("subagent session query", () => {
     ]);
   });
 
-  it("indexes lifecycle entries by agentId, keeping spawn-only as running and skipping malformed rows", () => {
+  it("indexes lifecycle entries in separate agentId and parent-call namespaces", () => {
     const malformed = { ...lifecycleEntry("ignored", "completed") } as SessionEntryInfo;
     (malformed.data as Record<string, unknown>).agentId = "";
     const index = buildSubagentLifecycleIndex([
       lifecycleEntry("agent-a", "running"),
-      lifecycleEntry("agent-b", "interrupted", 123),
-      lifecycleEntry("agent-c", "completed"),
+      lifecycleEntry("agent-b", "interrupted", 123, {
+        parentToolCallId: "call-resume-b",
+        initialParentToolCallId: "call-initial-b",
+        agentType: "Explore",
+        description: "Recovered B",
+        startedAt: 4,
+      }),
+      lifecycleEntry("agent-c", "completed", undefined, {
+        parentToolCallId: "call-c",
+      }),
+      // agentId 与另一行的 callID 字符串相同也不能互相覆写。
+      lifecycleEntry("call-c", "completed"),
       malformed,
       { ...lifecycleEntry("agent-d", "completed"), type: "unrelated" as never },
     ]);
 
-    expect(index.get("agent-a")).toEqual({ status: "running" });
-    expect(index.get("agent-b")).toEqual({ status: "interrupted", endedAt: 123 });
-    expect(index.get("agent-c")).toEqual({ status: "completed" });
-    expect(index.has("ignored")).toBe(false);
-    expect(index.has("agent-d")).toBe(false);
+    expect(index.byAgentId.get("agent-a")).toEqual({
+      agentId: "agent-a",
+      childSessionId: "sess_subagent_agent-a",
+      status: "running",
+    });
+    expect(index.byAgentId.get("agent-b")).toEqual({
+      agentId: "agent-b",
+      childSessionId: "sess_subagent_agent-b",
+      parentToolCallId: "call-resume-b",
+      initialParentToolCallId: "call-initial-b",
+      agentType: "Explore",
+      description: "Recovered B",
+      startedAt: 4,
+      status: "interrupted",
+      endedAt: 123,
+    });
+    expect(index.byParentToolCallId.get("call-initial-b")).toEqual(index.byAgentId.get("agent-b"));
+    expect(index.byParentToolCallId.get("call-resume-b")).toEqual(index.byAgentId.get("agent-b"));
+    expect(index.byParentToolCallId.get("call-c")).toEqual(index.byAgentId.get("agent-c"));
+    expect(index.byAgentId.get("call-c")).toEqual({
+      agentId: "call-c",
+      childSessionId: "sess_subagent_call-c",
+      status: "completed",
+    });
+    expect(index.byAgentId.has("ignored")).toBe(false);
+    expect(index.byAgentId.has("agent-d")).toBe(false);
   });
+
+  it("drops a parent call key that points at different agents", () => {
+    const index = buildSubagentLifecycleIndex([
+      lifecycleEntry("agent-a", "failed", 1, { parentToolCallId: "call-shared" }),
+      lifecycleEntry("agent-b", "failed", 2, { parentToolCallId: "call-shared" }),
+      lifecycleEntry("agent-a", "failed", 3, { parentToolCallId: "call-shared" }),
+    ]);
+
+    expect(index.byParentToolCallId.has("call-shared")).toBe(false);
+    expect(index.byAgentId.size).toBe(2);
+  });
+
+  it("restores a cold tool part identity from lifecycle when parent events are absent", async () => {
+    const parent = session("parent", "interactive");
+    const childSessionId = "sess_subagent_agent-cold";
+    const child = { ...session(childSessionId), parentID: parent.id };
+    const messages = [toolMessage({ id: "m1", state: "error" })];
+    const lifecycle = lifecycleEntry("agent-cold", "failed", 999, {
+      childSessionId,
+      parentToolCallId: "call-resume-cold",
+      initialParentToolCallId: "call-m1",
+      agentType: "general-purpose",
+      description: "Recovered lifecycle title",
+      startedAt: 5,
+    });
+    const store = {
+      getSession: async (id: string) =>
+        id === "parent" ? parent : id === childSessionId ? child : null,
+      messages: async ({ sessionID }: { sessionID: string }) =>
+        sessionID === "parent" ? messages : [],
+      sessionEntries: async () => [lifecycle],
+    };
+
+    const result = await listSessionSubagents(
+      { deps: { sessionStore: store }, sessions: new Map() } as never,
+      { sessionId: "parent" },
+      undefined,
+      true,
+    );
+
+    expect(result.childSessionIds).toEqual([childSessionId]);
+    expect(result.parentMessageIdsByChildId).toEqual({ [childSessionId]: ["m1"] });
+    expect(result.ended.items).toEqual([
+      expect.objectContaining({
+        agentId: "agent-cold",
+        childSessionId,
+        toolCallId: "call-m1",
+        subagentType: "general-purpose",
+        title: "Recovered lifecycle title",
+        status: "failed",
+        startedAt: 5,
+        endedAt: 999,
+      }),
+    ]);
+  });
+  it("does not match a duplicated parent call key to either agent", () => {
+    const childA = "sess_subagent_agent-a";
+    const childB = "sess_subagent_agent-b";
+    const result = projectSessionSubagents({
+      revision: 8,
+      parentSession: session("parent", "interactive"),
+      messages: [toolMessage({ id: "m1", state: "error" })],
+      childSessionsById: new Map([
+        [childA, session(childA)],
+        [childB, session(childB)],
+      ]),
+      childMessagesById: new Map(),
+      childProjectionsById: new Map(),
+      lifecycleIndex: buildSubagentLifecycleIndex([
+        lifecycleEntry("agent-a", "failed", 1, { parentToolCallId: "call-m1" }),
+        lifecycleEntry("agent-b", "failed", 2, { parentToolCallId: "call-m1" }),
+      ]),
+    });
+
+    expect(result.ended).toEqual([]);
+    expect(result.running).toEqual([]);
+  });
+
+  it("discards lifecycle evidence when explicit part identity conflicts with it", () => {
+    const explicitChild = createSessionId("subagent_agent-explicit");
+    const lifecycleChild = "sess_subagent_agent-other";
+    const result = projectSessionSubagents({
+      revision: 8,
+      parentSession: session("parent", "interactive"),
+      messages: [
+        toolMessage({
+          facts: {
+            agentId: "agent-explicit",
+            outputFile: "/tmp/agent-explicit/output.txt",
+          },
+          id: "m1",
+          state: "error",
+        }),
+      ],
+      childSessionsById: new Map([
+        [explicitChild, session(explicitChild)],
+        [lifecycleChild, session(lifecycleChild)],
+      ]),
+      childMessagesById: new Map(),
+      childProjectionsById: new Map(),
+      lifecycleIndex: buildSubagentLifecycleIndex([
+        lifecycleEntry("agent-other", "failed", 999, {
+          childSessionId: lifecycleChild,
+          parentToolCallId: "call-m1",
+          agentType: "general-purpose",
+          description: "Wrong lifecycle identity",
+        }),
+      ]),
+    });
+
+    expect(result.ended).toEqual([
+      expect.objectContaining({
+        agentId: "agent-explicit",
+        childSessionId: explicitChild,
+        subagentType: "Explore",
+        title: "Description m1",
+      }),
+    ]);
+    expect(result.ended[0]?.childSessionId).not.toBe(lifecycleChild);
+  });
+
+  it("rejects conflicting explicit child session identities instead of picking the first", () => {
+    const structuredChild = createSessionId("subagent_agent-explicit");
+    const outputChild = "sess_subagent_agent-other";
+    const result = projectSessionSubagents({
+      revision: 8,
+      parentSession: session("parent", "interactive"),
+      messages: [
+        toolMessage({
+          facts: {
+            agentId: "agent-explicit",
+            outputFile: "/tmp/agent-explicit/output.txt",
+          },
+          id: "m1",
+          output: {
+            agentId: "agent-explicit",
+            childSessionId: outputChild,
+            description: "Wrong output identity",
+          },
+          state: "completed",
+        }),
+      ],
+      childSessionsById: new Map([
+        [structuredChild, session(structuredChild)],
+        [outputChild, session(outputChild)],
+      ]),
+      childMessagesById: new Map(),
+      childProjectionsById: new Map(),
+    });
+
+    expect(result.ended).toEqual([]);
+    expect(result.running).toEqual([]);
+  });
+
+  it("rejects conflicting explicit agent identities without borrowing the output description", () => {
+    const result = projectSessionSubagents({
+      revision: 8,
+      parentSession: session("parent", "interactive"),
+      messages: [
+        toolMessage({
+          facts: {
+            agentId: "agent-explicit",
+            outputFile: "/tmp/agent-explicit/output.txt",
+          },
+          id: "m1",
+          output: {
+            agentId: "agent-other",
+            childSessionId: "sess_subagent_agent-other",
+            description: "Wrong output identity",
+          },
+          state: "completed",
+        }),
+      ],
+      childSessionsById: new Map([
+        [createSessionId("subagent_agent-explicit"), session("subagent_agent-explicit")],
+        [createSessionId("subagent_agent-other"), session("subagent_agent-other")],
+      ]),
+      childMessagesById: new Map(),
+      childProjectionsById: new Map(),
+    });
+
+    expect(result.ended).toEqual([]);
+    expect(result.running).toEqual([]);
+  });
+
+  it("keeps agentId absent when no real agent identity can be recovered", () => {
+    const childSessionId = "child-without-agent";
+    const result = projectSessionSubagents({
+      revision: 9,
+      parentSession: session("parent", "interactive"),
+      messages: [toolMessage({ childSessionId, id: "m1", state: "error" })],
+      childSessionsById: new Map([[childSessionId, session(childSessionId)]]),
+      childMessagesById: new Map(),
+      childProjectionsById: new Map(),
+    });
+
+    expect(result.ended).toHaveLength(1);
+    expect(result.ended[0]).toMatchObject({ childSessionId, toolCallId: "call-m1" });
+    expect(result.ended[0]).not.toHaveProperty("agentId");
+  });
+
+  it("rejects a server child session that belongs to another parent", async () => {
+    const parent = session("parent", "interactive");
+    const child = { ...session("child-other"), parentID: "another-parent" as never };
+    const messages = [toolMessage({ childSessionId: child.id, id: "m1" })];
+    const store = {
+      getSession: async (id: string) =>
+        id === parent.id ? parent : id === child.id ? child : null,
+      messages: async ({ sessionID }: { sessionID: string }) =>
+        sessionID === parent.id ? messages : [],
+    };
+    const result = await listSessionSubagents(
+      { deps: { sessionStore: store }, sessions: new Map() } as never,
+      { sessionId: parent.id },
+    );
+
+    expect(result.childSessionIds).toEqual([]);
+    expect(result.ended.items).toEqual([]);
+  });
+
+  it("rejects a TUI child session that belongs to another parent", async () => {
+    const parent = session("parent", "interactive");
+    const child = { ...session("child-other"), parentID: "another-parent" as never };
+    const messages = [toolMessage({ childSessionId: child.id, id: "m1" })];
+    const store = {
+      getSession: async (id: string) =>
+        id === parent.id ? parent : id === child.id ? child : null,
+      messages: async ({ sessionID }: { sessionID: string }) =>
+        sessionID === parent.id ? messages : [],
+    };
+    const observation = createSubagentObservation({
+      sessionId: parent.id,
+      sessionStore: store as never,
+      runtime: {
+        getSessionEventStore: () => ({
+          getEvents: async () => [],
+          getLatestSequenceNumber: async () => 0,
+        }),
+        getProjection: async () => undefined,
+      } as never,
+    });
+
+    const result = await observation.readSubagents();
+
+    expect(result.childSessionIds).toEqual([]);
+    expect(result.ended.items).toEqual([]);
+    expect(result.running).toEqual([]);
+  });
+
   it("does not treat a completed child tool-call model step as a terminal child outcome", () => {
     const childSessionId = "sess_subagent_agent-child-tool";
     const childToolStep = toolMessage({

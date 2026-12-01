@@ -7,6 +7,7 @@ import {
   createModelProviderId,
   createSessionId,
   createTurnId,
+  readAgentFailureHandback,
   type SessionEvent,
   type SessionEventStorePort,
   type SessionId,
@@ -108,7 +109,7 @@ describe("foreground subagent stopped during startup", () => {
       expect(harness.emitted.at(-1)?.payload).toMatchObject({
         agentId: harness.agentId,
         parentToolCallId: harness.parentToolCallId,
-        status: "failed",
+        status: "stopped",
         error:
           "Agent was cancelled before the subagent returned findings or background launch completed",
       });
@@ -144,6 +145,68 @@ describe("foreground subagent stopped during startup", () => {
     expect(harness.log).toEqual([`start:${SessionEventType.SubagentSpawned}`]);
   });
 
+  it("a failed lifecycle write does not poison the next execution", async () => {
+    const writeFailure = new Error("event store unavailable");
+    let failNextSpawn = true;
+    const harness = createRunnerHarness({
+      emitParentEvent: async (event) => {
+        if (event.type === SessionEventType.SubagentSpawned && failNextSpawn) {
+          failNextSpawn = false;
+          throw writeFailure;
+        }
+      },
+      runExploreAgent: async (request) => {
+        await request.onSessionReady?.();
+        return { events: [], response: "unreachable", traceId: "trace_child" };
+      },
+    });
+
+    await expect(harness.port.run(harness.request())).rejects.toBe(writeFailure);
+    await expect(harness.port.run(harness.request())).resolves.toMatchObject({
+      status: "completed",
+    });
+    await harness.port.close?.();
+    expect(harness.emitted.map((event) => event.type)).toEqual([
+      SessionEventType.SubagentSpawned,
+      SessionEventType.SubagentStopped,
+    ]);
+  });
+
+  it("a queued stop survives a rejected SubagentSpawned write", async () => {
+    const spawnedWriteStarted = createDeferred<void>();
+    const spawnedWriteMayFail = createDeferred<void>();
+    const harness = createRunnerHarness({
+      emitParentEvent: async (event) => {
+        if (event.type === SessionEventType.SubagentSpawned) {
+          spawnedWriteStarted.resolve();
+          await spawnedWriteMayFail.promise;
+          throw new Error("event store unavailable");
+        }
+      },
+      enqueueParentTaskNotification: () => {},
+      runExploreAgent: async (request, options) => {
+        await request.onSessionReady?.();
+        await new Promise<void>((resolve) => {
+          options?.signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+        throw options?.signal?.reason ?? new Error("child aborted");
+      },
+    });
+
+    const run = harness.port.run(harness.request(), { signal: new AbortController().signal });
+    await spawnedWriteStarted.promise;
+    const closing = harness.port.close?.();
+    spawnedWriteMayFail.resolve();
+    await expect(run).rejects.toMatchObject({ type: CoreErrorType.ToolCancelled });
+    await closing;
+
+    const stopped = harness.emitted.filter(
+      (event) => event.type === SessionEventType.SubagentStopped,
+    );
+    expect(stopped).toHaveLength(1);
+    expect(stopped[0]?.payload).toMatchObject({ agentId: harness.agentId, status: "stopped" });
+  });
+
   it("a stop entry that commits first while SubagentSpawned is written leaves only its own terminal", async () => {
     const spawnedWriteStarted = createDeferred<void>();
     const spawnedWriteMayFinish = createDeferred<void>();
@@ -168,8 +231,8 @@ describe("foreground subagent stopped during startup", () => {
     const run = harness.port.run(harness.request(), { signal: new AbortController().signal });
     await spawnedWriteStarted.promise;
     const closing = harness.port.close?.();
-    await expect(run).rejects.toMatchObject({ type: CoreErrorType.ToolCancelled });
     spawnedWriteMayFinish.resolve();
+    await expect(run).rejects.toMatchObject({ type: CoreErrorType.ToolCancelled });
     await closing;
 
     const stopped = harness.emitted.filter(
@@ -303,17 +366,21 @@ describe("foreground subagent stopped during startup", () => {
     await harness.port.close?.();
   });
 
-  it("writes no subagent events when the child fails before it is ready", async () => {
+  it("keeps the original pre-ready failure without events or a resumable hand-back", async () => {
+    const failure = new Error("child session store unavailable");
     const harness = createRunnerHarness({
       runExploreAgent: async () => {
-        throw new Error("child session store unavailable");
+        throw failure;
       },
     });
 
-    await expect(harness.port.run(harness.request())).rejects.toThrow(
-      "child session store unavailable",
+    const error = await harness.port.run(harness.request()).then(
+      () => undefined,
+      (reason: unknown) => reason,
     );
     await harness.port.close?.();
+    expect(error).toBe(failure);
+    expect(readAgentFailureHandback(error)).toBeUndefined();
     expect(harness.emitted).toEqual([]);
   });
 
@@ -369,7 +436,7 @@ describe("foreground subagent stopped during startup", () => {
       expect(stopped[0]!.sequenceNumber).toBeGreaterThan(spawned[0]!.sequenceNumber);
       expect(stopped[0]!.payload).toMatchObject({
         agentId: (spawned[0]!.payload as { agentId: string }).agentId,
-        status: "failed",
+        status: "stopped",
       });
       // child 在启动阶段被停止后不再运行：没有发出任何模型请求。
       expect(harness.childModelCalls()).toBe(0);

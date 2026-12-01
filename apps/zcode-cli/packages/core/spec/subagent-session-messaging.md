@@ -119,7 +119,7 @@ ZCode 已有子代理能力，但协作体验与 Codex 差距集中在四点：
 
 - 注册表命中且非终态：原路径（`messageSink.steer` / `registry.queueMessage`）。
 - 注册表命中且终态：原路径（`resumeTerminalAgentInBackground`）。
-- **注册表未命中**：按 `subagentLifecycleEntryId(agentId)` 读父会话的 lifecycle entry（`sessionEntry` 单行读；旧宿主未实现时回退 `sessionEntries` 过滤），命中且带 `childSessionId` 就用 entry 重建一个**终态** task 快照，交给**同一条** `resumeTerminalAgentInBackground`。entry 也没有 → 维持原失败文案（此时"不存在"才是准确说法）。
+- **注册表未命中**：按 `subagentLifecycleEntryId(agentId)` 读父会话的 lifecycle entry（`sessionEntry` 单行读；旧宿主未实现时回退 `sessionEntries` 过滤），命中且带 `childSessionId` 就用 entry 重建一个**终态** task 快照，交给**同一条** `resumeTerminalAgentInBackground`。entry 缺失时再用确定性 ``createSessionId(`subagent_${agentId}`)`` 读孤儿 child session；只有 `parentID` 是当前父会话且 `taskType === "subagent_child"` 才据 session 事实重建 `lost` 快照（详见 `subagent-continuation-copy.md` D9b）。两者都没有或身份不匹配 → 维持原失败文案。
 - 状态归一用 `mapSubagentLifecycleStatus`：spawn-only 或仍是 `running` 的陈旧 entry 落成 `lost`（与 D8「history 行只报 lost，不报 running」同一口径）。`lost` 在终态表内，因此走续跑。
 - 重建的快照带 `notified: true`：它在上一条命里已经宣告过，不能因为这次重建再触发一遍终态通知；本次续跑产生的终态由 resume 新注册的快照负责宣告。
 - 重建是**纯读**：不写 registry、不写 entry。续跑失败（profile 已删、子会话缺失等）按既有语义回失败，不留下半条 running。

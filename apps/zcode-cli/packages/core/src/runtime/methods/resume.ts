@@ -35,7 +35,10 @@ import { restoreDynamicWorkflowActivationOnResume } from "./dynamic-workflow-act
 import { reconcileOrphanedSubagentLifecycles } from "./subagent-lifecycle-reconciliation.js";
 import { registerPersistedInputRevivalBinding } from "../../subagent/runner.js";
 import { readLifecycleData } from "./subagent-lifecycle-persistence.js";
-import { SESSION_ENTRY_SUBAGENT_LIFECYCLE, SESSION_ENTRY_SUBAGENT_MODEL_OVERRIDES } from "../deps.js";
+import {
+  SESSION_ENTRY_SUBAGENT_LIFECYCLE,
+  SESSION_ENTRY_SUBAGENT_MODEL_OVERRIDES,
+} from "../deps.js";
 import { readSubagentModelSelectionOverridesEntry } from "./steering.js";
 import { restoreSessionFeaturesOnResume } from "../session-features/contract.js";
 import { repairPersistedRemoteSessionPaths } from "../helpers/persisted-remote-session-path-repair.js";
@@ -263,9 +266,8 @@ export async function resumeFromStore(
       (event) => event.type === SessionEventType.SubagentModelOverrideChanged,
     );
     if (restoredOverrideEvents.length > 0) {
-      const overrides = this.eventReducer.reduce(
-        restoredOverrideEvents,
-      ).subagentModelSelectionOverrides;
+      const overrides =
+        this.eventReducer.reduce(restoredOverrideEvents).subagentModelSelectionOverrides;
       if (overrides) restoredOverrides = new Map(Object.entries(overrides));
     }
   }
@@ -610,10 +612,24 @@ function buildSubagentHandleTable(
 ): Map<string, string> | undefined {
   if (!entries) return undefined;
   const handles = new Map<string, string>();
+  const ambiguousCallIds = new Set<string>();
+  const indexCallId = (callId: string | undefined, agentId: string): void => {
+    if (!callId || ambiguousCallIds.has(callId)) return;
+    const existing = handles.get(callId);
+    // 修复原因：续跑会覆盖最新 parentToolCallId，但原 Agent part 仍按首次键寻址；两个键
+    // 必须都进表。重复键指向不同 agent 时也不能“最后一个赢”，否则冷恢复会接错子代理。
+    if (existing && existing !== agentId) {
+      handles.delete(callId);
+      ambiguousCallIds.add(callId);
+      return;
+    }
+    handles.set(callId, agentId);
+  };
   for (const entry of entries) {
     const facts = readLifecycleData(entry);
-    if (!facts?.parentToolCallId) continue;
-    handles.set(facts.parentToolCallId, facts.agentId);
+    if (!facts) continue;
+    indexCallId(facts.initialParentToolCallId ?? facts.parentToolCallId, facts.agentId);
+    indexCallId(facts.parentToolCallId, facts.agentId);
   }
   return handles.size > 0 ? handles : undefined;
 }

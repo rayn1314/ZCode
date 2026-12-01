@@ -13,9 +13,10 @@ import { join } from "node:path";
 import {
   SESSION_ENTRY_SUBAGENT_LIFECYCLE,
   SessionEventType,
+  createSessionId,
   traceContextToLogContext,
 } from "../deps.js";
-import { mapSubagentLifecycleStatus } from "@zcode/contracts";
+import { SESSION_ENTRY_SUBAGENT_LAUNCH_SPEC, mapSubagentLifecycleStatus } from "@zcode/contracts";
 import type { AgentRuntimeInternal } from "../internal.js";
 import type {
   Logger,
@@ -26,6 +27,7 @@ import type {
   TraceContext,
 } from "../deps.js";
 import type { RuntimeTaskSnapshot } from "../../runtime-task/registry.js";
+import { subagentLaunchSpecEntryId } from "../../subagent/launch-spec.js";
 
 /** 稳定 entry id：一个 agentId 一行。spawn/stop 覆写同一行，行数不随事件数增长。 */
 export function subagentLifecycleEntryId(agentId: string): string {
@@ -46,6 +48,10 @@ export interface SubagentLifecycleEntryData {
    * 父代理手里就不剩 `agentId` 了（spec `subagent-continuation-copy.md` D4c）。
    */
   parentToolCallId?: string;
+  /** 首次 Agent 派发键；SendMessage 续跑只更新 parentToolCallId，不覆盖它。 */
+  initialParentToolCallId?: string;
+  /** 当前行所属执行；旧 execution 的迟到 stop 不得覆写新执行。 */
+  executionId?: string;
   /** 事件里的原词（spawn="running"、stop="completed"/"failed"/"stopped"…）；归一交给读取侧。 */
   status?: string;
   startedAt: number;
@@ -80,6 +86,21 @@ export function buildSubagentLifecycleEntry(input: {
   // 也与 roster「只有 spawn 才构成条目」的契约一致。
   if (isStop && !previous) return undefined;
 
+  const executionId = nonEmptyString(payload.executionId);
+  const status = nonEmptyString(payload.status);
+  // 修复原因：续跑会开启新 execution，旧执行的迟到 stop 随后才落盘时，不能把新行覆写回终态。
+  // 旧行没有 executionId 时允许 stop 补上，完成迁移；已有 executionId 的行只接受同执行停止。
+  // 唯一例外是进程接管时的孤儿对账：它不来自任何 execution，只用 interrupted 伪 stop 收口旧行。
+  const isOrphanReconciliationStop = isStop && !executionId && status === "interrupted";
+  if (
+    isStop &&
+    previous?.executionId &&
+    executionId !== previous.executionId &&
+    !isOrphanReconciliationStop
+  ) {
+    return undefined;
+  }
+
   const childSessionId = nonEmptyString(payload.childSessionId) ?? previous?.childSessionId;
   // childSessionId 是 SendMessage 的地址；缺它的行既不可读也不可寻址，不做半条记录。
   if (!childSessionId) return undefined;
@@ -87,10 +108,16 @@ export function buildSubagentLifecycleEntry(input: {
   const timestamp = event.timestamp.getTime();
   const created = existing?.time.created ?? timestamp;
   const startedAt = previous?.startedAt ?? created;
-  const status = nonEmptyString(payload.status);
   // stop 事件不带 parentToolCallId，必须沿用 spawn 行上的值，否则覆写会把关联键丢掉
   // （与 created/startedAt 同一条约束 b 的理由：stop 只更新终态相关字段）。
   const parentToolCallId = nonEmptyString(payload.parentToolCallId) ?? previous?.parentToolCallId;
+  // 修复原因：SendMessage 续跑会覆盖最新键；若直接取本次 payload，首次 Agent part 会失去冷恢复句柄。
+  // 旧 entry 没有 initial 时只能用它当时的 latest 键回退，不能凭空补一个。
+  const initialParentToolCallId =
+    previous?.initialParentToolCallId ?? previous?.parentToolCallId ?? parentToolCallId;
+  const currentExecutionId = isSpawn
+    ? (executionId ?? previous?.executionId)
+    : (previous?.executionId ?? executionId);
 
   const data: SubagentLifecycleEntryData = {
     agentId,
@@ -99,6 +126,8 @@ export function buildSubagentLifecycleEntry(input: {
     description: nonEmptyString(payload.description) ?? previous?.description ?? "",
     background: payload.background === true || previous?.background === true,
     ...(parentToolCallId ? { parentToolCallId } : {}),
+    ...(initialParentToolCallId ? { initialParentToolCallId } : {}),
+    ...(currentExecutionId ? { executionId: currentExecutionId } : {}),
     ...(status ? { status } : {}),
     startedAt,
     // spawn（含 resume 复活）清掉旧终态，回到「无终态」；stop 写入结束时刻。
@@ -190,15 +219,18 @@ export function readLifecycleData(
   const childSessionId = nonEmptyString(data.childSessionId);
   if (!agentId || !childSessionId) return undefined;
   const status = nonEmptyString(data.status);
+  const parentToolCallId = nonEmptyString(data.parentToolCallId);
+  const initialParentToolCallId = nonEmptyString(data.initialParentToolCallId) ?? parentToolCallId;
+  const executionId = nonEmptyString(data.executionId);
   return {
     agentId,
     childSessionId,
     agentType: nonEmptyString(data.agentType) ?? "subagent",
     description: nonEmptyString(data.description) ?? "",
     background: data.background === true,
-    ...(nonEmptyString(data.parentToolCallId)
-      ? { parentToolCallId: nonEmptyString(data.parentToolCallId)! }
-      : {}),
+    ...(parentToolCallId ? { parentToolCallId } : {}),
+    ...(initialParentToolCallId ? { initialParentToolCallId } : {}),
+    ...(executionId ? { executionId } : {}),
     ...(status ? { status } : {}),
     startedAt: typeof data.startedAt === "number" ? data.startedAt : entry.time.created,
     ...(typeof data.endedAt === "number" ? { endedAt: data.endedAt } : {}),
@@ -239,8 +271,8 @@ export async function readPersistedSubagentTask(
   const { logger, outputRootDir } = lookup;
   if (!store) return undefined;
   const entryId = subagentLifecycleEntryId(agentId);
-  let entry: SessionEntryInfo | null | undefined;
   try {
+    let entry: SessionEntryInfo | null | undefined;
     entry = store.sessionEntry
       ? await store.sessionEntry({ sessionID: sessionId, id: entryId })
       : undefined;
@@ -252,9 +284,59 @@ export async function readPersistedSubagentTask(
       });
       entry = entries.find((candidate) => candidate.id === entryId) ?? null;
     }
+
+    const facts = readLifecycleData(entry ?? undefined);
+    if (facts?.childSessionId) {
+      return {
+        taskId: facts.agentId,
+        agentId: facts.agentId,
+        agentType: facts.agentType,
+        description: facts.description,
+        status: mapSubagentLifecycleStatus(facts.status),
+        startedAt: new Date(facts.startedAt),
+        ...(facts.endedAt !== undefined ? { completedAt: new Date(facts.endedAt) } : {}),
+        // 持久化 JSON 丢品牌，但该值由 createSessionId 产出，跨这个边界收回 SessionId 是安全的。
+        childSessionId: facts.childSessionId as SessionId,
+        ...(facts.parentToolCallId ? { parentToolCallId: facts.parentToolCallId } : {}),
+        outputFile: persistedSubagentOutputFile(sessionId, facts.agentId, outputRootDir),
+        isBackgrounded: facts.background,
+        notified: true,
+        type: "local_agent",
+      };
+    }
+    // 损坏的 entry 不再是可信事实；只有 entry 缺失时才用确定性 child session 回退。
+    if (entry) return undefined;
+
+    // 修复原因：旧版本可能在 child session 已落盘、lifecycle entry 写出前失败。确定性 id 只是寻址候选，
+    // 必须用 session 的父会话与任务类型证明身份，不能跨父会话复用同名 agentId。
+    const childSessionId = createSessionId(`subagent_${agentId}`);
+    const childSession = await store.getSession(childSessionId);
+    if (
+      !childSession ||
+      childSession.id !== childSessionId ||
+      childSession.parentID !== sessionId ||
+      childSession.taskType !== "subagent_child"
+    ) {
+      return undefined;
+    }
+    const launchSpec = await readOrphanSubagentLaunchSpec(store, childSessionId, agentId);
+    if (!launchSpec) return undefined;
+    return {
+      taskId: agentId,
+      agentId,
+      agentType: launchSpec.agentType,
+      description: launchSpec.description,
+      status: "lost",
+      startedAt: new Date(childSession.time.created),
+      childSessionId: childSession.id,
+      outputFile: persistedSubagentOutputFile(sessionId, agentId, outputRootDir),
+      isBackgrounded: launchSpec.background,
+      notified: true,
+      type: "local_agent",
+    };
   } catch (error) {
     // 存储异常不等于「agent 不存在」：只降级，让调用方回落到原有的失败文案。
-    logger?.warn("Failed to read subagent lifecycle entry for persisted addressing", {
+    logger?.warn("Failed to read persisted subagent task for persisted addressing", {
       errorMessage: error instanceof Error ? error.message : String(error),
       event: "subagent.persisted_task.read_failed",
       module: "core.runtime",
@@ -264,32 +346,65 @@ export async function readPersistedSubagentTask(
     });
     return undefined;
   }
+}
 
-  const facts = readLifecycleData(entry ?? undefined);
-  if (!facts?.childSessionId) return undefined;
-  // runner 建目录的同一公式（`createSubagentLifecycle`）：entry 不存路径，但路径是确定的。
-  // 有了它 `TaskOutput` 才能读到上一命的产物，而不是只报一个状态、正文空白。
-  const agentOutputDir = join(
-    outputRootDir ?? join(tmpdir(), "zcode-agents"),
-    sessionId,
-    facts.agentId,
-  );
-  return {
-    taskId: facts.agentId,
-    agentId: facts.agentId,
-    agentType: facts.agentType,
-    description: facts.description,
-    status: mapSubagentLifecycleStatus(facts.status),
-    startedAt: new Date(facts.startedAt),
-    ...(facts.endedAt !== undefined ? { completedAt: new Date(facts.endedAt) } : {}),
-    // 持久化 JSON 丢品牌，但该值由 createSessionId 产出，跨这个边界收回 SessionId 是安全的。
-    childSessionId: facts.childSessionId as SessionId,
-    ...(facts.parentToolCallId ? { parentToolCallId: facts.parentToolCallId } : {}),
-    outputFile: join(agentOutputDir, "output.txt"),
-    isBackgrounded: facts.background,
-    notified: true,
-    type: "local_agent",
-  };
+/** 孤儿寻址只读消费已落盘的 launch spec；缺失或损坏时不编造 profile。 */
+async function readOrphanSubagentLaunchSpec(
+  store: SessionStorePort,
+  childSessionId: SessionId,
+  agentId: string,
+): Promise<{ agentType: string; background: boolean; description: string } | undefined> {
+  const entryId = subagentLaunchSpecEntryId(childSessionId);
+  let entry: SessionEntryInfo | null | undefined;
+  if (store.sessionEntry) {
+    entry = await store.sessionEntry({
+      sessionID: childSessionId,
+      id: entryId,
+      type: SESSION_ENTRY_SUBAGENT_LAUNCH_SPEC,
+    });
+  }
+  if (!entry && store.sessionEntries) {
+    const entries = await store.sessionEntries({
+      sessionID: childSessionId,
+      type: SESSION_ENTRY_SUBAGENT_LAUNCH_SPEC,
+    });
+    entry = entries.find((candidate) => candidate.id === entryId);
+  }
+  if (
+    !entry ||
+    entry.id !== entryId ||
+    entry.sessionID !== childSessionId ||
+    entry.type !== SESSION_ENTRY_SUBAGENT_LAUNCH_SPEC
+  ) {
+    return undefined;
+  }
+  const data = asRecord(entry.data);
+  const specAgentId = nonEmptyString(data.agentId);
+  if (specAgentId && specAgentId !== agentId) return undefined;
+  const agentType = nonEmptyString(data.agentType);
+  const description = nonEmptyString(data.description);
+  if (
+    !agentType ||
+    !description ||
+    !nonEmptyString(data.agentName) ||
+    !nonEmptyString(data.profileName) ||
+    !nonEmptyString(data.profileSource) ||
+    (data.toolset !== "main" && data.toolset !== "explore") ||
+    !stringArray(data.toolAllowlist) ||
+    typeof data.background !== "boolean"
+  ) {
+    return undefined;
+  }
+  return { agentType, background: data.background, description };
+}
+
+/** runner 建目录的同一公式：entry 不存路径，但 TaskOutput 仍须读到上一命产物。 */
+function persistedSubagentOutputFile(
+  sessionId: SessionId,
+  agentId: string,
+  outputRootDir: string | undefined,
+): string {
+  return join(outputRootDir ?? join(tmpdir(), "zcode-agents"), sessionId, agentId, "output.txt");
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -300,4 +415,9 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function stringArray(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.every((item): item is string => typeof item === "string") ? value : undefined;
 }

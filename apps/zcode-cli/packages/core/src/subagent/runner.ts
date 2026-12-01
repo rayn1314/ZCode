@@ -250,11 +250,29 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
     return work;
   };
   const runExploreAgent = options.runExploreAgent;
+  const emitParentEvent = options.emitParentEvent;
+  // 同一 agent 的生命周期事件必须共用一条写链；stopTask 才能排在已发起的 Spawned 后。
+  // 失败只拒绝本次写入，不能成为下一条事件的永久前置拒绝。
+  const lifecycleWriteChains = new Map<string, Promise<void>>();
   // child session → 正在执行的 child runtime。task 记为终态时 child 可能还在收尾（看门狗超时、停止后），
   // SendMessage 恢复只认这里：执行 promise settle 才移除，不用 registry 状态或超时推断。
   const liveChildRuns = new Map<SessionId, Promise<ExploreSubagentRuntimeResult>>();
   options = {
     ...options,
+    emitParentEvent: (event, traceContext) => {
+      const agentId = subagentLifecycleEventAgentId(event);
+      if (!agentId) return emitParentEvent(event, traceContext);
+      const previous = lifecycleWriteChains.get(agentId) ?? Promise.resolve();
+      const write = previous
+        .catch(() => undefined)
+        .then(() => emitParentEvent(event, traceContext));
+      lifecycleWriteChains.set(agentId, write);
+      const release = (): void => {
+        if (lifecycleWriteChains.get(agentId) === write) lifecycleWriteChains.delete(agentId);
+      };
+      void write.then(release, release);
+      return write;
+    },
     runExploreAgent: (request, runOptions) => {
       const work = runExploreAgent(request, {
         ...runOptions,
@@ -337,8 +355,9 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
         );
       }
       // 上游「可选后台」形态的判据：wait 优先，其次 run_in_background / profile。
-      const upstreamBackgroundRequested =
-        waitRequested ? false : rawRequest.runInBackground === true || profileRequestsBackground;
+      const upstreamBackgroundRequested = waitRequested
+        ? false
+        : rawRequest.runInBackground === true || profileRequestsBackground;
       // fork「缺省即后台」：只有显式 wait:true 才前台，profile 显式要求后台时仍后台。
       const forkBackgroundRequested = !waitRequested || profileRequestsBackground;
       // 修复原因：只有开关**显式关闭**（alwaysBackground === false）才用上游表达式。字段缺席必须沿用
@@ -444,6 +463,8 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
       const runModelEvents: SessionEvent[] = [];
       // 已发起的 SubagentSpawned 写入；启动阶段的 catch 据此决定是否补写终态、补写排在哪次写入之后。
       let spawnedWritten: Promise<void> | undefined;
+      // onSessionReady 入口即代表 child 已真实落盘；更早的失败不能给出可续跑身份。
+      let childReady = false;
       // child persistence/resume 可能在 onSessionReady 前永久挂起；watchdog 和
       // abort guard 必须覆盖完整 setup，而不能把 Ready 当成取消能力的安装边界。
       activityWatchdog.start();
@@ -469,21 +490,12 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
         },
         {
           onSessionReady: async () => {
-            const spawnedPayload = {
-              agentId: lifecycle.agentId,
-              taskId: lifecycle.agentId,
-              executionId: lifecycle.executionId,
-              agentType: request.agentType,
-              childSessionId: lifecycle.childSessionId,
-              description: request.description,
-              prompt: request.prompt,
-              parentToolCallId: request.parentToolCallId,
-              status: "running",
-              allowedTools: [...resolveAllowedTools(profile, options)],
-              model: profile.modelSelection
-                ? `${profile.modelSelection.providerId}/${profile.modelSelection.modelId}`
-                : undefined,
-            };
+            childReady = true;
+            const spawnedPayload = createForegroundSubagentSpawnedPayload(
+              options,
+              request,
+              lifecycle,
+            );
             // 修复原因：启动阶段被停止后 child 的持久化照样做完并调用这里。原来只看 Spawned 是否已开始写：
             // stopTask 先提交 killed、Spawned 还没开始写时，前台任务要等 SubagentStopped(stopped) 写完才取消
             // child，这期间仍会写出排在终态之后的 Spawned，投影把子代理改回运行中。改为发起写入前同步读
@@ -529,9 +541,12 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
           taskAbort.signal,
         );
       } catch (error) {
+        // 父级 abort 可能只是普通 Error，不能只靠 catch 到的错误类型判断取消；watchdog 也复用该 signal，
+        // 但它的 CoreError 是超时失败事实，不能一并当成用户取消。
+        const isCancellation = (): boolean =>
+          (taskAbort.signal.aborted && !isCoreError(taskAbort.signal.reason)) ||
+          classifySubagentFailure(error).kind === "cancelled";
         activityWatchdog.stop();
-        taskAbort.abort(error);
-        taskAbort.dispose();
         borrowedForegroundAgentIds.delete(lifecycle.agentId);
         // 启动阶段的父会话事件与 Agent 结果只按 registry 决定，与就绪后的主 catch 同一判断。
         const current = registry.get(lifecycle.agentId);
@@ -540,6 +555,7 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
         // SubagentStopped(stopped)。原来这里仍移除记录：stopTask 写完产物再读 registry 时读不到，就不写终态，
         // 子代理只剩 Spawned；Agent 结果也随先到的错误变成普通失败。现在保留记录，结果与主 catch 相同。
         if (ownExecution && current.status === "killed") {
+          taskAbort.dispose();
           throw createSubagentStoppedByUserError(lifecycle, request);
         }
         // 移除与下面读 spawnedWritten 在同一段同步代码里：之后的 onSessionReady 读不到任务，不再写 Spawned。
@@ -547,38 +563,89 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
         if (ownExecution) registry.remove(lifecycle.agentId);
         // 座位在 child ready 之前就已占下；setup 失败即终局，归还座位。
         seat?.release();
-        // 修复原因：启动阶段被停止、超时或启动失败时，child 的持久化照样做完并写出
-        // SubagentSpawned，这里却从不写 SubagentStopped；V4 投影因此留下一个一直运行、
-        // 没有停止入口的子代理。没写过 Spawned 就不再写；写过就等它写完再补终态。
-        if (spawnedWritten) {
-          const totalDurationMs = Date.now() - lifecycle.startedAt;
-          const errorMessage =
-            error instanceof Error ? selectExecutionErrorMessage(error) : String(error);
-          // 不等待终态写入：取消结果照常立刻返回；owner close 经 track 等它落地。
-          void track(
-            spawnedWritten
-              .then(
-                () =>
-                  emitForegroundSubagentFailed(
-                    options,
-                    request,
-                    lifecycle,
-                    totalDurationMs,
-                    errorMessage,
-                  ),
-                // SubagentSpawned 本身没写成：父会话没有这一行，也就不需要终态。
-                () => undefined,
-              )
-              .catch((emitError: unknown) => {
-                options.logger?.warn("Startup-stopped subagent terminal event failed", {
-                  ...traceContextToLogContext(lifecycle.runTraceContext),
-                  agentId: lifecycle.agentId,
-                  errorMessage: emitError instanceof Error ? emitError.message : String(emitError),
-                  event: "subagent.startup_stop.terminal_event_failed",
-                  module: "core.subagent",
-                  parentToolCallId: request.parentToolCallId,
-                });
-              }),
+        // 修复原因：child 尚未真实落盘时，确定性 id 只是候选地址。此时补 Spawned/交接会让父模型
+        // 发向一个不存在的 session；保留原错误，也不能伪造生命周期。
+        if (!childReady || !ownExecution || current.status !== "running") {
+          taskAbort.dispose();
+          throw error;
+        }
+        const totalDurationMs = Date.now() - lifecycle.startedAt;
+        const errorMessage =
+          error instanceof Error ? selectExecutionErrorMessage(error) : String(error);
+        // 已就绪失败若还没发起 Spawned，先补一条；取消不补失败，但仍要等待已发起的 Spawned 落地。
+        if (!spawnedWritten && !isCancellation()) {
+          spawnedWritten = emitSubagentEvent(
+            options,
+            SessionEventType.SubagentSpawned,
+            request,
+            lifecycle.runTraceContext,
+            createForegroundSubagentSpawnedPayload(options, request, lifecycle),
+          );
+        }
+        if (!spawnedWritten) {
+          taskAbort.dispose();
+          throw error;
+        }
+        const trackTerminalWrite = (write: Promise<void>): void => {
+          void track(write).catch((emitError: unknown) => {
+            options.logger?.warn("Startup subagent terminal event failed", {
+              ...traceContextToLogContext(lifecycle.runTraceContext),
+              agentId: lifecycle.agentId,
+              errorMessage: emitError instanceof Error ? emitError.message : String(emitError),
+              event: "subagent.startup_failure.terminal_event_failed",
+              module: "core.subagent",
+              parentToolCallId: request.parentToolCallId,
+            });
+          });
+        };
+        // 取消结果不等待事件写入；终态仍挂在同一条写链后，保证不会越过已发起的 Spawned。
+        if (isCancellation()) {
+          trackTerminalWrite(
+            spawnedWritten.then(() =>
+              emitForegroundSubagentTerminated(
+                options,
+                request,
+                lifecycle,
+                totalDurationMs,
+                errorMessage,
+                "stopped",
+              ),
+            ),
+          );
+          taskAbort.dispose();
+          throw error;
+        }
+        let spawnedWriteFailed = false;
+        try {
+          // 非取消失败返回前必须等 Spawned：父模型下一步立即 SendMessage 时，持久化地址已经可用。
+          await spawnedWritten;
+        } catch {
+          // 写失败仍返回原始执行错误；没有始发行就不补终态。
+          spawnedWriteFailed = true;
+        }
+        taskAbort.dispose();
+        if (spawnedWriteFailed) throw error;
+        // 等待期间可能已换 execution；旧执行不能再补任何终态。
+        const latest = registry.get(lifecycle.agentId);
+        if (latest && latest.executionId !== lifecycle.executionId) throw error;
+        const terminalStatus = isCancellation() ? "stopped" : "failed";
+        trackTerminalWrite(
+          emitForegroundSubagentTerminated(
+            options,
+            request,
+            lifecycle,
+            totalDurationMs,
+            errorMessage,
+            terminalStatus,
+          ),
+        );
+        if (terminalStatus === "failed") {
+          throw createSubagentFailureError(
+            error,
+            request,
+            lifecycle,
+            totalDurationMs,
+            runModelEvents,
           );
         }
         throw error;
@@ -774,6 +841,42 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
         ) {
           throw error;
         }
+        // 修复原因：父级 abort 在 child 就绪后不会再经过启动 catch，原实现仍把普通取消记成
+        // failed 并生成失败交接。取消与 provider 失败必须分开：只写 stopped，不污染可续跑身份。
+        const isCancellation =
+          (taskAbort.signal.aborted && !isCoreError(taskAbort.signal.reason)) ||
+          classifySubagentFailure(error).kind === "cancelled";
+        if (isCancellation) {
+          if (registry.get(lifecycle.agentId)?.executionId === lifecycle.executionId) {
+            registry.remove(lifecycle.agentId);
+          }
+          const totalDurationMs = Date.now() - lifecycle.startedAt;
+          const errorMessage =
+            error instanceof Error ? selectExecutionErrorMessage(error) : String(error);
+          const spawned = spawnedWritten ?? Promise.resolve();
+          void track(
+            spawned.then(() =>
+              emitForegroundSubagentTerminated(
+                options,
+                request,
+                lifecycle,
+                totalDurationMs,
+                errorMessage,
+                "stopped",
+              ),
+            ),
+          ).catch((emitError: unknown) => {
+            options.logger?.warn("Cancelled subagent terminal event failed", {
+              ...traceContextToLogContext(lifecycle.runTraceContext),
+              agentId: lifecycle.agentId,
+              errorMessage: emitError instanceof Error ? emitError.message : String(emitError),
+              event: "subagent.cancellation.terminal_event_failed",
+              module: "core.subagent",
+              parentToolCallId: request.parentToolCallId,
+            });
+          });
+          throw error;
+        }
         const totalDurationMs = Date.now() - lifecycle.startedAt;
         // 修复原因（2026-11-09）：这里原来直接读 error.message。child turn 抛的是 Turn failure wrapper，
         // message 是 "Turn execution failed"，provider 原文在 cause 里；task error（TaskOutput 读它）、
@@ -795,55 +898,21 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
         });
         if (!failedClaimed) throw error;
         await writeFailedAgentArtifacts(lifecycle, request, errorMessage);
-        await emitForegroundSubagentFailed(
+        await emitForegroundSubagentTerminated(
           options,
           request,
           lifecycle,
           totalDurationMs,
           errorMessage,
+          "failed",
         );
 
-        // 前台失败只有这一次机会把「续跑句柄 + 失败类型」交给父代理：工具结果的
-        // modelContent 只取根因 message，agentId 原本压根没出现在模型可见文本里，
-        // 父代理就算想续跑也没有 to 可用，只能重开（spec `subagent-continuation-copy.md`）。
-        const recoveryGuidance = formatSubagentFailureGuidance(
-          classifySubagentFailure(error),
-          lifecycle.agentId,
-        );
-        // 上游 v3.18 的结构化交接：部分报告与用量挂到抛出的错误上，由 Agent 工具渲染给模型。
-        const usage = aggregateModelUsage(runModelEvents);
-        const handback = {
-          agentId: lifecycle.agentId,
-          report: findLatestSubagentStepText(runModelEvents),
-          // 交接 schema 要求非负；墙钟回拨时耗时为负，不能让整段交接（含 agentId）被校验丢弃。
-          totalDurationMs: Math.max(0, totalDurationMs),
-          totalToolUseCount: countSubagentStepToolCalls(runModelEvents),
-          ...(usage?.totalTokens === undefined ? {} : { totalTokens: usage.totalTokens }),
-        };
-        if (isCoreError(error)) {
-          // 不能为了塞指引再套一层 CoreError：交接函数刻意挂在原对象上（身份与 stack 不变），
-          // 多包一层会让父模型看到 "Turn execution failed" 而不是 provider 根因，续跑判据也会失准。
-          throw withAgentFailureHandback(error, handback);
-        }
-
-        throw withAgentFailureHandback(
-          createCoreError(CoreErrorType.ToolExecutionFailed, "Explore subagent failed", {
-            cause: error instanceof Error ? error : undefined,
-            // 这层只描述父 Agent toolcall 的生命周期失败；真实 provider/model
-            // 错误在 cause 链里，应作为 UI hover 与父模型 tool result 的主摘要。
-            context: withErrorPayloadRole(
-              {
-                code: AgentErrorCode.CHILD_RUNTIME_FAILED,
-                agentId: lifecycle.agentId,
-                agentType: request.agentType,
-                modelGuidance: recoveryGuidance,
-                parentToolCallId: request.parentToolCallId,
-              },
-              ErrorPayloadRole.Wrapper,
-            ),
-            recoverable: true,
-          }),
-          handback,
+        throw createSubagentFailureError(
+          error,
+          request,
+          lifecycle,
+          totalDurationMs,
+          runModelEvents,
         );
       } finally {
         if (!handedOffToBackground) {
@@ -1472,8 +1541,7 @@ async function sendMessageToLocalAgent(
       // 这只协调本进程内的调用。两个进程同时打开同一父会话时，两边可能各自从同一份 metadata.json 恢复同一个
       // child；当前产品不支持多进程同时打开同一会话，所以不加跨进程锁（07-subagent.md「SendMessage 当前范围」）。
       const restoredTask = registry.get(request.to) ?? restored;
-      resolvedTask =
-        restoredTask && restoredTask.type === "local_agent" ? restoredTask : undefined;
+      resolvedTask = restoredTask && restoredTask.type === "local_agent" ? restoredTask : undefined;
     }
   }
   if (!resolvedTask) {
@@ -1493,10 +1561,7 @@ async function sendMessageToLocalAgent(
   // 修复原因（2026-11-10）：这里原来只看 registry 是否终态。看门狗超时、停止时 runner 先提交
   // failed / killed，child runtime 收到中止后还在收尾；此时恢复会在同一个 child session 上再起一个
   // runtime，两次运行交错写这个 child session。旧运行结束前拒绝恢复，registry 终态不变。
-  if (
-    resolvedTask.childSessionId !== undefined &&
-    hasLiveChildRun(resolvedTask.childSessionId)
-  ) {
+  if (resolvedTask.childSessionId !== undefined && hasLiveChildRun(resolvedTask.childSessionId)) {
     options.logger?.info("Refused to resume a local agent whose previous run is still stopping", {
       ...traceContextToLogContext(request.trace),
       agentId: resolvedTask.agentId,
@@ -3336,21 +3401,93 @@ async function runSubagentLifecycleHooks(
   }
 }
 
-/** 前台 Agent 失败的终态事件；就绪后的失败与启动阶段补写共用这一份载荷。 */
-async function emitForegroundSubagentFailed(
+/** 前台 Spawned 载荷只有一份；启动失败补写与 child 就绪发射必须保持同一身份。 */
+function createForegroundSubagentSpawnedPayload(
+  options: ExploreSubagentPortOptions,
+  request: SubagentRunRequest,
+  lifecycle: SubagentLifecycle,
+): Record<string, unknown> {
+  return {
+    agentId: lifecycle.agentId,
+    taskId: lifecycle.agentId,
+    executionId: lifecycle.executionId,
+    agentType: request.agentType,
+    childSessionId: lifecycle.childSessionId,
+    description: request.description,
+    prompt: request.prompt,
+    parentToolCallId: request.parentToolCallId,
+    status: "running",
+    allowedTools: [...resolveAllowedTools(lifecycle.profile, options)],
+    model: lifecycle.profile.modelSelection
+      ? `${lifecycle.profile.modelSelection.providerId}/${lifecycle.profile.modelSelection.modelId}`
+      : undefined,
+  };
+}
+
+/** 前台就绪后失败与启动阶段非取消失败共用交接，避免两条路径逐渐漂移。 */
+function createSubagentFailureError(
+  error: unknown,
+  request: SubagentRunRequest,
+  lifecycle: SubagentLifecycle,
+  totalDurationMs: number,
+  runModelEvents: SessionEvent[],
+): CoreError {
+  const recoveryGuidance = formatSubagentFailureGuidance(
+    classifySubagentFailure(error),
+    lifecycle.agentId,
+  );
+  const usage = aggregateModelUsage(runModelEvents);
+  const handback = {
+    agentId: lifecycle.agentId,
+    report: findLatestSubagentStepText(runModelEvents),
+    // 交接 schema 要求非负；墙钟回拨时耗时为负，不能让整段交接（含 agentId）被校验丢弃。
+    totalDurationMs: Math.max(0, totalDurationMs),
+    totalToolUseCount: countSubagentStepToolCalls(runModelEvents),
+    ...(usage?.totalTokens === undefined ? {} : { totalTokens: usage.totalTokens }),
+  };
+  if (isCoreError(error)) {
+    // 不能为了塞指引再套一层 CoreError：交接函数刻意挂在原对象上（身份与 stack 不变），
+    // 多包一层会让父模型看到 "Turn execution failed" 而不是 provider 根因，续跑判据也会失准。
+    return withAgentFailureHandback(error, handback);
+  }
+
+  return withAgentFailureHandback(
+    createCoreError(CoreErrorType.ToolExecutionFailed, "Explore subagent failed", {
+      cause: error instanceof Error ? error : undefined,
+      // 这层只描述父 Agent toolcall 的生命周期失败；真实 provider/model
+      // 错误在 cause 链里，应作为 UI hover 与父模型 tool result 的主摘要。
+      context: withErrorPayloadRole(
+        {
+          code: AgentErrorCode.CHILD_RUNTIME_FAILED,
+          agentId: lifecycle.agentId,
+          agentType: request.agentType,
+          modelGuidance: recoveryGuidance,
+          parentToolCallId: request.parentToolCallId,
+        },
+        ErrorPayloadRole.Wrapper,
+      ),
+      recoverable: true,
+    }),
+    handback,
+  );
+}
+
+/** 前台 Agent 的终态事件；就绪后的失败与启动阶段补写共用这一份载荷。 */
+async function emitForegroundSubagentTerminated(
   options: ExploreSubagentPortOptions,
   request: SubagentRunRequest,
   lifecycle: SubagentLifecycle,
   totalDurationMs: number,
   errorMessage: string,
+  status: "failed" | "stopped",
 ): Promise<void> {
-  const failedPayload = {
+  const terminalPayload = {
     agentId: lifecycle.agentId,
     executionId: lifecycle.executionId,
     agentType: request.agentType,
     childSessionId: lifecycle.childSessionId,
     parentToolCallId: request.parentToolCallId,
-    status: "failed",
+    status,
     totalDurationMs,
     error: errorMessage,
   };
@@ -3359,14 +3496,14 @@ async function emitForegroundSubagentFailed(
     SessionEventType.SubagentStopped,
     request,
     lifecycle.runTraceContext,
-    failedPayload,
+    terminalPayload,
   );
   // SubagentStop 的发射点不在这里重复：启动阶段也走同一个 helper，放外面必漏一处。
   await runSubagentLifecycleHooks(
     options,
     SessionEventType.SubagentStopped,
     request,
-    failedPayload,
+    terminalPayload,
   );
 }
 
@@ -3571,6 +3708,18 @@ async function readMetadataIn(
   } catch {
     return undefined;
   }
+}
+
+function subagentLifecycleEventAgentId(event: SessionEvent): string | undefined {
+  if (
+    event.type !== SessionEventType.SubagentSpawned &&
+    event.type !== SessionEventType.SubagentStopped
+  ) {
+    return undefined;
+  }
+  const payload = event.payload;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return undefined;
+  return nonEmptyString((payload as Record<string, unknown>).agentId);
 }
 
 function nonEmptyString(value: unknown): string | undefined {

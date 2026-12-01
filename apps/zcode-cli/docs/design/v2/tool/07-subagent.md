@@ -6,14 +6,14 @@
 
 `Agent` 不是一个普通函数调用，而是一个小型 agent runtime 入口。它根据输入选择一种执行形态：
 
-| 形态                | 触发条件                                                                                                     | 说明                                                                            |
-| ------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| fresh subagent      | 指定 `subagent_type`，或未启用 fork 时省略 `subagent_type`                                                   | 新建独立 agent 对话，只拿到本次 `prompt` 和该 agent 自己的 system prompt        |
-| fork subagent       | fork gate 开启且省略 `subagent_type`                                                                         | 子 agent 继承父会话历史、system prompt 和精确 tool pool，用于 prompt cache 共享 |
+| 形态                | 触发条件                                                                                                                                                  | 说明                                                                            |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| fresh subagent      | 指定 `subagent_type`，或未启用 fork 时省略 `subagent_type`                                                                                                | 新建独立 agent 对话，只拿到本次 `prompt` 和该 agent 自己的 system prompt        |
+| fork subagent       | fork gate 开启且省略 `subagent_type`                                                                                                                      | 子 agent 继承父会话历史、system prompt 和精确 tool pool，用于 prompt cache 共享 |
 | background subagent | `run_in_background`、agent 定义 `background: true`、coordinator、assistant mode、fork gate 或 proactive 强制；ZCode 开关开启（缺省）时 Agent 工具总是后台 | 立即返回 task 引用，完成后以通知重新进入主会话                                  |
-| worktree subagent   | `isolation: "worktree"` 或 agent 定义自带 worktree isolation                                                 | 在临时 git worktree 中运行，完成后无变更自动清理，有变更保留路径和 branch       |
-| remote agent        | `isolation: "remote"`                                                                                        | 远程环境执行；ZCode 当前不支持                                                  |
-| teammate spawn      | `team_name` 和 `name` 同时存在                                                                               | 这是 agent team/swarm，不是普通 subagent，应作为独立工具或独立模式处理          |
+| worktree subagent   | `isolation: "worktree"` 或 agent 定义自带 worktree isolation                                                                                              | 在临时 git worktree 中运行，完成后无变更自动清理，有变更保留路径和 branch       |
+| remote agent        | `isolation: "remote"`                                                                                                                                     | 远程环境执行；ZCode 当前不支持                                                  |
+| teammate spawn      | `team_name` 和 `name` 同时存在                                                                                                                            | 这是 agent team/swarm，不是普通 subagent，应作为独立工具或独立模式处理          |
 
 关键边界：普通 subagent 不是 OS 子进程，而是在同一进程内创建新的子执行上下文，再运行新的 query loop。外部进程、tmux、in-process teammate 和 remote agent 属于 agent team 或 remote task 分支，不应和普通 subagent 混成一个概念。
 
@@ -21,11 +21,11 @@
 
 模型可见基础输入：
 
-| 字段                | 类型      | 必填 | 说明                                                                                       |
-| ------------------- | --------- | ---- | ------------------------------------------------------------------------------------------ |
-| `description`       | `string`  | 是   | 3 到 5 个词的短描述，用于 UI、task 状态、activity 文案                                     |
-| `prompt`            | `string`  | 是   | 给子 agent 的任务正文                                                                      |
-| `subagent_type`     | `string`  | 否   | 要使用的 agent 类型。fork gate 关闭时省略则默认为 `general-purpose`，开启时省略则触发 fork |
+| 字段                | 类型      | 必填 | 说明                                                                                                                                                    |
+| ------------------- | --------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`       | `string`  | 是   | 3 到 5 个词的短描述，用于 UI、task 状态、activity 文案                                                                                                  |
+| `prompt`            | `string`  | 是   | 给子 agent 的任务正文                                                                                                                                   |
+| `subagent_type`     | `string`  | 否   | 要使用的 agent 类型。fork gate 关闭时省略则默认为 `general-purpose`，开启时省略则触发 fork                                                              |
 | `run_in_background` | `boolean` | 否   | 请求后台运行。后台任务禁用或 fork gate 开启时 schema 会隐藏该字段。ZCode 在「Agent 总在后台运行」开关开启（缺省）时不暴露这个字段，见「ZCode 当前实现」 |
 
 `Agent` 模型可见输入不包含 invocation 级 `model` 覆盖。旧 transcript 可以保留历史
@@ -83,7 +83,7 @@ ZCode 需要把 schema gating 做成能力协商结果，而不是在 tool 内�
   2. 与同步完成相同的 `agentId` 行，父模型可以用 SendMessage 续接这个子代理。
   3. `<usage>` trailer：`subagent_tokens` 与同步完成同一口径，累加本次运行 `ModelComplete` 和已计费的失败请求（`model_request_failed`）的 usage，都没有时不输出；`tool_uses` 是本次运行各 step 请求的工具调用数之和；`duration_ms` 是到失败为止的耗时。只认本 child session 的事件，event sink 转发的其他 session 事件不算。
 
-  是否追加与错误类型无关：工具调用状态保持失败，原文仍在第一行，所以不按限流、过载等类型筛选。子代理启动前失败（child session 未就绪、task 已撤销）或被停止（killed）时不追加；写失败产物或发出 `SubagentStopped` 本身出错时，抛出的是那个 I/O 错误，也不追加；父 turn 被取消时，执行器自己的取消结果先生效，同样不追加。交接数据作为不可枚举属性直接加在原错误上，不复制错误，错误身份与 stack 不变。部分报告不进入错误的 `context`，所以不写进日志；这段文本随 tool part 的 `metadata.modelContent` 持久化，冷恢复后原样重放，bootstrap `message-mapper` 发给 App 前会剥掉它，界面上不出现。冷加载时失败行的身份与子会话入口来自 part 上的结构化身份，见下文「Transcript 与 Resume」。后台运行（含前台转后台、SendMessage 续接）失败时，失败通知的 `<result>` 按同一规则带部分报告，见下文「后台终态通知」。
+  是否追加与错误类型无关：工具调用状态保持失败，原文仍在第一行，所以不按限流、过载等类型筛选。子代理在 child session 就绪后以非取消错误失败时，同样追加交接；若尚未写出 `SubagentSpawned`，runner 在确认仍属本次 execution 且不是用户停止后补写 `SubagentSpawned` + `SubagentStopped(failed)`，失败结果返回前等待 Spawned 写链完成，父模型立即 SendMessage 时地址已经可用。`SubagentSpawned` 本身写失败时返回原错误且不补 stop。child 尚未就绪时保留原错误，不补事件、不给不可续跑的 agentId。用户停止、owner close、已属于另一 execution 的任务不伪造失败或交接；取消无论发生在 Spawned 写入期间还是 child 就绪后的执行期间，都只补 `stopped`，不能写成 `failed`，也不能与 `stopTask` 重复终态。父 turn 被取消时，执行器自己的取消结果先生效，同样不追加。写失败产物或发出 `SubagentStopped` 本身出错时，抛出的是那个 I/O 错误，也不追加。交接数据作为不可枚举属性直接加在原错误上，不复制错误，错误身份与 stack 不变。部分报告不进入错误的 `context`，所以不写进日志；这段文本随 tool part 的 `metadata.modelContent` 持久化，冷恢复后原样重放，bootstrap `message-mapper` 发给 App 前会剥掉它，界面上不出现。冷加载时失败行的身份与子会话入口优先来自 part 上的结构化身份；旧 part 没有结构化身份时，目录查询可用 lifecycle 的 `parentToolCallId` 恢复，见下文「Transcript 与 Resume」。后台运行（含前台转后台、SendMessage 续接）失败时，失败通知的 `<result>` 按同一规则带部分报告，见下文「后台终态通知」。
 
 - 后台启动文案：首行带 "(This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)"，第三行说明结果到达前不得报告或猜测；无 output file 时以 "In your own words, briefly tell the user what you launched — do not echo this tool result. …" 结尾。有 output file 时给出 `output_file` 和不读取提示；提示不提 transcript，因为输出文件是子代理输出文本，不是 JSONL transcript。只有父 agent 拥有 `Read` 或 `Bash` 时才提示 output file。App 按 "Async agent launched successfully." 前缀等四个片段识别后台启动，新文案仍满足。
 - 压缩后的任务状态：compaction 补回运行中的 agent 和结束不到 30 秒的 agent（不分前台后台），文字不带输出文件路径。规则见 [rewind-compact](../rewind-compact.md) 的“后台任务状态”。
@@ -169,11 +169,11 @@ SubagentStopped(stopped)。自然完成与停止竞争只能由先提交的一�
   返回 `activity`（与提醒同一份事实，工具名与摘要按 XML 转义），不再只给空输出；不新增「继续等待」工具，不停止即继续等。
   `SendMessage` 要等 child 下一个工具轮才生效，卡在工具里时不作为手段。
 
-| | 前台 activity watchdog | 后台无进展提醒 |
-| --- | --- | --- |
-| 活动 | 任何 child 事件（含 Bash 心跳） | 模型请求/回复、工具开始/结束、审批结束 |
-| 动作 | 静默一个模型流 idle 窗口后中止（`ToolTimeout`） | 只报告给父会话，由主代理决定 |
-| 原因 | 父回合被前台 Agent 阻塞，必须兜底 | 父会话不被阻塞，交给模型判断 |
+|      | 前台 activity watchdog                          | 后台无进展提醒                         |
+| ---- | ----------------------------------------------- | -------------------------------------- |
+| 活动 | 任何 child 事件（含 Bash 心跳）                 | 模型请求/回复、工具开始/结束、审批结束 |
+| 动作 | 静默一个模型流 idle 窗口后中止（`ToolTimeout`） | 只报告给父会话，由主代理决定           |
+| 原因 | 父回合被前台 Agent 阻塞，必须兜底               | 父会话不被阻塞，交给模型判断           |
 
 ### 上一代 runtime 遗留的 Agent
 
@@ -258,26 +258,26 @@ agent definition 有三类来源：
 
 agent definition 的核心字段：
 
-| 字段 | 说明 |
-| --- | --- |
-| `agentType` | 模型调用 `subagent_type` 时使用的稳定名称 |
-| `whenToUse` | 写入 Agent tool prompt 的选择说明 |
-| `getSystemPrompt` | 子 agent system prompt |
-| `tools` | 允许 tool spec。省略或 `["*"]` 表示可用全集经过 filter 后全部允许 |
-| `disallowedTools` | 在允许全集上再次剔除 |
-| `model` | agent 默认模型，`inherit` 表示继承父模型 |
-| `effort` | 推理 effort 覆盖 |
-| `permissionMode` | agent 内部工具权限模式。ZCode 省略时继承父会话模式与 Plan 状态（内置 Explore 相同）；父为 guarded 时，yolo（含 `bypassPermissions`、`dontAsk`）一律收紧为 guarded。用户级 profile 按声明生效，项目级 profile 忽略，插件 profile 只能收紧，见「ZCode 当前实现」 |
-| `maxTurns` | agent 内部 query loop 最大轮数 |
-| `skills` | 启动时预加载的 prompt skill |
-| `mcpServers` | child 可见的 parent MCP server 范围；设计上可支持引用或 inline config，ZCode 当前只接受 parent server name 列表 |
-| `requiredMcpServers` | agent 可用性前置条件，必须有匹配 server 且有工具 |
-| `hooks` | agent 生命周期内注册的 session scoped hooks |
-| `background` | agent 总是后台运行 |
-| `initialPrompt` | agent 初始 prompt 扩展 |
-| `memory` | user/project/local agent memory |
-| `isolation` | agent 默认隔离模式 |
-| `injectAgentsMd` | 是否向 child 注入 AGENTS.md；只读内建 agent 默认不注入以省 token，见下文 |
+| 字段                 | 说明                                                                                                                                                                                                                                                           |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agentType`          | 模型调用 `subagent_type` 时使用的稳定名称                                                                                                                                                                                                                      |
+| `whenToUse`          | 写入 Agent tool prompt 的选择说明                                                                                                                                                                                                                              |
+| `getSystemPrompt`    | 子 agent system prompt                                                                                                                                                                                                                                         |
+| `tools`              | 允许 tool spec。省略或 `["*"]` 表示可用全集经过 filter 后全部允许                                                                                                                                                                                              |
+| `disallowedTools`    | 在允许全集上再次剔除                                                                                                                                                                                                                                           |
+| `model`              | agent 默认模型，`inherit` 表示继承父模型                                                                                                                                                                                                                       |
+| `effort`             | 推理 effort 覆盖                                                                                                                                                                                                                                               |
+| `permissionMode`     | agent 内部工具权限模式。ZCode 省略时继承父会话模式与 Plan 状态（内置 Explore 相同）；父为 guarded 时，yolo（含 `bypassPermissions`、`dontAsk`）一律收紧为 guarded。用户级 profile 按声明生效，项目级 profile 忽略，插件 profile 只能收紧，见「ZCode 当前实现」 |
+| `maxTurns`           | agent 内部 query loop 最大轮数                                                                                                                                                                                                                                 |
+| `skills`             | 启动时预加载的 prompt skill                                                                                                                                                                                                                                    |
+| `mcpServers`         | child 可见的 parent MCP server 范围；设计上可支持引用或 inline config，ZCode 当前只接受 parent server name 列表                                                                                                                                                |
+| `requiredMcpServers` | agent 可用性前置条件，必须有匹配 server 且有工具                                                                                                                                                                                                               |
+| `hooks`              | agent 生命周期内注册的 session scoped hooks                                                                                                                                                                                                                    |
+| `background`         | agent 总是后台运行                                                                                                                                                                                                                                             |
+| `initialPrompt`      | agent 初始 prompt 扩展                                                                                                                                                                                                                                         |
+| `memory`             | user/project/local agent memory                                                                                                                                                                                                                                |
+| `isolation`          | agent 默认隔离模式                                                                                                                                                                                                                                             |
+| `injectAgentsMd`     | 是否向 child 注入 AGENTS.md；只读内建 agent 默认不注入以省 token，见下文                                                                                                                                                                                       |
 
 加载优先级是 built-in、plugin、user、project、flag、managed 逐组覆盖，同名 agent 后面的源会覆盖前面的源。解析失败的 markdown 只在看起来像 agent 文件时进入 `failedFiles`。
 
@@ -362,21 +362,22 @@ fork 路径例外：fork child 使用父 agent 的精确 tool array，同时继�
     停在 running。转后台时 watchdog 永久解除：child 仍持有 `reportActivity`，旧实现下一条 child
     事件会重新挂上中止，后台 Agent 静默一个窗口就被当作失败杀掉。后台无进展只报告，见
     「后台 Agent 无进展提醒」。
-    child 就绪前（启动阶段）被停止、超时或启动失败时，父会话的子代理事件也要成对，Agent 结果与就绪后
-    相同，全部以 registry 为准：发起 `SubagentSpawned` 写入前读 registry，本次执行的任务已移除、已换执行或
-    已是终态时不写 Spawned。停止入口（`stopTask`：胶囊单项停止、owner close）已把本次执行收口为 killed 时，
-    启动阶段保留这条记录，由 `stopTask` 写 `SubagentStopped(stopped)`，Agent 结果是 `ToolCancelled`
-    （`Subagent was stopped by user`），不补写 `failed`。其他情况移除记录（记录已属于另一次执行时不碰它）；Spawned 已开始写时，等它写完补一条
-    `SubagentStopped`（`failed`，错误文字与前台失败相同）。顺序靠写入的先后依赖保证，不靠计时。
+    child 就绪后（启动阶段）以非取消错误失败时，父会话补写生命周期并交接，Agent 结果与就绪后相同：
+    发起 `SubagentSpawned` 写入前读 registry，本次执行的任务已移除、已换执行或已是终态时不写 Spawned。
+    `onSessionReady` 入口先置 child-ready 事实；尚未就绪的失败保留原错误，不补事件、不给 handback。
+    停止入口（`stopTask`：胶囊单项停止、owner close）已把本次执行收口为 killed 时，启动阶段保留这条记录，
+    由 `stopTask` 写 `SubagentStopped(stopped)`，Agent 结果是 `ToolCancelled`（`Subagent was stopped by user`），
+    不补写 `failed`。其他情况移除记录（记录已属于另一次执行时不碰它）；已就绪失败且 Spawned 已开始写时，
+    等它写完再补一条 `SubagentStopped(failed)`，失败结果返回前必须等到 Spawned 落地。取消发生在 Spawned
+    写入期间时只补 `stopped`。同一 agent 的 Spawned/Stopped 由端口内唯一写链排序，前一条写失败不毒化后一条。
     修复原因（2026-10-29）：启动阶段被停止时，child 的持久化照样做完，随后仍写出
     `SubagentSpawned`，却没有 `SubagentStopped`；V4 投影因此一直显示一个运行中的子代理，
     而且没有停止入口。修复原因（2026-11-12）：`stopTask` 要等 `SubagentStopped(stopped)` 写完才取消前台 child，
     这期间 child 就绪仍会写出排在终态之后的 Spawned；启动阶段移除了 killed 记录，owner close 时 `stopTask`
     读不到记录就不写终态；单项停止的结果曾变成普通失败。
     启动阶段的已知限制（2026-11-12 评审记录，待一起处理）：
-    - 启动阶段补写的 `SubagentStopped(failed)` 不写失败产物，`metadata.json` 停在 `running`，与原来的启动失败
-      路径相同。启动阶段的错误不带 agentId，父模型不会对它 SendMessage；冷恢复先按 Agent part 的 error 判断，
-      目前不会读到这份 metadata。
+    - 启动阶段补写的 `SubagentStopped(failed)` 不写失败产物，`metadata.json` 停在 `running`；已就绪失败仍返回
+      可续跑的 agentId，寻址以父会话 lifecycle entry 为准，不依赖这份 metadata。
     - 写启动元数据期间（任务的 abort 控制器登记之前），停止入口（例如 owner close）提交 killed 后取消不到 child：
       runner 照常启动 child，child 持久化后在 `onSessionReady` 被拒绝。这次元数据写入失败时仍移除记录（含 killed），
       Agent 结果是写入错误，不是 `ToolCancelled`。
@@ -472,13 +473,17 @@ metadata 至少保存：
 - 记录：runner 在 child session 就绪时经 launch 选项 `onChildSessionReady` 报告 `agentId`、`childSessionId`、
   `outputFile`；Agent 工具记到执行上下文（`recordSubagent`）。launch 返回 `async_launched` 时，Agent 工具再记
   一次，带上 `background`。执行器把最后一次记录挂到这次工具结果上（成功、失败都挂），结算时写进 part；
-  运行中的 part 不带这些字段。child session 就绪之前就失败（profile 不存在、metadata 写入失败等）没有 child，不写。
+  运行中的 part 不带这些字段。child session 就绪之前就失败（profile 不存在、metadata 写入失败等）时，
+  part 仍不写这组结构化字段，runner 保留原错误且不补生命周期；child 已就绪后的非取消失败才在需要时补写
+  Spawned + Stopped(failed)，父会话 lifecycle entry 保留真实 agentId 与确定性 childSessionId，冷恢复寻址
+  不依赖 part metadata。
   只在结算时写就够：模型只能从结算后的工具结果（同步结果、启动回执、之后的通知）拿到 agentId，它能用
-  SendMessage 续接的 agent，part 上都已有这些字段。
+  SendMessage 续接的 agent，part 上都已有这些字段或同一条 lifecycle 证据。
 - 读的一侧先读这些字段，有字段时不解析模型可见文本，也不按当前存储配置推算输出目录：冷加载重建 Agent 行、子会话目录
   查询按身份取子会话入口；子会话目录查询与恢复时的崩溃对账按 `background` 判断「completed 只表示已启动」；
-  这两处与 SendMessage 冷恢复都按 `outputFile` 找同目录的 `metadata.json`（见「上一代 runtime 遗留的 Agent」
-  与「SendMessage 当前范围」）。
+  这两处按 `outputFile` 找同目录的 `metadata.json`。SendMessage 冷恢复优先读 lifecycle，再按确定性 child
+  session + launch spec 重建，最后才回退到 `outputFile` 元数据（见「上一代 runtime 遗留的 Agent」与
+  「SendMessage 当前范围」）。
 - 有这些字段之前写下的旧 part（升级前的会话）：`part.metadata` 上没有这组结构化字段（`agentId`、`childSessionId`、
   `outputFile` 由结算一起写入）时，冷加载、子会话目录查询与恢复时的崩溃对账走原来的逻辑，与引入这些字段之前一模一样：
   agentId 取回执文本里的 `agentId:` 行，后台启动看回执前缀 `Async agent launched successfully.`，输出目录取
@@ -487,8 +492,16 @@ metadata 至少保存：
   修复原因（2026-11-11，!3624 评审 CR-01）：只读结构化字段时，升级前的 Agent 行冷加载后都没有子会话入口，
   子会话目录也不再列出它们；崩溃对账跳过旧 part，升级前崩溃遗留的后台 Agent 收不到「被中断」提醒（对账提醒随
   v3.18.0 发布）。兼容只读、只认缺字段的旧 part，新 part 仍只有结构化这一个来源。
-- 不兼容旧 part 的一处（已知限制）：SendMessage 冷恢复只按结构化 `outputFile` 建的索引找，旧 part 返回找不到
-  （这是新功能，升级前也不能续接）。
+  2026-12-01 起，子会话目录查询在父事件 relation 也缺失时，用 `part.callID` 命中 lifecycle 的
+  `initialParentToolCallId` 或最新 `parentToolCallId` 索引，恢复旧 part 的真实 agentId、childSessionId、
+  subagentType 与 title；两个索引与 `byAgentId` 分开，调用键重复指向不同 agent 时拒绝猜配。显式身份与
+  lifecycle 冲突时丢弃 lifecycle 证据，多个显式 child 或 agent 身份互相冲突时整条候选失败关闭；身份冲突的
+  来源不得再贡献 description、agentType 或 summary。无法恢复真实 agentId 时保持字段缺席。调用方先读
+  lifecycle 再收集 child session 候选，避免按假 id 查询；服务端加载 child 后还校验父会话。它只补目录投影，
+  不把 lifecycle 身份反写进 part，也不改变活体事实优先级。
+- 2026-12-01 起，SendMessage 冷恢复先读 lifecycle；entry 缺失时用确定性 child session，并校验
+  `parentID`、`taskType` 与 child 的 launch spec。只有这些持久身份都不可用时，才回退到旧 part 的
+  `outputFile` 元数据路径。
 - 已知限制：`outputFile` 是启动时定下的绝对路径。存储目录的内容被挪走、home 目录改名，或在另一台机器上
   恢复备份后，记下的路径不再存在，按读不到 `metadata.json` 处理：子会话目录查询与崩溃对账退回按 child
   会话判断，SendMessage 冷恢复返回找不到（`no_metadata`）。按 child 会话判断时，子会话目录把这个 Agent 显示为
@@ -507,7 +520,7 @@ metadata 至少保存：
 - `to` 可以是注册过的 name，也可以是 raw `agentId`。
 - running task 收到消息时，只把文本放入 `pendingMessages`，在下一次 tool round 边界 drain。
 - stopped task 会通过 `resumeAgentBackground()` 自动恢复。
-- task 不在 registry 里（冷恢复后）时，按父 transcript 里 Agent part 记下的输出文件找到 `metadata.json`，找回目标，见「SendMessage 当前范围」。
+- task 不在 registry 里（冷恢复后）时，优先按 lifecycle 重建终态快照；entry 缺失时再按确定性 child session 与 launch spec 重建；两者都不可用时才按父 transcript 的 `outputFile` 元数据找回，见「SendMessage 当前范围」。
 - resume 会读取 session store 中的 messages/parts 和 session entries，过滤未配对 tool use、重建 content replacement state、恢复 worktree cwd，并把新 prompt 追加为 user message。
 - fork resume 必须重建父 system prompt，且不会重复传入原 fork parent context slice，避免重复 tool_use id。
 
@@ -692,7 +705,7 @@ Child finish    -> no parent MCP cleanup
   交付给 child 的只有 message（无论是否带 summary；summary 只用于预览），只有空白的 message 在 PreToolUse hook 与权限之前判为输入错误，模型收到 `<tool_use_error>message must not be empty</tool_use_error>`，不触发 PostToolUseFailure；resume 终态 child 时沿用原 task 描述，summary 不改描述；App 的 SendMessage 卡片标题用 message 的第一个非空行（与描述里的 "Defaults to the first line" 一致）。`to` 的描述与长度限制不变；不支持名称、teammate 和 `"main"`。
 - running agent 有 active message sink 时直接投递到当前 turn，返回 `steered` 或 `queued`；没有 sink 或 sink 投递失败时进入该 task 的 pending message queue。
 - terminal agent 仍保留 profile 和 child session id 时，`SendMessage` 复用原 child session 并在后台恢复；目标、profile 或 child session metadata 缺失时返回结构化失败。
-- 冷恢复后找回目标：registry 只在进程内存里，App 重启、进程崩溃，或 session 闲置被常驻池关闭（无订阅 10 分钟、超过 16 个常驻 session）后再打开，registry 里就没有之前的子代理，但父模型仍能从 transcript 里拿到 agentId。registry 里没有 `to` 时，按父 transcript 里这个 agent 的 Agent part 记下的 `outputFile`，读同目录的 `metadata.json`，重建一个终态 task 快照（`agentId`、`parentSessionId` 都要与本次一致，并要有 `childSessionId` 与 `profileId`），再走上面同一条恢复路径；快照只在恢复时写入 registry。`agentId → outputFile` 的索引在父会话 resume 时从已读出的全部消息里建，只在内存里，不多一次 IO：用全部消息而不是 active 分支，compact 之前与 rewind 掉的 agent 也在索引里，与进程内 registry 不按分支过滤一致；resume 在第一轮之前完成，SendMessage 不会先于索引执行。路径只来自 transcript，不按当前存储配置推算：用户之后改了存储配置也能找到。重建的快照带上这个 `outputFile`，恢复的运行在同一目录写 `output.txt` 与 `metadata.json`，下次冷恢复按同一路径读到最新状态。transcript 里没有这个 agentId（旧 transcript、`to` 写错）时返回找不到。状态按 metadata：`completed`、`failed` 照用，`stopped` 记为 `killed`；`running` 表示那次运行没有写下终态，只有 child session 在本进程启动前就不再写入（与恢复时的中断对账用同一个写入时间判断）才当作 `failed` 恢复，否则可能还有别的进程在跑它，不恢复；对账还要求 child 没有终态，这里不要求：child 已有最后结果时照样按 `failed` 恢复，续接不受影响，只是成功文案写 `stopped (failed)`。child session 不存在时也不恢复。不恢复的情况返回与找不到目标相同的结构化失败。读文件期间另一次 SendMessage 已恢复同一目标时，以 registry 里的为准，不再起第二个 runtime。每次找回写一条 info 日志（`event: subagent.send_message.cold_restore`）：`outcome` 为 `snapshot_rebuilt`（快照已重建，带 metadata 里的状态和恢复用的状态；之后的恢复仍可能失败，例如 profile 已不可用），或不恢复的原因 `not_in_transcript`、`no_metadata`、`metadata_mismatch`（`parentSessionId` 不一致，或缺 `childSessionId` / `profileId`；`mismatch` 字段列出对不上的字段名）、`child_session_missing`、`may_be_running_elsewhere`。修复原因（2026-11-10）：原来 registry 里没有就直接返回找不到，父模型拿着 transcript 里的 agentId 也无法续接。已知限制：`running` 只按 child session 的最后写入时间判断。另一个进程正在跑这个子代理、而它正在执行一个长时间不写盘的工具时，最后写入早于本进程启动，会被当作被中断，在本进程恢复，两个 runtime 交错写同一个 child session。要严格区分，需要在 `metadata.json` 里记下运行它的进程并检查是否存活，目前不做（与「上一代 runtime 遗留的 Agent」同一限制）。同一限制的另一种情况：两个进程同时打开同一个父会话、registry 都没有目标，并几乎同时对同一个已结束的 agent 调用 SendMessage，两边都在对方写下 `running` 之前读到终态，各自重建快照并恢复同一个 child session（「以 registry 为准」只协调本进程内的调用）。当前产品不支持两个进程同时打开同一个会话：桌面端是单实例，同一 workspace 只有一个 CLI 进程；独立 CLI/TUI 没有官方产物，与桌面端同时使用是禁止的，Preview 与生产版同时使用同理。所以不加跨进程锁。以后要支持多进程同时打开同一会话时，父会话本身也会被两边并发写入，应整体引入跨进程的会话归属，不要只给子代理恢复单独加锁（!3624 评审 CR-01，2026-11-11）。
+- 冷恢复后找回目标：registry 只在进程内存里，App 重启、进程崩溃，或 session 闲置被常驻池关闭（无订阅 10 分钟、超过 16 个常驻 session）后再打开，registry 里就没有之前的子代理，但父模型仍能从 transcript 里拿到 agentId。registry 里没有 `to` 时，先读父会话 lifecycle entry 重建终态 task 快照；entry 缺失时用确定性 child session，并校验父会话、`subagent_child` 类型与 launch spec 的 `agentId`，从 spec 恢复真实 agentType、description 与 background。规格缺失、损坏或身份不匹配时失败关闭，不编造 profile。只有持久身份都不可用时，才按父 transcript 里这个 agent 的 Agent part 记下的 `outputFile`，读同目录的 `metadata.json` 作为最后回退。（`agentId`、`parentSessionId` 都要与本次一致，并要有 `childSessionId` 与 `profileId`），再走上面同一条恢复路径；快照只在恢复时写入 registry。`agentId → outputFile` 的索引在父会话 resume 时从已读出的全部消息里建，只在内存里，不多一次 IO：用全部消息而不是 active 分支，compact 之前与 rewind 掉的 agent 也在索引里，与进程内 registry 不按分支过滤一致；resume 在第一轮之前完成，SendMessage 不会先于索引执行。路径只来自 transcript，不按当前存储配置推算：用户之后改了存储配置也能找到。重建的快照带上这个 `outputFile`，恢复的运行在同一目录写 `output.txt` 与 `metadata.json`，下次冷恢复按同一路径读到最新状态。transcript 里没有这个 agentId（旧 transcript、`to` 写错）时返回找不到。状态按 metadata：`completed`、`failed` 照用，`stopped` 记为 `killed`；`running` 表示那次运行没有写下终态，只有 child session 在本进程启动前就不再写入（与恢复时的中断对账用同一个写入时间判断）才当作 `failed` 恢复，否则可能还有别的进程在跑它，不恢复；对账还要求 child 没有终态，这里不要求：child 已有最后结果时照样按 `failed` 恢复，续接不受影响，只是成功文案写 `stopped (failed)`。child session 不存在时也不恢复。不恢复的情况返回与找不到目标相同的结构化失败。读文件期间另一次 SendMessage 已恢复同一目标时，以 registry 里的为准，不再起第二个 runtime。每次找回写一条 info 日志（`event: subagent.send_message.cold_restore`）：`outcome` 为 `snapshot_rebuilt`（快照已重建，带 metadata 里的状态和恢复用的状态；之后的恢复仍可能失败，例如 profile 已不可用），或不恢复的原因 `not_in_transcript`、`no_metadata`、`metadata_mismatch`（`parentSessionId` 不一致，或缺 `childSessionId` / `profileId`；`mismatch` 字段列出对不上的字段名）、`child_session_missing`、`may_be_running_elsewhere`。修复原因（2026-11-10）：原来 registry 里没有就直接返回找不到，父模型拿着 transcript 里的 agentId 也无法续接。已知限制：`running` 只按 child session 的最后写入时间判断。另一个进程正在跑这个子代理、而它正在执行一个长时间不写盘的工具时，最后写入早于本进程启动，会被当作被中断，在本进程恢复，两个 runtime 交错写同一个 child session。要严格区分，需要在 `metadata.json` 里记下运行它的进程并检查是否存活，目前不做（与「上一代 runtime 遗留的 Agent」同一限制）。同一限制的另一种情况：两个进程同时打开同一个父会话、registry 都没有目标，并几乎同时对同一个已结束的 agent 调用 SendMessage，两边都在对方写下 `running` 之前读到终态，各自重建快照并恢复同一个 child session（「以 registry 为准」只协调本进程内的调用）。当前产品不支持两个进程同时打开同一个会话：桌面端是单实例，同一 workspace 只有一个 CLI 进程；独立 CLI/TUI 没有官方产物，与桌面端同时使用是禁止的，Preview 与生产版同时使用同理。所以不加跨进程锁。以后要支持多进程同时打开同一会话时，父会话本身也会被两边并发写入，应整体引入跨进程的会话归属，不要只给子代理恢复单独加锁（!3624 评审 CR-01，2026-11-11）。
 - 上一次执行（`runExploreAgent`）还没结束时不恢复，返回结构化失败 `Cannot resume local agent <agentId>: its previous run is still stopping. Wait a moment, then send the message again. If this keeps failing, start a new Agent instead.`，registry 里的终态不变。task 是终态不代表执行已结束：看门狗超时、TaskStop 或 App 停止时，runner 先提交 failed / killed，child runtime 收到中止后还在收尾（abort 后也可能一直不 settle）；这时在同一个 child session 上再起一个 runtime，两次运行会交错写这个 child session。是否结束只看执行 promise：runner 调用 `runExploreAgent` 时按 child session 记下它，settle 后移除，不加超时；旧执行一直不 settle 时一直拒绝，文案末句给出改用新 Agent 的退路。拒绝时写一条 info 日志（`event: subagent.send_message.resume_refused`，`reason: previous_run_stopping`）。取消路径要等 child runtime 关闭后执行才 settle；正常完成且还有常驻工作时，执行先返回、runtime 后台退役，不在这条规则内。
 - queued 和 terminal resume 的模型可见成功文案分别固定为：
   `Message queued for delivery to ${to} at its next tool round.`；
