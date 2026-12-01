@@ -11,9 +11,7 @@ export function TaskListItemContextMenu({
   isPinned,
   isArchived = false,
   fileManagerLabel,
-  taskSessionFile,
   activeSessionId,
-  taskNativeSessionLogFile,
   providerConfigFile,
   onTogglePinTask,
   onStartRenameTask,
@@ -21,10 +19,7 @@ export function TaskListItemContextMenu({
   onMarkTaskAsUnread,
   onOpenTaskFeedback,
   onOpenTaskPathInFileManager,
-  onCopyWorkspacePath,
-  onCopyTaskPath,
-  onCopyTaskLogPath,
-  onCopySessionId,
+  onViewTaskInfo,
   onViewModelTrajectory,
   onConfigureSubagents,
   onCreateAutomation,
@@ -40,13 +35,7 @@ export function TaskListItemContextMenu({
   isPinned: boolean;
   isArchived?: boolean;
   fileManagerLabel: string;
-  taskSessionFile: { loading: boolean; path: string | null; exists: boolean };
   activeSessionId?: string | null;
-  taskNativeSessionLogFile: {
-    loading: boolean;
-    path: string | null;
-    exists: boolean;
-  };
   providerConfigFile: { loading: boolean; path: string | null; exists: boolean };
   onTogglePinTask: () => void;
   onStartRenameTask: () => void;
@@ -54,10 +43,7 @@ export function TaskListItemContextMenu({
   onMarkTaskAsUnread: () => void;
   onOpenTaskFeedback: () => void;
   onOpenTaskPathInFileManager: () => void;
-  onCopyWorkspacePath: () => void;
-  onCopyTaskPath: () => void;
-  onCopyTaskLogPath: () => void;
-  onCopySessionId?: () => void;
+  onViewTaskInfo: () => void;
   onViewModelTrajectory?: () => void;
   onConfigureSubagents?: () => void;
   onCreateAutomation?: () => void;
@@ -74,9 +60,7 @@ export function TaskListItemContextMenu({
         isPinned={isPinned}
         isArchived={isArchived}
         fileManagerLabel={fileManagerLabel}
-        taskSessionFile={taskSessionFile}
         activeSessionId={activeSessionId}
-        taskNativeSessionLogFile={taskNativeSessionLogFile}
         providerConfigFile={providerConfigFile}
         Item={ContextMenuItem}
         Separator={ContextMenuSeparator}
@@ -86,10 +70,7 @@ export function TaskListItemContextMenu({
         onMarkTaskAsUnread={onMarkTaskAsUnread}
         onOpenTaskFeedback={onOpenTaskFeedback}
         onOpenTaskPathInFileManager={onOpenTaskPathInFileManager}
-        onCopyWorkspacePath={onCopyWorkspacePath}
-        onCopyTaskPath={onCopyTaskPath}
-        onCopyTaskLogPath={onCopyTaskLogPath}
-        onCopySessionId={onCopySessionId}
+        onViewTaskInfo={onViewTaskInfo}
         onViewModelTrajectory={onViewModelTrajectory}
         onConfigureSubagents={onConfigureSubagents}
         onCreateAutomation={onCreateAutomation}

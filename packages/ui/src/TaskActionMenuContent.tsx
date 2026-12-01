@@ -15,9 +15,7 @@ export function TaskActionMenuContent({
   isPinned,
   isArchived = false,
   fileManagerLabel,
-  taskSessionFile,
   activeSessionId,
-  taskNativeSessionLogFile,
   providerConfigFile,
   disableTaskActions = false,
   disableTaskTargetActions = false,
@@ -37,10 +35,7 @@ export function TaskActionMenuContent({
   onCreateAutomation,
   onOpenTaskFeedback,
   onOpenTaskPathInFileManager,
-  onCopyWorkspacePath,
-  onCopyTaskPath,
-  onCopyTaskLogPath,
-  onCopySessionId,
+  onViewTaskInfo,
   onViewModelTrajectory,
   onOpenProviderConfig,
 }: {
@@ -50,13 +45,7 @@ export function TaskActionMenuContent({
   isPinned: boolean;
   isArchived?: boolean;
   fileManagerLabel: string;
-  taskSessionFile: { loading: boolean; path: string | null; exists: boolean };
   activeSessionId?: string | null;
-  taskNativeSessionLogFile: {
-    loading: boolean;
-    path: string | null;
-    exists: boolean;
-  };
   providerConfigFile: { loading: boolean; path: string | null; exists: boolean };
   disableTaskActions?: boolean;
   disableTaskTargetActions?: boolean;
@@ -80,10 +69,8 @@ export function TaskActionMenuContent({
   onCreateAutomation?: () => void;
   onOpenTaskFeedback?: () => void;
   onOpenTaskPathInFileManager: () => void;
-  onCopyWorkspacePath: () => void;
-  onCopyTaskPath: () => void;
-  onCopyTaskLogPath: () => void;
-  onCopySessionId?: () => void;
+  /** 打开「会话信息」弹窗：四条复制项合并后的唯一入口。 */
+  onViewTaskInfo: () => void;
   onViewModelTrajectory?: () => void;
   onOpenProviderConfig: () => void;
 }) {
@@ -185,41 +172,17 @@ export function TaskActionMenuContent({
         </Item>
       ) : null}
       <Item
-        disabled={disableTaskActions}
-        title={disableTaskActions ? disabledReason : undefined}
-        onSelect={onCopyWorkspacePath}
-      >
-        {intl.formatMessage({ id: "appHeader.copyPath" })}
-      </Item>
-      <Item
-        disabled={taskTargetActionsDisabled || taskSessionFile.loading || !taskSessionFile.path}
+        data-testid="task-view-info"
+        disabled={taskTargetActionsDisabled}
         title={taskTargetActionsDisabled ? disabledReason : undefined}
-        onSelect={onCopyTaskPath}
+        onSelect={() => {
+          if (!taskTargetActionsDisabled) {
+            onViewTaskInfo();
+          }
+        }}
       >
-        {intl.formatMessage({ id: "appHeader.copyTaskPath" })}
+        {intl.formatMessage({ id: "taskList.viewTaskInfo" })}
       </Item>
-      <Item
-        disabled={
-          taskTargetActionsDisabled ||
-          taskNativeSessionLogFile.loading ||
-          !taskNativeSessionLogFile.path
-        }
-        title={taskTargetActionsDisabled ? disabledReason : undefined}
-        onSelect={onCopyTaskLogPath}
-      >
-        {/* Bugfix: ZCode Agent 的日志路径可能先按运行时约定得出，当前日期文件尚未落盘。
-            复制动作只依赖路径字符串，不能把 exists=false 当成不可复制，否则菜单会表现成“不能点”。 */}
-        {intl.formatMessage({ id: "appHeader.copyLogPath" })}
-      </Item>
-      {onCopySessionId ? (
-        <Item
-          disabled={taskTargetActionsDisabled || !activeSessionId}
-          title={taskTargetActionsDisabled ? disabledReason : undefined}
-          onSelect={onCopySessionId}
-        >
-          {intl.formatMessage({ id: "appHeader.copySessionId" })}
-        </Item>
-      ) : null}
       {!hideMobileUnsupportedActions ? (
         /* Bugfix: 手机远控运行在浏览器里，无法可靠打开桌面端 provider 配置文件。
            这里只在远控移动端隐藏入口，桌面端仍沿用“路径已知即可前往配置”的能力。 */

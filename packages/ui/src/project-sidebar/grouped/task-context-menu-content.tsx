@@ -18,8 +18,6 @@ export function GroupedTaskContextMenuContent({
   groups,
   intl,
   fileManagerLabel,
-  taskSessionFile,
-  taskNativeSessionLogFile,
   providerConfigFile,
   onMoveTaskToGroup,
   onMoveTaskToTop,
@@ -29,7 +27,7 @@ export function GroupedTaskContextMenuContent({
   onConfigureSubagents,
   onCreateAutomation,
   onOpenTaskPathInFileManager,
-  onCopyText,
+  onViewTaskInfo,
   onOpenProviderConfig,
   onOpenTaskFeedback,
   disabledReason,
@@ -42,8 +40,6 @@ export function GroupedTaskContextMenuContent({
     formatMessage: (desc: { id: string }) => string;
   };
   fileManagerLabel: string;
-  taskSessionFile: { loading: boolean; path: string | null };
-  taskNativeSessionLogFile: { loading: boolean; path: string | null };
   providerConfigFile: { loading: boolean; path: string | null };
   onMoveTaskToGroup: (task: ZCodeTaskMeta, groupId: string | null) => void;
   onMoveTaskToTop: (task: ZCodeTaskMeta) => void;
@@ -55,7 +51,8 @@ export function GroupedTaskContextMenuContent({
   /** 切到自动化创建页，并把该会话预选为「目标会话」。 */
   onCreateAutomation?: () => void;
   onOpenTaskPathInFileManager: () => void;
-  onCopyText: (label: string, text: string | null) => void;
+  /** 打开「会话信息」弹窗：四条复制项合并后的唯一入口。 */
+  onViewTaskInfo: () => void;
   onOpenProviderConfig: () => void;
   onOpenTaskFeedback: () => void;
   disabledReason?: string;
@@ -204,39 +201,18 @@ export function GroupedTaskContextMenuContent({
           {fileManagerLabel}
         </ContextMenuItem>
       </SidebarNativeTooltip>
-      <ContextMenuItem
-        onSelect={() =>
-          onCopyText(intl.formatMessage({ id: "appHeader.copyPath" }), task.workspacePath)
-        }
-      >
-        {intl.formatMessage({ id: "appHeader.copyPath" })}
-      </ContextMenuItem>
-      <ContextMenuItem
-        disabled={taskSessionFile.loading || !taskSessionFile.path}
-        onSelect={() =>
-          onCopyText(intl.formatMessage({ id: "appHeader.copyTaskPath" }), taskSessionFile.path)
-        }
-      >
-        {intl.formatMessage({ id: "appHeader.copyTaskPath" })}
-      </ContextMenuItem>
-      <ContextMenuItem
-        disabled={taskNativeSessionLogFile.loading || !taskNativeSessionLogFile.path}
-        onSelect={() =>
-          onCopyText(
-            intl.formatMessage({ id: "appHeader.copyLogPath" }),
-            taskNativeSessionLogFile.path,
-          )
-        }
-      >
-        {intl.formatMessage({ id: "appHeader.copyLogPath" })}
-      </ContextMenuItem>
-      <ContextMenuItem
-        onSelect={() =>
-          onCopyText(intl.formatMessage({ id: "appHeader.copySessionId" }), task.taskId)
-        }
-      >
-        {intl.formatMessage({ id: "appHeader.copySessionId" })}
-      </ContextMenuItem>
+      <SidebarNativeTooltip>
+        <ContextMenuItem
+          data-testid="task-view-info"
+          disabled={Boolean(disabledReason)}
+          title={disabledReason}
+          onSelect={() => {
+            if (!disabledReason) onViewTaskInfo();
+          }}
+        >
+          {intl.formatMessage({ id: "taskList.viewTaskInfo" })}
+        </ContextMenuItem>
+      </SidebarNativeTooltip>
       <ContextMenuItem
         disabled={providerConfigFile.loading || !providerConfigFile.path}
         onSelect={onOpenProviderConfig}

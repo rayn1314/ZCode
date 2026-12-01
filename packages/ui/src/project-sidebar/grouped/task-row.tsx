@@ -29,6 +29,7 @@ import {
 import { GroupedTaskContextMenuContent } from "@/project-sidebar/grouped/task-context-menu-content.js";
 import { ProjectTaskListContext } from "@/project-sidebar/ProjectTaskListContext.js";
 import { useSessionSubagentConfigDialogStore } from "@/store/sessionSubagentConfigDialogStore.js";
+import { useTaskInfoDialogStore } from "@/store/taskInfoDialogStore.js";
 import { useAutomationManagementStore } from "@/store/automationManagementStore.js";
 import { TaskRowActionButton } from "@/workspace-grouped-tasks/task-row-action-button.js";
 import { TaskInteractionBadge } from "@/TaskInteractionBadge.js";
@@ -251,7 +252,6 @@ function GroupedTaskRowComponent({
     taskNativeSessionLogFile,
     providerConfigFile,
     fileManagerLabel,
-    handleCopyText,
     handleOpenTaskPathInFileManager,
     handleOpenProviderConfig,
   } = useTaskListItemContextActions({
@@ -352,6 +352,16 @@ function GroupedTaskRowComponent({
       ...(task.workspaceIdentity ? { workspaceIdentity: task.workspaceIdentity } : {}),
     });
     presentation.onOpenAutomations?.();
+  };
+  const handleViewTaskInfo = () => {
+    // 与普通列表行同一弹窗：路径由弹窗按目标会话自行读取。
+    useTaskInfoDialogStore.getState().open({
+      taskId: task.taskId,
+      title: taskTitle,
+      workspacePath: task.workspacePath,
+      ...(task.workspaceIdentity ? { workspaceIdentity: task.workspaceIdentity } : {}),
+      provider: task.provider ?? null,
+    });
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) {
@@ -534,8 +544,6 @@ function GroupedTaskRowComponent({
           groups={groups}
           intl={intl}
           fileManagerLabel={fileManagerLabel}
-          taskSessionFile={taskSessionFile}
-          taskNativeSessionLogFile={taskNativeSessionLogFile}
           providerConfigFile={providerConfigFile}
           onMoveTaskToGroup={onMoveTaskToGroup}
           onMoveTaskToTop={onMoveTaskToTop}
@@ -549,7 +557,7 @@ function GroupedTaskRowComponent({
               : undefined
           }
           onOpenTaskPathInFileManager={() => void handleOpenTaskPathInFileManager()}
-          onCopyText={(label, text) => void handleCopyText(label, text)}
+          onViewTaskInfo={handleViewTaskInfo}
           onOpenProviderConfig={() => void handleOpenProviderConfig()}
           onOpenTaskFeedback={() => void handleOpenTaskFeedback()}
           disabledReason={workspaceActionsDisabledReason}

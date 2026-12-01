@@ -44,6 +44,7 @@ import { useFeedbackStore } from "@/feedback/feedbackStore.js";
 import { useAutomationManagementStore } from "@/store/automationManagementStore.js";
 import { useModelTrajectoryStore } from "@/store/modelTrajectoryStore.js";
 import { useSessionSubagentConfigDialogStore } from "@/store/sessionSubagentConfigDialogStore.js";
+import { useTaskInfoDialogStore } from "@/store/taskInfoDialogStore.js";
 import { ProjectTaskListContext } from "@/project-sidebar/ProjectTaskListContext.js";
 import { buildTaskFeedbackDescription } from "@/lib/taskFeedbackDraft.js";
 import { toast } from "@/components/ui/toast.js";
@@ -972,7 +973,6 @@ export function TaskListItemContextMenuContent({
     taskNativeSessionLogFile,
     providerConfigFile,
     fileManagerLabel,
-    handleCopyText,
     handleOpenTaskPathInFileManager,
     handleOpenProviderConfig,
   } = useTaskListItemContextActions({
@@ -1047,9 +1047,7 @@ export function TaskListItemContextMenuContent({
       isPinned={isPinned}
       isArchived={isArchived}
       fileManagerLabel={fileManagerLabel}
-      taskSessionFile={taskSessionFile}
       activeSessionId={task.taskId}
-      taskNativeSessionLogFile={taskNativeSessionLogFile}
       providerConfigFile={providerConfigFile}
       disableTaskActions={workspaceActionsDisabled}
       disabledReason={workspaceActionsDisabledReason}
@@ -1072,23 +1070,15 @@ export function TaskListItemContextMenuContent({
       onOpenTaskPathInFileManager={() => {
         void handleOpenTaskPathInFileManager();
       }}
-      onCopyWorkspacePath={() => {
-        void handleCopyText(intl.formatMessage({ id: "appHeader.copyPath" }), workspacePath);
-      }}
-      onCopyTaskPath={() => {
-        void handleCopyText(
-          intl.formatMessage({ id: "appHeader.copyTaskPath" }),
-          taskSessionFile.path,
-        );
-      }}
-      onCopyTaskLogPath={() => {
-        void handleCopyText(
-          intl.formatMessage({ id: "appHeader.copyLogPath" }),
-          taskNativeSessionLogFile.path,
-        );
-      }}
-      onCopySessionId={() => {
-        void handleCopyText(intl.formatMessage({ id: "appHeader.copySessionId" }), task.taskId);
+      onViewTaskInfo={() => {
+        // 四条复制项合并为一个信息弹窗；路径由弹窗按目标会话自行读取。
+        useTaskInfoDialogStore.getState().open({
+          taskId: task.taskId,
+          title: taskTitle,
+          workspacePath,
+          ...(task.workspaceIdentity ? { workspaceIdentity: task.workspaceIdentity } : {}),
+          provider: task.provider ?? null,
+        });
       }}
       onViewModelTrajectory={() => {
         // 通过单例 store 把“打开轨迹”请求交给所属 workspace 的侧边栏控制器（useAppPanels）。

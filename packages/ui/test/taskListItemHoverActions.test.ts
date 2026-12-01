@@ -113,7 +113,6 @@ vi.mock("@/useTaskListItemContextActions.js", () => ({
     contextActionsCalls.push(params);
     return {
       fileManagerLabel: "Finder",
-      handleCopyText: vi.fn(),
       handleOpenProviderConfig: vi.fn(),
       handleOpenTaskPathInFileManager: vi.fn(),
       providerConfigFile: { exists: false, loading: false, path: null },

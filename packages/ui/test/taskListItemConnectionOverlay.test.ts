@@ -11,7 +11,6 @@ vi.mock("@/useTaskListItemContextActions.js", () => ({
     taskNativeSessionLogFile: { loading: false, path: null, exists: false },
     providerConfigFile: { loading: false, path: null, exists: false },
     fileManagerLabel: "Open in Finder",
-    handleCopyText: async () => {},
     handleOpenTaskPathInFileManager: async () => {},
     handleOpenProviderConfig: async () => {},
   }),

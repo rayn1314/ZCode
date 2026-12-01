@@ -20,7 +20,6 @@ interface TaskListItemContextActionsResult {
   taskNativeSessionLogFile: TaskPathState;
   providerConfigFile: TaskPathState;
   fileManagerLabel: string;
-  handleCopyText: (label: string, value: string | null) => Promise<void>;
   handleOpenTaskPathInFileManager: () => Promise<void>;
   handleOpenProviderConfig: () => Promise<void>;
 }
@@ -107,23 +106,6 @@ export function useTaskListItemContextActions({
       enabled: loadProviderConfig,
     },
   );
-
-  const handleCopyText = useCallback(async (label: string, value: string | null) => {
-    if (!value) {
-      return;
-    }
-
-    try {
-      await navigator.clipboard.writeText(value);
-      logger.info(`[TaskListItem] ${label} 已复制: ${value}`);
-    } catch (error) {
-      logger.warn("[TaskListItem] 复制文本失败", {
-        label,
-        value,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }, []);
 
   const handleOpenTaskPathInFileManager = useCallback(async () => {
     const hasRemoteWorkspaceScope = Boolean(
@@ -241,7 +223,6 @@ export function useTaskListItemContextActions({
     taskNativeSessionLogFile,
     providerConfigFile,
     fileManagerLabel: getFileManagerLabel(intl),
-    handleCopyText,
     handleOpenTaskPathInFileManager,
     handleOpenProviderConfig,
   };
