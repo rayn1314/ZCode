@@ -6396,6 +6396,8 @@ const ruRU: Record<string, string> = {
   "chat.contextCompaction.completed": "Контекст сжат",
   "chat.modelChange.switched": "Модель переключена: {from} → {to}",
   "chat.modelChange.using": "Используется {model}",
+  "chat.pendingModelSwitch.hint": "Новые сообщения будут использовать {model}",
+  "chat.pendingModelSwitch.undo": "Отменить",
   "chat.contextCompaction.completedAuto": "Контекст сжат автоматически",
   "chat.contextCompaction.failed": "Не удалось сжать контекст",
   "chat.contextCompaction.interrupted": "Сжатие контекста прервано",

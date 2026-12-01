@@ -6266,6 +6266,8 @@ const koKR: Record<string, string> = {
   "chat.contextCompaction.completed": "컨텍스트가 압축되었습니다",
   "chat.modelChange.switched": "모델 전환됨 {from} → {to}",
   "chat.modelChange.using": "{model} 사용 중",
+  "chat.pendingModelSwitch.hint": "새 메시지는 {model}(으)로 전환됩니다",
+  "chat.pendingModelSwitch.undo": "되돌리기",
   "chat.contextCompaction.completedAuto": "컨텍스트가 자동으로 압축되었습니다",
   "chat.contextCompaction.failed": "컨텍스트 압축 실패",
   "chat.contextCompaction.interrupted": "컨텍스트 압축이 중단되었습니다",

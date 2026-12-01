@@ -6417,6 +6417,8 @@ const jaJP: Record<string, string> = {
   "chat.contextCompaction.completed": "コンテキストを圧縮しました",
   "chat.modelChange.switched": "モデルを切り替えました {from} → {to}",
   "chat.modelChange.using": "{model}を使用中",
+  "chat.pendingModelSwitch.hint": "新しいメッセージは「{model}」で送信されます",
+  "chat.pendingModelSwitch.undo": "元に戻す",
   "chat.contextCompaction.completedAuto": "コンテキストを自動的に圧縮しました",
   "chat.contextCompaction.failed": "コンテキストの圧縮に失敗しました",
   "chat.contextCompaction.interrupted": "コンテキストの圧縮が中断されました",

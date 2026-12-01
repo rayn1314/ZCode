@@ -6773,6 +6773,8 @@ const zhCN: Record<string, string> = {
   "chat.contextCompaction.completed": "上下文已压缩",
   "chat.modelChange.switched": "模型已切换 {from} → {to}",
   "chat.modelChange.using": "正在使用 {model}",
+  "chat.pendingModelSwitch.hint": "新消息将切换为模型 {model}",
+  "chat.pendingModelSwitch.undo": "撤回",
   "chat.contextCompaction.completedAuto": "上下文已自动压缩",
   "chat.contextCompaction.failed": "上下文压缩失败",
   "chat.contextCompaction.interrupted": "上下文压缩已中断",

@@ -7247,6 +7247,8 @@ const enUS: Record<string, string> = {
   "chat.contextCompaction.completed": "Context compressed",
   "chat.modelChange.switched": "Model switched {from} → {to}",
   "chat.modelChange.using": "Using {model}",
+  "chat.pendingModelSwitch.hint": "New messages will use {model}",
+  "chat.pendingModelSwitch.undo": "Undo",
   "chat.contextCompaction.completedAuto": "Context automatically compressed",
   "chat.contextCompaction.failed": "Context compression failed",
   "chat.contextCompaction.interrupted": "Context compression interrupted",

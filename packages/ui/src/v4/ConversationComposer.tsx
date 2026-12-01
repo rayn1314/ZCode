@@ -531,6 +531,15 @@ export interface ConversationComposerProps {
   onSendCompressionCommand?: (command: string) => void;
   /** 模型按钮上的一次性引导气泡（如服务端规则切换了草稿模型）。 */
   modelGuide?: ModelConfigSelectGuide | null;
+  /**
+   * 会话模型已切换、新一轮尚未落定时的输入框弱提示（「新消息将切换为模型 X」）。
+   * null = 不显示；记录与清除语义由宿主镜像 runtime 的 pendingModelChangeTimeline。
+   */
+  pendingModelSwitchHint?: { toLabel: string } | null;
+  /** 弱提示上的撤回：恢复切换前的会话模型（宿主走 switchModelConfig 链）。 */
+  onUndoPendingModelSwitch?: () => void;
+  /** 撤回请求在飞时禁用撤回按钮，防止重复提交。 */
+  pendingModelSwitchUndoInFlight?: boolean;
   /** v4 会话级错误（snapshot.control.lastError），展示在输入框上方。 */
   error?: ZCodeUiError | null;
   onDismissError?: () => void;
@@ -655,6 +664,9 @@ function ConversationComposerImpl({
   onRecoverCustomModelSelection,
   onSendCompressionCommand,
   modelGuide = null,
+  pendingModelSwitchHint = null,
+  onUndoPendingModelSwitch,
+  pendingModelSwitchUndoInFlight = false,
   error,
   onDismissError,
   onOpenModelSettings,
@@ -3184,6 +3196,32 @@ function ConversationComposerImpl({
             <ComposerSubmissionPendingContext.Provider value={updateTargetSelectionPending}>
               {contextHeader}
             </ComposerSubmissionPendingContext.Provider>
+          </div>
+        ) : null}
+        {/* 模型已切换、尚未落定：会话原模型在工具栏上已不可见，这里保留一句弱提示
+            与撤回入口（非错误态，沿用 rejection notice 的中性弱样式）。 */}
+        {pendingModelSwitchHint ? (
+          <div
+            role="status"
+            data-testid="v4-composer-pending-model-switch"
+            className="relative z-10 mb-2 flex w-full min-w-0 items-center gap-1.5 px-1 text-ui-sm text-foreground-subtle"
+          >
+            <RotateCcwIcon aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="min-w-0 truncate">
+              {intl.formatMessage(
+                { id: "chat.pendingModelSwitch.hint" },
+                { model: pendingModelSwitchHint.toLabel },
+              )}
+            </span>
+            <button
+              type="button"
+              data-testid="v4-composer-pending-model-switch-undo"
+              className="shrink-0 rounded-sm px-1 -mx-1 text-ui-sm text-foreground-subtle underline-offset-2 hover:text-foreground hover:underline disabled:pointer-events-none disabled:opacity-60"
+              disabled={pendingModelSwitchUndoInFlight}
+              onClick={onUndoPendingModelSwitch}
+            >
+              {intl.formatMessage({ id: "chat.pendingModelSwitch.undo" })}
+            </button>
           </div>
         ) : null}
         {/* 受限模式（reject）下输入框禁用了，就必须在原位说明原因——不是靠 placeholder 或

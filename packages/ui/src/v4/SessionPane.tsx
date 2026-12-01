@@ -181,6 +181,11 @@ import {
 import { resolveDraftModelMigrationNoticeText } from "@/v4/composer/draftModelMigration.js";
 import type { ModelSelectionSource } from "@/v4/composer/V4ComposerToolbar.js";
 import { formatModelChangeLabel } from "@/v4/composer/modelTriggerDisplay.js";
+import {
+  isPendingModelSwitchLanded,
+  recordPendingModelSwitchHint,
+  type PendingModelSwitchHintState,
+} from "@/v4/composer/pendingModelSwitchHint.js";
 import { resolveAppFollowupMode } from "@/v4/composer/followupModeSettings.js";
 import {
   createComposerSubmissionConfig,
@@ -3816,6 +3821,68 @@ export function SessionPane({
     [intl, modelSelectionView, sessionId],
   );
 
+  // 会话模型「已切换、尚未落定」的输入框弱提示：镜像 core runtime 的
+  // pendingModelChangeTimeline（switchModelConfig 时记录、下一轮 turn 开头才落
+  // modelChange 分隔条）。用户切换后到新消息真正发出前，工具栏只显示新选型，
+  // 看不出会话原来用的模型；这里保留原模型并提供一键撤回。
+  const [pendingModelSwitchHint, setPendingModelSwitchHint] =
+    useState<PendingModelSwitchHintState | null>(null);
+  const [pendingModelSwitchUndoInFlight, setPendingModelSwitchUndoInFlight] = useState(false);
+  const pendingModelSwitchHintRef = useRef(pendingModelSwitchHint);
+  pendingModelSwitchHintRef.current = pendingModelSwitchHint;
+
+  const recordPendingModelSwitch = useCallback(
+    (params: {
+      fromSelection:
+        | { providerId?: string; modelId?: string; options?: { reasoningLevel?: string } }
+        | null
+        | undefined;
+      toSelection: { providerId: string; modelId: string };
+    }) => {
+      const fromSelection = params.fromSelection;
+      const from =
+        fromSelection?.providerId && fromSelection.modelId
+          ? { provider: fromSelection.providerId, model: fromSelection.modelId }
+          : null;
+      const toProviderLabel = resolveProviderLabel(
+        params.toSelection.providerId,
+        modelSelectionView,
+      );
+      const toLabel = formatModelChangeLabel(
+        params.toSelection.providerId,
+        toProviderLabel,
+        params.toSelection.modelId,
+        intl,
+      );
+      setPendingModelSwitchHint((current) =>
+        recordPendingModelSwitchHint(current, {
+          from,
+          fromThought: fromSelection?.options?.reasoningLevel,
+          to: { provider: params.toSelection.providerId, model: params.toSelection.modelId },
+          toLabel,
+          baselineRowId: snapshotRef.current?.rows.window.at(-1)?.rowId ?? 0,
+        }),
+      );
+    },
+    [intl, modelSelectionView],
+  );
+
+  // 会话身份变化后提示不跨会话复用（SessionPane 实例会被不同 sessionId 复用）。
+  useEffect(() => {
+    setPendingModelSwitchHint(null);
+    setPendingModelSwitchUndoInFlight(false);
+  }, [sessionId]);
+
+  // 切换落定的渲染端证据 = runtime 已把 modelChange 分隔条写进新轮
+  // （core turn.ts 开头 persistPendingModelChangeTimeline 校验「意图=事实」后落行）。
+  // 基线之后出现匹配目标身份的分隔条即清除提示。
+  useEffect(() => {
+    if (!pendingModelSwitchHint) return;
+    if (isPendingModelSwitchLanded(pendingModelSwitchHint, snapshot?.rows.window)) {
+      setPendingModelSwitchHint(null);
+    }
+  }, [pendingModelSwitchHint, snapshot?.rows.window]);
+
   const handleOnlineModelTransition = useCallback(
     (
       subscribedSessionId: string,
@@ -3826,6 +3893,14 @@ export function SessionPane({
       // Bug 原因：自动 fallback 的提示与偏好晋升过去分别由 online 事件和任意
       // snapshot 差异驱动，recovery/历史投影可能静默改写下一草稿。现在两者都只
       // 消费 store 已按 deliveryKind 去重后的同一 realtime online 事件。
+      // 自动 fallback 已改写会话选型：以 runtime 事实为准，旧的手动切换提示失效。
+      setPendingModelSwitchHint((current) => {
+        if (!current) return current;
+        const sameTarget =
+          transition.to.provider === current.to.provider &&
+          transition.to.model === current.to.model;
+        return sameTarget ? current : null;
+      });
       showModelChangeNotice(transition.from, transition.to);
     },
     [
@@ -5313,6 +5388,7 @@ export function SessionPane({
       model: string,
       sourceModel: ModelSelectionSource | null,
       reasoningLevel?: string,
+      options?: { suppressModelChangeNotice?: boolean },
     ) => {
       const resolvedProvider =
         modelProvider || draftConfigRef.current.provider || sourceModel?.provider || "";
@@ -5345,6 +5421,14 @@ export function SessionPane({
         toast(intl.formatMessage({ id: "chat.toolbar.connection.switchFailed" }));
         return;
       }
+      // 切换前冻结会话原选择：弱提示的「原模型」与撤回目标都以它为准，
+      // 不能等 ACK 回来再从已推进的投影里反推。
+      const fromHintSelection =
+        snapshotRef.current?.config.modelSelection ??
+        draftConfigRef.current.modelSelection ??
+        (sourceModel
+          ? { providerId: sourceModel.provider, modelId: sourceModel.model }
+          : undefined);
       // Bug 原因：面板共用 pending 会阻塞 B；按会话和请求归属，返回 A 仍保留门禁。
       const flight = Symbol();
       modelSelectionFlightsRef.current.set(modelSelectionOwnerKey, flight);
@@ -5378,10 +5462,18 @@ export function SessionPane({
           selection.modelId,
           selection.options.reasoningLevel,
         );
-        showModelChangeNotice(sourceModel, {
-          provider: selection.providerId,
-          model: selection.modelId,
+        // 弱提示记录与 runtime pendingModelChangeTimeline 同生命周期：切换被确认即记录，
+        // 由下一轮 turn 落分隔条（isPendingModelSwitchLanded）或撤回时清除。
+        recordPendingModelSwitch({
+          fromSelection: fromHintSelection,
+          toSelection: selection,
         });
+        if (!options?.suppressModelChangeNotice) {
+          showModelChangeNotice(sourceModel, {
+            provider: selection.providerId,
+            model: selection.modelId,
+          });
+        }
       } catch (error) {
         logger.warn("[v4-pane] 会话模型切换失败，保留旧选择", {
           targetSessionId,
@@ -5406,10 +5498,32 @@ export function SessionPane({
       intl,
       modelSelectionDisplayView,
       modelSelectionOwnerKey,
+      recordPendingModelSwitch,
       sessionId,
       showModelChangeNotice,
     ],
   );
+
+  const handleUndoPendingModelSwitch = useCallback(() => {
+    const hint = pendingModelSwitchHintRef.current;
+    if (!hint || pendingModelSwitchUndoInFlight) return;
+    setPendingModelSwitchUndoInFlight(true);
+    void (async () => {
+      try {
+        // 撤回 = 把会话模型切回切换前的选择（另一个 switchModelConfig CAS）；
+        // 成功后链式记录（to == 首个 from）自行清空提示，无需额外清理。
+        await handleSelectModel(
+          hint.from.provider,
+          hint.from.model,
+          { provider: hint.to.provider, model: hint.to.model },
+          hint.fromThought,
+          { suppressModelChangeNotice: true },
+        );
+      } finally {
+        setPendingModelSwitchUndoInFlight(false);
+      }
+    })();
+  }, [handleSelectModel, pendingModelSwitchUndoInFlight]);
 
   const handleSelectThought = useCallback(
     async (thought: string, modelContext: { provider: string; model: string }) => {
@@ -6740,6 +6854,12 @@ export function SessionPane({
       onRecoverCustomModelSelection={handleRecoverCustomModelSelection}
       onSendCompressionCommand={handleSendCompressionCommand}
       modelGuide={modelGuide}
+      // 模型已切换、新一轮尚未落定：输入框上方弱提示 + 撤回（宿主裁决，Composer 只渲染）。
+      pendingModelSwitchHint={
+        pendingModelSwitchHint ? { toLabel: pendingModelSwitchHint.toLabel } : null
+      }
+      onUndoPendingModelSwitch={handleUndoPendingModelSwitch}
+      pendingModelSwitchUndoInFlight={pendingModelSwitchUndoInFlight}
       error={composerError}
       onDismissError={handleDismissComposerError}
       onRetryInitialization={handleRetrySubscribe}
