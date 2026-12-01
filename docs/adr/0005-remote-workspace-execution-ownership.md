@@ -57,7 +57,9 @@ automation 与 goal 现在同向：都跟随目标环境。自动化面板在远
 
 - `useBaseWorkspaceServices()`（`packages/ui/src/hooks/useWorkspaceServices.tsx:129`）
   = **本机环境**：本机 automation 行、off-peak、跨 workspace 查询、管理面
-  （模型配置、迁移、压缩偏好、用量账本）。automation 的写通道不固定走它，
+  （模型配置、迁移、压缩偏好、用量账本的本机来源）。用量账本默认仍是本机权威；用户在账本页
+  显式选择远端设备时，只经 source-settings attachment 的**只读 facade** 查看该设备自己的账本，
+  不做跨设备合并，也不新造第三个服务解析器。automation 的写通道不固定走它，
   而是按行/目标归属环境选（远端行列在 `packages/ui/src/settings/automationEnvironments.ts`）。
 - `useWorkspaceServices(workspacePath, remoteSessionId, workspaceIdentity, remoteTarget)`
   （同文件 `:223`）= **目标 workspace 的执行服务**：任务/会话/goal、文件、终端、模型目录。

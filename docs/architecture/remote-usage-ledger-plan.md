@@ -317,3 +317,22 @@ interface LedgerDevicePrefs {
 4. 重新定义合并后的来源标签、未定价口径和价格元信息。
 
 在这些条件满足前，不直接把远端快照再次交给 `mergeLedgerPayloads`，避免费用、Top-N 明细和来源标签静默失真。
+
+## 11. 实施结果（2026-12-01）
+
+本期 P0–P2 已落地，自动化验证已执行，真实远端桌面 E2E 尚未跑。
+
+| 阶段           | 提交       | 内容                                                                                                                        |
+| -------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------- |
+| P0/P1 服务层   | `339501df` | `unix` 来源类型；原生根按平台派生；只读 facade；修正 spec/契约中“远端不注册 channel”的过时描述；来源与只读单测              |
+| P2 UI          | `166d968e` | 设备选择器；按设备来源偏好与旧偏好迁移；hooks 显式接收目标服务；切换设备按 key 重挂载；远端只读/手动刷新；价格写入口隐藏    |
+| P1 Host/Server | `4fc0bd81` | source-settings attachment 可选注册只读 facade；两个 Server HTTP 入口对非 desktop-continuous 客户端收敛为只读；修正过时注释 |
+
+实施偏差与取舍：
+
+- **语言覆盖**：账本文案现状只有 `zh-CN` / `en-US`，`ja-JP` / `ko-KR` / `ru-RU` 一直走英文回退。本次沿用该惯例，没有给三种语言补未翻译的英文副本。
+- **只读判定位置**：`shouldExposeUsageLedgerReadOnly(clientMode)` 放在 `@zcode/services` 的 facade 模块，供两个 HTTP 入口共用，避免安全规则各写一份后漂移。
+- **旧 Server 检测**：在线连接的 `usageLedgerService` 是惰性代理，字段一定存在。attachment 无法在注册时判断远端是否真的注册了 channel，因此旧 Server 的降级发生在首次调用（Unknown channel / 超时），UI 展示“该设备当前版本不支持用量账本”，不无限重试。
+- **测试清理**：`packages/desktop/test/hostRemoteWorkspaceServices.test.ts` 原本有 6 条陈旧失败（model-selection 脱敏后断言未更新、凭据 fixture 是空壳）。本次一并修正，文件 22 条全绿。
+- **设备排序**：远端按设备名稳定排序。改成“最近使用优先”需要设备状态输入补 `lastUsedAt`，本期未做。
+- **未做**：真实远端在线/离线/换代/版本过旧的桌面 E2E；两端价格口径统一的跨设备总账。前者建议在下一轮桌面打包后补，后者仍受 §10 前置条件约束。

@@ -21,9 +21,9 @@
 
 - 台账**未关闭**。RWS-002 的按 target 选 host、RWS-007～012 的远端通道、RWS-017 的搜索口径
   仍挂着，门槛未跨过去，不能把「4.0 同步了代码」写成「能力修好了」。
-- RWS-016 从「语义待定」改为**本机权威已定、UI 未落实**：ADR 0005 第 2 条早已列明用量账本
-  属于本机权威，4.0 的合并层也已把远端账本服务显式剥掉；现在只剩固定 `base/localHostServices`
-  的工程动作，不再需要产品裁决。
+- RWS-016 **已按「按设备查看」落地**（2026-12-01）：本机仍是默认与权威来源；账本页新增设备选择器，
+  选中远端时经 source-settings attachment 的只读 facade 读取该设备自己的账本，不做跨设备合并，
+  远端价格写操作在服务端被拒绝。UI 不再误报「不支持用量账本」，也不再需要产品裁决。
 - 4.0 没有做跨 host 执行器、reveal / open-with 通道、loopback 代理或插件 UI 沙箱的打通；
   新增的 Gen UI 远端读取只是把「读端落在执行端」这件事补齐，别把它当成插件面板也能跨 host。
 
@@ -74,7 +74,7 @@
 | RWS-013 | P0     | Host 归属 | 自动化创建按「目标项目所属环境」提交，行归属跟随环境（2026-11-27 已切换）                             | 已确认 | 已修复 |
 | RWS-014 | P0     | Host 归属 | Goal 创建同款：本机路径发给远端 host                                                                  | 已确认 | 待验证 |
 | RWS-015 | P1     | Host 归属 | 压缩设置注释称 Local Host，实现随远端漂移                                                             | 已确认 | 待验证 |
-| RWS-016 | P1     | Host 归属 | 用量账本未固定本机 host（本机权威已定，UI 未落实）                                                    | 已确认 | 待修复 |
+| RWS-016 | P1     | Host 归属 | 用量账本已支持按设备查看：本机默认，远端经 attachment 只读，不做跨设备合并                            | 已确认 | 已关闭 |
 | RWS-017 | P2     | Host 归属 | 命令中心会话搜索 `scope:"host"` 只匹配本机会话                                                        | 已确认 | 待修复 |
 | RWS-018 | P1     | 协议面    | 自动化协议 create/update 丢弃 `catchUpMissed`，回读投影也丢 `objective`/`deadlineMs`                  | 已确认 | 待验证 |
 | RWS-019 | P1     | 协议面    | 历史缺口：协议 create 不接受 `scheduleRule`；当前协议能力已补齐，有回归测试，待运行验证               | 已确认 | 待验证 |
@@ -270,7 +270,10 @@ Electron `BrowserWindow` + Chromium 捕获指定 WebFrameMain；产物上传可�
 **修复动作（2026-11-29）**：账本两个 hook 改走 `useBaseWorkspaceServices()`，不再依赖当前
 workspace 的 service accessor；Usage 区块不做整块包裹（套餐用量 tab 仍需目标环境 provider）。
 同时新增 `listLedgerSources` 手动探测，来源勾选确认后才聚合读取；未选来源不参与聚合。
-状态：已修复。
+**后续（2026-12-01）**：在“本机权威”之上补了明确的「按设备查看」——账本页顶部可选本机或在线远端，
+远端复用 source-settings attachment 并套只读 facade；来源偏好按设备隔离；远端不自动刷新、不暴露价格写入口。
+跨设备总账仍未做，也不建议在价格/时区/截断口径统一前做。
+状态：已关闭。
 
 ### RWS-017 命令中心会话搜索 `scope:"host"` 只匹配本机（P2）
 
@@ -415,7 +418,6 @@ browser 执行器 / 插件沙箱这些实际执行面的实现，标签对齐后
 **工程债，待排期**
 
 - RWS-002 的后半段：`resolveCronDispatchHost` 应按 target 选窗口，而不是恒取 Map 首项。
-- RWS-016：Usage 区块固定 `base/localHostServices`（口径已定，只剩工程改动）。
 - RWS-021：CLI `automation-port` 与协议 schema 的能力面已经分叉两处，值得一次对齐。
 - RWS-017：命令中心两处会话来源不一致（host-only 与全 workspace），属独立小修。
 
