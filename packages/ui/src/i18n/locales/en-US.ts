@@ -2807,6 +2807,12 @@ const enUS: Record<string, string> = {
   "fileActions.defaultApp": "Default",
   "fileActions.copyAbsolutePath": "Copy absolute path",
   "fileActions.copyRelativePath": "Copy relative path",
+  "fileActions.copyContent": "Copy content",
+  "fileActions.copyContentDone": "Content copied",
+  "fileActions.copyContentFailed":
+    "Could not copy content. Check clipboard permissions and try again.",
+  "fileActions.copyContentTooLarge": "Content of files larger than 50 MiB cannot be copied here.",
+  "fileActions.copyContentUnavailable": "Reading file content is unavailable here",
   "appHeader.copyTaskPath": "Copy task path",
   "appHeader.copyClaudeJsonlPath": "Copy JSONL path",
   "appHeader.copySessionId": "Copy session ID",

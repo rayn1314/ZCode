@@ -30,6 +30,16 @@ export async function readFileCopy(source: FileCopySource, path: string): Promis
   return bytes.buffer;
 }
 
+/**
+ * 复制内容必须与另存为共享同一读取口径（50 MiB、分块、前后一致性核对）；
+ * 只做 UTF-8 解码并剥掉 BOM，不另开读取路径。
+ */
+export async function readFileCopyText(source: FileCopySource, path: string): Promise<string> {
+  const bytes = await readFileCopy(source, path);
+  const text = new TextDecoder("utf-8").decode(bytes);
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
 export async function saveFileCopy(
   source: FileCopySource,
   path: string,

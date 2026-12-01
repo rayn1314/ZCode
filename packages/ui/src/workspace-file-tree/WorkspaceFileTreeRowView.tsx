@@ -25,6 +25,7 @@ import { toast } from "@/components/ui/toast.js";
 import { useFileContextActions } from "@/hooks/useFileContextActions.js";
 import {
   FileApplicationChoices,
+  FileCopyContentMenuItem,
   FileSaveAsMenuItem,
   useFileApplications,
 } from "@/file-menu/index.js";
@@ -425,14 +426,24 @@ export function WorkspaceFileTreeRowView({
             </ContextMenuItem>
           ) : null}
           {!isDirectory && (
-            <FileSaveAsMenuItem
-              variant="context"
-              disabled={isDeletedFile}
-              path={row.path}
-              workspacePath={workspacePath}
-              workspaceIdentity={workspaceIdentity}
-              workspaceRemoteSessionId={workspaceRemoteSessionId}
-            />
+            <>
+              <FileSaveAsMenuItem
+                variant="context"
+                disabled={isDeletedFile}
+                path={row.path}
+                workspacePath={workspacePath}
+                workspaceIdentity={workspaceIdentity}
+                workspaceRemoteSessionId={workspaceRemoteSessionId}
+              />
+              <FileCopyContentMenuItem
+                variant="context"
+                disabled={isDeletedFile}
+                path={row.path}
+                workspacePath={workspacePath}
+                workspaceIdentity={workspaceIdentity}
+                workspaceRemoteSessionId={workspaceRemoteSessionId}
+              />
+            </>
           )}
           <ContextMenuSeparator />
           <ContextMenuItem

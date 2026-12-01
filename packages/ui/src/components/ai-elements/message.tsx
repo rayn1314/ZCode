@@ -105,7 +105,11 @@ import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
 import { useZCodeStore } from "@/store/StoreProvider.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { useOptionalPlatform, usePlatform } from "@/hooks/usePlatform.js";
-import { FileApplicationChoices, FileSaveAsMenuItem } from "@/file-menu/index.js";
+import {
+  FileApplicationChoices,
+  FileCopyContentMenuItem,
+  FileSaveAsMenuItem,
+} from "@/file-menu/index.js";
 import { useFileApplications } from "@/file-menu/index.js";
 import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useFileContextActions } from "@/hooks/useFileContextActions.js";
@@ -1859,13 +1863,22 @@ function ScopedMessageFileLink({ className, fileIconSrc, fileLink, onOpen }: Mes
           </ContextMenuItem>
         )}
         {pathKind === "file" && (
-          <FileSaveAsMenuItem
-            variant="context"
-            path={fileLink.path}
-            workspacePath={fileLink.workspacePath}
-            workspaceIdentity={fileLink.workspaceIdentity}
-            workspaceRemoteSessionId={fileLink.workspaceRemoteSessionId}
-          />
+          <>
+            <FileSaveAsMenuItem
+              variant="context"
+              path={fileLink.path}
+              workspacePath={fileLink.workspacePath}
+              workspaceIdentity={fileLink.workspaceIdentity}
+              workspaceRemoteSessionId={fileLink.workspaceRemoteSessionId}
+            />
+            <FileCopyContentMenuItem
+              variant="context"
+              path={fileLink.path}
+              workspacePath={fileLink.workspacePath}
+              workspaceIdentity={fileLink.workspaceIdentity}
+              workspaceRemoteSessionId={fileLink.workspaceRemoteSessionId}
+            />
+          </>
         )}
         <ContextMenuSeparator />
         <ContextMenuItem

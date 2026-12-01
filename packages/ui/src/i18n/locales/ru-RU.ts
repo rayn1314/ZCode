@@ -2393,6 +2393,12 @@ const ruRU: Record<string, string> = {
   "fileActions.defaultApp": "По умолчанию",
   "fileActions.copyAbsolutePath": "Копировать абсолютный путь",
   "fileActions.copyRelativePath": "Копировать относительный путь",
+  "fileActions.copyContent": "Копировать содержимое",
+  "fileActions.copyContentDone": "Содержимое скопировано",
+  "fileActions.copyContentFailed":
+    "Не удалось скопировать содержимое. Проверьте разрешения на доступ к буферу обмена и повторите.",
+  "fileActions.copyContentTooLarge": "Содержимое файлов больше 50 MiB здесь скопировать нельзя.",
+  "fileActions.copyContentUnavailable": "Здесь чтение содержимого файлов недоступно",
   "appHeader.copyTaskPath": "Копировать путь задачи",
   "appHeader.copyClaudeJsonlPath": "Копировать путь JSONL",
   "appHeader.copySessionId": "Копировать ID сеанса",

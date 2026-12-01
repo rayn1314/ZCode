@@ -2356,6 +2356,12 @@ const koKR: Record<string, string> = {
   "fileActions.defaultApp": "기본값",
   "fileActions.copyAbsolutePath": "절대 경로 복사",
   "fileActions.copyRelativePath": "상대 경로 복사",
+  "fileActions.copyContent": "내용 복사",
+  "fileActions.copyContentDone": "내용을 복사했습니다",
+  "fileActions.copyContentFailed":
+    "내용을 복사하지 못했습니다. 클립보드 권한을 확인하고 다시 시도하세요.",
+  "fileActions.copyContentTooLarge": "50 MiB보다 큰 파일의 내용은 여기에서 복사할 수 없습니다.",
+  "fileActions.copyContentUnavailable": "여기에서는 파일 내용을 읽을 수 없습니다",
   "appHeader.copyTaskPath": "작업 경로 복사",
   "appHeader.copyClaudeJsonlPath": "JSONL 경로 복사",
   "appHeader.copySessionId": "세션 ID 복사",

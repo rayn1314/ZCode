@@ -35,6 +35,7 @@ import {
 import {
   DefaultFileApplicationLabel,
   FileApplicationChoices,
+  FileCopyContentMenuItem,
   FileSaveAsMenuItem,
   useFileApplications,
 } from "@/file-menu/index.js";
@@ -364,13 +365,22 @@ export function OpenSplitButton({
           </>
         )}
         {target.type === "file" && (
-          <FileSaveAsMenuItem
-            variant="context"
-            path={target.path}
-            workspacePath={workspacePath}
-            workspaceIdentity={previewSource?.workspaceIdentity}
-            workspaceRemoteSessionId={previewSource?.workspaceRemoteSessionId}
-          />
+          <>
+            <FileSaveAsMenuItem
+              variant="context"
+              path={target.path}
+              workspacePath={workspacePath}
+              workspaceIdentity={previewSource?.workspaceIdentity}
+              workspaceRemoteSessionId={previewSource?.workspaceRemoteSessionId}
+            />
+            <FileCopyContentMenuItem
+              variant="context"
+              path={target.path}
+              workspacePath={workspacePath}
+              workspaceIdentity={previewSource?.workspaceIdentity}
+              workspaceRemoteSessionId={previewSource?.workspaceRemoteSessionId}
+            />
+          </>
         )}
         <Separator />
         {canReveal && (
@@ -571,6 +581,7 @@ function OpenSplitButtonDropdownActions({
           {(handleOpenDefault || canOpenWith) && <DropdownMenuSeparator />}
           {revealItem}
           <FileSaveAsMenuItem path={target.path} {...target.previewSource} />
+          <FileCopyContentMenuItem path={target.path} {...target.previewSource} />
           <DropdownMenuItem
             onSelect={() => void fileActions.copyAbsolutePath({ path: target.path })}
           >

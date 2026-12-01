@@ -2423,6 +2423,12 @@ const jaJP: Record<string, string> = {
   "fileActions.defaultApp": "既定",
   "fileActions.copyAbsolutePath": "絶対パスをコピー",
   "fileActions.copyRelativePath": "相対パスをコピー",
+  "fileActions.copyContent": "内容をコピー",
+  "fileActions.copyContentDone": "内容をコピーしました",
+  "fileActions.copyContentFailed":
+    "内容をコピーできませんでした。クリップボードの権限を確認してもう一度お試しください。",
+  "fileActions.copyContentTooLarge": "50 MiB を超えるファイルの内容はここではコピーできません。",
+  "fileActions.copyContentUnavailable": "ここではファイルの内容を読み取れません",
   "appHeader.copyTaskPath": "タスクのパスをコピー",
   "appHeader.copyClaudeJsonlPath": "JSONL のパスをコピー",
   "appHeader.copySessionId": "セッション ID をコピー",
