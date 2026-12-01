@@ -257,11 +257,7 @@ export function LedgerToolbar({
                 ))}
               </SelectContent>
             </Select>
-          ) : (
-            <span className="text-ui-sm text-foreground-subtle">
-              {intl.formatMessage({ id: "settings.usage.ledger.device.readOnlyHint" })}
-            </span>
-          )}
+          ) : null}
           <Button
             type="button"
             variant="outline"

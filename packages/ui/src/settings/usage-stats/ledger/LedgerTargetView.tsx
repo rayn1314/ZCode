@@ -468,7 +468,9 @@ export function LedgerTargetView({
             <div className="text-ui-base font-medium text-foreground">
               {intl.formatMessage({ id: "settings.usage.ledger.device.loadFailed" })}
             </div>
-            <div className="mt-2 break-words text-ui-sm text-foreground-subtle">{error}</div>
+            <div className="mt-2 break-words text-ui-sm text-foreground-subtle" title={error}>
+              {intl.formatMessage({ id: "settings.usage.ledger.device.loadFailedDescription" })}
+            </div>
             <div className="mt-4 flex items-center justify-center gap-2">
               <Button type="button" size="sm" onClick={() => void refresh()}>
                 {intl.formatMessage({ id: "common.retry" })}

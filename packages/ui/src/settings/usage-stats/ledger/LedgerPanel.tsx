@@ -165,6 +165,8 @@ export function LedgerPanel() {
   const localTarget = targets[0];
   const remoteTargets = targets.filter((target) => target.kind === "remote");
   const showRemoteLoading = canAttachRemote && !inputsReady;
+  // 只有本机且设备列表已就绪时不渲染单选项下拉，避免纯本机用户多一层无意义控件。
+  const showDeviceRow = remoteTargets.length > 0 || showRemoteLoading;
 
   // 已选设备的服务身份防护：attachment 换代后旧请求结果不能写进新页面。
   const isCurrentRemote = (accessor: IServiceAccessor | undefined) => () =>
@@ -195,9 +197,11 @@ export function LedgerPanel() {
           <div className="text-ui-base font-medium text-foreground">
             {intl.formatMessage({ id: "settings.usage.ledger.device.loadFailed" })}
           </div>
-          <div className="mt-2 break-words text-ui-sm text-foreground-subtle">
-            {remoteError ||
-              intl.formatMessage({ id: "settings.usage.ledger.device.loadFailedDescription" })}
+          <div
+            className="mt-2 break-words text-ui-sm text-foreground-subtle"
+            title={remoteError ?? undefined}
+          >
+            {intl.formatMessage({ id: "settings.usage.ledger.device.loadFailedDescription" })}
           </div>
           <Button type="button" size="sm" className="mt-4" onClick={retryRemoteAttachment}>
             {intl.formatMessage({ id: "common.retry" })}
@@ -227,55 +231,57 @@ export function LedgerPanel() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="text-ui-sm text-foreground-subtle">
-            {intl.formatMessage({ id: "settings.usage.ledger.device.title" })}
-          </span>
-          <Select value={selected.key} onValueChange={selectTarget}>
-            <SelectTrigger size="sm" className="h-8 max-w-64 min-w-32">
-              <SelectValue>
-                <span className="truncate">
-                  {selected.label}
-                  {selected.kind === "remote" ? (
-                    <span className="ml-1.5 text-foreground-subtle">
-                      · {deviceStatusText(selected)}
-                    </span>
-                  ) : null}
-                </span>
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={localTarget.key}>{localTarget.label}</SelectItem>
-              {remoteTargets.map((target) => (
-                <SelectItem key={target.key} value={target.key} disabled={target.disabled}>
-                  <span className="truncate">{target.label}</span>
-                  <span className="ml-2 text-ui-sm text-foreground-subtle">
-                    {deviceStatusText(target)}
+      {showDeviceRow ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="text-ui-sm text-foreground-subtle">
+              {intl.formatMessage({ id: "settings.usage.ledger.device.title" })}
+            </span>
+            <Select value={selected.key} onValueChange={selectTarget}>
+              <SelectTrigger size="sm" className="h-8 max-w-64 min-w-32">
+                <SelectValue>
+                  <span className="truncate">
+                    {selected.label}
+                    {selected.kind === "remote" ? (
+                      <span className="ml-1.5 text-foreground-subtle">
+                        · {deviceStatusText(selected)}
+                      </span>
+                    ) : null}
                   </span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {showRemoteLoading ? (
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={localTarget.key}>{localTarget.label}</SelectItem>
+                {remoteTargets.map((target) => (
+                  <SelectItem key={target.key} value={target.key} disabled={target.disabled}>
+                    <span className="truncate">{target.label}</span>
+                    <span className="ml-2 text-ui-sm text-foreground-subtle">
+                      {deviceStatusText(target)}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {showRemoteLoading ? (
+              <span
+                role="status"
+                className="flex items-center gap-1.5 text-ui-sm text-foreground-subtle"
+              >
+                <Spinner className="size-3.5" />
+                {intl.formatMessage({ id: "settings.usage.ledger.device.loadingDevices" })}
+              </span>
+            ) : null}
+          </div>
+          {selected.kind === "remote" ? (
             <span
-              role="status"
-              className="flex items-center gap-1.5 text-ui-sm text-foreground-subtle"
+              className="rounded-full bg-surface px-2 py-0.5 text-ui-sm text-foreground-subtle"
+              title={intl.formatMessage({ id: "settings.usage.ledger.device.readOnlyHint" })}
             >
-              <Spinner className="size-3.5" />
-              {intl.formatMessage({ id: "settings.usage.ledger.device.loadingDevices" })}
+              {intl.formatMessage({ id: "settings.usage.ledger.device.readOnly" })}
             </span>
           ) : null}
         </div>
-        {selected.kind === "remote" ? (
-          <span
-            className="rounded-full bg-surface px-2 py-0.5 text-ui-sm text-foreground-subtle"
-            title={intl.formatMessage({ id: "settings.usage.ledger.device.readOnlyHint" })}
-          >
-            {intl.formatMessage({ id: "settings.usage.ledger.device.readOnly" })}
-          </span>
-        ) : null}
-      </div>
+      ) : null}
 
       {selected.kind === "local" ? (
         <LedgerTargetView
