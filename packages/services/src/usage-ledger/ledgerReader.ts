@@ -1,4 +1,9 @@
-import type { LedgerSnapshot, LedgerSnapshotRequest, LedgerSource } from "@zcode/shared";
+import type {
+  LedgerSnapshot,
+  LedgerSnapshotRequest,
+  LedgerSource,
+  LedgerSourceKind,
+} from "@zcode/shared";
 import { LEDGER_SPEED_HOUR_MAX_SPAN_MS, ledgerSnapshotSchema } from "@zcode/shared";
 import { writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -151,15 +156,18 @@ export class LedgerReader {
 
   /** 全部账本数据根，主源（host 自己的数据根）排在最前。 */
   async detectRoots(): Promise<LedgerRootRef[]> {
+    // 原生根按 host 平台归类：远端 Server 可能跑在 Linux/macOS 上，硬编码 windows 会让
+    // 来源标签与 key 全部失真（Windows 与 WSL 的既有 key 不受影响）。
+    const nativeKind: LedgerSourceKind = this.platform === "win32" ? "windows" : "unix";
     const primaryPath = path.resolve(this.options.dataRootDir);
     const { variant: primaryVariant, identity: primaryIdentity } = classifyLedgerRoot(primaryPath);
-    const primaryBase = sourceKeyLabel("windows", null, primaryVariant, primaryIdentity);
+    const primaryBase = sourceKeyLabel(nativeKind, null, primaryVariant, primaryIdentity);
     const roots: LedgerRootRef[] = [
       {
         rootPath: primaryPath,
         dbPath: path.join(primaryPath, DB_REL_PATH),
         providerConfigPath: path.join(primaryPath, "v2", "provider_config.json"),
-        kind: "windows",
+        kind: nativeKind,
         distro: null,
         variant: primaryVariant,
         identity: primaryIdentity,
@@ -174,12 +182,12 @@ export class LedgerReader {
     if (official && !seen.has(official)) {
       seen.add(official);
       const { variant, identity } = classifyLedgerRoot(official);
-      const { key, label } = sourceKeyLabel("windows", null, variant, identity);
+      const { key, label } = sourceKeyLabel(nativeKind, null, variant, identity);
       roots.push({
         rootPath: official,
         dbPath: path.join(official, DB_REL_PATH),
         providerConfigPath: path.join(official, "v2", "provider_config.json"),
-        kind: "windows",
+        kind: nativeKind,
         distro: null,
         variant,
         identity,
@@ -194,12 +202,12 @@ export class LedgerReader {
       }
       seen.add(selfRoot);
       const { variant, identity } = classifyLedgerRoot(selfRoot);
-      const { key, label } = sourceKeyLabel("windows", null, variant, identity);
+      const { key, label } = sourceKeyLabel(nativeKind, null, variant, identity);
       roots.push({
         rootPath: selfRoot,
         dbPath: path.join(selfRoot, DB_REL_PATH),
         providerConfigPath: path.join(selfRoot, "v2", "provider_config.json"),
-        kind: "windows",
+        kind: nativeKind,
         distro: null,
         variant,
         identity,

@@ -271,6 +271,11 @@ export { IOAuthService } from "./oauth/oauth.js";
 // UsageStats service — IUsageStatsService is both a type (interface) and value (descriptor)
 export { IUsageStatsService } from "./usage-stats/usageStats.js";
 export { IUsageLedgerService } from "./usage-ledger/usageLedger.js";
+// 远端账本的只读 facade：纯 Promise 封装，浏览器安全，Server/Host 接线共用同一份拒绝语义。
+export {
+  createReadOnlyUsageLedgerService,
+  REMOTE_USAGE_LEDGER_READONLY_ERROR,
+} from "./usage-ledger/readOnlyUsageLedgerService.js";
 
 // 身份数据迁移（跨本机数据根按域搬运）：接口/描述符 browser-safe；
 // 工厂与逐域文件系统实现只在 @zcode/services/node 暴露。

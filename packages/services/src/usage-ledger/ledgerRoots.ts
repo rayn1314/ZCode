@@ -24,7 +24,7 @@ export interface LedgerRootRef {
   dbPath: string;
   providerConfigPath: string;
   kind: LedgerSourceKind;
-  /** kind=wsl 时的发行版名。 */
+  /** 仅 kind=wsl 有发行版名；原生来源（windows / unix）为 null。 */
   distro: string | null;
   variant: LedgerSourceVariant;
   /** 自建版身份后缀；官方版为空串。 */
@@ -63,9 +63,15 @@ function baseKeyLabel(
   kind: LedgerSourceKind,
   distro: string | null,
 ): { base: string; baseLabel: string } {
-  return kind === "windows"
-    ? { base: "windows", baseLabel: "Windows" }
-    : { base: `wsl:${distro}`, baseLabel: `WSL · ${distro}` };
+  // key 是用户来源偏好的持久化标识：windows / wsl 的既有形态必须逐字保持不变，
+  // 否则升级后用户确认过的 sourceKeys 会全部对不上。
+  if (kind === "unix") {
+    return { base: "unix", baseLabel: "Linux" };
+  }
+  if (kind === "wsl") {
+    return { base: `wsl:${distro}`, baseLabel: `WSL · ${distro}` };
+  }
+  return { base: "windows", baseLabel: "Windows" };
 }
 
 export function sourceKeyLabel(

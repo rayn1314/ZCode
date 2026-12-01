@@ -14,9 +14,9 @@
 LedgerPanel (ui/settings/usage-stats/ledger/)
   → useLedgerStats (ui/hooks)
   → IUsageLedgerService（services，ServiceChannels.UsageLedger = "usage-ledger"）
-  → host 进程 createUsageLedgerService（仅 packages/services/src/node.ts 注册）
+  → host 进程 createUsageLedgerService（packages/services/src/node.ts 注册；远端 Server 复用同一工厂）
   → LedgerReader（ledgerReader.ts：编排；ledgerRoots.ts：根探测）
-      ├─ Windows 根：node:sqlite 只读直开 <root>/cli/db/db.sqlite（ledgerAggregate.ts）
+      ├─ 原生根（Windows / Linux / macOS）：node:sqlite 只读直开 <root>/cli/db/db.sqlite（ledgerAggregate.ts）
       └─ WSL 根（仅 win32）：ledgerWsl.ts 探测 + 送内嵌 Python（ledgerDumpScript.ts）进 WSL 执行，
          stdout 回传单源聚合 JSON
   → mergeLedgerPayloads（ledgerMerge.ts）多源合并
@@ -24,19 +24,38 @@ LedgerPanel (ui/settings/usage-stats/ledger/)
 ```
 
 - 唯一状态所有者：host 侧 `LedgerReader`。UI 无本地聚合状态，只有筛选偏好（localStorage）。
-- 服务注册仅桌面本地 host（node.ts）；远端 workspace 不注册，`accessor.usageLedgerService` 为可选字段。
-- **UI 必须从桌面 base/local host 取账本服务（2026-11-29 修复）**：账本是设备级只读事实，与当前打开哪个 project workspace 无关。`useLedgerStats` / `useLedgerPrices` 使用 `useBaseWorkspaceServices()`，不得使用当前 tab 的 `useServices()`；否则打开 server-remote / Source 工作区时，账本页会被误判为「当前环境不支持」。`SettingsPage` 的 Usage 区块不要整块包 `localHostServices`——同一区块还承载需要目标环境 provider 的套餐用量 tab；只有账本自身固定本机。
-  - **降级必须由合并层保证（2026-11-01 修复）**：`remoteServiceAccess` 对所有合同服务无条件构造 `ProxyChannel` 代理，该代理是惰性的——远端未注册 channel 时代理仍"看似存在"，仅靠合同可选性判断降级会失效。server remote workspace 的 accessor 合并层（`buildServerRemoteWorkspaceSessionServices`）必须显式剥掉 `usageLedgerService` 键（用 `Object.hasOwn` 断言，不是值断言），否则调用落到远端变成 "Unknown channel" 超时，再被 `usageErrorCopy` 归一成误导性的「检查网络和供应商配置」报错（2026-11-01 用户在 WSL 项目实测复现）。legacy mixed attachment（SSH/Docker）本来就透传本机 base services，账本服务仍在，不受影响。UI 侧改走 base services 后，该剥键逻辑仍必须保留，不能退回到远端 accessor 取账本。
+- 服务注册：本机 host 与远端 Server 都注册该 channel（远端复用 `createLocalServices`）。桌面经
+  source-settings attachment 以**只读 facade**（`createReadOnlyUsageLedgerService`）接入远端账本；
+  workspace accessor 仍不承载账本，合并层显式剥掉远端代理。
+- **按设备查看**：本期选中哪台设备就完整读取哪台设备自己的账本，不做跨设备合并（KPI、费用、会话、
+  最近调用、速度序列都不跨设备拼接）。设备选择、attachment 生命周期与偏好隔离属于 UI/Host 侧规则。
+- **只读边界**：远端 facade 放行 `listLedgerSources` / `getLedgerSnapshot` / `listLedgerPrices`；
+  `setLedgerPrice` / `deleteLedgerPrice` / `setLedgerPriceAlias` / `syncLedgerPrices` 一律拒绝，
+  文案固定为 `远端用量账本暂只读`（不含路径、凭据或远端响应正文）。Web/手机等非受信客户端不能写远端价格文件。
+- **本机取用方式（2026-11-29 修复）**：本机账本固定从桌面 base/local host 取（`useBaseWorkspaceServices()`），
+  与当前打开哪个 project workspace 无关，避免打开 server-remote / Source 工作区时被误判为「当前环境不支持」。
+  `SettingsPage` 的 Usage 区块不要整块包 `localHostServices`——同一区块还承载需要目标环境 provider 的套餐用量 tab。
+  - **降级必须由合并层保证（2026-11-01 修复）**：`remoteServiceAccess` 对所有合同服务无条件构造 `ProxyChannel` 代理，
+    该代理是惰性的——远端未注册 channel 时代理仍"看似存在"，仅靠合同可选性判断降级会失效。server remote workspace 的
+    accessor 合并层（`buildServerRemoteWorkspaceSessionServices`）必须显式剥掉 `usageLedgerService` 键（用
+    `Object.hasOwn` 断言，不是值断言），否则调用落到远端变成 "Unknown channel" 超时，再被 `usageErrorCopy` 归一成
+    误导性的「检查网络和供应商配置」报错（2026-11-01 用户在 WSL 项目实测复现）。legacy mixed attachment（SSH/Docker）
+    本来就透传本机 base services，账本服务仍在，不受影响。远端账本只从 source-settings attachment 的只读 facade 取，
+    不从 workspace accessor 取。
 
 ## 数据根与来源 key
 
-| 来源           | key 格式              |
-| -------------- | --------------------- |
-| Windows 官方根 | `windows`             |
-| Windows 自建根 | `windows@<身份>`      |
-| WSL 官方根     | `wsl:<发行版>`        |
-| WSL 自建根     | `wsl:<发行版>@<身份>` |
+| 来源               | key 格式              |
+| ------------------ | --------------------- |
+| Windows 官方根     | `windows`             |
+| Windows 自建根     | `windows@<身份>`      |
+| Linux/macOS 官方根 | `unix`                |
+| Linux/macOS 自建根 | `unix@<身份>`         |
+| WSL 官方根         | `wsl:<发行版>`        |
+| WSL 自建根         | `wsl:<发行版>@<身份>` |
 
+- 原生来源 kind 按宿主平台派生：`win32` → `windows`，其余（Linux/macOS）→ `unix`；WSL 探测恒为 `wsl`。
+  既有 `windows` / `wsl:<发行版>` 的 key 与 label 保持不变，新增 `unix` 不改变任何已有偏好 key。
 - 自建根判定：目录末段 `.zcode-<身份>`（ledgerRoots.ts `classifyLedgerRoot`）。
 - 官方根候选链：`ZCODE_HOME` → `~/.zcode` → `~/.config/zcode` → `%APPDATA%/zcode`；自建根扫 home 一层 `.zcode-*`（TTL 30s）；WSL 根用 `wsl.exe`（Running 发行版 + find 探测，TTL 300s；本次未确认到的已知源按 stale 保留灰显 30min）。
 - 主源 = host 自己的数据根，key 去重时后来者加 `#N` 后缀（dev 环境主源可能被归为 official，与真实官方根撞 key）。
@@ -62,7 +81,9 @@ LedgerPanel (ui/settings/usage-stats/ledger/)
 - `sourceKeys` 语义：`null`/缺省 = 全部可用来源；数组 = 只读列出的来源；空数组 = 不读任何来源。发现页确认时把勾选项显式存成数组（不折叠成 null），保证读取范围就是用户确认过的那批数据根。
 - **只读选中源是性能不变式**：未选中的 root 在 `getSnapshot` 中只能返回元数据并跳过聚合，不得为了得到 `calls` 而读取。否则用户只勾一个源，仍会扫描全部数据根。
 - 探测由用户手动触发，不做后台定时探测；`detectRoots` 仍保留自身 TTL 缓存（本机根 30s、WSL 300s）。确认后的选择写入偏好，下次进面板直接读取；读取失败且无快照时提供「重新探测来源」回到该步骤。读取后的刷新间隔沿用面板现有设置，可关闭。
-- 远端 Source/SSH 环境当前没有账本 channel，不能作为候选项列出；否则会形成「勾了也读不到」的假选项。跨机账本属于后续能力，必须先在远端提供只读账本通道，再复用同一份来源选择 UI。
+- 远端设备（Source server）的账本由远端 Server 自己发现与聚合，桌面通过
+  source-settings attachment 的只读 facade 调用同一对 `listLedgerSources` / `getLedgerSnapshot`。
+  `sourceKeys` 始终使用该设备自己返回的 key，不跨设备复用；跨机合并属于后续能力，本期只做按设备查看。
 
 ## 口径资产（与工具版本一致，两侧同轴）
 
@@ -165,16 +186,17 @@ LedgerPanel (ui/settings/usage-stats/ledger/)
 
 ## 失败语义
 
-| 场景                                | 行                                                                                                                                 |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| 主源（host 数据根）读取失败且被选中 | 抛错，UI 进入错误态（含库路径）                                                                                                    |
-| 其余源失败                          | `source.ok=false` + 截断错误信息，不挡页面；KPI 上方细条提示                                                                       |
-| WSL dump 失败                       | 该 (distro, root) 记入失败表并落 `warn` 日志；60s 退避内跳过聚合，但源**保留在 sources**（`ok=false`，error 注明「上次聚合失败」） |
-| WSL 发行版停止 / 探测瞬态失败       | 已知源按 stale 保留在 sources（`ok=false`，注明「未在运行」），30 分钟后移除；不重探停止的发行版（避免把 WSL 拉起）                |
-| 价格表缺失/损坏                     | `pricesLoaded=false`，费用相关输出为 null，UI 显示「未加载价格表」                                                                 |
-| 价格基准同步失败                    | 旧基准原样保留，页脚按钮旁显示「同步失败」，错误详情挂 tooltip                                                                     |
-| 用户覆盖文件损坏后改价              | 拒绝写入并回传错误（不覆盖原文件），避免把用户手写的整份价格表抹掉                                                                 |
-| 远端 workspace                      | 桌面端一律读本机 Host，与当前 workspace 无关；只有 Web / 无本机 Host 时服务不存在，UI 展示不可用空态                               |
+| 场景                                 | 行                                                                                                                                 |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| 主源（host 数据根）读取失败且被选中  | 抛错，UI 进入错误态（含库路径）                                                                                                    |
+| 其余源失败                           | `source.ok=false` + 截断错误信息，不挡页面；KPI 上方细条提示                                                                       |
+| WSL dump 失败                        | 该 (distro, root) 记入失败表并落 `warn` 日志；60s 退避内跳过聚合，但源**保留在 sources**（`ok=false`，error 注明「上次聚合失败」） |
+| WSL 发行版停止 / 探测瞬态失败        | 已知源按 stale 保留在 sources（`ok=false`，注明「未在运行」），30 分钟后移除；不重探停止的发行版（避免把 WSL 拉起）                |
+| 价格表缺失/损坏                      | `pricesLoaded=false`，费用相关输出为 null，UI 显示「未加载价格表」                                                                 |
+| 价格基准同步失败                     | 旧基准原样保留，页脚按钮旁显示「同步失败」，错误详情挂 tooltip                                                                     |
+| 用户覆盖文件损坏后改价               | 拒绝写入并回传错误（不覆盖原文件），避免把用户手写的整份价格表抹掉                                                                 |
+| 远端 workspace（workspace accessor） | workspace accessor 不承载账本；远端账本只从 source-settings attachment 的只读 facade 取                                            |
+| 远端只读 facade 的写方法             | 直接 reject `远端用量账本暂只读`；不触达远端文件，不回传路径或凭据                                                                 |
 
 **源可见性不变式**（`ledgerWslVisibility.ts`，纯函数 + 单测守护）：任何「暂时不可聚合」的 WSL 源都必须继续出现在 `snapshot.sources` 里灰显，绝不允许从来源列表凭空消失——否则用户看到的是统计无声丢失且无从排查。规则：退避窗口（60s）内跳过聚合但保留源；发行版停止/探测未确认的源保留 30 分钟。
 

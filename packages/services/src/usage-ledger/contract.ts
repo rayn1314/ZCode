@@ -17,10 +17,10 @@
  * 4. 多源合并：计数求和、均值（耗时/TTFT）按调用数加权、`recent` 与顶层会话按配额截断；
  *    会话截断必须保父链完整（父在集合里而子被保留、或子被保留而父被丢掉都不允许）。
  * 5. 价格写操作只动用户覆盖层 `<数据根>/v2/usage-prices.json`；同步层与内置基准不受影响。
- * 6. 服务只在桌面本地 host 注册（`packages/services/src/node.ts`）；UI 必须通过
- *    `useBaseWorkspaceServices()` 取用，不能跟当前 workspace 的 service accessor 漂移。
- *    远端 workspace 不注册该 channel，合并层仍显式剥掉远端代理；Web / 无本机 Host 时
- *    `accessor.usageLedgerService` 为 undefined，UI 走「当前环境不支持」空态而不是报错。
+ * 6. 服务注册：本机 host 与远端 Server 都注册该 channel（远端复用 `createLocalServices`）。桌面经
+ *    source-settings attachment 以**只读 facade**（`createReadOnlyUsageLedgerService`）接入远端账本；
+ *    workspace accessor 仍不承载账本。Web/手机等非受信客户端调用写方法会被只读边界拒绝。
+ * 7. 本期是「按设备查看」：选中哪台设备就完整读取哪台设备自己的账本，不做跨设备合并。
  */
 import type {
   LedgerPriceAliasSetRequest,
@@ -76,7 +76,7 @@ export interface IUsageLedgerService {
    * 供 UI 的「探测来源」步骤使用：用户点一次才探测，随后勾选并确认读取。
    * 返回项的 `calls` 恒为 0、`included` 恒为 false；`ok=false` 表示该源当前明确不可聚合
    * （例如已停止但仍处于保留窗口内的 WSL 发行版），UI 必须置灰且不可勾选。
-   * 不产生副作用，不写偏好，不持有连接。远端 workspace 没有该 channel。
+   * 不产生副作用，不写偏好，不持有连接。远端 Server 同样提供该 channel（桌面经只读 facade 接入）。
    */
   listLedgerSources(): Promise<LedgerSource[]>;
 

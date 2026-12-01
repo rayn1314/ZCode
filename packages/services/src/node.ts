@@ -329,6 +329,11 @@ export type {
 } from "./session/controllerRemoteIdentityMigration.js";
 export { createUsageStatsService } from "./usage-stats/usageStatsService.js";
 export { createUsageLedgerService } from "./usage-ledger/usageLedgerService.js";
+// Server 的两个 HTTP 入口需要给非 desktop-continuous 连接套只读边界，按 node 入口的现有模式再导出一次。
+export {
+  createReadOnlyUsageLedgerService,
+  REMOTE_USAGE_LEDGER_READONLY_ERROR,
+} from "./usage-ledger/readOnlyUsageLedgerService.js";
 // Storage：service 与 adapters 工厂；desktop host 负责组装（Worker runner 在 desktop 包内）
 export { createStorageService } from "./storage/app/storageService.js";
 // 组装方与工厂在同一入口取类型，避免 desktop main 为服务接口再引 browser 入口。

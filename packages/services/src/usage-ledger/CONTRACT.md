@@ -33,8 +33,13 @@
   快照刷新由面板负责——费用口径跟着价格变，但刷新时机不由服务推送。
 - **数据根探测**：账本只保留自己的相对路径（`cli/db/db.sqlite`）、TTL 与来源 key/标签，
   官方根候选链与自建根扫描复用 `data-roots` 模块的 `machineDataRoots.ts`（同一份探测，避免两份真相）。
-- **远端与 Web**：服务只在 `packages/services/src/node.ts` 注册；`accessor.usageLedgerService` 是可选字段，
-  UI hook（`useLedgerStats` / `useLedgerPrices`）把「服务缺失」翻译成 `unavailable` 空态，
+- **远端与 Web**：本机 host 与远端 Server 都注册该服务（远端复用 `createLocalServices`）。
+  桌面通过 source-settings attachment 以**只读 facade**（`createReadOnlyUsageLedgerService`）接入
+  远端账本；`accessor.usageLedgerService` 是可选字段，workspace accessor 仍不承载账本。
+  UI hook（`useLedgerStats` / `useLedgerPrices`）把「目标设备服务缺失」翻译成 `unavailable` 空态，
   ProxyChannel 调用 reject 也走同一降级路径，不当成错误。
+- **按设备查看**：本期选中哪台设备就完整读取哪台设备自己的账本，不做跨设备合并。
+  所有价格写方法（set/delete/alias/sync）经远端只读 facade 一律拒绝，文案固定为
+  `远端用量账本暂只读`；Web/手机等非受信客户端同样不能修改远端价格文件。
 - **协议**：请求/结果类型与 `ServiceChannels.UsageLedger` 全部来自 `packages/shared/src/usage-ledger.ts`，
   字段名与口径注释在那里维护；本模块不另起一份同构声明。

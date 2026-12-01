@@ -2,7 +2,8 @@ import { z } from "zod";
 
 // ── 用量账本（Usage Ledger）─────────────────────────────────────────
 // 多数据根只读聚合协议：一台机器可同时存在官方版与自建版（~/.zcode-<身份>）数据根，
-// Windows 侧与 WSL 里各有一份 SQLite 账本。读取层在 host 进程内聚合后合并成一份快照。
+// 原生环境（Windows / Linux / macOS）与 WSL 里各有一份 SQLite 账本。读取层在 host
+// 进程内聚合后合并成一份快照。
 // 口径不变式（与 packages/services/spec/usage-ledger.md 对应）：
 //   1. cacheRead ⊂ input、reasoning ⊂ output，任何 token 合计只用 input + output。
 //   2. 费用逐模型计价再汇总；未定价模型的调用显式记入 unpricedCalls，不静默按 0 算。
@@ -24,14 +25,15 @@ export const ledgerSnapshotRequestSchema = z.object({
 });
 export type LedgerSnapshotRequest = z.infer<typeof ledgerSnapshotRequestSchema>;
 
-export const ledgerSourceKindSchema = z.enum(["windows", "wsl"]);
+/** 原生来源按宿主平台区分：Windows 记 windows，Linux/macOS 统一记 unix；WSL 独立一类。 */
+export const ledgerSourceKindSchema = z.enum(["windows", "wsl", "unix"]);
 export type LedgerSourceKind = z.infer<typeof ledgerSourceKindSchema>;
 
 export const ledgerSourceVariantSchema = z.enum(["official", "self"]);
 export type LedgerSourceVariant = z.infer<typeof ledgerSourceVariantSchema>;
 
 export const ledgerSourceSchema = z.object({
-  /** 来源 key：`windows`、`windows@<身份>`、`wsl:<发行版>`、`wsl:<发行版>@<身份>`。 */
+  /** 来源 key：`windows`、`windows@<身份>`、`unix`、`unix@<身份>`、`wsl:<发行版>`、`wsl:<发行版>@<身份>`。 */
   key: z.string(),
   label: z.string(),
   kind: ledgerSourceKindSchema,
