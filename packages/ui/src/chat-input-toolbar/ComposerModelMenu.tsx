@@ -126,9 +126,15 @@ export function ComposerModelMenu({
   const selected =
     menuGroups.find((group) => group.key === options.providerMenu?.selectedKey) ??
     menuGroups.find((group) => group.items.some((item) => item.value === normalizedValue));
+  const browseGroup = browse ? menuGroups.find((group) => group.key === browse.key) : undefined;
   const group =
-    (browse?.selection === normalizedValue
-      ? menuGroups.find((item) => item.key === browse.key)
+    // 浏览态只在选中值离开该分组时失效：在常用组里选完模型仍应停在常用组，
+    // 而不是跳回该模型所属的供应商分组；选中值没变时则可继续浏览任意供应商分组。
+    (browse &&
+    browseGroup &&
+    (browse.selection === normalizedValue ||
+      browseGroup.items.some((item) => item.value === normalizedValue))
+      ? browseGroup
       : undefined) ??
     selected ??
     menuGroups[0];
@@ -143,7 +149,7 @@ export function ComposerModelMenu({
   // 视觉只由选中模型名称派生，避免供应商名或内部 value 含 highspeed 时误触发。
   const modelName = selected?.items.find((item) => item.value === normalizedValue)?.name ?? "";
   const highspeed = isGlmHighspeedModel(modelName);
-  const currentGroupSelected = group?.key === selected?.key && Boolean(selected);
+  const currentGroupSelected = Boolean(group?.items.some((item) => item.value === normalizedValue));
   const currentIndex = options.levels.findIndex((level) => level.value === options.value);
   const { label } = getComposerThoughtDisplay(options);
   const catalogPending = groups.length === 0 && Boolean(normalizedValue);

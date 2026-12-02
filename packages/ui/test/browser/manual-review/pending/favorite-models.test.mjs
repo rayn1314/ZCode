@@ -123,6 +123,21 @@ async function verifyFavoriteModels(page, { locale, theme, surface }) {
   assert.equal(await selection.textContent(), providerAValue);
   await page.screenshot({ path: join(artifacts, `${surface}-${theme}-${locale}.png`) });
 
+  // 在常用组里选模型后不能跳回该模型所属的供应商列表，否则要重新进入常用组才能继续切。
+  await click(page.getByTestId(`chat-model-select-item-${providerBValue}`));
+  await page.waitForFunction(
+    (value) => document.querySelector('[data-testid="selection"]')?.textContent === value,
+    providerBValue,
+  );
+  assert.equal(await panel.isVisible(), true);
+  assert.equal(await page.locator("[data-model-favorite-value]").count(), 2);
+  await click(page.getByTestId(`chat-model-select-item-${providerAValue}`));
+  await page.waitForFunction(
+    (value) => document.querySelector('[data-testid="selection"]')?.textContent === value,
+    providerAValue,
+  );
+  assert.equal(await page.locator("[data-model-favorite-value]").count(), 2);
+
   await click(page.locator(`[data-model-favorite-value="${providerBValue}"]`));
   await page.waitForFunction(
     () => document.querySelectorAll("[data-model-favorite-value]").length === 1,
