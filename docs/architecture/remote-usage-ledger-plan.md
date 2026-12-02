@@ -1,6 +1,6 @@
 # 远端用量账本：按设备查看实施方案
 
-- 状态：待实施
+- 状态：已实施（P0–P2 于 2026-12-01 落地，见第 11 节；真实远端桌面 E2E 未跑）
 - 日期：2026-12-01
 - 主责包：`packages/ui`（设备选择与页面状态）、`packages/desktop`（Source attachment 接线）、`packages/services`（账本契约与只读边界）
 - 关联文档：[用量账本规格](../../packages/services/spec/usage-ledger.md)、[远端 workspace 能力台账](remote-workspace-capability-ledger.md) RWS-016、[ADR 0005](../adr/0005-remote-workspace-execution-ownership.md)

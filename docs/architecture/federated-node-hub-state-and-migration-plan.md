@@ -2,7 +2,8 @@
 
 ## 状态
 
-- 文档状态：架构草案。范围事实与 Group 权威已于 2026-11-30 会话裁决（见「2026-11-30 裁决记录」）；本文没有宣称已批准或已实现。
+- 文档状态：架构草案。范围事实与 Group 权威已于 2026-11-30 会话裁决（见「2026-11-30 裁决记录」）；本文主体没有宣称已批准或已实现。
+- 2026-12-03 核对：裁决最小集三项中，离线摘要 catalog（`73a60fde`）与 NodeId 克隆检测/一键重置（`e5b267a1`）已在代码落地；Lite Hub 手机 relay role 仅有 spec（`packages/server/spec/lite-hub-mobile-relay-role.md`，提交 `69892acf`），无实现。
 - 复核基线：2026-11-27；4.0 同步 `a4b44451`、fork 合入 `ae3475cf`，当前代码 `main@2de173d8`，工作分支 `docs/4.0-plan-reassessment-20261127`
 - 范围：同一 Desktop 或 Browser Web 同时管理本机与多个 ZCode Lite / Server Node。
 - 本文规划统一进程模型、通信栈、状态权威、任务聚合、扩展能力和旧数据迁移；不修改现有产品代码。

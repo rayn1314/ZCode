@@ -3,7 +3,7 @@
 ## 状态
 
 - 类型：目标架构与实施计划，施工边界按当前实现复核
-- 状态：目标边界保留，等待分阶段实施；本文不是“所有能力从零建设”的清单
+- 状态：目标边界保留，等待分阶段实施；本文不是“所有能力从零建设”的清单。2026-12-03 核对：最小集三项中离线摘要 catalog、NodeId 克隆检测已落地，Lite Hub 手机 relay role 仍只有 spec；普通 Web 仍直连 `/ws`，Lite Controller / app-wide Hub / Resource Store 仍缺。
 - 2026-11-30：范围已会话裁决（无多人协作、无 Browser Web 日常入口），完整 Hub 建设冻结、采最小集（离线摘要 catalog、Lite Hub 手机 relay role、NodeId 克隆检测）；裁决记录见 `federated-node-hub-state-and-migration-plan.md` 的「2026-11-30 裁决记录」
 - 范围：Desktop、Browser Web、手机 Remote Controller、本机、SSH、WSL、Docker、Direct URL
 - 复核基线：2026-11-27；4.0 同步 `a4b44451`、fork 合入 `ae3475cf`，当前代码 `main@2de173d8`，工作分支 `docs/4.0-plan-reassessment-20261127`

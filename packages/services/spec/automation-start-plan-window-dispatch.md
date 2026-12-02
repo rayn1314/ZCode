@@ -1,6 +1,6 @@
 # 定时任务：Start Plan 生效窗口感知的预约与派发
 
-状态：提案（2026-11-29 按评审修订）
+状态：已实施（P1 允许预约 `77b36c67`、P2 到点未生效顺延 `70c2fb4e`，均为 2026-11-30；运行时手动验收未做，需重新构建桌面）
 
 涉及包：`shared`（模型选择结果类型 / automation 状态类型）、`provider`（模型解析与选择视图）、`provider-node`（Provider 分类）、`services`（调度 / 仓储 / 派发 / 预检）、`desktop`（scheduler 与 host 的预检通道）、`ui`（编辑页与卡片）。
 
