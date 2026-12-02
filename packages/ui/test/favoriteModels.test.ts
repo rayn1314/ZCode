@@ -91,9 +91,57 @@ describe("favorite model preference", () => {
       key: FAVORITE_MODEL_GROUP_KEY,
       label: "Favorite models",
       directItems: true,
-      items: [groups[0]!.items[0], groups[1]!.items[0]],
+      items: [
+        { ...groups[0]!.items[0], sourceLabel: "Provider A" },
+        { ...groups[1]!.items[0], sourceLabel: "Provider B" },
+      ],
     });
     expect(buildFavoriteModelSelectGroup(groups, new Set(), "Favorite models")).toBeNull();
+  });
+
+  it("labels the source only when favorites span multiple providers", () => {
+    const singleProvider = buildFavoriteModelSelectGroup(
+      groups,
+      new Set(["provider-a/shared", "provider-a/other"]),
+      "Favorite models",
+    );
+    expect(singleProvider?.items.map((item) => item.sourceLabel)).toEqual([undefined, undefined]);
+
+    const mixedProviders = buildFavoriteModelSelectGroup(
+      groups,
+      new Set(["provider-a/shared", "provider-b/shared"]),
+      "Favorite models",
+    );
+    expect(mixedProviders?.items.map((item) => item.sourceLabel)).toEqual([
+      "Provider A",
+      "Provider B",
+    ]);
+  });
+
+  it("disambiguates identical provider labels by provider identity", () => {
+    const duplicateLabels: ModelSelectGroup[] = [
+      {
+        key: "zai-start-plan",
+        label: "Start Plan",
+        items: [{ key: "zai/glm", value: "custom:zai-start-plan:glm", name: "glm" }],
+      },
+      {
+        key: "bigmodel-start-plan",
+        label: "Start Plan",
+        items: [{ key: "bigmodel/glm", value: "custom:bigmodel-start-plan:glm", name: "glm" }],
+      },
+    ];
+
+    const group = buildFavoriteModelSelectGroup(
+      duplicateLabels,
+      new Set(["custom:zai-start-plan:glm", "custom:bigmodel-start-plan:glm"]),
+      "Favorite models",
+    );
+
+    expect(group?.items.map((item) => item.sourceLabel)).toEqual([
+      "Start Plan (zai-start-plan)",
+      "Start Plan (bigmodel-start-plan)",
+    ]);
   });
 
   it("toggles the shared snapshot and notifies subscribers", async () => {

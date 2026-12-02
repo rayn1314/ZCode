@@ -130,15 +130,48 @@ export function buildFavoriteModelSelectGroup(
   label: string,
 ): ModelSelectGroup | null {
   const seen = new Set<string>();
-  const items: ModelSelectGroupItem[] = [];
+  const collected: {
+    group: ModelSelectGroup;
+    item: ModelSelectGroupItem;
+    providerId: string;
+  }[] = [];
   for (const group of groups) {
     for (const item of group.items) {
       if (!favoriteIds.has(item.value) || seen.has(item.value)) continue;
       seen.add(item.value);
-      items.push(item);
+      collected.push({
+        group,
+        item,
+        // 同名供应商也可能来自不同 provider；来源消歧必须以 provider 身份为准，不能只看分组标签。
+        providerId: decodeCustomModelValue(item.value)?.providerId ?? group.key,
+      });
     }
   }
-  if (items.length === 0) return null;
+  if (collected.length === 0) return null;
+
+  // 只收藏一个供应商时来源标签全是冗余噪音；跨供应商时同名模型必须能分辨。
+  const annotateSource = new Set(collected.map((entry) => entry.providerId)).size > 1;
+  const sourceLabelCounts = new Map<string, number>();
+  if (annotateSource) {
+    for (const entry of collected) {
+      const sourceLabel = entry.group.label.trim() || entry.providerId;
+      sourceLabelCounts.set(sourceLabel, (sourceLabelCounts.get(sourceLabel) ?? 0) + 1);
+    }
+  }
+
+  const items = collected.map(({ group, item, providerId }): ModelSelectGroupItem => {
+    if (!annotateSource) return item;
+    const sourceLabel = group.label.trim() || providerId;
+    return {
+      ...item,
+      // 分组标签本身重复（例如两个 Start Plan）时标签无法区分来源，退回 provider 身份。
+      sourceLabel:
+        (sourceLabelCounts.get(sourceLabel) ?? 0) > 1
+          ? `${sourceLabel} (${providerId})`
+          : sourceLabel,
+    };
+  });
+
   return {
     key: FAVORITE_MODEL_GROUP_KEY,
     label,

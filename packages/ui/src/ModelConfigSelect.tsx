@@ -73,6 +73,8 @@ export interface ModelSelectGroupItem {
   key: string;
   value: string;
   name: string;
+  /** 跨供应商汇总的扁平列表（如常用模型）用它标明每项来源；普通分组内为 undefined。 */
+  sourceLabel?: string;
   badgeLabel?: string;
   supportsVisionInput?: boolean;
 }
@@ -434,6 +436,14 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
             <span className="min-w-0 truncate" title={item.name}>
               {item.name}
             </span>
+            {item.sourceLabel ? (
+              <span
+                className="max-w-28 shrink-0 truncate text-ui-sm text-foreground-subtlest"
+                title={item.sourceLabel}
+              >
+                {item.sourceLabel}
+              </span>
+            ) : null}
             {item.badgeLabel ? (
               <span className={MODEL_CONFIG_SELECT_BADGE_CLASS_NAME}>{item.badgeLabel}</span>
             ) : null}

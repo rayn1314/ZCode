@@ -115,6 +115,11 @@ async function verifyFavoriteModels(page, { locale, theme, surface }) {
     new RegExp(favoriteLabel),
   );
   assert.equal(await page.locator("[data-model-favorite-value]").count(), 2);
+  // 同名模型必须能看出各自来源供应商，否则常用组里两行完全无法区分。
+  const favoriteRowText = async (value) =>
+    page.getByTestId(`chat-model-select-item-${value}`).textContent();
+  assert.match(await favoriteRowText(providerAValue), /Provider A/);
+  assert.match(await favoriteRowText(providerBValue), /Provider B/);
   assert.equal(await selection.textContent(), providerAValue);
   await page.screenshot({ path: join(artifacts, `${surface}-${theme}-${locale}.png`) });
 
