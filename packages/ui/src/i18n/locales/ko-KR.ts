@@ -1168,6 +1168,8 @@ const koKR: Record<string, string> = {
   "commandCenter.scope.commands": "동작",
   "commandCenter.scope.conversations": "작업",
   "commandCenter.scope.files": "파일",
+  "commandCenter.sourceFilter.label": "검색 범위",
+  "commandCenter.sourceFilter.local": "이 기기",
   "commandCenter.history": "검색 기록",
   "commandCenter.clearHistory": "검색 기록 지우기",
   "commandCenter.expandHistory": "검색 기록 펼치기",

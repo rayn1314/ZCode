@@ -1186,6 +1186,8 @@ const ruRU: Record<string, string> = {
   "commandCenter.scope.commands": "Действия",
   "commandCenter.scope.conversations": "Задачи",
   "commandCenter.scope.files": "Файлы",
+  "commandCenter.sourceFilter.label": "Область поиска",
+  "commandCenter.sourceFilter.local": "Это устройство",
   "commandCenter.history": "История поиска",
   "commandCenter.clearHistory": "Очистить историю поиска",
   "commandCenter.expandHistory": "Развернуть историю поиска",

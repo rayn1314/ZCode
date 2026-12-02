@@ -1565,6 +1565,8 @@ const enUS: Record<string, string> = {
   "commandCenter.scope.commands": "Actions",
   "commandCenter.scope.conversations": "Tasks",
   "commandCenter.scope.files": "Files",
+  "commandCenter.sourceFilter.label": "Search scope",
+  "commandCenter.sourceFilter.local": "This device",
   "commandCenter.history": "Search history",
   "commandCenter.clearHistory": "Clear search history",
   "commandCenter.expandHistory": "Expand search history",

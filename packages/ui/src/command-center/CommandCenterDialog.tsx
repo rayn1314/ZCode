@@ -2,12 +2,21 @@ import { getRemoteConnectionFailureCode } from "@/lib/remoteWorkspaceServiceErro
 import { formatRemoteConnectionError } from "@/lib/remoteConnectionPresentation.js";
 import { isRemoteConversationWorkspace } from "@/conversation-workspace-target/purpose.js";
 /* eslint-disable max-lines -- 聚合命令、任务、文件三类搜索结果，后续可按 result section 拆分。 */
-import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { unpackWorkspaceFileEntries } from "@zcode/shared/workspaceFileEntriesCodec";
 import { fetchWorkspaceFileEntriesPacked } from "@/workspace-file-search/fetchWorkspaceFileEntries.js";
 import { Command as CommandPrimitive } from "cmdk";
 import {
   ChevronDownIcon,
+  CloudIcon,
   FileIcon,
   ListIcon,
   MessageSquareIcon,
@@ -116,6 +125,31 @@ function filterWorkspaceFileEntries(
       return parts.every((part) => searchText.includes(part));
     })
     .slice(0, COMMAND_CENTER_FILE_RESULT_LIMIT);
+}
+
+/** 本机来源在本机 tab 之外的稳定键，用于筛选器勾选状态。 */
+const LOCAL_SOURCE_KEY = "__local__";
+
+/**
+ * 会话搜索的"云机来源"判定：带 workspaceIdentity 且是远程连接
+ * （remoteSessionId 或 remoteTarget）。本机工作区没有这些字段，不会被误判。
+ */
+function isRemoteSearchSourceTab(tab: WorkspaceTabState): boolean {
+  return Boolean(tab.workspaceIdentity?.trim()) && Boolean(tab.remoteSessionId || tab.remoteTarget);
+}
+
+function workspaceSourceKey(tab: WorkspaceTabState): string {
+  return tab.workspaceIdentity?.trim() || tab.workspacePath;
+}
+
+/** 云机设备可读名：优先连接目标里的主机/名称，回退到工作区标签。 */
+function remoteDeviceLabel(tab: WorkspaceTabState): string {
+  const target = tab.remoteTarget;
+  if (target?.kind === "server") return target.name?.trim() || target.url || tab.label;
+  if (target?.kind === "ssh") return target.host || tab.label;
+  if (target?.kind === "wsl") return target.distro ? `WSL · ${target.distro}` : "WSL";
+  if (target?.kind === "docker") return `Docker · ${target.container}`;
+  return tab.label;
 }
 
 function normalizeSnippetForDedupe(snippet: string): string {
@@ -269,6 +303,45 @@ export function CommandCenterScopeButton({
     >
       {children}
       <span>{label}</span>
+    </button>
+  );
+}
+
+/**
+ * 会话搜索来源筛选器：可勾选"本机"和各个已连接的云机设备。
+ * 与 scope tabs 并列，但作用域不同——它只决定会话搜索去哪台机器，不影响文件/命令。
+ */
+export function CommandCenterSourceToggle({
+  active,
+  label,
+  onClick,
+}: {
+  active: boolean;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={active}
+      onClick={onClick}
+      title={label}
+      className={cn(
+        "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-ui-sm leading-none transition-colors",
+        active
+          ? "border-border bg-selected text-foreground"
+          : "border-transparent text-foreground-subtle hover:bg-surface-hover hover:text-foreground",
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "inline-block size-2.5 shrink-0 rounded-full border",
+          active ? "border-transparent bg-current" : "border-current bg-transparent",
+        )}
+      />
+      <span className="max-w-40 truncate">{label}</span>
     </button>
   );
 }
@@ -444,6 +517,9 @@ export const CommandCenterDialog = memo(function CommandCenterDialogComponent({
   const [workspaceFilesLoading, setWorkspaceFilesLoading] = useState(false);
   const [workspaceFilesError, setWorkspaceFilesError] = useState<string | null>(null);
   const [loadedWorkspaceKey, setLoadedWorkspaceKey] = useState<string | null>(null);
+  // 会话搜索来源筛选：记录被取消勾选的来源键（本地 = LOCAL_SOURCE_KEY，云机 = workspaceIdentity）。
+  // 空集合代表"全部来源"，新连接的云机会自动纳入，无需重置。
+  const [disabledSourceKeys, setDisabledSourceKeys] = useState<Set<string>>(() => new Set());
   // 性能修复：Command Center 关闭时不需要跟随 chat streaming 重算命令、任务和 recent changes。
   // 保留 hooks 顺序，但把关闭态输入降为空，避免隐藏弹窗在每个 token 批次重建结果区。
   const effectiveCommands = open ? commands : EMPTY_QUICK_PICK_COMMANDS;
@@ -462,6 +538,8 @@ export const CommandCenterDialog = memo(function CommandCenterDialogComponent({
   const searchConversations =
     open && hasSearchQuery && (activeScope === "all" || activeScope === "conversations");
   const searchFiles = open && hasSearchQuery && (activeScope === "all" || activeScope === "files");
+  // 本机来源可在筛选器里被取消；取消后就不再查本地全库。
+  const searchLocal = searchConversations && !disabledSourceKeys.has(LOCAL_SOURCE_KEY);
   const currentWorkspaceTabs = useMemo(
     () =>
       effectiveWorkspaceTabs.filter(
@@ -476,7 +554,7 @@ export const CommandCenterDialog = memo(function CommandCenterDialogComponent({
   const taskList = useGlobalTaskList({
     kind: "all",
     scope: "host",
-    enabled: searchConversations,
+    enabled: searchLocal,
     workspaceTabs: EMPTY_COMMAND_CENTER_WORKSPACE_TABS,
     sortBy: "updated",
     searchQuery,
@@ -494,15 +572,53 @@ export const CommandCenterDialog = memo(function CommandCenterDialogComponent({
         ? COMMAND_CENTER_TASK_RESULT_LIMIT + (activeTaskId ? 1 : 0)
         : COMMAND_CENTER_CONTEXT_SECTION_LIMIT + (activeTaskId ? 1 : 0),
   });
+  // 已连接的云机来源列表（来自当前窗口的远端 tab）。会话搜索默认全部纳入，
+  // 可通过顶部筛选器逐个取消。远端正文只在云机自己的库里，因此必须走显式 scopes
+  // 让 Controller 逐个 source 向云机 taskService 发起搜索；离线的云机不会被这里纳入。
+  const remoteSearchSources = useMemo(() => {
+    const seen = new Map<string, { key: string; label: string }>();
+    for (const tab of workspaceTabs) {
+      if (!isRemoteSearchSourceTab(tab)) continue;
+      const key = workspaceSourceKey(tab);
+      if (!seen.has(key)) seen.set(key, { key, label: remoteDeviceLabel(tab) });
+    }
+    return Array.from(seen.values());
+  }, [workspaceTabs]);
+  const remoteSearchWorkspaceTabs = useMemo(
+    () =>
+      open && hasSearchQuery
+        ? workspaceTabs.filter(
+            (tab) =>
+              isRemoteSearchSourceTab(tab) && !disabledSourceKeys.has(workspaceSourceKey(tab)),
+          )
+        : EMPTY_COMMAND_CENTER_WORKSPACE_TABS,
+    [open, hasSearchQuery, workspaceTabs, disabledSourceKeys],
+  );
+  // 远端搜索是网络往返，用 deferred 查询合并连续输入，避免每次按键都打云机。
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const remoteTaskList = useGlobalTaskList({
+    kind: "all",
+    workspaceTabs: remoteSearchWorkspaceTabs,
+    sortBy: "updated",
+    searchQuery: deferredSearchQuery,
+    expanded: false,
+    collapsedLimit: COMMAND_CENTER_TASK_RESULT_LIMIT,
+  });
+  const remoteSourceKeySet = useMemo(
+    () => new Set(remoteSearchSources.map((source) => source.key)),
+    [remoteSearchSources],
+  );
+  const remoteLabelByKey = useMemo(
+    () => new Map(remoteSearchSources.map((source) => [source.key, source.label])),
+    [remoteSearchSources],
+  );
+  // 结果行标签要覆盖云机 tab，因此用全部 workspaceTabs 建索引，而非仅本机文件搜索用的 effectiveWorkspaceTabs。
   const workspaceLabelByKey = useMemo(
     () =>
       new Map(
-        effectiveWorkspaceTabs.map((tab) => [
-          tab.workspaceIdentity?.trim() || tab.workspacePath,
-          tab.label,
-        ]),
+        workspaceTabs.map((tab) => [tab.workspaceIdentity?.trim() || tab.workspacePath, tab.label]),
       ),
-    [effectiveWorkspaceTabs],
+    [workspaceTabs],
   );
   const commandOptions = useMemo(
     () =>
@@ -522,10 +638,24 @@ export const CommandCenterDialog = memo(function CommandCenterDialogComponent({
       })).filter((section) => section.commands.length > 0),
     [commandOptions],
   );
+  // 本机全库 + 已连接云机结果合并：按 (工作区身份:任务ID) 去重，按更新时间倒序，再截断。
+  const conversationTasks = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: TaskSearchResultItem[] = [];
+    for (const item of [...taskList.items, ...remoteTaskList.items]) {
+      const key = `${item.workspaceIdentity?.trim() || item.workspacePath}:${item.taskId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
+    }
+    merged.sort((left, right) => right.updatedAt - left.updatedAt);
+    return merged.slice(0, COMMAND_CENTER_TASK_RESULT_LIMIT);
+  }, [taskList.items, remoteTaskList.items]);
   const conversationRows = useMemo(
-    () => buildTaskResultRows({ tasks: taskList.items, query: searchQuery }),
-    [searchQuery, taskList.items],
+    () => buildTaskResultRows({ tasks: conversationTasks, query: searchQuery }),
+    [conversationTasks, searchQuery],
   );
+  const conversationLoading = taskList.loading || remoteTaskList.loading;
   const fileRows = useMemo(
     () => filterWorkspaceFileEntries(workspaceFiles, searchQuery),
     [searchQuery, workspaceFiles],
@@ -556,6 +686,7 @@ export const CommandCenterDialog = memo(function CommandCenterDialogComponent({
     setManualScope("all");
     setExpandedSections(new Set());
     setHistoryExpanded(false);
+    setDisabledSourceKeys(new Set());
   }, [open, workspaceKey]);
 
   useEffect(() => {
@@ -717,6 +848,15 @@ export const CommandCenterDialog = memo(function CommandCenterDialogComponent({
     [resolvedQuery.explicitScope, searchQuery],
   );
 
+  const toggleSource = useCallback((sourceKey: string) => {
+    setDisabledSourceKeys((current) => {
+      const next = new Set(current);
+      if (next.has(sourceKey)) next.delete(sourceKey);
+      else next.add(sourceKey);
+      return next;
+    });
+  }, []);
+
   const shouldShowCommandSection = activeScope === "all" || activeScope === "commands";
   const shouldShowConversationSection = activeScope === "all" || activeScope === "conversations";
   const shouldShowFileSection = activeScope === "all" || activeScope === "files";
@@ -862,7 +1002,7 @@ export const CommandCenterDialog = memo(function CommandCenterDialogComponent({
     if (
       !hasSearchQuery ||
       !shouldShowConversationSection ||
-      (!taskList.loading && conversationRows.length === 0)
+      (!conversationLoading && conversationRows.length === 0)
     ) {
       return null;
     }
@@ -873,7 +1013,7 @@ export const CommandCenterDialog = memo(function CommandCenterDialogComponent({
         : conversationRows.slice(0, COMMAND_CENTER_SECTION_LIMIT);
     return (
       <CommandGroup heading={intl.formatMessage({ id: "commandCenter.section.conversations" })}>
-        {taskList.loading && conversationRows.length === 0 ? (
+        {conversationLoading && conversationRows.length === 0 ? (
           <CommandEmpty className="px-4 py-5 text-foreground-subtle">
             {intl.formatMessage({ id: "taskSearch.loading" })}
           </CommandEmpty>
@@ -881,9 +1021,15 @@ export const CommandCenterDialog = memo(function CommandCenterDialogComponent({
         {visibleRows.map((row) => {
           const task = row.task;
           const title = getTaskTitle(task, intl.formatMessage({ id: "taskList.untitled" }));
-          const workspaceLabel =
-            workspaceLabelByKey.get(task.workspaceIdentity?.trim() || task.workspacePath) ??
-            task.workspacePath;
+          const rowWorkspaceKey = task.workspaceIdentity?.trim() || task.workspacePath;
+          const workspaceLabel = workspaceLabelByKey.get(rowWorkspaceKey) ?? task.workspacePath;
+          // 云机结果来自远端 source，用云图标与设备名区分，避免和本机任务混在一起看不出归属。
+          const isRemoteResult = remoteSourceKeySet.has(rowWorkspaceKey);
+          const ResultIcon = isRemoteResult ? CloudIcon : MessageSquareIcon;
+          const deviceLabel = isRemoteResult
+            ? task.serverDisplayName?.trim() || remoteLabelByKey.get(rowWorkspaceKey)
+            : undefined;
+          const sourceLabel = deviceLabel ? `${deviceLabel} · ${workspaceLabel}` : workspaceLabel;
           const searchSnippet = row.searchSnippet?.trim();
           return (
             <CommandItem
@@ -893,7 +1039,7 @@ export const CommandCenterDialog = memo(function CommandCenterDialogComponent({
               className={quickPickItemClassName}
               onSelect={() => selectTask(row)}
             >
-              <MessageSquareIcon className="size-3.5 text-foreground-subtle" />
+              <ResultIcon className="size-3.5 text-foreground-subtle" />
               <span className="flex min-w-0 flex-1 flex-col justify-center py-0.5">
                 <span className="truncate text-ui-base leading-5 font-normal text-foreground">
                   <HighlightedMatchText text={title} query={searchQuery} />
@@ -905,7 +1051,7 @@ export const CommandCenterDialog = memo(function CommandCenterDialogComponent({
                 ) : null}
               </span>
               <CommandShortcut className={quickPickMetadataClassName}>
-                {workspaceLabel}
+                {sourceLabel}
               </CommandShortcut>
               <CommandCenterConversationTimestamp>
                 {formatTaskRelativeTime(task.updatedAt, intl)}
@@ -972,7 +1118,7 @@ export const CommandCenterDialog = memo(function CommandCenterDialogComponent({
     (shouldShowConversationSection && conversationRows.length > 0) ||
     (shouldShowFileSection && fileRows.length > 0);
   const hasSearchStatus =
-    taskList.loading ||
+    conversationLoading ||
     workspaceFilesLoading ||
     (shouldShowFileSection && Boolean(workspaceFilesError));
 
@@ -1048,6 +1194,29 @@ export const CommandCenterDialog = memo(function CommandCenterDialogComponent({
               <FileIcon className="size-3" />
             </CommandCenterScopeButton>
           </div>
+          {shouldShowConversationSection && remoteSearchSources.length > 0 ? (
+            <div
+              aria-label={intl.formatMessage({ id: "commandCenter.sourceFilter.label" })}
+              className="-mx-1 mt-1 flex items-center gap-1 overflow-x-auto px-1 pb-0.5 scrollbar-hide"
+            >
+              <span className="shrink-0 pr-0.5 text-ui-sm text-foreground-subtlest">
+                {intl.formatMessage({ id: "commandCenter.sourceFilter.label" })}
+              </span>
+              <CommandCenterSourceToggle
+                active={!disabledSourceKeys.has(LOCAL_SOURCE_KEY)}
+                label={intl.formatMessage({ id: "commandCenter.sourceFilter.local" })}
+                onClick={() => toggleSource(LOCAL_SOURCE_KEY)}
+              />
+              {remoteSearchSources.map((source) => (
+                <CommandCenterSourceToggle
+                  key={source.key}
+                  active={!disabledSourceKeys.has(source.key)}
+                  label={source.label}
+                  onClick={() => toggleSource(source.key)}
+                />
+              ))}
+            </div>
+          ) : null}
         </div>
         <CommandList className={commandCenterListClassName}>
           {!hasSearchQuery ? (

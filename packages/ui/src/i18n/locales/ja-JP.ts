@@ -1204,6 +1204,8 @@ const jaJP: Record<string, string> = {
   "commandCenter.scope.commands": "アクション",
   "commandCenter.scope.conversations": "タスク",
   "commandCenter.scope.files": "ファイル",
+  "commandCenter.sourceFilter.label": "検索範囲",
+  "commandCenter.sourceFilter.local": "このデバイス",
   "commandCenter.history": "検索履歴",
   "commandCenter.clearHistory": "検索履歴をクリア",
   "commandCenter.expandHistory": "検索履歴を展開",

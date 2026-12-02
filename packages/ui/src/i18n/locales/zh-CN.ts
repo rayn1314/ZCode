@@ -1433,6 +1433,8 @@ const zhCN: Record<string, string> = {
   "commandCenter.scope.commands": "操作",
   "commandCenter.scope.conversations": "任务",
   "commandCenter.scope.files": "文件",
+  "commandCenter.sourceFilter.label": "搜索范围",
+  "commandCenter.sourceFilter.local": "本机",
   "commandCenter.history": "搜索历史",
   "commandCenter.clearHistory": "清除搜索历史",
   "commandCenter.expandHistory": "展开搜索历史",
