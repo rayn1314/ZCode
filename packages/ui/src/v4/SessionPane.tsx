@@ -3830,6 +3830,11 @@ export function SessionPane({
   const [pendingModelSwitchUndoInFlight, setPendingModelSwitchUndoInFlight] = useState(false);
   const pendingModelSwitchHintRef = useRef(pendingModelSwitchHint);
   pendingModelSwitchHintRef.current = pendingModelSwitchHint;
+  // 会话级临时上下文窗口覆盖（spec: core/spec/session-context-window-override.md）：
+  // 宿主只镜像 runtime 的内存覆盖，不落盘；模型身份变化（runtime 已清空）与重启后归零。
+  const [contextWindowOverride, setContextWindowOverride] = useState<number | null>(null);
+  const [contextWindowOverridePending, setContextWindowOverridePending] = useState(false);
+  const contextWindowOverrideFlightRef = useRef(false);
 
   const recordPendingModelSwitch = useCallback(
     (params: {
@@ -3871,6 +3876,9 @@ export function SessionPane({
   useEffect(() => {
     setPendingModelSwitchHint(null);
     setPendingModelSwitchUndoInFlight(false);
+    // 临时窗口覆盖同样不跨会话；runtime 侧的覆盖随模型身份失效，这里只是镜像。
+    setContextWindowOverride(null);
+    setContextWindowOverridePending(false);
   }, [sessionId]);
 
   // 切换落定的渲染端证据 = runtime 已把 modelChange 分隔条写进新轮
@@ -3901,6 +3909,13 @@ export function SessionPane({
           transition.to.model === current.to.model;
         return sameTarget ? current : null;
       });
+      // runtime 在模型身份变化时清空临时窗口覆盖；镜像随同一事实消失。
+      if (
+        transition.from.provider !== transition.to.provider ||
+        transition.from.model !== transition.to.model
+      ) {
+        setContextWindowOverride(null);
+      }
       showModelChangeNotice(transition.from, transition.to);
     },
     [
@@ -5429,6 +5444,10 @@ export function SessionPane({
         (sourceModel
           ? { providerId: sourceModel.provider, modelId: sourceModel.model }
           : undefined);
+      // 与 runtime 的清理口径一致：只看 provider/model 身份，同模型调档不清覆盖。
+      const modelIdentityChanged =
+        fromHintSelection?.providerId !== selection.providerId ||
+        fromHintSelection?.modelId !== selection.modelId;
       // Bug 原因：面板共用 pending 会阻塞 B；按会话和请求归属，返回 A 仍保留门禁。
       const flight = Symbol();
       modelSelectionFlightsRef.current.set(modelSelectionOwnerKey, flight);
@@ -5456,6 +5475,8 @@ export function SessionPane({
           thought: selection.options.reasoningLevel,
         });
         if (modelSelectionOwnerRef.current.key !== modelSelectionOwnerKey) return;
+        // runtime 在模型身份变化时清空会话级临时窗口覆盖；镜像随同一事实消失。
+        if (modelIdentityChanged) setContextWindowOverride(null);
         // 返回原会话后使用当前草稿入口；旧闭包绑定的页面 scope 已失效。
         modelSelectionOwnerRef.current.confirm(
           selection.providerId,
@@ -5658,6 +5679,41 @@ export function SessionPane({
       );
     },
     [createSubmissionFromComposer, dispatchSlashCommand, sessionId],
+  );
+
+  // context usage 面板的临时窗口入口：只改本会话 runtime 内存覆盖（不落盘、不碰模型设置）。
+  // 走配置串行屏障与模型切换排队，避免「切模清空覆盖」与「应用覆盖」交错落成错模型；
+  // 不带 baseRevision——运行中 revision 频繁推进，CAS 只会制造 stale。
+  const handleApplyContextWindowOverride = useCallback(
+    (windowTokens: number | null) => {
+      const targetSessionId = sessionId;
+      if (!targetSessionId || contextWindowOverrideFlightRef.current) return;
+      contextWindowOverrideFlightRef.current = true;
+      setContextWindowOverridePending(true);
+      void configCommandBarrier
+        .enqueue(() =>
+          dispatchCommand("setContextWindowOverride", { windowTokens }, targetSessionId),
+        )
+        .then((ack) => {
+          if (ack.status !== "accepted" && ack.status !== "noop" && ack.status !== "duplicate") {
+            throw new Error(`setContextWindowOverride: ${ack.status}`);
+          }
+          // noop（同值）同样算收敛：本地镜像直接落到用户目标值。
+          setContextWindowOverride(windowTokens);
+        })
+        .catch((error) => {
+          logger.warn("[v4-pane] 临时上下文窗口覆盖失败", {
+            targetSessionId,
+            error: String(error),
+          });
+          toast(intl.formatMessage({ id: "chat.contextUsage.windowOverride.applyFailed" }));
+        })
+        .finally(() => {
+          contextWindowOverrideFlightRef.current = false;
+          setContextWindowOverridePending(false);
+        });
+    },
+    [configCommandBarrier, dispatchCommand, intl, sessionId],
   );
 
   // 误停排障需要区分按钮与 Esc；普通 info 在生产禁用，必须走生命周期日志。
@@ -6853,6 +6909,10 @@ export function SessionPane({
       onSwitchMode={handleSwitchMode}
       onRecoverCustomModelSelection={handleRecoverCustomModelSelection}
       onSendCompressionCommand={handleSendCompressionCommand}
+      // 临时窗口入口只对已打开会话提供；草稿态没有可承载的 runtime 会话。
+      contextWindowOverride={sessionId ? contextWindowOverride : undefined}
+      onApplyContextWindowOverride={sessionId ? handleApplyContextWindowOverride : undefined}
+      contextWindowOverridePending={contextWindowOverridePending}
       modelGuide={modelGuide}
       // 模型已切换、新一轮尚未落定：输入框上方弱提示 + 撤回（宿主裁决，Composer 只渲染）。
       pendingModelSwitchHint={

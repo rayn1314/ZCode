@@ -611,6 +611,14 @@ export const TID_CHAT_MODE_SELECT_TRIGGER = "chat-mode-select-trigger";
 export const TID_CHAT_MODE_SELECT_ITEM = "chat-mode-select-item";
 /** 聊天工具栏 context 消耗按钮 */
 export const TID_CHAT_CONTEXT_USAGE_TRIGGER = "chat-context-usage-trigger";
+/** 上下文面板「临时窗口」输入框（单位：千 tokens） */
+export const TID_CHAT_CONTEXT_WINDOW_INPUT = "chat-context-window-input";
+/** 上下文面板「临时窗口」−10K 快捷按钮 */
+export const TID_CHAT_CONTEXT_WINDOW_MINUS = "chat-context-window-minus";
+/** 上下文面板「临时窗口」+10K 快捷按钮 */
+export const TID_CHAT_CONTEXT_WINDOW_PLUS = "chat-context-window-plus";
+/** 上下文面板「临时窗口」恢复默认按钮 */
+export const TID_CHAT_CONTEXT_WINDOW_RESET = "chat-context-window-reset";
 /** 思考块折叠触发按钮 */
 export const TID_CHAT_REASONING_TRIGGER = "chat-reasoning-trigger";
 /** 思考块折叠内容容器 */

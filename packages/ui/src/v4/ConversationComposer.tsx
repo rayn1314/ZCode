@@ -529,6 +529,15 @@ export interface ConversationComposerProps {
   ) => Promise<void> | void;
   /** context usage 面板的 /compact 入口（宿主走 v4 compact 命令）。 */
   onSendCompressionCommand?: (command: string) => void;
+  /**
+   * 会话级临时上下文窗口覆盖（tokens；undefined = 入口未接线，null = 已接线但未覆盖）。
+   * spec: apps/zcode-cli/packages/core/spec/session-context-window-override.md。不落盘、不跨会话。
+   */
+  contextWindowOverride?: number | null;
+  /** 应用/清除临时窗口覆盖；`null` = 恢复默认。 */
+  onApplyContextWindowOverride?: (windowTokens: number | null) => void;
+  /** 覆盖命令在飞。 */
+  contextWindowOverridePending?: boolean;
   /** 模型按钮上的一次性引导气泡（如服务端规则切换了草稿模型）。 */
   modelGuide?: ModelConfigSelectGuide | null;
   /**
@@ -663,6 +672,9 @@ function ConversationComposerImpl({
   onSwitchMode,
   onRecoverCustomModelSelection,
   onSendCompressionCommand,
+  contextWindowOverride,
+  onApplyContextWindowOverride,
+  contextWindowOverridePending = false,
   modelGuide = null,
   pendingModelSwitchHint = null,
   onUndoPendingModelSwitch,
@@ -2844,6 +2856,9 @@ function ConversationComposerImpl({
               onSwitchMode={onSwitchMode}
               onRecoverCustomModelSelection={onRecoverCustomModelSelection}
               onSendCompressionCommand={onSendCompressionCommand}
+              contextWindowOverride={contextWindowOverride}
+              onApplyContextWindowOverride={onApplyContextWindowOverride}
+              contextWindowOverridePending={contextWindowOverridePending}
               modelGuide={modelGuide}
             />
           </span>
@@ -2972,6 +2987,9 @@ function ConversationComposerImpl({
       onSelectThought,
       onRecoverCustomModelSelection,
       onSendCompressionCommand,
+      contextWindowOverride,
+      onApplyContextWindowOverride,
+      contextWindowOverridePending,
       onSwitchMode,
       modelGuide,
       pending,

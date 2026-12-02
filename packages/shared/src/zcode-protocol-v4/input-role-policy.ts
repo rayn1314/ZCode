@@ -97,6 +97,8 @@ export const INPUT_COMMAND_ROLE_POLICY = {
   requestWorkspaceHookReview: {},
   snoozeInteractionAutoResolution: {},
   switchModelConfig: {},
+  // 会话级临时窗口只影响本会话运行态（不落盘、不跨会话）；与 switchModelConfig 同组，无角色限制。
+  setContextWindowOverride: {},
   switchCollaborationMode: {
     deniedFor: { subagent_child: "guard.subagentCannotEscalatePermission" },
   },

@@ -281,8 +281,30 @@ async function setSubagentModelOverride(
   return undefined;
 }
 
+/**
+ * setContextWindowOverride：应用/清除会话级临时上下文窗口覆盖（spec: core/spec/session-context-window-override.md）。
+ *
+ * 只改 runtime 内存态、不落盘：窗口属于模型身份，切模型或进程重启即失效。
+ * 同值（含同为「未覆盖」）→ noop ACK，与 switchModelConfig 的 config.unchanged 语义一致。
+ * 不做 CAS：运行中 revision 随流式投影频繁递增，CAS 会被 proto.staleRevision 误拒。
+ */
+async function setContextWindowOverride(
+  host: V4CommandCoreHost,
+  envelope: CommandEnvelope,
+): Promise<CommandResult | undefined> {
+  const payload = envelope.payload as CommandPayloadMap["setContextWindowOverride"];
+  const record = requireRecord(host, envelope.sessionId);
+  const state = record.app.runtime.getContextWindowState();
+  if (payload.windowTokens === state.effectiveWindow) {
+    throw new V4CommandNoopError(CONFIG_UNCHANGED);
+  }
+  record.app.runtime.setContextWindowOverride(payload.windowTokens);
+  return undefined;
+}
+
 export const modelConfigHandlers = {
   switchModelConfig,
   switchCollaborationMode,
   setSubagentModelOverride,
+  setContextWindowOverride,
 };

@@ -6223,6 +6223,17 @@ const koKR: Record<string, string> = {
   "chat.contextUsage.breakdown.mcpTools": "MCP 도구",
   "chat.contextUsage.compress": "압축",
   "chat.contextUsage.compressDescription": "{command}을(를) 보내 현재 컨텍스트를 압축합니다",
+  "chat.contextUsage.windowOverride.title": "임시 창",
+  "chat.contextUsage.windowOverride.minus": "10K 줄이기",
+  "chat.contextUsage.windowOverride.plus": "10K 늘리기",
+  "chat.contextUsage.windowOverride.reset": "기본값 복원",
+  "chat.contextUsage.windowOverride.invalid": "1–10000 사이의 정수를 입력하세요(단위: 천 토큰).",
+  "chat.contextUsage.windowOverride.active":
+    "임시로 조정됨; 모델 변경 또는 재시작 시 기본값으로 돌아갑니다.",
+  "chat.contextUsage.windowOverride.description":
+    "이 대화의 이후 메시지에만 적용되며 모델 설정에는 저장되지 않습니다.",
+  "chat.contextUsage.windowOverride.unknown": "알 수 없음",
+  "chat.contextUsage.windowOverride.applyFailed": "임시 창을 조정하지 못했습니다. 다시 시도하세요.",
   "tokenDebug.open": "토큰 디버그 열기",
   "tokenDebug.column.tps": "TPS(토큰/초)",
   "tokenDebug.tpsDescription": "출력 토큰 ÷ 첫 출력 토큰부터 요청 완료까지의 초",

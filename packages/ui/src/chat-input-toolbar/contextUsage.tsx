@@ -53,6 +53,7 @@ import {
   type ChatStartPlanBalanceConfig,
 } from "@/chat-input-toolbar/StartPlanContextBalance.js";
 import { runContextPanelActionWithClose } from "@/chat-input-toolbar/contextPanelAction.js";
+import { ContextWindowOverrideControl } from "@/chat-input-toolbar/ContextWindowOverrideControl.js";
 import { coordinateCodingPlanQuotaResetAutoPlay } from "@/chat-input-toolbar/codingPlanQuotaResetAutoPlay.js";
 import { formatCompactTokenNumber } from "@/lib/tokenNumberFormat.js";
 import {
@@ -253,6 +254,7 @@ export function ChatContextUsage({
   locale,
   onSendCompressionCommand,
   compressionDisabled,
+  contextWindow,
 }: {
   codingPlanUsageRemaining?: ChatCodingPlanUsageRemainingConfig;
   startPlanBalance?: ChatStartPlanBalanceConfig;
@@ -267,6 +269,18 @@ export function ChatContextUsage({
   locale: string;
   onSendCompressionCommand?: (command: string) => void;
   compressionDisabled?: boolean;
+  /**
+   * 会话级临时窗口入口（spec: core/spec/session-context-window-override.md）。
+   * 未接线（旧输入栏/非会话语境）时不渲染；覆盖值本身就是当前生效窗口，
+   * 表盘分母的乐观更新由宿主完成，这里只负责编辑入口。
+   */
+  contextWindow?: {
+    effectiveWindow: number | null;
+    overridden: boolean;
+    pending?: boolean;
+    disabled?: boolean;
+    onApply: (windowTokens: number | null) => void;
+  };
 }) {
   const isWorkspaceVisible = useOptionalTabStore(
     (state) => !state.tabs.some((tab) => tab.id === state.activeTabId && isSettingsTab(tab)),
@@ -978,6 +992,15 @@ export function ChatContextUsage({
                 </ControlHintTooltip>
               ) : null}
             </div>
+          ) : null}
+          {contextWindow ? (
+            <ContextWindowOverrideControl
+              disabled={compressionDisabled === true || contextWindow.disabled === true}
+              effectiveWindow={contextWindow.effectiveWindow}
+              overridden={contextWindow.overridden}
+              pending={contextWindow.pending === true}
+              onApply={contextWindow.onApply}
+            />
           ) : null}
           {renderableTaskUsage && (breakdownSegments.length > 0 || cacheHitRateLabel) ? (
             <>

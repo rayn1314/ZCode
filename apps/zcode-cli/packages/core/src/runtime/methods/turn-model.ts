@@ -146,6 +146,16 @@ export async function applySubmissionExecutionState(
   let model = preparedModel;
 
   if (selection) {
+    const currentSelection = runtime.getSessionModelSelection();
+    if (
+      currentSelection &&
+      (currentSelection.providerId !== selection.providerId ||
+        currentSelection.modelId !== selection.modelId)
+    ) {
+      // 窗口属于模型身份：在创建新模型句柄之前清空临时覆盖，新句柄才能拿到新模型的真实窗口
+      // （spec: session-context-window-override.md D3）。
+      runtime.setContextWindowOverride(null);
+    }
     model ??= createTurnModel(runtime, {
       selection,
       requestDependencies: modelExecution?.requestDependencies,

@@ -79,6 +79,10 @@ export interface AgentRuntimeCoreMethods {
   updateCompactionPolicy(patch: AgentRuntimeCompactionPolicyPatch): void;
   /** 热更新子代理配置（profile 清单 + 内置模型覆盖，成对整份替换）；下一次派发即生效（spec subagent-settings-sync.md D3）。 */
   updateSubagentsConfig(patch: import("../subagent/profile.js").SubagentConfigPatch): void;
+  /** 会话窗口状态：模型窗口（注册表配置值）+ 生效窗口（临时覆盖优先）。 */
+  getContextWindowState(): { modelWindow: number | null; effectiveWindow: number | null };
+  /** 应用/清除会话级临时窗口覆盖；切模型或进程重启即失效（spec: session-context-window-override.md）。 */
+  setContextWindowOverride(tokens: number | null): void;
   initializeSessionShellEnvironmentIfNeeded(
     selection: ExecutionShellSelection | (() => ExecutionShellSelection),
   ): boolean;

@@ -162,7 +162,18 @@ export function setSessionModelSelection(
   selection: ModelSelection | undefined,
 ): void {
   // 恢复/配置刷新可以清除失效选择；未绑定不应借用默认模型，也不影响正在执行的 Active Model。
-  this.sessionModelSelection = selection && cloneModelSelection(selection);
+  const previous = this.sessionModelSelection;
+  const next = selection && cloneModelSelection(selection);
+  // 窗口属于模型身份：provider/model 变化时临时覆盖立即失效（spec: session-context-window-override.md D3）。
+  // 同模型调 reasoningLevel 不清除——窗口没有变化。
+  if (
+    previous &&
+    next &&
+    (previous.providerId !== next.providerId || previous.modelId !== next.modelId)
+  ) {
+    this.sessionContextWindowOverride = null;
+  }
+  this.sessionModelSelection = next;
 }
 
 export function getProjectId(this: AgentRuntimeInternal): ProjectId {

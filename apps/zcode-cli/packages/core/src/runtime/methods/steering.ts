@@ -1466,6 +1466,16 @@ export async function emitModelSelected(
     traceContext: TraceContext;
   },
 ): Promise<void> {
+  // 窗口属于模型身份：provider/model 变化的切换事件落盘之前清空临时覆盖，
+  // 本事件的 contextWindow 与后续句柄都回到新模型的真实窗口（spec D3）。
+  const previousModelSelection = options.previousModelSelection ?? undefined;
+  if (
+    previousModelSelection &&
+    (previousModelSelection.providerId !== options.modelSelection.providerId ||
+      previousModelSelection.modelId !== options.modelSelection.modelId)
+  ) {
+    this.sessionContextWindowOverride = null;
+  }
   const model = options.model ?? createRuntimeModel(this, { selection: options.modelSelection });
   const previousModel = modelSelectionDisplayString(options.previousModelSelection);
   const nextModel = modelSelectionDisplayString(options.modelSelection);

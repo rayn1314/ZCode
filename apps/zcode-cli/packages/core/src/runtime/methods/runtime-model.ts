@@ -18,6 +18,7 @@ import {
   resolveModelRequestSessionTypeFromTaskType,
   resolveModelRetryBudgetFromTaskType,
 } from "./model-request-session-type.js";
+import { withContextWindowOverride } from "./model-context-window.js";
 import { getOffPeakModelBinding } from "../off-peak/model-binding.js";
 import { readSessionFeatures } from "../session-features/contract.js";
 
@@ -50,7 +51,19 @@ export function createRuntimeModel(
     // 工作区独立请求会借用同一工作区里某个会话的 runtime，不能带上那个会话的能力标签。
     scope !== "workspace",
   );
-  return getOffPeakModelBinding(input.requestDependencies)?.wrap(model) ?? model;
+  // 会话级临时窗口覆盖（spec: session-context-window-override.md）：单点包裹模型句柄，
+  // 压缩策略、请求输出预算、用量事件与上下文组成随之看到同一份生效窗口。
+  // 只对"会话当前模型"的选择生效：execution 作用域的其它模型（如加速卡绑定选择）
+  // 保持自己的真实窗口，不继承会话模型的临时值。
+  const override = runtime.sessionContextWindowOverride ?? null;
+  const sessionSelection = runtime.sessionModelSelection;
+  const overrideApplies =
+    override !== null &&
+    sessionSelection !== undefined &&
+    sessionSelection.providerId === factoryInput.selection.providerId &&
+    sessionSelection.modelId === factoryInput.selection.modelId;
+  const effectiveModel = overrideApplies ? withContextWindowOverride(model, override) : model;
+  return getOffPeakModelBinding(input.requestDependencies)?.wrap(effectiveModel) ?? effectiveModel;
 }
 
 /**

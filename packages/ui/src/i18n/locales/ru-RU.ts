@@ -6352,6 +6352,19 @@ const ruRU: Record<string, string> = {
   "chat.contextUsage.breakdown.mcpTools": "Инструменты MCP",
   "chat.contextUsage.compress": "Сжать",
   "chat.contextUsage.compressDescription": "Отправьте {command}, чтобы сжать текущий контекст",
+  "chat.contextUsage.windowOverride.title": "Временное окно",
+  "chat.contextUsage.windowOverride.minus": "Уменьшить на 10K",
+  "chat.contextUsage.windowOverride.plus": "Увеличить на 10K",
+  "chat.contextUsage.windowOverride.reset": "Сбросить",
+  "chat.contextUsage.windowOverride.invalid":
+    "Введите целое число от 1 до 10000 (в тысячах токенов).",
+  "chat.contextUsage.windowOverride.active":
+    "Временно изменено; сбрасывается при смене модели или перезапуске.",
+  "chat.contextUsage.windowOverride.description":
+    "Действует только для следующих сообщений этого чата и не изменяет настройки модели.",
+  "chat.contextUsage.windowOverride.unknown": "Неизвестно",
+  "chat.contextUsage.windowOverride.applyFailed":
+    "Не удалось изменить временное окно. Попробуйте ещё раз.",
   "tokenDebug.open": "Открыть отладку токенов",
   "tokenDebug.column.tps": "TPS (токенов/с)",
   "tokenDebug.tpsDescription":

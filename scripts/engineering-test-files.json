@@ -214,5 +214,6 @@
   "scripts/check-remote-assets-completeness.test.ts",
   "scripts/preinstalled-tools/catalog.test.ts",
   "scripts/test/audit-conversation-session-json-out.test.mjs",
-  "packages/ui/test/pendingModelSwitchHint.test.ts"
+  "packages/ui/test/pendingModelSwitchHint.test.ts",
+  "packages/ui/test/contextWindowOverride.test.ts"
 ]

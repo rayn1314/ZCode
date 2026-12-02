@@ -449,6 +449,15 @@ export interface V4ComposerToolbarProps {
     sourceModel: ModelSelectionSource | null,
   ) => Promise<void> | void;
   onSendCompressionCommand?: (command: string) => void;
+  /**
+   * 会话级临时上下文窗口覆盖（tokens；undefined = 入口未接线，null = 已接线但未覆盖）。
+   * spec: core/spec/session-context-window-override.md。只影响本会话后续消息，不落盘。
+   */
+  contextWindowOverride?: number | null;
+  /** 应用/清除临时窗口覆盖；`null` = 恢复默认。 */
+  onApplyContextWindowOverride?: (windowTokens: number | null) => void;
+  /** 覆盖命令在飞。 */
+  contextWindowOverridePending?: boolean;
   /** 模型按钮上的一次性引导气泡；设置页覆盖工作区时不显示。 */
   modelGuide?: ModelConfigSelectGuide | null;
 }
@@ -483,6 +492,9 @@ function V4ComposerModelControlsImpl({
   onSelectThought,
   onSendCompressionCommand,
   onRecoverCustomModelSelection,
+  contextWindowOverride,
+  onApplyContextWindowOverride,
+  contextWindowOverridePending = false,
   modelGuide = null,
 }: V4ComposerToolbarProps) {
   const { intl, locale } = useZCodeIntl();
@@ -1180,16 +1192,34 @@ function V4ComposerModelControlsImpl({
     });
   }, [effectiveConfig, onSelectThought, thoughtOption]);
 
+  // 会话级临时窗口（spec: core/spec/session-context-window-override.md）：只认接线后的数值，
+  // undefined（未接线）与 null（已接线但未覆盖）都不产生覆盖。
+  const activeContextWindowOverride =
+    typeof contextWindowOverride === "number" ? contextWindowOverride : null;
+  // 模型目录声明的窗口：面板输入框未覆盖时的默认显示值。
+  const modelDeclaredContextWindow = useMemo(() => {
+    if (!effectiveConfig?.model) return null;
+    const provider = modelSelectionView?.providers.find(
+      (entry) => entry.providerId === effectiveConfig.provider,
+    );
+    const model = provider?.models.find((entry) => entry.modelId === effectiveConfig.model);
+    const declared = model?.config.properties?.contextWindow;
+    return typeof declared === "number" && Number.isFinite(declared) && declared > 0
+      ? declared
+      : null;
+  }, [effectiveConfig?.model, effectiveConfig?.provider, modelSelectionView]);
+
   const taskUsage = useMemo(() => {
-    const contextWindow = usage?.contextWindow;
-    if (!contextWindow) return null;
+    const usageWindow = usage?.contextWindow;
+    if (!usageWindow) return null;
     return {
-      used: contextWindow.usedTokens,
-      size: contextWindow.maxTokens,
-      ...(contextWindow.cache ? { cache: contextWindow.cache } : {}),
-      ...(contextWindow.breakdown ? { breakdown: contextWindow.breakdown } : {}),
+      used: usageWindow.usedTokens,
+      // 表盘即时性：临时覆盖直接充当 size，下一条消息的用量事件（带执行窗口）落地后一致。
+      size: activeContextWindowOverride ?? usageWindow.maxTokens,
+      ...(usageWindow.cache ? { cache: usageWindow.cache } : {}),
+      ...(usageWindow.breakdown ? { breakdown: usageWindow.breakdown } : {}),
     };
-  }, [usage?.contextWindow]);
+  }, [usage?.contextWindow, activeContextWindowOverride]);
   // 工具条热键已转正为命令表命令：tooltip 快捷键文案读生效表，
   // 改绑后按钮提示即时跟随（不能用硬编码文案）。
   const modelShortcutLabel = useShortcutCommandLabel("openModelMenu");
@@ -1334,6 +1364,17 @@ function V4ComposerModelControlsImpl({
           locale={locale}
           onSendCompressionCommand={onSendCompressionCommand}
           compressionDisabled={disabled || recoveryPending}
+          contextWindow={
+            onApplyContextWindowOverride
+              ? {
+                  effectiveWindow: activeContextWindowOverride ?? modelDeclaredContextWindow,
+                  overridden: activeContextWindowOverride !== null,
+                  pending: contextWindowOverridePending,
+                  disabled: disabled || recoveryPending,
+                  onApply: onApplyContextWindowOverride,
+                }
+              : undefined
+          }
         />
       ) : null}
       {/* 加速轮的模型由本次卡决定，选型菜单此时不可用，所以指示器优先于选型加载态。 */}

@@ -6374,6 +6374,19 @@ const jaJP: Record<string, string> = {
   "chat.contextUsage.breakdown.mcpTools": "MCP ツール",
   "chat.contextUsage.compress": "圧縮",
   "chat.contextUsage.compressDescription": "{command}を送信して現在のコンテキストを圧縮します",
+  "chat.contextUsage.windowOverride.title": "一時ウィンドウ",
+  "chat.contextUsage.windowOverride.minus": "10K 減らす",
+  "chat.contextUsage.windowOverride.plus": "10K 増やす",
+  "chat.contextUsage.windowOverride.reset": "デフォルトに戻す",
+  "chat.contextUsage.windowOverride.invalid":
+    "1〜10000 の整数を入力してください（単位：千トークン）。",
+  "chat.contextUsage.windowOverride.active":
+    "一時的に調整済み；モデル変更または再起動で既定値に戻ります。",
+  "chat.contextUsage.windowOverride.description":
+    "この会話の以降のメッセージにのみ適用され、モデル設定には保存されません。",
+  "chat.contextUsage.windowOverride.unknown": "不明",
+  "chat.contextUsage.windowOverride.applyFailed":
+    "一時ウィンドウの調整に失敗しました。もう一度お試しください。",
   "tokenDebug.open": "トークンデバッグを開く",
   "tokenDebug.column.tps": "TPS（トークン/秒）",
   "tokenDebug.tpsDescription": "出力トークン数 ÷ 最初の出力トークンからリクエスト完了までの秒数",

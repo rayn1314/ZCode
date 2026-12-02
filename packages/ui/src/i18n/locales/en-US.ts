@@ -7226,6 +7226,19 @@ const enUS: Record<string, string> = {
   "chat.contextUsage.breakdown.mcpTools": "MCP tools",
   "chat.contextUsage.compress": "Compress",
   "chat.contextUsage.compressDescription": "Send {command} to compress the current context",
+  "chat.contextUsage.windowOverride.title": "Temporary window",
+  "chat.contextUsage.windowOverride.minus": "Decrease by 10K",
+  "chat.contextUsage.windowOverride.plus": "Increase by 10K",
+  "chat.contextUsage.windowOverride.reset": "Reset",
+  "chat.contextUsage.windowOverride.invalid":
+    "Enter an integer between 1 and 10000 (in thousands of tokens).",
+  "chat.contextUsage.windowOverride.active":
+    "Temporarily adjusted; reverts when the model changes or the app restarts.",
+  "chat.contextUsage.windowOverride.description":
+    "Applies only to this conversation's upcoming messages; does not modify model settings.",
+  "chat.contextUsage.windowOverride.unknown": "Unknown",
+  "chat.contextUsage.windowOverride.applyFailed":
+    "Failed to adjust the temporary window. Please try again.",
   "tokenDebug.open": "Open token debug",
   "tokenDebug.column.tps": "TPS (tokens/s)",
   "tokenDebug.tpsDescription":

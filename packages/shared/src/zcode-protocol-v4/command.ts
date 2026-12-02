@@ -369,6 +369,12 @@ export const commandPayloadSchemas = {
     model: z.string(),
     thought: z.string(),
   }),
+  // 会话级临时上下文窗口覆盖（spec: core/spec/session-context-window-override.md）。
+  // null = 恢复默认；窗口属于会话运行态（不落盘、不写模型设置），切模型或进程重启即失效。
+  // 边界只防误输，不是模型真实上限声明。
+  setContextWindowOverride: z.object({
+    windowTokens: z.number().int().min(1_000).max(10_000_000).nullable(),
+  }),
   // additive（冻结面按黄金测试背书演进）：agent 协作模式切换。
   // 值域 = core CollaborationMode 的可切换子集（auto 非用户可切，不进 UI 命令面）。
   switchCollaborationMode: z.object({

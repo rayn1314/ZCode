@@ -113,6 +113,11 @@ export interface AgentRuntimeInternal
   modelRequestAdmission?: AgentRuntimeDeps["modelRequestAdmission"];
   sessionModelSelection: ModelSelection | undefined;
   /**
+   * 会话级临时上下文窗口覆盖（spec: session-context-window-override.md）。
+   * null = 未覆盖（窗口由模型配置推导）；进程内存态，不持久化，切模型即失效。
+   */
+  sessionContextWindowOverride: number | null;
+  /**
    * 会话级子智能体模型覆盖（spec: session-subagent-model-overrides.md）。
    * null = 本会话显式继承父模型、忽略环境级 profile；缺键 = 无会话覆盖。
    */
