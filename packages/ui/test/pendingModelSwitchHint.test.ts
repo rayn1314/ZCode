@@ -39,6 +39,19 @@ function userRow(rowId: number): ConversationRow {
   };
 }
 
+/** 引导消费后的 userInput 行：guided=true 且携带提交时的冻结选型（core userInputSubmittedConfig）。 */
+function guidedUserRow(
+  rowId: number,
+  selection: { providerId: string; modelId: string } | undefined,
+): ConversationRow {
+  return {
+    ...userRow(rowId),
+    text: "请继续",
+    guided: true,
+    ...(selection ? { modelSelection: selection } : {}),
+  };
+}
+
 describe("recordPendingModelSwitchHint", () => {
   it("记录切换前模型与目标模型", () => {
     const hint = recordPendingModelSwitchHint(null, {
@@ -164,6 +177,43 @@ describe("isPendingModelSwitchLanded", () => {
 
   it("普通用户消息行不触发清除（切换未落定前的新轮不属于清除条件）", () => {
     expect(isPendingModelSwitchLanded(hint, [userRow(11), userRow(12)])).toBe(false);
+  });
+
+  it("引导消费后提交选型匹配的行视为落定（引导不产分隔条）", () => {
+    expect(
+      isPendingModelSwitchLanded(hint, [
+        userRow(9),
+        guidedUserRow(11, { providerId: "provider-b", modelId: "model-b" }),
+      ]),
+    ).toBe(true);
+  });
+
+  it("基线之前的引导行不触发清除", () => {
+    expect(
+      isPendingModelSwitchLanded(hint, [
+        guidedUserRow(5, { providerId: "provider-b", modelId: "model-b" }),
+      ]),
+    ).toBe(false);
+  });
+
+  it("引导提交的是旧模型（排队时冻结）时提示保留——引导实际没用新模型", () => {
+    expect(
+      isPendingModelSwitchLanded(hint, [
+        guidedUserRow(11, { providerId: "provider-a", modelId: "model-a" }),
+      ]),
+    ).toBe(false);
+    expect(isPendingModelSwitchLanded(hint, [guidedUserRow(11, undefined)])).toBe(false);
+  });
+
+  it("非引导的普通行即便带匹配选型也不触发清除", () => {
+    expect(
+      isPendingModelSwitchLanded(hint, [
+        {
+          ...userRow(11),
+          modelSelection: { providerId: "provider-b", modelId: "model-b" },
+        },
+      ]),
+    ).toBe(false);
   });
 
   it("没有提示或空窗口时为 false", () => {

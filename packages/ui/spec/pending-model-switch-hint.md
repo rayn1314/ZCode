@@ -3,9 +3,7 @@
 - 主责包：`packages/ui`
 - 跨包影响：无协议改动。事实源复用 core runtime 既有的 `pendingModelChangeTimeline`
   （`apps/zcode-cli/packages/core/src/runtime/methods/timeline-persistence.ts`），
-  UI 只镜像状态，不新增命令与快照字段。
-
-## 背景与问题
+  UI 只镜像状态，不新增命令与快照字段。## 背景与问题
 
 会话内切换模型有两条既有可见通道，但都发生在「切换」之后：
 
@@ -29,9 +27,18 @@ B→C 的链式切换中，原模型 A 更是完全不可见。
 2. **链式语义对齐 runtime。** `recordPendingModelChange` 用 `existing?.fromModel ?? input.fromModel`
    保留第一次切换前的 from；UI 的 `recordPendingModelSwitchHint` 采用相同规则：
    A→B→C 只把目标更新为 C，撤回永远回到 A。
-3. **落定的唯一判据是分隔条出现。** 清除条件 = 行窗口里出现 `rowId > baselineRowId`
-   且 `toProvider/toModel` 与提示目标一致的分隔条（`isPendingModelSwitchLanded`）。
-   普通用户消息行、基线之前的旧分隔条、切到其它模型的分隔条都不触发清除。
+3. **落定判据 = 实际生效模型的事实行，且不早于发出。** 两条互斥路径：
+   - 正常 sendText：runtime 在新轮开头把 pending 落成 `modelChange` 分隔条；
+     清除条件为 `rowId > baselineRowId` 且 `toProvider/toModel` 与提示目标一致
+     （`isPendingModelSwitchLanded`）。普通用户消息行、基线之前的旧分隔条、
+     切到其它模型的分隔条都不触发清除。
+   - 引导（`guideQueueItem`，12-04 修复）：core 不产生 `TurnStarted`、不落
+     `modelChange` 分隔条，但引导被消费后写出的 `userInput` 行带
+     `guided: true` 与提交时的冻结 `modelSelection`（`userInputSubmittedConfig`），
+     且 `applySubmissionExecutionState` 会按它 `acceptSubmissionModelSelection` +
+     `emitModelSelected`——这是引导实际生效模型的权威展示事实。清除条件为
+     `rowId > baselineRowId`、`guided === true` 且 `modelSelection` 匹配目标。
+     排队时冻结旧模型的引导不会匹配，提示正确保留。
 4. **撤回 = 另一个 `switchModelConfig`。** 点击撤回走同一 `handleSelectModel` 链把会话
    模型切回 from（携带切换前档位；缺省时由模型目录补默认档），成功后再经链式记录
    （to == from）自行清空提示。撤回不弹「已从 B 切换至 A」toast
@@ -41,16 +48,18 @@ B→C 的链式切换中，原模型 A 更是完全不可见。
 
 ## 行为
 
-| 事件                                                      | 行为                                                                                                                                                   |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 已有会话中用户选中新模型，`switchModelConfig` ACK 成功    | 记录提示：`from` = ACK 前冻结的 `snapshot.config.modelSelection`（投影含档位），`to` = 新选型；输入框上方显示「新消息将切换为模型 {toLabel}」+「撤回」 |
-| 连续选中另一个模型                                        | `from` 不变，`to` 更新；提示跟随最新目标                                                                                                               |
-| 用户选回原模型 / 目标等于首个 from                        | 提示消失（与 runtime pending 清除一致）                                                                                                                |
-| 下一轮 turn 落 `modelChange` 分隔条（目标一致、基线之后） | 提示消失（切换已落定，分隔线接管告知职责）                                                                                                             |
-| 自动 fallback（`origin: registryFallback`）到其它模型     | 提示消失（会话选型已被 runtime 改写，旧提示失效）                                                                                                      |
-| 切换失败（ACK 拒绝 / 抛错）                               | 不记录提示；提示维持旧值（若有）；沿用既有失败 toast                                                                                                   |
-| 点击撤回                                                  | 切回 from；成功后提示消失；失败保留提示并沿用 `switchFailed` toast                                                                                     |
-| 会话身份切换                                              | 提示按会话重置，不跨会话复用                                                                                                                           |
+| 事件                                                          | 行为                                                                                                                                                   |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 已有会话中用户选中新模型，`switchModelConfig` ACK 成功        | 记录提示：`from` = ACK 前冻结的 `snapshot.config.modelSelection`（投影含档位），`to` = 新选型；输入框上方显示「新消息将切换为模型 {toLabel}」+「撤回」 |
+| 连续选中另一个模型                                            | `from` 不变，`to` 更新；提示跟随最新目标                                                                                                               |
+| 用户选回原模型 / 目标等于首个 from                            | 提示消失（与 runtime pending 清除一致）                                                                                                                |
+| 下一轮 sendText 落 `modelChange` 分隔条（目标一致、基线之后） | 提示消失（切换已落定，分隔线接管告知职责）                                                                                                             |
+| 引导消息被消费，写出 `guided` 行且提交选型与目标一致          | 提示消失（引导实际生效于新模型；引导路径不落分隔条，靠 `guided` 行裁决）                                                                               |
+| 引导冻结的是旧模型（排队时选型），或引导行不带选型            | 提示保留（引导实际没用新模型，弱提示继续有效）                                                                                                         |
+| 自动 fallback（`origin: registryFallback`）到其它模型         | 提示消失（会话选型已被 runtime 改写，旧提示失效）                                                                                                      |
+| 切换失败（ACK 拒绝 / 抛错）                                   | 不记录提示；提示维持旧值（若有）；沿用既有失败 toast                                                                                                   |
+| 点击撤回                                                      | 切回 from；成功后提示消失；失败保留提示并沿用 `switchFailed` toast                                                                                     |
+| 会话身份切换                                                  | 提示按会话重置，不跨会话复用                                                                                                                           |
 
 ## 所有权与不变式
 

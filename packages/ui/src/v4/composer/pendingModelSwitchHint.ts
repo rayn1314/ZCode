@@ -50,21 +50,34 @@ export function recordPendingModelSwitchHint(
 }
 
 /**
- * 切换落定的渲染端证据：runtime 已把 modelChange 分隔条写进新轮。
- * 只认基线之后、目标身份完全匹配的分隔条——冷历史里的旧切换记录或切到别的模型的
- * 标记都不能误清当前提示。
+ * 切换落定的渲染端证据，两条互斥路径：
+ * 1. 正常 sendText：runtime 在新轮开头把 pending 落成 modelChange 分隔条；
+ * 2. 引导（guideQueueItem）：不产生 TurnStarted、不落分隔条，但被消费的
+ *    userInput 行带 `guided: true` 和提交时的 modelSelection——它是引导实际
+ *    生效模型的权威展示事实（core `applySubmissionExecutionState` 会按它
+ *    `acceptSubmissionModelSelection` 并 `emitModelSelected`）。
+ * 两条都只认基线之后、目标身份完全匹配的行；冷历史旧切换、切到别的模型、
+ * 排队时冻结旧模型的引导都不触发清除。
  */
 export function isPendingModelSwitchLanded(
   hint: PendingModelSwitchHintState | null,
   window: readonly ConversationRow[] | undefined,
 ): boolean {
   if (!hint || !window || window.length === 0) return false;
-  return window.some(
-    (row) =>
-      row.kind === "timelineMarker" &&
-      row.marker.type === "modelChange" &&
-      row.marker.toProvider === hint.to.provider &&
-      row.marker.toModel === hint.to.model &&
-      row.rowId > hint.baselineRowId,
-  );
+  return window.some((row) => {
+    if (row.rowId <= hint.baselineRowId) return false;
+    if (row.kind === "timelineMarker") {
+      return (
+        row.marker.type === "modelChange" &&
+        row.marker.toProvider === hint.to.provider &&
+        row.marker.toModel === hint.to.model
+      );
+    }
+    return (
+      row.kind === "userInput" &&
+      row.guided === true &&
+      row.modelSelection?.providerId === hint.to.provider &&
+      row.modelSelection?.modelId === hint.to.model
+    );
+  });
 }
