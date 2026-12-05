@@ -38,12 +38,16 @@ import {
   V4_NOTIFICATIONS,
 } from "@zcode/shared/zcode-protocol-v4";
 import {
+  DEFAULT_SESSION_RESIDENT_HEAP_PRESSURE_RATIO,
+  DEFAULT_SESSION_RESIDENT_HEAP_RELEASE_RATIO,
   DEFAULT_SESSION_RESIDENT_HIGH_WATER_COUNT,
   DEFAULT_SESSION_RESIDENT_IDLE_TIMEOUT_MS,
   DEFAULT_SESSION_RESIDENT_TARGET_COUNT,
   SessionResidentPool,
   type SessionDeactivationDecision,
+  type SessionResidentHeapPressureReport,
   type SessionResidencyFacts,
+  type SessionResidentPoolHeapSampler,
   type SessionResidentPoolOptions,
   type SessionResidentPoolHost,
 } from "../src/zcode-protocol/session-resident-pool.js";
@@ -503,22 +507,25 @@ describe("SessionResidentPool", () => {
     expect(sessionIds(fake.deactivated)).toEqual(["sess-1"]);
   });
 
-  it("无显式 sessionId 的进程级 operation lease 也阻止跨 session 回收", async () => {
+  it("无 sessionId 的进程级 lease 不再冻结其它会话的回收", async () => {
     const fake = makeFakeHost();
+    const clock = createTestClock(0);
     fake.sessions.set("sess-other", idleFacts());
     const pool = makePool(fake, {
-      highWaterCount: 0,
-      idleTimeoutMs: 1_000,
-      targetCount: 0,
+      highWaterCount: 16,
+      idleTimeoutMs: 100,
+      now: clock.now,
+      targetCount: 8,
     });
+    // 进程级租约（无 sessionId）不再让整池收敛停摆：它不指向任何会话，也就保护不了任何会话。
     const release = await pool.acquireOperation();
-
     pool.rebalance();
-    expect(fake.sessions.has("sess-other")).toBe(true);
-
-    release();
+    clock.advance(100);
+    pool.rebalance();
     await pool.waitForDeactivation("sess-other");
+
     expect(sessionIds(fake.deactivated)).toEqual(["sess-other"]);
+    release();
   });
 
   it("候选排序后执行前重读 fresh facts，受保护旧候选被跳过", async () => {
@@ -625,6 +632,250 @@ describe("SessionResidentPool", () => {
 
     expect(fake.errors).toHaveLength(1);
     expect((fake.errors[0]!.error as Error).message).toBe("sync boom");
+  });
+});
+
+// ── 堆压力回收（spec: packages/bootstrap/spec/session-resident-pool-heap-pressure.md）─────
+
+interface FakeHeapSampler extends SessionResidentPoolHeapSampler {
+  calls: number;
+  ratio: number | null;
+}
+
+function createFakeHeapSampler(ratio: number | null = 0.9): FakeHeapSampler {
+  return {
+    calls: 0,
+    ratio,
+    sampleHeapUsage() {
+      this.calls += 1;
+      if (this.ratio === null) return null;
+      return {
+        heapLimitBytes: 1_000,
+        heapUsedBytes: Math.round(this.ratio * 1_000),
+        usageRatio: this.ratio,
+      };
+    },
+  };
+}
+
+describe("SessionResidentPool 堆压力回收", () => {
+  it("默认阈值与滞回参数固定为 0.85 / 0.75", () => {
+    expect(DEFAULT_SESSION_RESIDENT_HEAP_PRESSURE_RATIO).toBe(0.85);
+    expect(DEFAULT_SESSION_RESIDENT_HEAP_RELEASE_RATIO).toBe(0.75);
+  });
+
+  it.each([
+    [{ heapPressureRatio: 1.2 }, "heapPressureRatio"],
+    [{ heapPressureRatio: 0 }, "heapPressureRatio"],
+    [{ heapPressureRatio: 0.5, heapReleaseRatio: 0.6 }, "heapReleaseRatio"],
+    [{ heapSampleIntervalMs: -1 }, "heapSampleIntervalMs"],
+  ] as const)("拒绝非法堆压力参数：%o", (options, expectedField) => {
+    expect(() => makePool(makeFakeHost(), options)).toThrow(expectedField);
+  });
+
+  it("堆占用低于压力阈值时保持 idle TTL 语义，并按 30s 节流采样", async () => {
+    const fake = makeFakeHost();
+    const clock = createTestClock(1_000);
+    const sampler = createFakeHeapSampler(0.5);
+    fake.sessions.set("sess-idle", idleFacts());
+    const pool = makePool(fake, {
+      heapSampler: sampler,
+      highWaterCount: 16,
+      idleTimeoutMs: 100,
+      now: clock.now,
+      targetCount: 8,
+    });
+
+    pool.rebalance();
+    clock.advance(99);
+    pool.rebalance();
+    expect(fake.sessions.has("sess-idle")).toBe(true);
+
+    clock.advance(1);
+    pool.rebalance();
+    await pool.waitForDeactivation("sess-idle");
+
+    expect(sessionIds(fake.deactivated)).toEqual(["sess-idle"]);
+    expect(fake.deactivated[0]?.decision.reason).toBe("idle_timeout");
+    expect(fake.deactivated[0]?.decision.heap).toBeUndefined();
+    // 三次 rebalance 间隔都小于默认 30s：只采样一次。
+    expect(sampler.calls).toBe(1);
+  });
+
+  it("越过压力阈值时忽略 idle TTL，按 LRU 回收到 target", async () => {
+    const fake = makeFakeHost();
+    const clock = createTestClock(0);
+    const entries = [
+      ["sess-1", 100],
+      ["sess-2", 200],
+      ["sess-3", 300],
+      ["sess-4", 400],
+      ["sess-5", 500],
+    ] as const;
+    for (const [sessionId, lastActivityAt] of entries) {
+      fake.sessions.set(sessionId, idleFacts({ lastActivityAt }));
+    }
+    const pool = makePool(fake, {
+      heapSampler: createFakeHeapSampler(0.9),
+      highWaterCount: 6,
+      idleTimeoutMs: 30 * 60 * 1_000,
+      now: clock.now,
+      targetCount: 3,
+    });
+
+    pool.rebalance();
+    await waitForAll(pool, ["sess-1", "sess-2"]);
+
+    expect(sessionIds(fake.deactivated)).toEqual(["sess-1", "sess-2"]);
+    expect(fake.deactivated.every((entry) => entry.decision.reason === "heap_pressure_lru")).toBe(
+      true,
+    );
+    expect(fake.deactivated[0]?.decision.heap?.usageRatio).toBeCloseTo(0.9);
+    expect([...fake.sessions.keys()]).toEqual(["sess-3", "sess-4", "sess-5"]);
+  });
+
+  it("压力下保护判据全部生效，根据保护原因分布上报取证报告", async () => {
+    const fake = makeFakeHost();
+    const clock = createTestClock(0);
+    const reports: SessionResidentHeapPressureReport[] = [];
+    fake.host.onHeapPressureBlocked = (report) => reports.push(report);
+    fake.sessions.set("sess-subscribers", idleFacts({ hasSubscribers: true }));
+    fake.sessions.set("sess-work", idleFacts({ hasResidencyBlockingWork: true }));
+    fake.sessions.set("sess-interaction", idleFacts({ hasPendingInteractions: true }));
+    fake.sessions.set("sess-queue", idleFacts({ hasQueuedCommands: true }));
+    fake.sessions.set("sess-legacy", idleFacts({ hasLegacySubscriber: true }));
+    fake.sessions.set("sess-parent", idleFacts({ hasResidentChildren: true }));
+    fake.sessions.set("sess-draft", idleFacts({ persisted: false }));
+    fake.sessions.set("sess-leased", idleFacts());
+    const pool = makePool(fake, {
+      heapSampler: createFakeHeapSampler(0.95),
+      highWaterCount: 16,
+      idleTimeoutMs: 0,
+      now: clock.now,
+      targetCount: 0,
+    });
+    const release = await pool.acquireOperation("sess-leased");
+
+    pool.rebalance();
+    await Promise.resolve();
+
+    expect(fake.deactivated).toEqual([]);
+    expect(fake.sessions.size).toBe(8);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.residentCount).toBe(8);
+    expect(reports[0]?.heapUsageRatio).toBeCloseTo(0.95);
+    expect(reports[0]?.protectedCounts).toMatchObject({
+      deactivation_in_flight: 0,
+      legacy_subscriber: 1,
+      operation_lease: 1,
+      pending_interaction: 1,
+      queued_command: 1,
+      resident_child: 1,
+      residency_blocking_work: 1,
+      subscribers: 1,
+      unpersisted: 1,
+    });
+    release();
+  });
+
+  it("压力解除按滞回阈值判断：中间区仍按压力回收，回落后恢复 TTL", async () => {
+    const fake = makeFakeHost();
+    const clock = createTestClock(0);
+    const sampler = createFakeHeapSampler(0.9);
+    for (const [sessionId, lastActivityAt] of [
+      ["sess-1", 1],
+      ["sess-2", 2],
+      ["sess-3", 3],
+      ["sess-4", 4],
+      ["sess-5", 5],
+    ] as const) {
+      fake.sessions.set(sessionId, idleFacts({ lastActivityAt }));
+    }
+    const pool = makePool(fake, {
+      // 每次 rebalance 都采样，测试按步切换占用比验证滞回。
+      heapSampleIntervalMs: 0,
+      heapSampler: sampler,
+      highWaterCount: 16,
+      idleTimeoutMs: 1_000,
+      now: clock.now,
+      targetCount: 3,
+    });
+
+    pool.rebalance(); // 0.9 → 压力：5 个收到 3 个。
+    await waitForAll(pool, ["sess-1", "sess-2"]);
+    expect(sessionIds(fake.deactivated)).toEqual(["sess-1", "sess-2"]);
+
+    // 0.8 位于进入/解除阈值之间：保持压力语义，忽略 TTL 继续收到 target。
+    sampler.ratio = 0.8;
+    fake.sessions.set("sess-new-1", idleFacts({ lastActivityAt: 1_000 }));
+    fake.sessions.set("sess-new-2", idleFacts({ lastActivityAt: 1_001 }));
+    pool.rebalance();
+    await waitForAll(pool, ["sess-3", "sess-4"]);
+    expect(sessionIds(fake.deactivated)).toEqual(["sess-1", "sess-2", "sess-3", "sess-4"]);
+    expect([...fake.sessions.keys()].sort()).toEqual(["sess-5", "sess-new-1", "sess-new-2"]);
+
+    // 0.7 低于解除阈值：恢复 idle TTL，刚出现的会话不会因压力被提前回收。
+    sampler.ratio = 0.7;
+    fake.sessions.set("sess-6", idleFacts({ lastActivityAt: 2_000 }));
+    fake.sessions.set("sess-7", idleFacts({ lastActivityAt: 2_001 }));
+    pool.rebalance();
+    clock.advance(999);
+    pool.rebalance();
+    expect(fake.sessions.has("sess-6")).toBe(true);
+    expect(fake.sessions.has("sess-7")).toBe(true);
+
+    clock.advance(1);
+    pool.rebalance();
+    await waitForAll(pool, ["sess-6", "sess-7"]);
+    expect(fake.deactivated.at(-1)?.decision.reason).toBe("idle_timeout");
+  });
+
+  it("有长操作时其它会话仍按 TTL 回收（全局阻断已消除）", async () => {
+    const fake = makeFakeHost();
+    const clock = createTestClock(0);
+    fake.sessions.set("sess-long", idleFacts());
+    fake.sessions.set("sess-other", idleFacts());
+    const pool = makePool(fake, {
+      highWaterCount: 16,
+      idleTimeoutMs: 100,
+      now: clock.now,
+      targetCount: 8,
+    });
+    // 修复前 activeOperationCount > 0 会让整个 rebalance 直接 return，
+    // 一条跨多轮的长操作就能冻结全进程回收。
+    const release = await pool.acquireOperation("sess-long");
+    pool.rebalance();
+    clock.advance(100);
+    pool.rebalance();
+    await pool.waitForDeactivation("sess-other");
+
+    expect(sessionIds(fake.deactivated)).toEqual(["sess-other"]);
+    expect(fake.sessions.has("sess-long")).toBe(true);
+    release();
+  });
+
+  it("采样器抛错时按无压力继续 TTL 回收", async () => {
+    const fake = makeFakeHost();
+    const clock = createTestClock(0);
+    fake.sessions.set("sess-idle", idleFacts());
+    const pool = makePool(fake, {
+      heapSampler: {
+        sampleHeapUsage() {
+          throw new Error("v8 unavailable");
+        },
+      },
+      highWaterCount: 16,
+      idleTimeoutMs: 100,
+      now: clock.now,
+      targetCount: 8,
+    });
+
+    pool.rebalance();
+    clock.advance(100);
+    pool.rebalance();
+    await pool.waitForDeactivation("sess-idle");
+
+    expect(sessionIds(fake.deactivated)).toEqual(["sess-idle"]);
   });
 });
 

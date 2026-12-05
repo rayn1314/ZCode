@@ -315,6 +315,29 @@ export function createSessionResidentPoolHost(
         sessionId,
       });
     },
+    // 堆压力下一条都没回收时的取证日志：事故里进程静默 OOM 后，日志必须能回答
+    // 「为什么没回收」。blockedBy* 是各保护判据的命中会话数，同一会话可命中多条。
+    onHeapPressureBlocked: (report) => {
+      context.logger?.warn("Session resident pool cannot reclaim under heap pressure", {
+        event: "zcode_protocol.session.resident_heap_pressure_blocked",
+        blockedByDeactivationInFlight: report.protectedCounts.deactivation_in_flight,
+        blockedByLegacySubscriber: report.protectedCounts.legacy_subscriber,
+        blockedByOperationLease: report.protectedCounts.operation_lease,
+        blockedByPendingInteractions: report.protectedCounts.pending_interaction,
+        blockedByQueuedCommands: report.protectedCounts.queued_command,
+        blockedByResidentChildren: report.protectedCounts.resident_child,
+        blockedByResidencyBlockingWork: report.protectedCounts.residency_blocking_work,
+        blockedBySubscribers: report.protectedCounts.subscribers,
+        blockedByUnpersisted: report.protectedCounts.unpersisted,
+        capResidentCount: report.capResidentCount,
+        heapLimitBytes: report.heapLimitBytes,
+        heapUsageRatio: report.heapUsageRatio,
+        heapUsedBytes: report.heapUsedBytes,
+        highWaterCount: report.highWaterCount,
+        residentCount: report.residentCount,
+        targetCount: report.targetCount,
+      });
+    },
     onError: (sessionId, error, decision) => {
       context.logger?.warn("Session resident deactivation failed", {
         ...deactivationLogContext(decision),
@@ -336,6 +359,14 @@ function deactivationLogContext(
     reason: decision.reason,
     residentCountBefore: decision.residentCountBefore,
     targetCount: decision.targetCount,
+    // 只有 heap_pressure_lru 带采样值；带上后可以把「哪次回收、当时堆多满」对上。
+    ...(decision.heap
+      ? {
+          heapLimitBytes: decision.heap.heapLimitBytes,
+          heapUsageRatio: decision.heap.usageRatio,
+          heapUsedBytes: decision.heap.heapUsedBytes,
+        }
+      : {}),
   };
 }
 
