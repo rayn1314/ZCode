@@ -16,7 +16,10 @@ afterEach(async () => {
 });
 
 describe("永久删除迁移兼容", () => {
-  const migrationId = "0025_session_permanent_deletion";
+  // 合入上游后永久删除迁移从 0025 顺延为 0027（本 fork 的 0025/0026 已被占用）；
+  // 校验和对应仍是同一条已发布 SQL。
+  const migrationId = "0027_session_permanent_deletion";
+  const BOOT_IDENTITY_MIGRATION_ID = "0029_session_runtime_presence_boot_identity";
   // 固定已发布 SQL 的摘要，防止测试夹具随实现一起变化而漏掉旧库 checksum 不兼容。
   const publishedChecksum = "608f3ea3aad458679a4b377968413575749f2231c88133765a088564fc20691e";
 
@@ -68,7 +71,7 @@ describe("永久删除迁移兼容", () => {
           values('message','kept',1,1,'{"text":"保留正文"}');
         insert into session_purge values('deleting','deleting','operation','["artifact"]','/work/example',null,'deleting');
         insert into session_purge values('deleted','deleted','operation','[]','/work/example',null,'deleted');
-        insert into session_runtime_presence values('kept','owner',123);
+        insert into session_runtime_presence(session_id,owner_id,process_id) values('kept','owner',123);
       `);
       return { db, options };
     } catch (error) {
@@ -122,15 +125,20 @@ describe("永久删除迁移兼容", () => {
         }
       }
       db.prepare("delete from schema_migration where id=?").run(migrationId);
+      // 0027 的建表 SQL 是历史 SQL，不包含后来 0029 追加的列。若本用例把 presence 表一起
+      // 删掉，重跑 0027 会重建旧结构，必须同时撤销 0029 的账本让它重新补列。
+      const droppedPresence = keep !== null && !keep.includes("session_runtime_presence");
+      if (droppedPresence)
+        db.prepare("delete from schema_migration where id=?").run(BOOT_IDENTITY_MIGRATION_ID);
       const emptyHash = createHash("sha256").update("[]").digest("hex");
       const expectedContents = {
         session_purge: emptyHash,
         session_runtime_presence: emptyHash,
         ...contentHashes(db),
       };
-      expect((await sqliteMigrations.migrate(db, SQLITE_MIGRATIONS, options)).applied).toEqual([
-        migrationId,
-      ]);
+      expect((await sqliteMigrations.migrate(db, SQLITE_MIGRATIONS, options)).applied).toEqual(
+        droppedPresence ? [migrationId, BOOT_IDENTITY_MIGRATION_ID] : [migrationId],
+      );
       expect(schema()).toEqual(expectedSchema);
       expect(contentHashes(db)).toEqual(expectedContents);
       expect(
@@ -140,7 +148,9 @@ describe("永久删除迁移兼容", () => {
         "insert or ignore into session_purge values('deleted','deleted','operation','[]','/work/example',null,'deleted')",
       );
       expect(() =>
-        db.exec("insert into session_runtime_presence values('deleted','owner',123)"),
+        db.exec(
+          "insert into session_runtime_presence(session_id,owner_id,process_id) values('deleted','owner',123)",
+        ),
       ).toThrow("session-data.deleting");
       expect(() =>
         db.exec(

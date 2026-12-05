@@ -208,6 +208,12 @@ export interface SessionCreatedPayload {
 export interface SessionResumedPayload {
   directory: string;
   interruptedToolCount: number;
+  /**
+   * 上一轮没走完（最后一条 assistant 缺完成时间，或最后一轮仍有未完成工具）。
+   * 冷恢复会据此补写 `process_crash` 边界标记，但**不会**自动重放被打断的回合。
+   * 可选：旧事件没有该字段，消费者按 false 解释。
+   */
+  interruptedTurn?: boolean;
   messageCount: number;
   partCount: number;
   recoveredCompactTimelineCount?: number;

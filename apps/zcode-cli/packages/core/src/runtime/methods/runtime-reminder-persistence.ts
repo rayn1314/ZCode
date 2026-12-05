@@ -14,6 +14,7 @@ import {
 import {
   INTERRUPT_MARKER_SOURCE,
   OUTPUT_TOKEN_CONTINUATION_SOURCE,
+  PROCESS_CRASH_MARKER_SOURCE,
   isRuntimeAttachmentEntry,
   type RuntimeMessageEntry,
   type RuntimeMessageMetadata,
@@ -23,6 +24,7 @@ import type { AgentRuntimeInternal } from "../internal.js";
 /** 普通 user 文本的隐藏记录：正文是消息原文，不是 system-reminder 附件。 */
 const PLAIN_TEXT_REMINDER_SOURCES: ReadonlySet<string> = new Set([
   INTERRUPT_MARKER_SOURCE,
+  PROCESS_CRASH_MARKER_SOURCE,
   OUTPUT_TOKEN_CONTINUATION_SOURCE,
 ]);
 

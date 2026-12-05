@@ -1,6 +1,7 @@
 import { parseRuntimeInputPresentation } from "@zcode/contracts";
 import {
   INTERRUPT_MARKER_SOURCE,
+  PROCESS_CRASH_MARKER_SOURCE,
   isKnownSystemReminderSource,
   isRuntimeAttachmentEntry,
   type RuntimeMessageEntry,
@@ -88,7 +89,13 @@ export function isUserInputMessage(entry: RuntimeMessageEntry): boolean {
   // compact summary 是普通 user 消息，前一条 user 文本同样以换行结尾。
   // 按 compactBoundary 判断，不按来源：summary 与旧的后台通知都用 legacy_synthetic。
   if (entry.metadata?.compactBoundary) return true;
-  if (entry.metadata?.source === INTERRUPT_MARKER_SOURCE) return true;
+  // 崩溃边界标记与 interrupt marker 同形：普通 user 文本，参与相邻 user 的换行规则。
+  if (
+    entry.metadata?.source === INTERRUPT_MARKER_SOURCE ||
+    entry.metadata?.source === PROCESS_CRASH_MARKER_SOURCE
+  ) {
+    return true;
+  }
   return isCanonicalRealUser(entry) || isPresentedInput(entry);
 }
 

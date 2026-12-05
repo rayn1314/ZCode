@@ -78,6 +78,9 @@ export type RuntimeMessageSource =
   | "shared_context"
   // 用户停止本轮后追加的普通 user 文本标记，按用户输入参与相邻 user 的换行规则。
   | "interrupt_marker"
+  // 冷恢复时发现上一轮没走完（宿主进程崩溃）补写的普通 user 文本标记；与 interrupt_marker
+  // 共用持久化/隐藏提醒形态，但来源可区分：模型能知道不是用户主动停止的。
+  | "process_crash"
   // 输出达到上限后追加的 Continue 提示：普通 user 文本，按隐藏提醒记录持久化，不算用户输入。
   | "output_token_continuation"
   | "real_user"
@@ -88,6 +91,12 @@ export type RuntimeMessageSource =
  * 冷恢复与 Memory 计数按它识别标记，统一用这个常量比较。
  */
 export const INTERRUPT_MARKER_SOURCE = "interrupt_marker" satisfies RuntimeMessageSource;
+
+/**
+ * 崩溃边界标记的 source：上一轮因宿主进程崩溃没走完，冷恢复补写。
+ * 与用户取消分开记录，外部看护 / 统计可以只认「用户主动取消」。
+ */
+export const PROCESS_CRASH_MARKER_SOURCE = "process_crash" satisfies RuntimeMessageSource;
 
 /** Continue 提示的 source；持久化与冷恢复按它识别，用法同 INTERRUPT_MARKER_SOURCE。 */
 export const OUTPUT_TOKEN_CONTINUATION_SOURCE =

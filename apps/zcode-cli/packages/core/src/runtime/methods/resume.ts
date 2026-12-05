@@ -28,6 +28,11 @@ import type {
   ToolSchedule,
 } from "../deps.js";
 import { getLatestActiveSessionMessageId, isHiddenReminderMessage } from "../helpers/index.js";
+import {
+  INTERRUPT_MARKER_SOURCE,
+  PROCESS_CRASH_MARKER_SOURCE,
+} from "../../agent/message-history.js";
+import { appendProcessCrashMarker } from "./interrupt-marker.js";
 import type { ResumeSessionOptions, ResumeSessionResult } from "../types.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { resetProjectMemoryRecall } from "../helpers/project-memory-recall.js";
@@ -333,11 +338,29 @@ export async function resumeFromStore(
   const resumedTarget = await this.readSessionTargetForContext(traceContext);
   this.injectTargetStateIntoMessageHistory(resumedTarget);
 
+  // 上一轮是否没走完（宿主进程崩溃），两条证据都取自 hydration 的同一套判定：
+  // 1) 最后一条 assistant 没有 time.completed —— 响应没走到结束就被进程死亡截断；
+  // 2) 最后一轮仍有未完成的 tool part —— hydration 已为它合成 INTERRUPTED_TOOL_RESULT。
+  // 这里只补一条边界标记，**绝不自动重放**被打断的回合：工具可能已经真正执行过
+  // （写文件、发请求、扣费），重放会重复副作用。交给模型看到标记后自行决定是否继续。
+  const interruptedTurn =
+    (latestAssistant !== undefined &&
+      "completed" in latestAssistant.info.time &&
+      latestAssistant.info.time.completed === undefined) ||
+    hydration.trailingInterruptedToolCount > 0;
+  // 去重/幂等：
+  // - 用户主动取消过的轮次已经有 interrupt_marker，不能把同一轮再标成崩溃；
+  // - 上一次 resume 已补过 process_crash 时，重复恢复只保留那一条。
+  if (interruptedTurn && !hasTrailingInterruptMarker(activeMessages)) {
+    await appendProcessCrashMarker(this, traceContext);
+  }
+
   const resumedEvent = this.createEvent(
     SessionEventType.SessionResumed,
     {
       directory: session.directory,
       interruptedToolCount: hydration.interruptedToolCount,
+      interruptedTurn,
       messageCount: hydration.messageCount,
       partCount: hydration.partCount,
       recoveredCompactTimelineCount,
@@ -397,6 +420,7 @@ export async function resumeFromStore(
     directory: session.directory,
     event: "session.resumed",
     interruptedToolCount: hydration.interruptedToolCount,
+    interruptedTurn,
     messageCount: hydration.messageCount,
     module: "core.runtime",
     partCount: hydration.partCount,
@@ -448,6 +472,32 @@ async function syncPersistedSessionTitleForResume(
     ),
     input.traceContext,
   );
+}
+
+/**
+ * 最后一轮（最后一条 assistant 之后）是否已有中断类标记。
+ *
+ * 用户取消时 `appendInterruptMarker` 就在被取消轮次末尾写了 `interrupt_marker`；
+ * 上一次崩溃恢复补写的 `process_crash` 也在同一位置。两者都说明「这一轮已经被标注过」，
+ * 不再重复写崩溃标记——既避免把用户主动取消误报成崩溃，也保证重复 resume 幂等。
+ *
+ * 只看最后一条 assistant 之后：更早轮次的标记属于更早的回合，不构成本轮的去重依据。
+ */
+function hasTrailingInterruptMarker(messages: readonly MessageWithParts[]): boolean {
+  const lastAssistantIndex = messages.findLastIndex((message) => message.info.role === "assistant");
+  return messages.slice(lastAssistantIndex + 1).some((message) => {
+    const metadata = message.info.metadata;
+    const runtimeMessage = metadata?.runtimeMessage;
+    const persistedSource =
+      runtimeMessage && typeof runtimeMessage === "object"
+        ? (runtimeMessage as Record<string, unknown>).source
+        : undefined;
+    const source =
+      message.info.semantics?.source ??
+      (typeof persistedSource === "string" ? persistedSource : undefined) ??
+      (typeof metadata?.source === "string" ? metadata.source : undefined);
+    return source === INTERRUPT_MARKER_SOURCE || source === PROCESS_CRASH_MARKER_SOURCE;
+  });
 }
 
 function hasRestoredTitleEvent(

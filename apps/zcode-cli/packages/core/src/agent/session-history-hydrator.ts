@@ -53,6 +53,7 @@ import {
   createRuntimeToolResultEntry,
   INTERRUPT_MARKER_SOURCE,
   OUTPUT_TOKEN_CONTINUATION_SOURCE,
+  PROCESS_CRASH_MARKER_SOURCE,
   isKnownSystemReminderSource,
   legacySyntheticRuntimeMetadata,
   realUserRuntimeMetadata,
@@ -72,11 +73,23 @@ import {
 import { compactActiveSessionMessages, isActiveCompactionBoundaryPart } from "./compact-session.js";
 import { filePartToContentBlock, projectPersistedToolMediaContent } from "./file-part-hydration.js";
 import { selectToolPartsForHistory } from "./tool-part-order.js";
-import { INTERRUPTED_TOOL_RESULT, interruptedSubagentToolResult } from "./interrupted-tool-result.js";
+import {
+  INTERRUPTED_TOOL_RESULT,
+  interruptedSubagentToolResult,
+} from "./interrupted-tool-result.js";
 
 export interface SessionHistoryHydrationResult {
   appliedMessageCount: number;
   interruptedToolCount: number;
+  /**
+   * 只统计「最后一个真实用户输入之后」的未完成工具数。
+   *
+   * 崩溃边界标记必须看最后一轮：`interruptedToolCount` 是全历史的累计值，早先被用户
+   * 取消的轮次也会留下未完成 part，用它判断「上一轮没走完」会把正常结束的会话误标成崩溃。
+   * 判定口径与 interruptedToolCount 相同（同一段 `addToolResultsFromParts` 产出），
+   * 不是第二套判据。
+   */
+  trailingInterruptedToolCount: number;
   messageCount: number;
   partCount: number;
 }
@@ -108,6 +121,7 @@ export async function hydrateMessageHistoryFromSession(input: {
   });
   let appliedMessageCount = 0,
     interruptedToolCount = 0,
+    trailingInterruptedToolCount = 0,
     partCount = 0;
 
   for (const message of activeMessages) {
@@ -144,6 +158,8 @@ export async function hydrateMessageHistoryFromSession(input: {
       entries.map((entry) => ({ ...entry, time }));
 
     if (message.info.role === "user") {
+      // 真实用户输入的边界重置「尾部未完成工具」计数：只保留最后一轮。
+      if (!message.info.synthetic && !message.info.summary) trailingInterruptedToolCount = 0;
       const sharedContextStatus =
         message.info.source === "shared_context" &&
         message.info.metadata &&
@@ -305,7 +321,9 @@ export async function hydrateMessageHistoryFromSession(input: {
         entries[deliveryIndex] = { ...entries[deliveryIndex]!, toolSearchDelivery: delivery };
       input.history.addEntries(timed(markRepaired(entries)));
       appliedMessageCount++;
-      interruptedToolCount += await addToolResultsFromParts(input, toolParts, time);
+      const orderedInterrupted = await addToolResultsFromParts(input, toolParts, time);
+      interruptedToolCount += orderedInterrupted;
+      trailingInterruptedToolCount += orderedInterrupted;
       continue;
     }
     // 服务端内置工具在流中按顺序落盘：工具 part 之前的 reasoning/text 属于同一轮。
@@ -379,12 +397,15 @@ export async function hydrateMessageHistoryFromSession(input: {
     );
     appliedMessageCount++;
 
-    interruptedToolCount += await addToolResultsFromParts(input, toolParts, time);
+    const legacyInterrupted = await addToolResultsFromParts(input, toolParts, time);
+    interruptedToolCount += legacyInterrupted;
+    trailingInterruptedToolCount += legacyInterrupted;
   }
 
   return {
     appliedMessageCount,
     interruptedToolCount,
+    trailingInterruptedToolCount,
     messageCount: activeMessages.length,
     partCount,
   };
@@ -815,7 +836,11 @@ function runtimeMessageMetadataFromPartMetadata(
   if (source === "real_user") {
     return realUserRuntimeMetadata();
   }
-  if (source === INTERRUPT_MARKER_SOURCE || source === OUTPUT_TOKEN_CONTINUATION_SOURCE) {
+  if (
+    source === INTERRUPT_MARKER_SOURCE ||
+    source === PROCESS_CRASH_MARKER_SOURCE ||
+    source === OUTPUT_TOKEN_CONTINUATION_SOURCE
+  ) {
     return { source };
   }
   if (source === "legacy_synthetic" || source === "tool_search_announcement") {

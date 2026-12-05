@@ -220,7 +220,7 @@ CREATE TABLE session_purge (
 CREATE TABLE session_runtime_presence (
         session_id text not null,
         owner_id text not null,
-        process_id integer not null,
+        process_id integer not null, boot_id text, pid_start_time text,
         primary key(session_id, owner_id)
       );
 

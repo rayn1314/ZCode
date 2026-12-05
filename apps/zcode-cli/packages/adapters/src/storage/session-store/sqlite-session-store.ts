@@ -99,6 +99,11 @@ import type {
   SqliteSessionStoreOptions,
 } from "./options.js";
 import { getDefaultSessionDbPath } from "./paths.js";
+import {
+  isPresenceRowLive,
+  readPresenceIdentity,
+  type PresenceIdentity,
+} from "./presence-liveness.js";
 import { maybeThrowStorageFsFault } from "../fs-fault-injection.js";
 import * as debugRepository from "./repositories/debug.js";
 import { createDwfJournalStore } from "./repositories/dwf-journal.js";
@@ -289,7 +294,11 @@ export class SqliteSessionStore
         dbPath,
         migrationOptions ?? { lockWaitTimeoutMs: startupLockTimeoutMs },
       );
-      return new SqliteSessionStore(db, dbPath, options, migration);
+      const store = new SqliteSessionStore(db, dbPath, options, migration);
+      // 必须在任何 owner 注册之前清扫：本进程此时还没有 presence 行，不会误删自己；
+      // 并发进程刚注册的行带有同一 boot_id + 自己的 starttime，会被判活保留。
+      store.sweepStaleSessionRuntimePresence();
+      return store;
     } catch (error) {
       try {
         db.close();
@@ -308,17 +317,28 @@ export class SqliteSessionStore
   }
 
   private readonly runtimeOwnerId = `${process.pid}:${randomUUID()}`;
+  /** 本进程的判活身份；进程存活期间不变，启动清扫与删除预检共用。 */
+  private readonly presenceIdentity: PresenceIdentity = readPresenceIdentity();
 
   async assertSessionNotDeleting(id: SessionId): Promise<void> {
     if (this.db.prepare("select 1 from session_purge where session_id=?").get(id))
       throw new Error("session-data.deleting");
   }
   async registerSessionRuntime(id: SessionId): Promise<void> {
+    // owner_id = pid:uuid 是「同一进程内的代次」身份，仍由它做主键去重；
+    // boot_id / pid_start_time 只用于判活，不参与冲突判定。
     this.db
       .prepare(
-        "insert or ignore into session_runtime_presence(session_id,owner_id,process_id) values(?,?,?)",
+        "insert or ignore into session_runtime_presence" +
+          "(session_id,owner_id,process_id,boot_id,pid_start_time) values(?,?,?,?,?)",
       )
-      .run(id, this.runtimeOwnerId, process.pid);
+      .run(
+        id,
+        this.runtimeOwnerId,
+        process.pid,
+        this.presenceIdentity.bootId ?? null,
+        this.presenceIdentity.pidStartTime ?? null,
+      );
   }
   async unregisterSessionRuntime(id: SessionId): Promise<void> {
     this.db
@@ -370,6 +390,38 @@ export class SqliteSessionStore
       .prepare("delete from session_runtime_presence where owner_id=?")
       .run(this.runtimeOwnerId);
     this.db.close();
+  }
+
+  /**
+   * 启动清扫陈旧的在线行。
+   *
+   * 进程被杀/崩溃时不会走 `close()`，旧行会永久残留。判活与删除预检共用
+   * `isPresenceRowLive`：跨 boot_id 的行一行不留；同 boot 内以 pid_start_time 识别
+   * pid 复用；非 Linux 或旧行证据不足时退化为 kill(pid, 0)（局限见该函数注释）。
+   *
+   * 不删本进程自己的行：`owner_id` 是 `pid:uuid`，同一 pid 的不同代次也是不同 owner；
+   * 并发注册的活进程行带同一 boot_id 与自己的 starttime，会被判活保留。
+   */
+  private sweepStaleSessionRuntimePresence(): void {
+    const rows = this.db
+      .prepare(
+        "select session_id,owner_id,process_id,boot_id,pid_start_time from session_runtime_presence",
+      )
+      .all() as Array<{
+      session_id: string;
+      owner_id: string;
+      process_id: number;
+      boot_id: string | null;
+      pid_start_time: string | null;
+    }>;
+    const remove = this.db.prepare(
+      "delete from session_runtime_presence where session_id=? and owner_id=?",
+    );
+    for (const row of rows) {
+      if (row.owner_id === this.runtimeOwnerId) continue;
+      if (isPresenceRowLive(row, this.presenceIdentity)) continue;
+      remove.run(row.session_id, row.owner_id);
+    }
   }
 
   private throwBeforeWrite(): void {
@@ -803,7 +855,10 @@ export class SqliteSessionStore
     return messageRepository.messages(this.db, input);
   }
 
-  async messageWindow(input: { sessionID: SessionId; limit: number }): Promise<SessionMessageSlice> {
+  async messageWindow(input: {
+    sessionID: SessionId;
+    limit: number;
+  }): Promise<SessionMessageSlice> {
     return messageRepository.messageWindow(this.db, input);
   }
 

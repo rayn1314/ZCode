@@ -947,6 +947,7 @@ describe("SQLite session store", () => {
       "0026_session_database_identity",
       "0027_session_permanent_deletion",
       "0028_dwf_run_parent_session_index",
+      "0029_session_runtime_presence_boot_identity",
     ];
 
     try {
@@ -989,6 +990,7 @@ describe("SQLite session store", () => {
         "0.16.9",
         "0.17.1",
         "0.17.3",
+        "0.18.1",
       ]);
 
       db.close();
@@ -1260,6 +1262,7 @@ describe("SQLite session store", () => {
         "0026_session_database_identity",
         "0027_session_permanent_deletion",
         "0028_dwf_run_parent_session_index",
+        "0029_session_runtime_presence_boot_identity",
       ]);
       store.close();
     } finally {

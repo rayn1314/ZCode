@@ -18,6 +18,7 @@ import {
 } from "@zcode/contracts";
 import { decodeSessionRow } from "../codecs.js";
 import { encodeJson } from "../json.js";
+import { isPresenceRowLive, readPresenceIdentity } from "../presence-liveness.js";
 import type { SessionRow } from "../rows.js";
 
 export function createSession(db: DatabaseSync, input: CreateSessionInput): SessionInfo {
@@ -598,29 +599,38 @@ export function inspectSessionDeletions(
           state.references.set(key, { sessionId: row.session_id, artifactId, referrers: [] });
       }
 
-  if (owners.size)
+  if (owners.size) {
+    // 判活与启动清扫共用同一判据（presence-liveness.ts）：boot_id 判跨开机，Linux 上
+    // pid_start_time 判 pid 复用。旧实现只看 process.kill(pid, 0)，重启后 pid 被复用会把
+    // 陈旧行当成活跃 owner，删除永远被 foreignRuntime 挡住。
+    const presenceIdentity = readPresenceIdentity();
     for (const row of db
-      .prepare("select session_id,owner_id,process_id from session_runtime_presence")
-      .all() as Array<{ session_id: string; owner_id: string; process_id: number }>) {
+      .prepare(
+        "select session_id,owner_id,process_id,boot_id,pid_start_time from session_runtime_presence",
+      )
+      .all() as Array<{
+      session_id: string;
+      owner_id: string;
+      process_id: number;
+      boot_id: string | null;
+      pid_start_time: string | null;
+    }>) {
       const states = owners.get(row.session_id);
       if (!states) continue;
       if (row.owner_id === ownerId) {
         for (const state of states) state.localRuntimeIds.push(row.session_id as SessionId);
         continue;
       }
-      let alive = true;
-      try {
-        process.kill(row.process_id, 0);
-      } catch (error) {
-        alive = (error as NodeJS.ErrnoException).code !== "ESRCH";
-      }
-      if (alive) for (const state of states) state.foreignRuntime = true;
-      else
+      if (!isPresenceRowLive(row, presenceIdentity)) {
         db.prepare("delete from session_runtime_presence where session_id=? and owner_id=?").run(
           row.session_id,
           row.owner_id,
         );
+        continue;
+      }
+      for (const state of states) state.foreignRuntime = true;
     }
+  }
 
   const admittedInput = db.prepare(
     "select 1 from session_input where session_id=? and status='admitted' limit 1",

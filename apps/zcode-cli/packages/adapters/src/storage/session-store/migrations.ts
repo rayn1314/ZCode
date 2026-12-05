@@ -1197,4 +1197,16 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
     // 追加迁移而不修改已发布 SQL，保留现有数据及 checksum。
     sql: `create index if not exists dwf_run_parent_session_idx on dwf_run(parent_session_id);`,
   },
+  {
+    // 会话在线表需要能识别 pid 复用：boot_id 区分「跨开机」，pid_start_time 区分同一
+    // 开机内被系统复用的 pid。旧行保持 null（由旧版本写入），启动清扫按无证据处理。
+    // 只加可空列，不改变主键与既有行语义；判据见 presence-liveness.ts。
+    id: "0029_session_runtime_presence_boot_identity",
+    appVersion: "0.18.1",
+    touchedTables: ["session_runtime_presence"],
+    sql: `
+      alter table session_runtime_presence add column boot_id text;
+      alter table session_runtime_presence add column pid_start_time text;
+    `,
+  },
 ];
