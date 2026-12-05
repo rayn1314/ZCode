@@ -5,7 +5,12 @@ import { access, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs
 import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { isPublicZCodeErrorCode, ZCODE_VERSION } from "@zcode/shared";
+import {
+  appendHeapLimitFlag,
+  isPublicZCodeErrorCode,
+  resolveCoreHeapBudget,
+  ZCODE_VERSION,
+} from "@zcode/shared";
 import { prepareServerCredentialFile } from "@zcode/shared/credential-security";
 import { SourceServerWorkspaceAliasRepo } from "@zcode/services/node";
 import {
@@ -529,8 +534,13 @@ async function runServe(
         const releaseWiring = runtimeRoot
           ? createReleaseAgentWiring(runtimeRoot, runtimeNode, inheritedEnv)
           : runtimeOptions.bundledAgentWiring;
+        // Core 的堆上限单独钉住：它不承载会话，但不能被 worker 的内存增长挤到 V8 默认上限
+        // （云机上该默认值被 cgroup 压到 2096MB）。fork 缺省继承父进程 execArgv，这里归一成
+        // 显式预算，保证「Supervisor 用什么起、Core 就用什么上限」不再取决于环境。
+        const coreHeap = resolveCoreHeapBudget(process.env);
         return fork(corePath, [String(generation)], {
           execPath: runtimeNode,
+          execArgv: appendHeapLimitFlag(process.execArgv, coreHeap.limitMb),
           env: {
             ...inheritedEnv,
             [SERVER_CREDENTIAL_FORMAT_ENV]: String(SERVER_CREDENTIAL_FORMAT),

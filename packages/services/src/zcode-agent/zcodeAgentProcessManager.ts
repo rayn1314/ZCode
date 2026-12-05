@@ -29,9 +29,15 @@ import {
   ZCODE_AGENT_RUNTIME,
   ZCODE_AGENT_PROVIDER,
   ZCODE_RUNTIME_ENV_KEY,
+  hasHeapLimitFlag,
+  isNodeRuntimeCommand,
+  prependHeapLimitFlag,
+  resolveAgentHeapBudget,
   resolveWorkspaceKey,
   resolveZCodeRuntimeEnv,
   sanitizeZCodeRuntimeEnv,
+  withNodeOptionsHeapLimit,
+  type HeapLimitSource,
 } from "@zcode/shared";
 import {
   findZCodeAgentRuntimeBinary,
@@ -56,6 +62,15 @@ export interface ZCodeAgentCommand {
   args?: string[];
   cwd?: string;
   env?: Record<string, string>;
+  /** 堆上限的实际注入通道，只用于启动诊断日志，不参与 spawn 语义。 */
+  heapBudget?: ZCodeAgentHeapBudgetFact;
+}
+
+export interface ZCodeAgentHeapBudgetFact {
+  limitMb: number;
+  source: HeapLimitSource;
+  /** argv=作为 CLI 旗标前置；node-options=原生二进制经 NODE_OPTIONS；preserved=调用方已显式配置。 */
+  channel: "argv" | "node-options" | "preserved";
 }
 
 export interface ZCodeAgentCommandResolverContext {
@@ -454,6 +469,51 @@ function resolveElectronRuntimeZCodeAgentCommand(
 }
 
 export function resolveDefaultZCodeAgentCommand(
+  context: ZCodeAgentCommandResolverContext,
+): ZCodeAgentCommand | null {
+  return applyAgentHeapBudget(resolveUnbudgetedZCodeAgentCommand(context));
+}
+
+/**
+ * 给 agent 启动命令钉住 V8 堆上限。
+ *
+ * 为什么在这里做单点：release wiring（ZCODE_AGENT_SERVER_COMMAND）、monorepo dev、桌面
+ * Electron Node 三条解析链最后都汇聚到 resolveDefaultZCodeAgentCommand，只改这一处就不会漏。
+ * 为什么不把旗标写进 ZCODE_AGENT_RUNTIME.spawnArgs：原生 SEA 二进制不解释 Node CLI 旗标，
+ * 会把 `--max-old-space-size=…` 当普通参数交给严格 parseArgs 直接报错退出（dynamic-workflow
+ * 侧已踩过同一坑），所以原生路径只走 NODE_OPTIONS。
+ *
+ * 堆上限是兜底而不是主要手段：闸门（子代理座位 10 / 常驻池 highWater 6）让峰值有上界，残留
+ * 状态的回收由运行时的内存压力回收负责。预算口径见 @zcode/shared 的 agent-heap-budget。
+ */
+function applyAgentHeapBudget(command: ZCodeAgentCommand | null): ZCodeAgentCommand | null {
+  if (!command) {
+    return null;
+  }
+  const budget = resolveAgentHeapBudget(process.env);
+  const args = command.args ?? [];
+  if (isNodeRuntimeCommand(command.command, process.execPath)) {
+    if (hasHeapLimitFlag(args)) {
+      return { ...command, heapBudget: { ...budget, channel: "preserved" } };
+    }
+    return {
+      ...command,
+      args: prependHeapLimitFlag(args, budget.limitMb),
+      heapBudget: { ...budget, channel: "argv" },
+    };
+  }
+  const merged = withNodeOptionsHeapLimit(
+    command.env?.NODE_OPTIONS ?? process.env.NODE_OPTIONS,
+    budget.limitMb,
+  );
+  return {
+    ...command,
+    env: { ...command.env, NODE_OPTIONS: merged.nodeOptions },
+    heapBudget: { ...budget, channel: merged.applied ? "node-options" : "preserved" },
+  };
+}
+
+function resolveUnbudgetedZCodeAgentCommand(
   context: ZCodeAgentCommandResolverContext,
 ): ZCodeAgentCommand | null {
   const command = process.env.ZCODE_AGENT_SERVER_COMMAND?.trim();
@@ -1290,6 +1350,7 @@ export class ZCodeAgentProcessManager {
     log("ZCode agent spawn preflight", {
       workspaceKey,
       spawnPreflight,
+      heapBudget: effectiveCommand.heapBudget,
     });
     const spawnRequestedAt = Date.now();
     const childEnv = {

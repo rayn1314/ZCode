@@ -184,15 +184,22 @@ describe("resolveDefaultZCodeAgentCommand", () => {
       workspaceKey: "/repo/workspace",
     });
 
-    expect(command).toEqual({
+    expect(command).toMatchObject({
       supportsStorageStartup: true,
       storagePreparationEntry: expect.any(String),
       command: process.execPath,
-      args: [expect.any(String), "app-server", "--stdio"],
       cwd: "/repo/workspace",
       env: { ELECTRON_RUN_AS_NODE: "1" },
+      heapBudget: { channel: "argv" },
     });
-    expect(realpathSync(command!.args![0]!)).toBe(realpathSync(distEntrypoint));
+    // 堆上限旗标必须落在入口脚本之前，否则会被当成脚本参数（见 agent-heap-budget）。
+    expect(command!.args).toEqual([
+      expect.stringMatching(/^--max-old-space-size=\d+$/),
+      expect.any(String),
+      "app-server",
+      "--stdio",
+    ]);
+    expect(realpathSync(command!.args![1]!)).toBe(realpathSync(distEntrypoint));
     expect(realpathSync(command!.storagePreparationEntry!)).toBe(realpathSync(distEntrypoint));
   });
 
@@ -222,10 +229,10 @@ describe("resolveDefaultZCodeAgentCommand", () => {
         workspaceKey: root,
         presentationSurface: "desktop",
       });
-      expect(realpathSync(command!.args![0]!)).toBe(
+      expect(realpathSync(command!.args![1]!)).toBe(
         realpathSync(electron && enabled ? bytecode : source),
       );
-      expect(command!.args!.slice(1)).toEqual(["app-server", "--stdio", "--surface", "desktop"]);
+      expect(command!.args!.slice(2)).toEqual(["app-server", "--stdio", "--surface", "desktop"]);
       expect(realpathSync(command!.storagePreparationEntry!)).toBe(realpathSync(source));
       expect(command!.supportsStorageStartup).toBe(true);
     },
@@ -278,6 +285,7 @@ describe("resolveDefaultZCodeAgentCommand", () => {
     });
 
     expect(command?.args).toEqual([
+      expect.stringMatching(/^--max-old-space-size=\d+$/),
       expect.any(String),
       "app-server",
       "--stdio",
