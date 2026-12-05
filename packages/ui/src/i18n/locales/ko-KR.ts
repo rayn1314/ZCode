@@ -3223,6 +3223,10 @@ const koKR: Record<string, string> = {
     "백그라운드 런타임이 예기치 않게 종료되었습니다. 시스템 메모리가 부족합니다. 다른 프로그램이 메모리를 많이 사용하고 있을 수 있습니다. 실행 중이던 작업과 서브에이전트가 중단되었습니다.",
   "chat.runtimeExit.generic":
     "백그라운드 런타임이 예기치 않게 종료되었습니다. 실행 중이던 작업과 서브에이전트가 중단되었습니다.",
+  "chat.runtimeExit.remoteOutOfMemory":
+    "백그라운드 런타임이 예기치 않게 종료되었습니다. 시스템 메모리가 부족합니다. 다른 프로그램이 메모리를 많이 사용하고 있을 수 있습니다. 세션이 중간에 멈췄으므로 요청을 다시 시작해야 합니다.",
+  "chat.runtimeExit.remoteGeneric":
+    "백그라운드 런타임이 예기치 않게 종료되었습니다. 세션이 중간에 멈췄으므로 요청을 다시 시작해야 합니다.",
   "chat.runtimeExit.dismiss": "닫기",
   // 软门禁（D4）：工作区 Hook 待审核时 composer 图标与浮层
   "chat.workspaceHookPending.label": "검토 대기 중인 워크스페이스 훅",

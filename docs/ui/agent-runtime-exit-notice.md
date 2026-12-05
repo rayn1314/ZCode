@@ -37,21 +37,34 @@
   `cause`、`exitedAt`。`cause` 由 `@zcode/shared/agent-crash-diagnostic` 的
   `classifyAgentProcessExitCause` 判定，与稳定性遥测同一份规则；目前只有 `native_out_of_memory`
   （Windows `0xE0000008`）。回收、换代、关闭等主动终止，以及 mcp-status / plugin 泳道不发布。
+- 跨连接投影：`createZCodeAgentConnectionScope` 对 `desktop-continuous` 与 `web-remote-replayable`
+  统一投影该事件——`workspaceKey` 按 `workspaceIdentity?.trim() || workspacePath` 归一，并按
+  `runtimeIdentity.identity`（含 generation / pid）去重。订阅端因此同时覆盖本机、远端桌面与手机远控；
+  同一代 runtime 的同一次退出只通知一次，重启后的新一代可以再次通知。详见
+  [agent-runtime-exit-remote-notification](../../packages/services/spec/agent-runtime-exit-remote-notification.md)。
 - 横幅：窗格底部，与「重启前的输入未进入对话」提示同一位置和样式。
-  - `native_out_of_memory`：「后台运行时异常退出：系统内存不足，可能是其他程序占用了大量内存。正在运行的任务和子代理已中断。」
-  - 其他：「后台运行时异常退出。正在运行的任务和子代理已中断。」
+  - 本机：`native_out_of_memory` 为「后台运行时异常退出：系统内存不足，可能是其他程序占用了大量内存。正在运行的任务和子代理已中断。」，
+    其他为「后台运行时异常退出。正在运行的任务和子代理已中断。」
+  - 远端（远端桌面 / 手机远控）：`native_out_of_memory` 为「后台运行时异常退出：系统内存不足，可能是其他程序占用了大量内存。会话停在半截，需要重新发起。」，
+    其他为「后台运行时异常退出，会话停在半截，需要重新发起。」
   - 订阅进入错误态（三次重连都失败）时，错误面板会替换时间线和它的底部区域；横幅改挂在错误面板
     下方，仍在窗格底部，原因说明不随时间线消失。不放在顶部：右上角浮动的状态胶囊会盖住横幅的关闭
     按钮。「重新连接」只用错误面板上的按钮，横幅不再放第二个。
   - 用户关闭、切换到其他 workspace 或窗格卸载后消失；同一 workspace 再次异常退出时替换为新的一条。
+    关闭后同一次退出的重复投递（连接层缓冲重放）不会把横幅弹回来；重启后的新 runtime 属于新的一次退出。
 - 胶囊：`runtimeOffline` 时终端（后台 Bash）、工作流、智能体三个分区的计时都停在断开前的数值，
   单项停止 / 取消按钮隐藏。三类运行项都在 runtime 里执行，目标执行已不存在；时间线卡片上的取消
   本来就按 `runtimeReady` 隐藏，胶囊与它保持一致。重连后由 CLI 冷恢复的投影决定是否仍在运行，
   上一代遗留的子代理收成 `lost`，进入已结束目录。
-- 手机远控：远端服务面没有该事件，不显示横幅；胶囊仍按同一订阅状态暂停计时。
+- 手机远控 / 远端桌面：订阅远端 Host 的同一事件并显示上述远端文案；胶囊仍按同一订阅状态暂停计时。
 
 ## 验证
 
+- 单测：
+  - `packages/services/test/agentRuntimeExitRemoteNotification.test.ts`：两种 `clientMode` 都能收到退出事件，
+    `workspaceKey` 按 identity 优先口径统一，同一次退出只通知一次、重启后可再次通知。
+  - `packages/ui/test/agentRuntimeExitRemoteNotice.test.tsx`：远端来源显示远端文案，本机窗格不显示远端退出，
+    关闭后重复投递不弹回。
 - 桌面 E2E（manual-review/pending）：
   - ARE-01：SIGKILL app-server 后出现通用横幅，自动重连拉起新进程，横幅可关闭。
   - ARE-02：用回放夹具起一个后台 Bash，持续杀掉重新拉起的 app-server 直到窗格进入错误态。期望

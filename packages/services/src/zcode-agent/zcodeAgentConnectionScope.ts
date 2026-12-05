@@ -19,6 +19,7 @@ import type {
   IZCodeAgentService,
   ZCodeAgentConversationResyncParams,
   ZCodeAgentConversationUnsubscribeParams,
+  ZCodeAgentRuntimeExitedEvent,
   ZCodeAgentRuntimePolicy,
   ZCodeAgentWorkspaceTarget,
 } from "./zcodeAgent.js";
@@ -149,6 +150,58 @@ function workspaceTarget(target: ZCodeAgentWorkspaceTarget): ZCodeAgentWorkspace
   return {
     workspacePath: target.workspacePath,
     ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
+  };
+}
+
+/**
+ * agent runtime 异常退出的跨连接投影（宿主级通知）。
+ *
+ * 事件由 process manager 在 stderr 收齐、退出码可用后发布，本身已是「每个 workspace 一次」。
+ * 但它要跨 RPC 与 Source Server 的 workspace identity 映射：发送端记录的 workspaceKey 可能是
+ * canonical 口径，而订阅端的目标用的是 stable identity 或纯路径。这里统一成契约口径
+ * `workspaceIdentity?.trim() || workspacePath`，保证两条 clientMode 链路上的客户端拿到同一个键。
+ *
+ * 去重键用 runtime 实例身份（identity 含 workspaceKey + generation + pid）：同一代 runtime 的
+ * 同一次退出只通知一次；重启成功后 generation/pid 变化，会得到新的键，能再次通知。
+ */
+export function projectAgentRuntimeExitEvent(
+  event: ZCodeAgentRuntimeExitedEvent,
+): ZCodeAgentRuntimeExitedEvent {
+  const workspaceKey = event.workspaceIdentity?.trim() || event.workspacePath;
+  return {
+    ...event,
+    workspaceKey,
+    runtimeIdentity: { ...event.runtimeIdentity, workspaceKey },
+  };
+}
+
+export function agentRuntimeExitDedupeKey(event: ZCodeAgentRuntimeExitedEvent): string {
+  const identity = event.runtimeIdentity?.identity?.trim();
+  if (identity) return identity;
+  return `${event.workspaceKey}\u0000${event.runtimeIdentity?.generation ?? 0}\u0000${event.exitedAt}`;
+}
+
+/**
+ * 有界去重窗口：先到的退出事件被保留，重复投递直接丢弃。窗口只保留最近若干次退出，
+ * 防止长时间运行的 Host 无限增长；被淘汰的旧键理论上也不会再次出现。
+ */
+function createAgentRuntimeExitDedupe(maxKeys = 32) {
+  const seen = new Set<string>();
+  return {
+    /** true = 首次出现、应通知；false = 同一次退出的重复投递。 */
+    accept(event: ZCodeAgentRuntimeExitedEvent): boolean {
+      const key = agentRuntimeExitDedupeKey(event);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      if (seen.size > maxKeys) {
+        const oldest = seen.values().next().value;
+        if (oldest !== undefined) seen.delete(oldest);
+      }
+      return true;
+    },
+    reset(): void {
+      seen.clear();
+    },
   };
 }
 
@@ -972,6 +1025,26 @@ export function createZCodeAgentConnectionScope(
       assertOpen();
       // Host→main 的内部实时路由信号，不是 UI 消息面；任何 attachment 都不能消费。
       return RpcEvent.None;
+    },
+    onAgentRuntimeExited(listener: (event: ZCodeAgentRuntimeExitedEvent) => void) {
+      // 宿主级通知，desktop-continuous 与 web-remote-replayable 都要收到：异常退出不随连接
+      // 模式变化语义。这里统一投影 workspaceKey 口径并按 runtime 实例身份去重，避免同一代
+      // runtime 的退出在重订/晚挂载时被 buffer 重放成第二条横幅；重启后的新一代 identity 不同，
+      // 会再次通知。主动回收/换代/关闭本来就不发布该事件，不改变既有本地路径。
+      const subscribe = base.onAgentRuntimeExited;
+      if (!subscribe) return { dispose: () => undefined };
+      const dedupe = createAgentRuntimeExitDedupe();
+      const upstream = subscribe((event) => {
+        const projected = projectAgentRuntimeExitEvent(event);
+        if (!dedupe.accept(projected)) return;
+        listener(projected);
+      });
+      return {
+        dispose: () => {
+          dedupe.reset();
+          upstream.dispose();
+        },
+      };
     },
     onDynamicProcessResourceSample() {
       assertOpen();

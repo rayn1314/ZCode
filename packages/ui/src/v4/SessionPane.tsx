@@ -5901,9 +5901,17 @@ export function SessionPane({
   // runtime 不在线（崩溃后重连中或重连失败）时，旧快照里的运行项已经没有执行者：胶囊计时停在
   // 断开前、停止入口隐藏；重连后的 CLI 投影给出真正的终态。
   const runtimeOffline = sessionId !== null && snapshot !== null && state.status !== "live";
-  const runtimeExitNotice = useAgentRuntimeExitNotice({ workspacePath, workspaceIdentity });
+  const runtimeExitNotice = useAgentRuntimeExitNotice({
+    workspacePath,
+    workspaceIdentity,
+    remoteSessionId,
+  });
   const runtimeExitBanner = runtimeExitNotice.exit ? (
-    <AgentRuntimeExitBanner exit={runtimeExitNotice.exit} onDismiss={runtimeExitNotice.dismiss} />
+    <AgentRuntimeExitBanner
+      exit={runtimeExitNotice.exit}
+      remote={runtimeExitNotice.remote}
+      onDismiss={runtimeExitNotice.dismiss}
+    />
   ) : null;
   useSessionSubscriptionErrorTelemetry({
     supervisor: conversationTelemetry,

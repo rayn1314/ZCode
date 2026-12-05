@@ -3689,6 +3689,10 @@ const enUS: Record<string, string> = {
     "The background runtime exited unexpectedly because the system ran out of memory. Another program may be using a lot of memory. Running tasks and subagents were interrupted.",
   "chat.runtimeExit.generic":
     "The background runtime exited unexpectedly. Running tasks and subagents were interrupted.",
+  "chat.runtimeExit.remoteOutOfMemory":
+    "The background runtime exited unexpectedly because the system ran out of memory. Another program may be using a lot of memory. The session stopped mid-turn; send the request again.",
+  "chat.runtimeExit.remoteGeneric":
+    "The background runtime exited unexpectedly. The session stopped mid-turn; send the request again.",
   "chat.runtimeExit.dismiss": "Dismiss",
   // 软门禁（D4）：工作区 Hook 待审核时 composer 图标与浮层
   "chat.workspaceHookPending.label": "Workspace hooks pending review",
