@@ -184,6 +184,7 @@
   "packages/server/test/remoteDataRoot.test.ts",
   "packages/server/test/remoteOfficialPluginAssets.test.ts",
   "packages/server/test/tsupConfig.test.ts",
+  "packages/services/test/agentHeapBudget.test.ts",
   "packages/services/test/automationClaimLease.test.ts",
   "packages/services/test/automationEntitlementDispatch.test.ts",
   "packages/services/test/automationRunDispatch.test.ts",
@@ -215,5 +216,7 @@
   "scripts/preinstalled-tools/catalog.test.ts",
   "scripts/test/audit-conversation-session-json-out.test.mjs",
   "packages/ui/test/pendingModelSwitchHint.test.ts",
-  "packages/ui/test/contextWindowOverride.test.ts"
+  "packages/ui/test/contextWindowOverride.test.ts",
+  "packages/services/test/agentRuntimeExitRemoteNotification.test.ts",
+  "packages/ui/test/agentRuntimeExitRemoteNotice.test.tsx"
 ]
