@@ -5081,6 +5081,10 @@ describe("ConversationV4Gateway.collectMemoryDiagnostics", () => {
       publishers: 0,
       detachedLive: 0,
       detachedTerminal: 0,
+      detachedPrunedTerminal: 0,
+      detachedPrunedIdle: 0,
+      detachedPrunedCap: 0,
+      detachedPrunedPressure: 0,
       rawSeqStates: 0,
       hydrations: 0,
       historyOpenings: 0,
@@ -5183,7 +5187,8 @@ describe("detached subagent child publisher 生命周期（session-idle-deactiva
       "session-1",
     );
     expect(gateway.collectMemoryDiagnostics()).toMatchObject({ detachedTerminal: 0 });
-    expect(gateway.pruneDetachedChildPublishers(Date.now() + 10 * 60_000)).toBe(0);
+    // 新 turn 已开始：既不受终态 grace 约束，也在 idle TTL（默认 10 分钟）内。
+    expect(gateway.pruneDetachedChildPublishers(Date.now() + 60_000)).toBe(0);
     expect(gateway.collectMemoryDiagnostics()).toMatchObject({ publishers: 1, detachedLive: 1 });
   });
 });

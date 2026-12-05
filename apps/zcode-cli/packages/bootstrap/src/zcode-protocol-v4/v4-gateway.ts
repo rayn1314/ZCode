@@ -3,6 +3,7 @@ import {
   type PluginUiToolResultNotification,
 } from "@zcode/shared/mcp-apps";
 import { randomUUID } from "node:crypto";
+import { getHeapStatistics } from "node:v8";
 import { LocalTtftRecorder } from "./local-ttft/contract.js";
 import { localTtftNow, localTtftFactsSchema } from "@zcode/shared/zcode-protocol-v4";
 import {
@@ -562,6 +563,11 @@ export interface V4GatewayHost {
   ): Promise<SessionConfigSeed | null> | SessionConfigSeed | null;
   /** 仅用于低频生命周期和恢复裁决；高频 event/stream trace 禁止走生产日志。 */
   onDebug?(message: string): void;
+  /**
+   * 低频生命周期审计日志（info 级）。目前只用于 detached child publisher 回收记录。
+   * 未接线的宿主退化为 onDebug——宁可少一条 info，也不要为了日志引入第二条装配路径。
+   */
+  onInfo?(event: string, fields: Record<string, unknown>): void;
   onError?(scope: string, error: unknown, context?: V4GatewayErrorContext): void;
 }
 
@@ -573,6 +579,23 @@ export interface ConversationV4GatewayOptions {
   commandExecuteTimeoutMs?: number;
   /** commands/query 单 key 上限；缺省 PROTOCOL_V4_LIMITS.conversationQueryTimeoutMs（测试注入缩短）。 */
   conversationQueryTimeoutMs?: number;
+  /**
+   * detached child publisher 的 idle 回收阈值；缺省 {@link DETACHED_CHILD_IDLE_TTL_MS}（10 分钟）。
+   * 子代理座位闸门只限制同时在飞数量，管不到崩溃/parked 留下的残留 publisher。
+   */
+  detachedChildIdleTtlMs?: number;
+  /** detachedLive 的硬上限；超过时按最久无活动回收到该值的 80%。缺省 {@link DETACHED_CHILD_MAX_COUNT}。 */
+  detachedChildMaxCount?: number;
+  /** 堆压力阈值（heapUsed / heap_size_limit）；缺省 {@link DETACHED_HEAP_PRESSURE_THRESHOLD}。 */
+  detachedHeapPressureThreshold?: number;
+  /** 压力态下收紧后的 idle 阈值；缺省 {@link DETACHED_PRESSURE_IDLE_TTL_MS}（60s）。 */
+  detachedPressureIdleTtlMs?: number;
+  /**
+   * 堆压力采样（0..1）。缺省读取 `v8.getHeapStatistics().heap_size_limit` 与
+   * `process.memoryUsage().heapUsed`，并按 {@link HEAP_PRESSURE_SAMPLE_INTERVAL_MS} 节流；
+   * 测试注入固定值，避免真的吃内存。
+   */
+  heapPressureRatio?: () => number | null;
 }
 
 interface FlushState {
@@ -617,6 +640,39 @@ const PROJECTION_EVENT_COMMIT_TIMEOUT_MS = 25_000;
 const MAX_TELEMETRY_EVENT_IDS = 2_000;
 /** detached subagent child 终态后无订阅者时，publisher 由低频 tick 释放前的保留时长。 */
 export const DETACHED_CHILD_PUBLISHER_GRACE_MS = 120_000;
+/**
+ * 非终态 detached child 的 idle 上限。崩溃 / parked 的子代理永远没有 TurnComplete，
+ * 只靠终态 grace 会驻留到进程退出（实测 126 个 detachedLive，默认座位闸门只有 10 个在飞）。
+ * 10 分钟 ≫ 任何单个工具调用的静默窗口，误杀正在跑的长任务的风险足够低。
+ */
+export const DETACHED_CHILD_IDLE_TTL_MS = 10 * 60_000;
+/** detachedLive 硬上限。超过时按「最久无活动 + 无订阅者 + 无 record」释放回 80%。 */
+export const DETACHED_CHILD_MAX_COUNT = 64;
+/** 硬上限回收的目标比例（滞回）：回到上限的 80% 才停手，避免反复在阈值上抖动。 */
+const DETACHED_CHILD_CAP_TARGET_RATIO = 0.8;
+/** 堆压力阈值：堆使用率超过它就把 idle TTL 收紧到 60s。 */
+export const DETACHED_HEAP_PRESSURE_THRESHOLD = 0.85;
+/** 压力态 idle 阈值：给崩溃恢复留一个 60s 的观察窗口。 */
+export const DETACHED_PRESSURE_IDLE_TTL_MS = 60_000;
+/** 堆采样节流：采样本身很便宜，但不该跟着每条事件或每个订阅动作跑。 */
+const HEAP_PRESSURE_SAMPLE_INTERVAL_MS = 30_000;
+
+type DetachedPruneReason = "terminal" | "idle" | "cap" | "pressure";
+
+/**
+ * 默认堆压力采样：heapUsed / heap_size_limit。
+ * 只读一次 v8 统计与一次 memoryUsage，失败按「未知」返回 null（不触发压力态）。
+ */
+function defaultHeapPressureRatio(): number | null {
+  try {
+    const limit = getHeapStatistics().heap_size_limit;
+    if (!Number.isFinite(limit) || limit <= 0) return null;
+    const ratio = process.memoryUsage().heapUsed / limit;
+    return Number.isFinite(ratio) && ratio >= 0 ? ratio : null;
+  } catch {
+    return null;
+  }
+}
 
 class ProjectionEventCommitWaitError extends Error {
   constructor(
@@ -756,6 +812,25 @@ export class ConversationV4Gateway {
   private readonly detachedChildParent = new Map<string, string>();
   private readonly detachedChildrenByParent = new Map<string, Set<string>>();
   private readonly detachedTerminalAt = new Map<string, number>();
+  /**
+   * 每个 detached child 最后一次 ingest 事件的时刻。终态时间只证明「正常结束」，
+   * 崩溃 / parked 的 child 永远不会写终态；idle 判定必须依赖活动心跳，不能依赖 turn 生命周期。
+   */
+  private readonly detachedLastActivityAt = new Map<string, number>();
+  /** 按原因累计的释放数（内存诊断 gauge，见 collectMemoryDiagnostics）。 */
+  private readonly detachedPrunedByReason: Record<DetachedPruneReason, number> = {
+    terminal: 0,
+    idle: 0,
+    cap: 0,
+    pressure: 0,
+  };
+  private readonly detachedChildIdleTtlMs: number;
+  private readonly detachedChildMaxCount: number;
+  private readonly detachedHeapPressureThreshold: number;
+  private readonly detachedPressureIdleTtlMs: number;
+  private readonly heapPressureRatio: () => number | null;
+  /** 堆压力采样缓存；节流到 {@link HEAP_PRESSURE_SAMPLE_INTERVAL_MS}。 */
+  private heapPressureSample: { at: number; ratio: number | null } | null = null;
   /** 冷恢复协调器（既有 activation 单飞 + 错误分型）。 */
   private readonly coldResume: ColdSessionResumeCoordinator;
   /** 订阅 → flush 调度状态（publisher 内部不持有定时器，调度归网关）。 */
@@ -863,6 +938,21 @@ export class ConversationV4Gateway {
     this.createLogEpoch = options.createLogEpoch ?? defaultLogEpoch;
     this.commandExecuteTimeoutMs =
       options.commandExecuteTimeoutMs ?? PROTOCOL_V4_LIMITS.commandExecuteTimeoutMs;
+    this.detachedChildIdleTtlMs = Math.max(
+      0,
+      options.detachedChildIdleTtlMs ?? DETACHED_CHILD_IDLE_TTL_MS,
+    );
+    this.detachedChildMaxCount = Math.max(
+      1,
+      Math.floor(options.detachedChildMaxCount ?? DETACHED_CHILD_MAX_COUNT),
+    );
+    this.detachedHeapPressureThreshold =
+      options.detachedHeapPressureThreshold ?? DETACHED_HEAP_PRESSURE_THRESHOLD;
+    this.detachedPressureIdleTtlMs = Math.max(
+      0,
+      options.detachedPressureIdleTtlMs ?? DETACHED_PRESSURE_IDLE_TTL_MS,
+    );
+    this.heapPressureRatio = options.heapPressureRatio ?? defaultHeapPressureRatio;
     this.coldResume = new ColdSessionResumeCoordinator(host);
     this.inbox = new CommandInbox(
       {
@@ -1352,10 +1442,14 @@ export class ConversationV4Gateway {
     event: SessionEvent,
     parentSessionId?: string,
   ): void {
+    const nowMs = Date.now();
     if (!this.detachedLiveSessions.has(sessionId)) {
       this.host.onDebug?.(`register detached live child publisher session=${sessionId}`);
     }
     this.detachedLiveSessions.add(sessionId);
+    // 活动心跳：idle 回收的唯一判据。崩溃/parked 的 child 不会再有 TurnComplete，
+    // 只有「多久没来事件」能识别它。
+    this.detachedLastActivityAt.set(sessionId, nowMs);
     if (parentSessionId && parentSessionId !== sessionId) {
       this.detachedChildParent.set(sessionId, parentSessionId);
       let children = this.detachedChildrenByParent.get(parentSessionId);
@@ -1368,7 +1462,7 @@ export class ConversationV4Gateway {
     // child 是一次性 session，没有 record 也没有后继 turn，publisher 曾驻留到进程退出。
     // 记下终态时间，供 pruneDetachedChildPublishers 在 grace 后释放；child 再次开 turn 则撤销。
     if (event.type === SessionEventType.TurnComplete || event.type === SessionEventType.TurnError) {
-      this.detachedTerminalAt.set(sessionId, Date.now());
+      this.detachedTerminalAt.set(sessionId, nowMs);
     } else if (event.type === SessionEventType.TurnStarted) {
       this.detachedTerminalAt.delete(sessionId);
     }
@@ -1376,26 +1470,143 @@ export class ConversationV4Gateway {
   }
 
   /**
-   * 低频 tick 兜底：释放已终态、无订阅者、且没有自己 record 的 detached child publisher。
-   * 释放后再被订阅走既有 cold resume（child 作为 subagent_child 持久化在 session store）。返回释放数。
+   * 低频 tick 兜底：释放 detached child publisher。三类回收，按顺序执行：
+   *
+   * 1. terminal：已终态 + 无订阅者 + 无 record + 超过 grace（既有语义）；
+   * 2. idle / pressure：非终态但 idle 超时（默认 10 分钟；堆压力 >0.85 时收紧到 60s）。
+   *    崩溃 / parked 的子代理永远没有 turn_complete，这是唯一能识别它们的路径；
+   * 3. cap：detachedLive 超过硬上限时，按最久无活动释放回上限的 80%。
+   *
+   * 全部走 `releaseDetachedChild`（纯内存释放 + 摘除归属），**不伪造 TurnComplete**：
+   * 客户端不应把「被回收」理解成「任务正常完成」。释放后再被订阅走既有冷恢复。
+   * 返回释放总数。
    */
   pruneDetachedChildPublishers(
     nowMs: number = Date.now(),
     graceMs: number = DETACHED_CHILD_PUBLISHER_GRACE_MS,
   ): number {
-    let released = 0;
-    for (const [childId, terminalAt] of [...this.detachedTerminalAt]) {
-      if (nowMs - terminalAt < graceMs) continue;
-      if (this.host.sessionExists(childId)) continue;
-      if (this.publishers.get(childId)?.hasSubscribers()) continue;
+    const childCountBefore = this.detachedLiveSessions.size;
+    const releasedByReason: Record<DetachedPruneReason, number> = {
+      terminal: 0,
+      idle: 0,
+      cap: 0,
+      pressure: 0,
+    };
+    const release = (childId: string, reason: DetachedPruneReason): void => {
       this.releaseDetachedChild(childId);
-      released += 1;
+      releasedByReason[reason] += 1;
+      this.detachedPrunedByReason[reason] += 1;
+    };
+
+    // 1. 终态：沿用既有语义（>120s + 无 record + 无订阅者）。
+    for (const [childId, terminalAt] of Array.from(this.detachedTerminalAt)) {
+      if (nowMs - terminalAt < graceMs) continue;
+      if (!this.isDetachedChildReleasable(childId)) continue;
+      release(childId, "terminal");
     }
-    return released;
+
+    // 2. 非终态 idle：压力态收紧 TTL，并把释放原因记为 pressure（便于区分是谁触发的回收）。
+    const heapRatio = this.sampleHeapPressureRatio(nowMs);
+    const underPressure = heapRatio !== null && heapRatio >= this.detachedHeapPressureThreshold;
+    const idleTtlMs = underPressure
+      ? Math.min(this.detachedChildIdleTtlMs, this.detachedPressureIdleTtlMs)
+      : this.detachedChildIdleTtlMs;
+    for (const childId of Array.from(this.detachedLiveSessions)) {
+      // 终态 child 已由第 1 步按 grace 处理，不再叠加 idle 语义。
+      if (this.detachedTerminalAt.has(childId)) continue;
+      if (!this.isDetachedChildReleasable(childId)) continue;
+      // 注册时一定写过 lastActivity；缺省按「刚注册」处理，避免 0 被当成无限久以前。
+      const lastActivityAt = this.detachedLastActivityAt.get(childId) ?? nowMs;
+      if (nowMs - lastActivityAt < idleTtlMs) continue;
+      release(childId, underPressure ? "pressure" : "idle");
+    }
+
+    // 3. 硬上限：滞回收敛到 80%。候选同样排除有 record / 有订阅者的 child；
+    // 最久无活动优先，因为真正在跑的 child 会持续刷新心跳。
+    if (this.detachedLiveSessions.size > this.detachedChildMaxCount) {
+      const target = Math.max(
+        1,
+        Math.floor(this.detachedChildMaxCount * DETACHED_CHILD_CAP_TARGET_RATIO),
+      );
+      const candidates = Array.from(this.detachedLiveSessions)
+        .filter((childId) => this.isDetachedChildReleasable(childId))
+        .sort(
+          (a, b) =>
+            (this.detachedLastActivityAt.get(a) ?? 0) - (this.detachedLastActivityAt.get(b) ?? 0),
+        );
+      for (const childId of candidates) {
+        if (this.detachedLiveSessions.size <= target) break;
+        release(childId, "cap");
+      }
+    }
+
+    // 每次 prune 每个实际发生的原因打一条 info；没有释放时不刷日志（60s tick 的噪声）。
+    for (const reason of ["terminal", "idle", "cap", "pressure"] as const) {
+      if (releasedByReason[reason] === 0) continue;
+      this.logDetachedPrune(reason, {
+        childCount: childCountBefore,
+        released: releasedByReason[reason],
+        totalReleased:
+          releasedByReason.terminal +
+          releasedByReason.idle +
+          releasedByReason.cap +
+          releasedByReason.pressure,
+        idleTtlMs,
+        heapRatio,
+        underPressure,
+      });
+    }
+
+    return (
+      releasedByReason.terminal +
+      releasedByReason.idle +
+      releasedByReason.cap +
+      releasedByReason.pressure
+    );
+  }
+
+  /** 可释放判据：无 record（有 record 的 child 归自己的生命周期）且无订阅者。 */
+  private isDetachedChildReleasable(childId: string): boolean {
+    if (this.host.sessionExists(childId)) return false;
+    return !(this.publishers.get(childId)?.hasSubscribers() ?? false);
+  }
+
+  /**
+   * 节流后的堆压力采样。`nowMs` 由 prune 传入（与 idle 判定同一时钟），
+   * 采样函数异常按「未知」处理：压力态只是加速回收，读不到堆统计不应该阻断正常回收。
+   */
+  private sampleHeapPressureRatio(nowMs: number): number | null {
+    const cached = this.heapPressureSample;
+    if (cached !== null && nowMs - cached.at < HEAP_PRESSURE_SAMPLE_INTERVAL_MS) {
+      return cached.ratio;
+    }
+    let ratio: number | null;
+    try {
+      ratio = this.heapPressureRatio();
+    } catch {
+      ratio = null;
+    }
+    if (ratio !== null && (!Number.isFinite(ratio) || ratio < 0)) ratio = null;
+    this.heapPressureSample = { at: nowMs, ratio };
+    return ratio;
+  }
+
+  private logDetachedPrune(reason: DetachedPruneReason, fields: Record<string, unknown>): void {
+    if (this.host.onInfo) {
+      this.host.onInfo("zcode_protocol.v4.detached_child_prune", { reason, ...fields });
+      return;
+    }
+    // 未接线 info 的宿主（含测试桩）退化为 debug：日志级别不重要，可观测性必须在。
+    const detail = Object.entries(fields)
+      .map(([key, value]) => `${key}=${String(value)}`)
+      .join(" ");
+    this.host.onDebug?.(`v4 detached child prune reason=${reason} ${detail}`);
   }
 
   private releaseDetachedChild(childId: string): void {
     this.host.onDebug?.(`release detached live child publisher session=${childId}`);
+    // 只清内存运行态：不推进 turn、不发任何 wire frame。被回收 ≠ 任务完成，
+    // 客户端不会收到伪造的 TurnComplete/TurnError。
     this.cleanupSessionRuntime(childId, { clearCommandInbox: false, notifyIndexRemoved: false });
   }
 
@@ -3284,6 +3495,11 @@ export class ConversationV4Gateway {
       publishers: this.publishers.size,
       detachedLive: this.detachedLiveSessions.size,
       detachedTerminal: this.detachedTerminalAt.size,
+      // 按原因累计的回收数：区分「正常终态回收」与「崩溃/残留兜底」，否则无从判断兜底是否在生效。
+      detachedPrunedTerminal: this.detachedPrunedByReason.terminal,
+      detachedPrunedIdle: this.detachedPrunedByReason.idle,
+      detachedPrunedCap: this.detachedPrunedByReason.cap,
+      detachedPrunedPressure: this.detachedPrunedByReason.pressure,
       rawSeqStates: this.rawSequenceStates.size,
       hydrations: this.hydrationInFlight.size,
       historyOpenings: this.historyOpenings.size,
@@ -3351,6 +3567,7 @@ export class ConversationV4Gateway {
     this.projectionFaultedSessions.delete(sessionId);
     // detached child 归属清理：自己作为 child 从父表摘除；作为父则连带释放没有 record 的 child。
     this.detachedTerminalAt.delete(sessionId);
+    this.detachedLastActivityAt.delete(sessionId);
     const parentId = this.detachedChildParent.get(sessionId);
     if (parentId !== undefined) {
       this.detachedChildParent.delete(sessionId);
@@ -3406,6 +3623,7 @@ export class ConversationV4Gateway {
     this.detachedChildParent.clear();
     this.detachedChildrenByParent.clear();
     this.detachedTerminalAt.clear();
+    this.detachedLastActivityAt.clear();
     this.projectionFaultedSessions.clear();
     this.indexPublishers.dispose();
     this.configPublishers.clear();

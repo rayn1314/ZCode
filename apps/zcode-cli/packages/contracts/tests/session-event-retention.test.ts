@@ -192,3 +192,77 @@ describe("session event retention policy · 单 turn 行数兜底", () => {
     ).toBeTypeOf("function");
   });
 });
+
+describe("非瞬态事件整轮淘汰（RET-030 起）", () => {
+  const limits = { retainedTurnLimit: 10, retainedTurnTarget: 6 };
+  const row = (type: SessionEventType, turnId: string) => ({ type, turnId });
+
+  function recordTurn(
+    policy: ReturnType<typeof createSessionEventRetentionPolicy>,
+    turnId: string,
+  ) {
+    policy.onAppend(row(SessionEventType.TurnStarted, turnId), 0);
+    for (let i = 0; i < 3; i += 1) {
+      policy.onAppend(row(SessionEventType.ModelComplete, turnId), 0);
+    }
+    policy.onAppend(row(SessionEventType.TurnComplete, turnId), 0);
+  }
+
+  it("RET-030 越线时从旧到新整轮淘汰，停在目标以下；首轮/最后一轮/未终态轮永远保留", () => {
+    const policy = createSessionEventRetentionPolicy("turn-window", limits);
+    // t1 = 5 行，t2 = 5 行（均已终态），t3 开轮 = 1 行 → 11 > 10。
+    recordTurn(policy, "t1");
+    recordTurn(policy, "t2");
+    policy.onAppend(row(SessionEventType.TurnStarted, "t3"), 0);
+    const evicted = policy.collectRetainedTurnOverflow?.() ?? [];
+    // t1 是首轮、t3 是最后一轮且未终态；只有 t2 可淘汰，淘汰后 6 行恰好到目标。
+    expect(evicted).toEqual(["t2"]);
+  });
+
+  it("RET-031 只有首轮与最后一轮超限 → 不淘汰（退避，不做无效扫描）", () => {
+    const tight = { retainedTurnLimit: 8, retainedTurnTarget: 4 };
+    const policy = createSessionEventRetentionPolicy("turn-window", tight);
+    recordTurn(policy, "t1");
+    // t2 是最后一轮（已终态但仍是当前上下文）：10 行 > 8 却无可淘汰轮。
+    recordTurn(policy, "t2");
+    expect(policy.collectRetainedTurnOverflow?.() ?? []).toEqual([]);
+  });
+
+  it("RET-032 有运行中后台任务的轮次受保护（memory-only 事实，冷恢复无其它来源）", () => {
+    const policy = createSessionEventRetentionPolicy("turn-window", limits);
+    // t0 是首轮（永远保留），t1 有运行中后台任务，t2 是最后一轮。
+    recordTurn(policy, "t0");
+    policy.onAppend({ type: SessionEventType.TurnStarted, turnId: "t1", payload: {} }, 0);
+    policy.onAppend(
+      {
+        type: SessionEventType.BackgroundTaskStarted,
+        turnId: "t1",
+        payload: { taskId: "bg-1", status: "running" },
+      },
+      0,
+    );
+    for (let i = 0; i < 3; i += 1) {
+      policy.onAppend(row(SessionEventType.ModelComplete, "t1"), 0);
+    }
+    policy.onAppend(row(SessionEventType.TurnComplete, "t1"), 0);
+    recordTurn(policy, "t2");
+    // 16 行 > 10；t0 首轮、t1 受保护、t2 最后一轮 → 都不能淘汰。
+    expect(policy.collectRetainedTurnOverflow?.() ?? []).toEqual([]);
+
+    // 后台任务结束后，t1 解除保护即可被整轮淘汰（t2 仍作为最后一轮保留）。
+    policy.onAppend(
+      {
+        type: SessionEventType.BackgroundTaskCompleted,
+        turnId: "t1",
+        payload: { taskId: "bg-1", status: "completed" },
+      },
+      0,
+    );
+    expect(policy.collectRetainedTurnOverflow?.() ?? []).toEqual(["t1"]);
+  });
+
+  it("RET-033 unbounded 不提供整轮淘汰（逐行保真对照）", () => {
+    const policy = createSessionEventRetentionPolicy("unbounded", limits);
+    expect(policy.collectRetainedTurnOverflow).toBeUndefined();
+  });
+});

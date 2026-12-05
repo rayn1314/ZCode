@@ -1841,6 +1841,9 @@ export function createConversationV4Gateway(
       return { sessions };
     },
     onDebug: (message) => log?.debug(message),
+    // detached child publisher 的回收是内存事故的直接证据链：接线到 info，否则只退化为 debug 日志，
+    // 生产环境不落盘，事后再想回答「为什么 126 个 publisher 没被回收」就只剩计数器。
+    onInfo: (event, fields) => log?.info(event, fields),
     onTargetCompleted: (sessionId) => {
       const record = context.sessions.get(sessionId);
       if (!record) return;

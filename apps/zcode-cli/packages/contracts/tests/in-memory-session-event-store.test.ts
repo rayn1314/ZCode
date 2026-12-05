@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   InMemorySessionEventStore,
   SessionEventType,
+  createSessionEventRetentionPolicy,
   type SessionEvent,
   type SessionEventStorePort,
   type SessionId,
@@ -186,7 +187,8 @@ describe("InMemorySessionEventStore · pruneTransientEvents", () => {
     const store = new InMemorySessionEventStore({ now: () => 0 });
     await store.append(event(S, SessionEventType.TurnStarted, "t1"));
     await store.append(event(S, SessionEventType.ModelStreaming, "t1"));
-    expect(store.pruneTransientEvents(10_000_000)).toBe(0);
+    // 时间兜底只处理 reclaimed 的已终态轮；未终态轮有独立的 30 分钟静默期（见 RET-040）。
+    expect(store.pruneTransientEvents(29 * 60_000)).toBe(0);
     expect(store.getStats().retainedTransient).toBe(1);
   });
 });
@@ -243,19 +245,24 @@ describe("InMemorySessionEventStore · model_request 元数据瘦身", () => {
     expect((appended[1]?.payload as { messages: unknown[] }).messages).toHaveLength(4);
   });
 
-  it("RET-011 时间兜底淘汰一次性 session 时同样瘦身", async () => {
+  it("RET-011 时间兜底淘汰一次性 session 时同样瘦身（会话级空闲清理前）", async () => {
     let now = 0;
     const store = new InMemorySessionEventStore({ now: () => now });
     await store.append(event(S, SessionEventType.TurnStarted, "t1"));
     await store.append(modelRequest("t1", 2));
     await store.append(event(S, SessionEventType.TurnComplete, "t1"));
-    now = 10 * 60_000;
+    // 超过瞬态 grace（120s）但远未到会话空闲阈值：只瘦身，不整轮删。
+    now = 130_000;
     store.pruneTransientEvents();
     const [request] = (await store.getEvents(S)).filter(
       (e) => e.type === SessionEventType.ModelRequest,
     );
     expect(request?.payload).not.toHaveProperty("messages");
     expect(request?.payload).toMatchObject({ messageCount: 2 });
+    // 会话整体空闲超过 10 分钟后，轮次事件全部清掉（正文由 sqlite transcript 兜底）。
+    now = 11 * 60_000;
+    expect(store.pruneTransientEvents()).toBe(3);
+    expect(await store.getEvents(S)).toEqual([]);
   });
 
   it("RET-011 unbounded 模式不瘦身", async () => {
@@ -371,5 +378,161 @@ describe("InMemorySessionEventStore · 单 turn 行数兜底", () => {
     expect(stats.events).toBe(total + 1);
     expect(stats.mergedEvents).toBe(0);
     expect(stats.evictedEvents).toBe(0);
+  });
+});
+
+describe("InMemorySessionEventStore · 非瞬态整轮淘汰", () => {
+  function turnEvents(turnId: string): SessionEvent[] {
+    return [
+      event(S, SessionEventType.TurnStarted, turnId),
+      event(S, SessionEventType.ModelComplete, turnId),
+      event(S, SessionEventType.ToolCallScheduled, turnId),
+      event(S, SessionEventType.ModelComplete, turnId),
+      event(S, SessionEventType.TurnComplete, turnId),
+    ];
+  }
+
+  function createTinyStore(): InMemorySessionEventStore {
+    return new InMemorySessionEventStore({
+      retention: () =>
+        createSessionEventRetentionPolicy("turn-window", {
+          retainedTurnLimit: 10,
+          retainedTurnTarget: 6,
+        }),
+    });
+  }
+
+  it("RET-034 越线时整轮移除旧轮，保留首轮/最后一轮/未终态轮；序号不回退且截断水位可读", async () => {
+    const store = createTinyStore();
+    const t1 = turnEvents("t1");
+    const t2 = turnEvents("t2");
+    for (const e of [...t1, ...t2]) await store.append(e);
+    // t3 开轮：11 行 > 10，t2（非首轮、非最后一轮、已终态）被整轮淘汰。
+    const t3Start = await store.append(event(S, SessionEventType.TurnStarted, "t3"));
+    expect(t3Start.sequenceNumber).toBe(11);
+
+    const retained = await store.getEvents(S);
+    expect(retained.map((e) => e.turnId)).toEqual(["t1", "t1", "t1", "t1", "t1", "t3"]);
+    // 淘汰不会让序号回退：后续 append 继续使用高水位。
+    expect(await store.getLatestSequenceNumber(S)).toBe(11);
+    const next = await store.append(event(S, SessionEventType.ModelComplete, "t3"));
+    expect(next.sequenceNumber).toBe(12);
+    // 截断水位 = 被整轮删除事件里的最大 seq，消费者据此识别内存事件的连续性边界。
+    expect(store.getPrunedBeforeSequenceNumber(S)).toBe(10);
+  });
+
+  it("RET-035 最后一轮（未终态）永远不会被整轮淘汰", async () => {
+    const store = createTinyStore();
+    for (const e of [...turnEvents("t1"), ...turnEvents("t2")]) await store.append(e);
+    // t1 是首轮、t2 是最后一轮：超限也没有可淘汰对象；继续追加仍在 t2 的长轮也无害。
+    for (let i = 0; i < 20; i += 1) {
+      await store.append(event(S, SessionEventType.ModelComplete, "t2"));
+    }
+    const retained = await store.getEvents(S);
+    expect(retained.filter((e) => e.turnId === "t1")).toHaveLength(5);
+    expect(retained.filter((e) => e.turnId === "t2")).toHaveLength(25);
+    expect(store.getPrunedBeforeSequenceNumber(S)).toBe(0);
+  });
+
+  it("RET-036 unbounded 模式不做整轮淘汰（逐行保真对照）", async () => {
+    const store = new InMemorySessionEventStore({ retention: "unbounded" });
+    for (let turn = 0; turn < 5; turn += 1) {
+      for (const e of turnEvents(`t${turn}`)) await store.append(e);
+    }
+    expect((await store.getEvents(S)).length).toBe(25);
+    expect(store.getPrunedBeforeSequenceNumber(S)).toBe(0);
+  });
+});
+
+describe("InMemorySessionEventStore · 会话级空闲清理", () => {
+  function singleTurn(turnId: string, messageCount: number): SessionEvent[] {
+    return [
+      event(S, SessionEventType.TurnStarted, turnId),
+      ...Array.from({ length: messageCount }, () =>
+        event(S, SessionEventType.ModelComplete, turnId),
+      ),
+      event(S, SessionEventType.TurnComplete, turnId),
+    ];
+  }
+
+  it("RET-037 一次性单轮会话（subagent child）空闲超过阈值后整轮清空，序号不回退", async () => {
+    let nowMs = 0;
+    const store = new InMemorySessionEventStore({ now: () => nowMs });
+    const events = singleTurn("child-turn", 40);
+    for (const e of events) await store.append(e);
+    expect((await store.getEvents(S)).length).toBe(42);
+
+    // 未到空闲阈值：保留（行数上限不会动首轮/最后一轮）。
+    expect(store.pruneTransientEvents(9 * 60_000)).toBe(0);
+    expect((await store.getEvents(S)).length).toBe(42);
+
+    // 超过 10 分钟空闲：整个会话的轮次事件一起清掉，正文仍由 sqlite transcript 兜底。
+    expect(store.pruneTransientEvents(11 * 60_000)).toBe(42);
+    expect(await store.getEvents(S)).toEqual([]);
+    expect(await store.getLatestSequenceNumber(S)).toBe(42);
+    expect(store.getPrunedBeforeSequenceNumber(S)).toBe(42);
+  });
+
+  it("RET-038 未终态轮或运行中后台任务阻止会话级清理", async () => {
+    let nowMs = 0;
+    const store = new InMemorySessionEventStore({ now: () => nowMs });
+    await store.append(event(S, SessionEventType.TurnStarted, "open-turn"));
+    await store.append({
+      ...event(S, SessionEventType.BackgroundTaskStarted, "open-turn"),
+      payload: { taskId: "bg-1", status: "running" },
+    } as SessionEvent);
+    expect(store.pruneTransientEvents(11 * 60_000)).toBe(0);
+    expect((await store.getEvents(S)).length).toBe(2);
+
+    await store.append({
+      ...event(S, SessionEventType.BackgroundTaskCompleted, "open-turn"),
+      payload: { taskId: "bg-1", status: "completed" },
+    } as SessionEvent);
+    // 后台任务结束后轮次仍未终态：未到未终态轮的额外静默期（30 分钟），依旧不清。
+    expect(store.pruneTransientEvents(29 * 60_000)).toBe(0);
+
+    await store.append(event(S, SessionEventType.TurnComplete, "open-turn"));
+    // 终态后重新累计空闲（最后一次 append 是 TurnComplete）：31 分钟 > 阈值 → 整轮清空。
+    expect(store.pruneTransientEvents(31 * 60_000)).toBe(4);
+    expect(await store.getEvents(S)).toEqual([]);
+  });
+
+  it("RET-040 被遗弃的子代理轮次（永不 TurnComplete）在会话静默 30 分钟后随会话一起清空", async () => {
+    let nowMs = 0;
+    const store = new InMemorySessionEventStore({ now: () => nowMs });
+    // 崩溃 / 被遗弃的 child 只会留下 TurnStarted 与中途事件，永远没有 TurnComplete；
+    // 若无条件保护未终态轮，这些行会一直驻留（事故现场 126 个 child 的成因）。
+    await store.append(event(S, SessionEventType.TurnStarted, "abandoned-child"));
+    for (let i = 0; i < 30; i += 1) {
+      await store.append(event(S, SessionEventType.ModelComplete, "abandoned-child"));
+    }
+    expect((await store.getEvents(S)).length).toBe(31);
+
+    expect(store.pruneTransientEvents(29 * 60_000)).toBe(0);
+    expect(store.pruneTransientEvents(31 * 60_000)).toBe(31);
+    expect(await store.getEvents(S)).toEqual([]);
+  });
+});
+
+describe("InMemorySessionEventStore · 空闲清理的队列保护", () => {
+  it("RET-039 有未消费的排队输入时不做会话级清理，drain 之后才清理", async () => {
+    let now = 0;
+    const store = new InMemorySessionEventStore({ now: () => now });
+    await store.append(event(S, SessionEventType.TurnStarted, "t1"));
+    await store.append(event(S, SessionEventType.TurnComplete, "t1"));
+    await store.append({
+      ...event(S, SessionEventType.TurnSteerQueued, "t2"),
+      payload: { pendingInputId: "p1", input: "next question" },
+    } as SessionEvent);
+    expect(store.pruneTransientEvents(11 * 60_000)).toBe(0);
+    expect((await store.getEvents(S)).length).toBe(3);
+
+    await store.append({
+      ...event(S, SessionEventType.TurnSteerDrained, "t2"),
+      payload: { pendingInputIds: ["p1"], targetTurnId: "t2", injectedMessageIds: [] },
+    } as SessionEvent);
+    // 最后一次 append 是 drain：重新累计空闲后整体清理（含 drain 事件自身）。
+    expect(store.pruneTransientEvents(30 * 60_000)).toBe(4);
+    expect(await store.getEvents(S)).toEqual([]);
   });
 });

@@ -26,6 +26,12 @@ interface SessionEventState {
   mergedEvents: number;
   /** 每 turn 瞬态行数（O(1) 增量维护）：单 turn 行数兜底的触发器，避免每条 delta 全表扫描。 */
   transientRowsByTurn: Map<string, number>;
+  /**
+   * 非瞬态整轮淘汰的水位：被整轮删掉的事件里最大的 sequenceNumber。
+   * 保留下来供重放消费者识别「内存事件从这个 seq 之后才是连续的」；over-the-wire snapshot
+   * 不受影响（正文由 sqlite transcript 重建，见 spec）。
+   */
+  prunedBeforeSeq: number;
 }
 
 /**
@@ -59,6 +65,7 @@ export class InMemorySessionEventStore implements SessionEventStorePort {
         evictedEvents: 0,
         mergedEvents: 0,
         transientRowsByTurn: new Map(),
+        prunedBeforeSeq: 0,
       };
       this.sessions.set(sessionId, state);
     }
@@ -87,7 +94,52 @@ export class InMemorySessionEventStore implements SessionEventStorePort {
       }
       this.trimOversizedTurnRows(state);
     }
+    // 非瞬态整轮上限：策略内部 O(1) 判断是否越线，越线时才做一次线性规划。
+    this.pruneRetainedTurns(state);
     return storedEvent;
+  }
+
+  /**
+   * 非瞬态事件整轮淘汰。淘汰单位是轮次而不是行：一轮的 tool result / 轮边界与重放顺序耦合，
+   * 按行切会留下孤儿行。策略只交出「已终态、有后继轮证明已持久化、非首轮/最后一轮、
+   * 无运行中后台任务」的 turnId（不变式见 session-event-retention.ts）。
+   */
+  private pruneRetainedTurns(state: SessionEventState): void {
+    const evictTurnIds = state.policy.collectRetainedTurnOverflow?.();
+    if (evictTurnIds && evictTurnIds.length > 0) this.evictTurnEvents(state, evictTurnIds);
+  }
+
+  /**
+   * 会话级空闲清理（低频 tick）：整个会话长时间没有 append、全部轮次已终态、无运行中后台任务
+   * 时，把该会话全部轮次事件清掉。行数上限保护首轮/最后一轮，清理不到一次性 subagent child；
+   * 而 detached child 的事件按 child sessionId 落在父 record 的 event store 里，publisher 释放
+   * 不会带走它们，只能靠这条路径收敛（见 session-event-retention.ts 的常量注释）。
+   */
+  private pruneIdleSessionTurns(state: SessionEventState, nowMs: number): void {
+    const evictTurnIds = state.policy.collectIdleSessionTurns?.(nowMs);
+    if (evictTurnIds && evictTurnIds.length > 0) this.evictTurnEvents(state, evictTurnIds);
+  }
+
+  /** 整轮移除给定 turn 的全部事件；返回移除行数（0 = 没有匹配到事件）。 */
+  private evictTurnEvents(state: SessionEventState, evictTurnIds: readonly string[]): number {
+    const turnIds = new Set(evictTurnIds);
+    const retained: SessionEvent[] = [];
+    let prunedBeforeSeq = state.prunedBeforeSeq;
+    let removed = 0;
+    for (const event of state.events) {
+      if (event.turnId && turnIds.has(String(event.turnId))) {
+        state.evictedEvents += 1;
+        prunedBeforeSeq = Math.max(prunedBeforeSeq, event.sequenceNumber);
+        removed += 1;
+        continue;
+      }
+      retained.push(event);
+    }
+    if (removed === 0) return 0;
+    state.events = retained;
+    state.prunedBeforeSeq = prunedBeforeSeq;
+    this.recomputeTransientRowsByTurn(state);
+    return removed;
   }
 
   /**
@@ -155,6 +207,9 @@ export class InMemorySessionEventStore implements SessionEventStorePort {
   /**
    * 时间兜底（由 60s 低频 tick 调用）：淘汰结束超过 grace 且没有后继 turn 的 sealed turn 的瞬态事件。
    * 覆盖 subagent 子 session 这类一次性 session。返回本次淘汰条数。
+   *
+   * 同一节拍顺带跑一次非瞬态整轮淘汰：升级前已经越线、之后不再有新 append 的老会话
+   * 只能靠这个 tick 收敛（append 路径的 trigger 见 `pruneRetainedTurns`）。
    */
   pruneTransientEvents(
     nowMs: number = this.now(),
@@ -163,12 +218,16 @@ export class InMemorySessionEventStore implements SessionEventStorePort {
     let evicted = 0;
     for (const state of this.sessions.values()) {
       const expired = state.policy.collectExpired(nowMs, graceMs);
-      if (expired.length === 0) {
-        continue;
+      if (expired.length > 0) {
+        const before = state.evictedEvents;
+        this.evictTransientEvents(state, new Set(expired));
+        evicted += state.evictedEvents - before;
       }
-      const before = state.evictedEvents;
-      this.evictTransientEvents(state, new Set(expired));
-      evicted += state.evictedEvents - before;
+      const beforeRetained = state.evictedEvents;
+      this.pruneRetainedTurns(state);
+      // 同一节拍再清「已经整体静止」的会话（一次性 subagent child 的唯一收敛路径）。
+      this.pruneIdleSessionTurns(state, nowMs);
+      evicted += state.evictedEvents - beforeRetained;
     }
     return evicted;
   }
@@ -205,6 +264,15 @@ export class InMemorySessionEventStore implements SessionEventStorePort {
 
   async deleteSession(sessionId: SessionId): Promise<void> {
     this.sessions.delete(sessionId);
+  }
+
+  /**
+   * 内存事件被整轮淘汰的 seq 水位（0 = 未淘汰过）。给重放/诊断消费者识别连续性边界：
+   * `getEvents` 里小于等于该水位的事件可能缺失，正文以持久化 transcript 为准。
+   * 不是 wire 字段——客户端可见的快照由 transcript 重建，不因淘汰而截断。
+   */
+  getPrunedBeforeSequenceNumber(sessionId: SessionId): number {
+    return this.sessions.get(sessionId)?.prunedBeforeSeq ?? 0;
   }
 
   /** 供内存诊断日志读取驻留规模；只数长度，不拷贝。 */
