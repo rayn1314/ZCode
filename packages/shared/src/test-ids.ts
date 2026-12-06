@@ -619,6 +619,8 @@ export const TID_CHAT_CONTEXT_WINDOW_MINUS = "chat-context-window-minus";
 export const TID_CHAT_CONTEXT_WINDOW_PLUS = "chat-context-window-plus";
 /** 上下文面板「临时窗口」恢复默认按钮 */
 export const TID_CHAT_CONTEXT_WINDOW_RESET = "chat-context-window-reset";
+/** 上下文面板「持久应用」按钮：把面板值写入模型设置 */
+export const TID_CHAT_CONTEXT_WINDOW_PERSIST = "chat-context-window-persist";
 /** 思考块折叠触发按钮 */
 export const TID_CHAT_REASONING_TRIGGER = "chat-reasoning-trigger";
 /** 思考块折叠内容容器 */

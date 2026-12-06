@@ -280,6 +280,8 @@ export function ChatContextUsage({
     pending?: boolean;
     disabled?: boolean;
     onApply: (windowTokens: number | null) => void;
+    /** 未接线则不显示「持久应用」；接线后由控件负责确认，宿主负责写入与失败提示。 */
+    onPersist?: (windowTokens: number) => Promise<void>;
   };
 }) {
   const isWorkspaceVisible = useOptionalTabStore(
@@ -1000,6 +1002,7 @@ export function ChatContextUsage({
               overridden={contextWindow.overridden}
               pending={contextWindow.pending === true}
               onApply={contextWindow.onApply}
+              onPersist={contextWindow.onPersist}
             />
           ) : null}
           {renderableTaskUsage && (breakdownSegments.length > 0 || cacheHitRateLabel) ? (

@@ -6235,11 +6235,20 @@ const koKR: Record<string, string> = {
   "chat.contextUsage.windowOverride.reset": "기본값 복원",
   "chat.contextUsage.windowOverride.invalid": "1–10000 사이의 정수를 입력하세요(단위: 천 토큰).",
   "chat.contextUsage.windowOverride.active":
-    "임시로 조정됨; 모델 변경 또는 재시작 시 기본값으로 돌아갑니다.",
+    "임시로 조정됨; 모델 변경 또는 재시작 시 기본값으로 돌아갑니다. 영구 적용은 모델 설정에 저장합니다.",
   "chat.contextUsage.windowOverride.description":
-    "이 대화의 이후 메시지에만 적용되며 모델 설정에는 저장되지 않습니다.",
+    "임시 조정은 이 대화에만 적용됩니다. 영구 적용으로 모델 설정에 저장할 수 있습니다.",
   "chat.contextUsage.windowOverride.unknown": "알 수 없음",
   "chat.contextUsage.windowOverride.applyFailed": "임시 창을 조정하지 못했습니다. 다시 시도하세요.",
+  "chat.contextUsage.windowOverride.persist": "영구 적용",
+  "chat.contextUsage.windowOverride.persistTitle": "창 크기를 모델 설정에 저장할까요?",
+  "chat.contextUsage.windowOverride.persistDescription":
+    "{window}을(를) 현재 모델 설정에 저장합니다. 이 모델을 사용하는 모든 대화에 적용되며 다른 모델은 변경되지 않습니다. 이 대화의 임시 덮어쓰기는 해제됩니다.",
+  "chat.contextUsage.windowOverride.persistConfirm": "저장",
+  "chat.contextUsage.windowOverride.persistSuccess":
+    "모델 설정에 저장하고 임시 덮어쓰기를 해제했습니다.",
+  "chat.contextUsage.windowOverride.persistFailed":
+    "모델 설정에 저장하지 못했습니다. 다시 시도하세요.",
   "tokenDebug.open": "토큰 디버그 열기",
   "tokenDebug.column.tps": "TPS(토큰/초)",
   "tokenDebug.tpsDescription": "출력 토큰 ÷ 첫 출력 토큰부터 요청 완료까지의 초",

@@ -174,6 +174,7 @@ import {
 import { resolveProviderLabel } from "@/lib/registryProviderView.js";
 import { resolveEntitledAccountProviderAccess } from "@/lib/accountProviderAccess.js";
 import { getProviderSettingsSnapshot } from "@/lib/providerSettingsSnapshot.js";
+import { buildContextWindowPersistDraft } from "@/lib/contextWindowPersist.js";
 import {
   buildDraftCreateConfigPayload,
   useDraftConfigControl,
@@ -3835,6 +3836,7 @@ export function SessionPane({
   const [contextWindowOverride, setContextWindowOverride] = useState<number | null>(null);
   const [contextWindowOverridePending, setContextWindowOverridePending] = useState(false);
   const contextWindowOverrideFlightRef = useRef(false);
+  const contextWindowPersistFlightRef = useRef(false);
 
   const recordPendingModelSwitch = useCallback(
     (params: {
@@ -5716,6 +5718,69 @@ export function SessionPane({
     [configCommandBarrier, dispatchCommand, intl, sessionId],
   );
 
+  // 「持久应用」：走设置页同一条 savePersonalModelDraft（根 Host），不另造配置写入通道。
+  // 顺序固定为先写配置、再清会话覆盖：两者数值相同，任一步失败都不产生数值冲突。
+  const handlePersistContextWindow = useCallback(
+    async (windowTokens: number) => {
+      const targetSessionId = sessionId;
+      if (!targetSessionId || contextWindowPersistFlightRef.current) return;
+      contextWindowPersistFlightRef.current = true;
+      try {
+        const settingsService = baseWorkspaceServices.providerSettingsService;
+        // revision 必须点按时读权威值；旧快照落后会造成 CAS 失败。
+        const view = await settingsService.getView();
+        // 面板显示的窗口来自 Composer draft 的选型，持久化目标必须与之一致；不能
+        // 用可能落后一拍的 Session 投影反推，否则会把值写到用户看到的另一个模型上。
+        const selection = draftConfigRef.current.modelSelection;
+        const providerId = selection?.providerId ?? draftConfigRef.current.provider;
+        const modelId = selection?.modelId ?? draftConfigRef.current.model;
+        const draft =
+          providerId && modelId
+            ? buildContextWindowPersistDraft({ view, providerId, modelId, windowTokens })
+            : null;
+        if (!draft) throw new Error("目标模型不在本机模型设置目录中");
+        await settingsService.savePersonalModelDraft(draft);
+
+        if (contextWindowOverride !== null) {
+          const ack = await configCommandBarrier.enqueue(() =>
+            dispatchCommand("setContextWindowOverride", { windowTokens: null }, targetSessionId),
+          );
+          if (ack.status !== "accepted" && ack.status !== "noop" && ack.status !== "duplicate") {
+            // 配置已落盘且与覆盖同值；不回滚配置，只记录清覆盖失败。
+            logger.warn("[v4-pane] 持久窗口后清会话覆盖失败", {
+              targetSessionId,
+              status: ack.status,
+            });
+          }
+        }
+        setContextWindowOverride(null);
+        // 本机目录立即刷新；远端由 provisioning lane 同步后在下一次刷新收敛。
+        void modelSelectionRead.refresh().catch((error: unknown) => {
+          logger.warn("[v4-pane] 持久窗口后刷新模型目录失败", { error: String(error) });
+        });
+        toast(intl.formatMessage({ id: "chat.contextUsage.windowOverride.persistSuccess" }));
+      } catch (error) {
+        logger.warn("[v4-pane] 持久化上下文窗口失败", {
+          targetSessionId,
+          error: String(error),
+        });
+        toast(intl.formatMessage({ id: "chat.contextUsage.windowOverride.persistFailed" }));
+      } finally {
+        contextWindowPersistFlightRef.current = false;
+      }
+    },
+    [
+      baseWorkspaceServices,
+      configCommandBarrier,
+      contextWindowOverride,
+      dispatchCommand,
+      draftConfigRef,
+      intl,
+      modelSelectionRead,
+      sessionId,
+    ],
+  );
+
   // 误停排障需要区分按钮与 Esc；普通 info 在生产禁用，必须走生命周期日志。
   const handleStop = useCallback(
     (source: "button" | "escape") => {
@@ -6920,6 +6985,7 @@ export function SessionPane({
       // 临时窗口入口只对已打开会话提供；草稿态没有可承载的 runtime 会话。
       contextWindowOverride={sessionId ? contextWindowOverride : undefined}
       onApplyContextWindowOverride={sessionId ? handleApplyContextWindowOverride : undefined}
+      onPersistContextWindowOverride={sessionId ? handlePersistContextWindow : undefined}
       contextWindowOverridePending={contextWindowOverridePending}
       modelGuide={modelGuide}
       // 模型已切换、新一轮尚未落定：输入框上方弱提示 + 撤回（宿主裁决，Composer 只渲染）。

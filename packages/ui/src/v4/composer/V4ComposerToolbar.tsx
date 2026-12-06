@@ -456,6 +456,8 @@ export interface V4ComposerToolbarProps {
   contextWindowOverride?: number | null;
   /** 应用/清除临时窗口覆盖；`null` = 恢复默认。 */
   onApplyContextWindowOverride?: (windowTokens: number | null) => void;
+  /** 把面板值持久写入模型设置（设置页同一条服务路径）；未提供则不显示入口。 */
+  onPersistContextWindowOverride?: (windowTokens: number) => Promise<void>;
   /** 覆盖命令在飞。 */
   contextWindowOverridePending?: boolean;
   /** 模型按钮上的一次性引导气泡；设置页覆盖工作区时不显示。 */
@@ -494,6 +496,7 @@ function V4ComposerModelControlsImpl({
   onRecoverCustomModelSelection,
   contextWindowOverride,
   onApplyContextWindowOverride,
+  onPersistContextWindowOverride,
   contextWindowOverridePending = false,
   modelGuide = null,
 }: V4ComposerToolbarProps) {
@@ -1372,6 +1375,9 @@ function V4ComposerModelControlsImpl({
                   pending: contextWindowOverridePending,
                   disabled: disabled || recoveryPending,
                   onApply: onApplyContextWindowOverride,
+                  ...(onPersistContextWindowOverride
+                    ? { onPersist: onPersistContextWindowOverride }
+                    : {}),
                 }
               : undefined
           }

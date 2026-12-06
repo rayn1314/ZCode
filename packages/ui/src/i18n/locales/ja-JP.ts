@@ -6387,12 +6387,21 @@ const jaJP: Record<string, string> = {
   "chat.contextUsage.windowOverride.invalid":
     "1〜10000 の整数を入力してください（単位：千トークン）。",
   "chat.contextUsage.windowOverride.active":
-    "一時的に調整済み；モデル変更または再起動で既定値に戻ります。",
+    "一時的に調整済み；モデル変更または再起動で既定値に戻ります。「永続適用」でモデル設定に保存されます。",
   "chat.contextUsage.windowOverride.description":
-    "この会話の以降のメッセージにのみ適用され、モデル設定には保存されません。",
+    "一時的調整はこの会話のみに適用されます。「永続適用」でモデル設定に保存できます。",
   "chat.contextUsage.windowOverride.unknown": "不明",
   "chat.contextUsage.windowOverride.applyFailed":
     "一時ウィンドウの調整に失敗しました。もう一度お試しください。",
+  "chat.contextUsage.windowOverride.persist": "永続適用",
+  "chat.contextUsage.windowOverride.persistTitle": "ウィンドウをモデル設定に保存しますか？",
+  "chat.contextUsage.windowOverride.persistDescription":
+    "{window} を現在のモデル設定に保存します。このモデルを使うすべての会話に影響し、他のモデルには影響しません。この会話の一時上書きは解除されます。",
+  "chat.contextUsage.windowOverride.persistConfirm": "保存する",
+  "chat.contextUsage.windowOverride.persistSuccess":
+    "モデル設定に保存し、一時上書きを解除しました。",
+  "chat.contextUsage.windowOverride.persistFailed":
+    "モデル設定への保存に失敗しました。もう一度お試しください。",
   "tokenDebug.open": "トークンデバッグを開く",
   "tokenDebug.column.tps": "TPS（トークン/秒）",
   "tokenDebug.tpsDescription": "出力トークン数 ÷ 最初の出力トークンからリクエスト完了までの秒数",

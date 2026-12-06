@@ -218,5 +218,7 @@
   "packages/ui/test/pendingModelSwitchHint.test.ts",
   "packages/ui/test/contextWindowOverride.test.ts",
   "packages/services/test/agentRuntimeExitRemoteNotification.test.ts",
-  "packages/ui/test/agentRuntimeExitRemoteNotice.test.tsx"
+  "packages/ui/test/agentRuntimeExitRemoteNotice.test.tsx",
+  "packages/ui/test/contextWindowPersist.test.ts",
+  "packages/ui/test/contextWindowPersistControl.test.tsx"
 ]

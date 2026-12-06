@@ -6762,10 +6762,19 @@ const zhCN: Record<string, string> = {
   "chat.contextUsage.windowOverride.plus": "增加 10K",
   "chat.contextUsage.windowOverride.reset": "恢复默认",
   "chat.contextUsage.windowOverride.invalid": "请输入 1–10000 之间的整数（单位：千 tokens）",
-  "chat.contextUsage.windowOverride.active": "已临时调整；切换模型或重启后恢复默认。",
-  "chat.contextUsage.windowOverride.description": "仅对本次对话后续消息生效，不写入模型设置。",
+  "chat.contextUsage.windowOverride.active":
+    "已临时调整，切换模型或重启后恢复默认；「持久应用」会写入模型设置。",
+  "chat.contextUsage.windowOverride.description":
+    "临时调整仅对本次对话生效；「持久应用」会写入模型设置。",
   "chat.contextUsage.windowOverride.unknown": "未知",
   "chat.contextUsage.windowOverride.applyFailed": "临时窗口调整失败，请重试。",
+  "chat.contextUsage.windowOverride.persist": "持久应用",
+  "chat.contextUsage.windowOverride.persistTitle": "把窗口写入模型设置？",
+  "chat.contextUsage.windowOverride.persistDescription":
+    "将 {window} 写入当前模型的设置，所有使用这个模型的会话都会受影响，其它模型不变；本会话的临时覆盖会自动取消。",
+  "chat.contextUsage.windowOverride.persistConfirm": "确认写入",
+  "chat.contextUsage.windowOverride.persistSuccess": "已写入模型设置，临时覆盖已取消。",
+  "chat.contextUsage.windowOverride.persistFailed": "写入模型设置失败，请重试。",
   "tokenDebug.open": "打开 Token 调试",
   "tokenDebug.column.tps": "TPS (tokens/s)",
   "tokenDebug.tpsDescription": "Output tokens ÷ 首个输出 token 到请求结束的秒数",

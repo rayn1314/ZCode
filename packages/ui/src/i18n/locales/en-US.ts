@@ -7239,12 +7239,21 @@ const enUS: Record<string, string> = {
   "chat.contextUsage.windowOverride.invalid":
     "Enter an integer between 1 and 10000 (in thousands of tokens).",
   "chat.contextUsage.windowOverride.active":
-    "Temporarily adjusted; reverts when the model changes or the app restarts.",
+    "Temporarily adjusted; reverts when the model changes or the app restarts. Apply permanently to save it to model settings.",
   "chat.contextUsage.windowOverride.description":
-    "Applies only to this conversation's upcoming messages; does not modify model settings.",
+    "Temporary changes affect only this conversation; apply permanently to save to model settings.",
   "chat.contextUsage.windowOverride.unknown": "Unknown",
   "chat.contextUsage.windowOverride.applyFailed":
     "Failed to adjust the temporary window. Please try again.",
+  "chat.contextUsage.windowOverride.persist": "Save to model",
+  "chat.contextUsage.windowOverride.persistTitle": "Save this window to model settings?",
+  "chat.contextUsage.windowOverride.persistDescription":
+    "This saves {window} to the current model. Every conversation using this model is affected; other models are not. The temporary override for this conversation will be cleared.",
+  "chat.contextUsage.windowOverride.persistConfirm": "Save to model",
+  "chat.contextUsage.windowOverride.persistSuccess":
+    "Saved to model settings; the temporary override was cleared.",
+  "chat.contextUsage.windowOverride.persistFailed":
+    "Failed to save to model settings. Please try again.",
   "tokenDebug.open": "Open token debug",
   "tokenDebug.column.tps": "TPS (tokens/s)",
   "tokenDebug.tpsDescription":

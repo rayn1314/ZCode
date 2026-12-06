@@ -11,11 +11,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   TID_CHAT_CONTEXT_WINDOW_INPUT,
   TID_CHAT_CONTEXT_WINDOW_MINUS,
+  TID_CHAT_CONTEXT_WINDOW_PERSIST,
   TID_CHAT_CONTEXT_WINDOW_PLUS,
   TID_CHAT_CONTEXT_WINDOW_RESET,
 } from "@zcode/shared/test-ids";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
+import { useAlertDialog } from "@/hooks/useAlertDialog.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { formatCompactTokenNumber } from "@/lib/tokenNumberFormat.js";
 
@@ -78,6 +80,11 @@ export interface ContextWindowOverrideControlProps {
   disabled?: boolean;
   /** 应用覆盖；`null` = 恢复默认。 */
   onApply: (windowTokens: number | null) => void;
+  /**
+   * 持久应用到模型设置：复用设置页同一条写入路径，只在用户确认后调用。
+   * 未提供时不渲染入口（草稿态、旧宿主等）；失败提示由宿主负责。
+   */
+  onPersist?: (windowTokens: number) => Promise<void>;
 }
 
 export function ContextWindowOverrideControl({
@@ -86,10 +93,13 @@ export function ContextWindowOverrideControl({
   pending = false,
   disabled = false,
   onApply,
+  onPersist,
 }: ContextWindowOverrideControlProps) {
   const { intl, locale } = useZCodeIntl();
+  const requestAlert = useAlertDialog();
   const [draft, setDraft] = useState(() => formatContextWindowAsKDraft(effectiveWindow));
   const [invalid, setInvalid] = useState(false);
+  const [persisting, setPersisting] = useState(false);
   // 编辑中输入的草稿不能被外部值刷新覆盖；失焦提交或生效值本身变化时再同步。
   const editingRef = useRef(false);
 
@@ -125,7 +135,36 @@ export function ContextWindowOverrideControl({
     [draft, effectiveWindow, onApply],
   );
 
-  const controlsDisabled = disabled || pending;
+  const controlsDisabled = disabled || pending || persisting;
+  const draftTokens = parseContextWindowInputK(draft);
+
+  // 持久应用与临时覆盖共用输入框的解析结果，不另造取值规则；确认弹层走全局 Host，
+  // 避免嵌在 usage 弹层里被关闭/遮挡。
+  const handlePersist = useCallback(async () => {
+    if (!onPersist) return;
+    const parsed = parseContextWindowInputK(draft);
+    if (parsed.kind === "invalid") {
+      setInvalid(true);
+      return;
+    }
+    const tokens = parsed.tokens;
+    const confirmed = await requestAlert({
+      title: intl.formatMessage({ id: "chat.contextUsage.windowOverride.persistTitle" }),
+      description: intl.formatMessage(
+        { id: "chat.contextUsage.windowOverride.persistDescription" },
+        { window: formatCompactTokenNumber(locale, tokens) },
+      ),
+      actionLabel: intl.formatMessage({ id: "chat.contextUsage.windowOverride.persistConfirm" }),
+    });
+    if (!confirmed) return;
+    setPersisting(true);
+    try {
+      await onPersist(tokens);
+    } finally {
+      setPersisting(false);
+    }
+  }, [draft, intl, locale, onPersist, requestAlert]);
+
   const valueLabel =
     effectiveWindow !== null
       ? formatCompactTokenNumber(locale, effectiveWindow)
@@ -141,7 +180,7 @@ export function ContextWindowOverrideControl({
           {valueLabel}
         </span>
       </div>
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         <div className="flex items-center gap-1">
           <Input
             aria-label={intl.formatMessage({ id: "chat.contextUsage.windowOverride.title" })}
@@ -204,6 +243,20 @@ export function ContextWindowOverrideControl({
         >
           +10K
         </Button>
+        {onPersist ? (
+          <Button
+            aria-label={intl.formatMessage({ id: "chat.contextUsage.windowOverride.persist" })}
+            className="px-2"
+            data-testid={TID_CHAT_CONTEXT_WINDOW_PERSIST}
+            disabled={controlsDisabled || draftTokens.kind === "invalid"}
+            size="sm"
+            type="button"
+            variant="outline"
+            onClick={() => void handlePersist()}
+          >
+            {intl.formatMessage({ id: "chat.contextUsage.windowOverride.persist" })}
+          </Button>
+        ) : null}
         {overridden ? (
           <Button
             className="ml-auto px-2"

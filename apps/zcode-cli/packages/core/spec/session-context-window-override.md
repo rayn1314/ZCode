@@ -67,6 +67,17 @@
 - 非法输入（非整数 / 越界）不提交并显示行内错误。
 - 禁用态：composer 禁用（恢复中、配额拦截等）时整个入口禁用。
 
+### D6. 持久应用：写入模型设置（Settings 同一条路径）
+
+用户切到某模型后才发现它用的是默认大窗口、想调小，不应再跳回设置页。面板增加「持久应用」按钮：
+
+- 采用面板输入框里的同一个值（K 输入解析规则与临时覆盖完全相同），**不用第二套取值逻辑**；非法值禁用按钮。
+- 点击后走全局确认弹层（`useAlertDialog`），文案必须说清：写入模型设置、影响所有使用此模型的会话、其它模型不变、写入后本会话临时覆盖自动取消。
+- 写入复用设置页同一条服务路径：`providerSettingsService.savePersonalModelDraft`（根 Host / base services），在点击时 `getView()` 拿当前 `revision` 做 CAS；本机与远端会话都写根 Host，由既有 provisioning lane 单向同步到远端。
+- 以 `personalExactConfig` 为基底，只覆盖 `properties.contextWindow`，保留用户已有的其它 personal 覆盖字段与 `useRecommendedConfig`；没有该 provider/model 时整段拒绝并提示，不新建模型。
+- 成功后：先写配置，再用既有 `setContextWindowOverride(null)` 清掉会话临时覆盖（同一个配置串行屏障），最后刷新模型目录。顺序保证「先收敛到同一数值，再移除会话第二条事实」；清覆盖失败也不产生数值冲突（配置与覆盖同值）。
+- 失败（CAS 冲突、provider/model 不在本机目录、服务未就绪）：会话覆盖不动，弹错误提示；用户可重试，重试永远重新 `getView()` 取 revision。
+
 ## 3. 行为
 
 | 场景 | 行为 |
@@ -77,6 +88,8 @@
 | 会话内切换模型 | 覆盖清空（三处清除点幂等），面板输入回到新模型窗口 |
 | 进程重启 / 冷恢复 | 覆盖丢失；日志里历史 usage 事件的 `contextWindow` 仍为旧值（投影可读到），下一次请求被新事件覆盖 |
 | 覆盖值超过 provider 真实窗口 | 请求可能被 provider 拒绝（`ProviderOverflow`）→ 既有响应式压缩兜底；与用户今天在设置页调窗口的行为一致，属用户显式选择的风险 |
+| 点「持久应用」并确认 | 面板当前值写入模型设置；所有使用该模型的会话随后都用新窗口；本会话临时覆盖清空，输入框显示新模型窗口 |
+| 持久应用时取消确认 / 写入失败 | 什么都不改：模型设置与本会话覆盖都保持原值 |
 
 ## 4. 所有权与不变式
 
@@ -91,6 +104,7 @@
 - **I2**：覆盖不进入持久化、不进事件流、不跨会话；`usage.contextWindow.maxTokens` 仍只由 runtime 用量事件驱动。
 - **I3（沿用）**：压缩策略合成仍是唯一入口，策略对象不得自带 `contextWindow`；覆盖经"模型句柄属性"生效，不改合成逻辑。
 - **I4**：`setSessionModelSelection` / `applySubmissionExecutionState` / `emitModelSelected` 三处清除点在身份变化时都清空；同一模型内的 `reasoningLevel` 变化不清除。
+- **I5**：持久写入只有一条路径——设置页用的 `savePersonalModelDraft`；聊天面板不另造配置写入通道、不把窗口塞进 v4 命令。写入成功后会话覆盖必须清空，任何时刻只有一份生效窗口事实。
 
 ## 5. 失败语义
 
@@ -99,6 +113,9 @@
 | 载荷非法（非整数/越界） | 命令 schema 在解析边界拒绝 → failed ACK，状态不变 |
 | 会话不存在 | `requireRecord` 拒绝（`session.notFound`），UI 提示沿用宿主错误通道 |
 | 覆盖应用时运行中 turn 在飞 | 当前请求不可变；下一次迭代生效，不打断 |
+| 持久应用取消确认 | 不写配置、不清覆盖；面板值不变 |
+| 持久应用 revision 冲突 / 服务未就绪 | 写配置失败 → 会话覆盖不动，提示重试；重试重新取权威 revision |
+| 持久应用的目标模型不在本机设置目录 | 整段拒绝并提示，不新建模型、不清覆盖 |
 
 ## 6. 迁移边界
 
@@ -114,5 +131,5 @@
   - `getContextWindowState` 返回模型窗口与生效窗口；
   - `setSessionModelSelection` 身份变化清空、同模型调档不清空。
 - 命令面（`packages/shared/test/input-role-policy.test.ts` 键集自动覆盖新命令）。
-- UI（`packages/ui/test/contextWindowOverride.test.ts`）：K 输入解析（1–10000 整数合法，其余非法）、`±10K` 夹紧、格式化。
-- 手工端到端：面板内 `+10K` → 输入框与表盘分母立即变化 → 发送消息不被压缩 → 切模型后面板恢复新模型窗口。
+- UI（`packages/ui/test/contextWindowOverride.test.ts`）：K 输入解析（1–10000 整数合法，其余非法）、`±10K` 夹紧、格式化；`packages/ui/test/contextWindowPersist.test.ts`：从 Settings View 构造 personalConfig 时保留其它覆盖字段、只改 contextWindow，取不到模型返回 null。
+- 手工端到端：面板内 `+10K` → 输入框与表盘分母立即变化 → 发送消息不被压缩 → 切模型后面板恢复新模型窗口；点「持久应用」→ 确认弹层 → 写入后设置页该模型窗口同步变化、本会话临时覆盖清空。

@@ -536,6 +536,8 @@ export interface ConversationComposerProps {
   contextWindowOverride?: number | null;
   /** 应用/清除临时窗口覆盖；`null` = 恢复默认。 */
   onApplyContextWindowOverride?: (windowTokens: number | null) => void;
+  /** 持久写入模型设置（设置页同一条路径）；宿主未接线时不渲染该按钮。 */
+  onPersistContextWindowOverride?: (windowTokens: number) => Promise<void>;
   /** 覆盖命令在飞。 */
   contextWindowOverridePending?: boolean;
   /** 模型按钮上的一次性引导气泡（如服务端规则切换了草稿模型）。 */
@@ -674,6 +676,7 @@ function ConversationComposerImpl({
   onSendCompressionCommand,
   contextWindowOverride,
   onApplyContextWindowOverride,
+  onPersistContextWindowOverride,
   contextWindowOverridePending = false,
   modelGuide = null,
   pendingModelSwitchHint = null,
@@ -2858,6 +2861,7 @@ function ConversationComposerImpl({
               onSendCompressionCommand={onSendCompressionCommand}
               contextWindowOverride={contextWindowOverride}
               onApplyContextWindowOverride={onApplyContextWindowOverride}
+              onPersistContextWindowOverride={onPersistContextWindowOverride}
               contextWindowOverridePending={contextWindowOverridePending}
               modelGuide={modelGuide}
             />
@@ -2989,6 +2993,7 @@ function ConversationComposerImpl({
       onSendCompressionCommand,
       contextWindowOverride,
       onApplyContextWindowOverride,
+      onPersistContextWindowOverride,
       contextWindowOverridePending,
       onSwitchMode,
       modelGuide,

@@ -6365,12 +6365,21 @@ const ruRU: Record<string, string> = {
   "chat.contextUsage.windowOverride.invalid":
     "Введите целое число от 1 до 10000 (в тысячах токенов).",
   "chat.contextUsage.windowOverride.active":
-    "Временно изменено; сбрасывается при смене модели или перезапуске.",
+    "Временно изменено; сбрасывается при смене модели или перезапуске. Кнопка «Применить навсегда» сохраняет значение в настройках модели.",
   "chat.contextUsage.windowOverride.description":
-    "Действует только для следующих сообщений этого чата и не изменяет настройки модели.",
+    "Временное изменение действует только в этом чате; «Применить навсегда» сохраняет его в настройках модели.",
   "chat.contextUsage.windowOverride.unknown": "Неизвестно",
   "chat.contextUsage.windowOverride.applyFailed":
     "Не удалось изменить временное окно. Попробуйте ещё раз.",
+  "chat.contextUsage.windowOverride.persist": "Применить навсегда",
+  "chat.contextUsage.windowOverride.persistTitle": "Сохранить окно в настройках модели?",
+  "chat.contextUsage.windowOverride.persistDescription":
+    "Значение {window} будет сохранено для текущей модели. Это затронет все чаты с этой моделью, другие модели не изменятся. Временное переопределение этого чата будет сброшено.",
+  "chat.contextUsage.windowOverride.persistConfirm": "Сохранить",
+  "chat.contextUsage.windowOverride.persistSuccess":
+    "Сохранено в настройках модели; временное переопределение сброшено.",
+  "chat.contextUsage.windowOverride.persistFailed":
+    "Не удалось сохранить в настройках модели. Попробуйте ещё раз.",
   "tokenDebug.open": "Открыть отладку токенов",
   "tokenDebug.column.tps": "TPS (токенов/с)",
   "tokenDebug.tpsDescription":
