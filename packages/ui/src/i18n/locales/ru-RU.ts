@@ -6362,25 +6362,30 @@ const ruRU: Record<string, string> = {
   "chat.contextUsage.compress": "Сжать",
   "chat.contextUsage.compressDescription": "Отправьте {command}, чтобы сжать текущий контекст",
   "chat.contextUsage.windowOverride.title": "Временное окно",
+  "chat.contextUsage.windowOverride.current": "Сейчас {window}",
   "chat.contextUsage.windowOverride.minus": "Уменьшить на 10K",
   "chat.contextUsage.windowOverride.plus": "Увеличить на 10K",
   "chat.contextUsage.windowOverride.reset": "Сбросить",
   "chat.contextUsage.windowOverride.invalid":
     "Введите целое число от 1 до 10000 (в тысячах токенов).",
   "chat.contextUsage.windowOverride.active":
-    "Временно изменено; сбрасывается при смене модели или перезапуске. Кнопка «Применить навсегда» сохраняет значение в настройках модели.",
+    "Временно изменено; сбрасывается при смене модели или перезапуске. Кнопка «Записать в настройки модели» сохраняет значение.",
   "chat.contextUsage.windowOverride.description":
-    "Временное изменение действует только в этом чате; «Применить навсегда» сохраняет его в настройках модели.",
+    "Временное изменение действует только в этом чате; «Записать в настройки модели» применит его ко всем чатам с этой моделью.",
   "chat.contextUsage.windowOverride.unknown": "Неизвестно",
   "chat.contextUsage.windowOverride.applyFailed":
     "Не удалось изменить временное окно. Попробуйте ещё раз.",
-  "chat.contextUsage.windowOverride.persist": "Применить навсегда",
+  "chat.contextUsage.windowOverride.persist": "Записать в настройки модели",
+  "chat.contextUsage.windowOverride.persistBusy": "Сохранение…",
   "chat.contextUsage.windowOverride.persistTitle": "Сохранить окно в настройках модели?",
   "chat.contextUsage.windowOverride.persistDescription":
     "Значение {window} будет сохранено для текущей модели. Это затронет все чаты с этой моделью, другие модели не изменятся. Временное переопределение этого чата будет сброшено.",
   "chat.contextUsage.windowOverride.persistConfirm": "Сохранить",
-  "chat.contextUsage.windowOverride.persistSuccess":
+  "chat.contextUsage.windowOverride.persistSuccess": "Сохранено в настройках модели.",
+  "chat.contextUsage.windowOverride.persistSuccessWithOverride":
     "Сохранено в настройках модели; временное переопределение сброшено.",
+  "chat.contextUsage.windowOverride.persistModelMissing":
+    "Эта модель отсутствует в локальных настройках модели, сохранить нельзя. Сначала проверьте модель в настройках.",
   "chat.contextUsage.windowOverride.persistFailed":
     "Не удалось сохранить в настройках модели. Попробуйте ещё раз.",
   "tokenDebug.open": "Открыть отладку токенов",

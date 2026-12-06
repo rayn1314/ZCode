@@ -5738,7 +5738,11 @@ export function SessionPane({
           providerId && modelId
             ? buildContextWindowPersistDraft({ view, providerId, modelId, windowTokens })
             : null;
-        if (!draft) throw new Error("目标模型不在本机模型设置目录中");
+        if (!draft) {
+          // 目录里没有这个模型属于不可重试失败；统一说「请重试」会让用户无限重试。
+          toast(intl.formatMessage({ id: "chat.contextUsage.windowOverride.persistModelMissing" }));
+          return;
+        }
         await settingsService.savePersonalModelDraft(draft);
 
         if (contextWindowOverride !== null) {
@@ -5758,7 +5762,14 @@ export function SessionPane({
         void modelSelectionRead.refresh().catch((error: unknown) => {
           logger.warn("[v4-pane] 持久窗口后刷新模型目录失败", { error: String(error) });
         });
-        toast(intl.formatMessage({ id: "chat.contextUsage.windowOverride.persistSuccess" }));
+        toast(
+          intl.formatMessage({
+            id:
+              contextWindowOverride !== null
+                ? "chat.contextUsage.windowOverride.persistSuccessWithOverride"
+                : "chat.contextUsage.windowOverride.persistSuccess",
+          }),
+        );
       } catch (error) {
         logger.warn("[v4-pane] 持久化上下文窗口失败", {
           targetSessionId,

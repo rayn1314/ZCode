@@ -6384,25 +6384,30 @@ const jaJP: Record<string, string> = {
   "chat.contextUsage.compress": "圧縮",
   "chat.contextUsage.compressDescription": "{command}を送信して現在のコンテキストを圧縮します",
   "chat.contextUsage.windowOverride.title": "一時ウィンドウ",
+  "chat.contextUsage.windowOverride.current": "現在 {window}",
   "chat.contextUsage.windowOverride.minus": "10K 減らす",
   "chat.contextUsage.windowOverride.plus": "10K 増やす",
   "chat.contextUsage.windowOverride.reset": "デフォルトに戻す",
   "chat.contextUsage.windowOverride.invalid":
     "1〜10000 の整数を入力してください（単位：千トークン）。",
   "chat.contextUsage.windowOverride.active":
-    "一時的に調整済み；モデル変更または再起動で既定値に戻ります。「永続適用」でモデル設定に保存されます。",
+    "一時的に調整済み；モデル変更または再起動で既定値に戻ります。「モデル設定に書き込む」で保存できます。",
   "chat.contextUsage.windowOverride.description":
-    "一時的調整はこの会話のみに適用されます。「永続適用」でモデル設定に保存できます。",
+    "一時的調整はこの会話のみに適用されます。「モデル設定に書き込む」はこのモデルを使うすべての会話に適用されます。",
   "chat.contextUsage.windowOverride.unknown": "不明",
   "chat.contextUsage.windowOverride.applyFailed":
     "一時ウィンドウの調整に失敗しました。もう一度お試しください。",
-  "chat.contextUsage.windowOverride.persist": "永続適用",
+  "chat.contextUsage.windowOverride.persist": "モデル設定に書き込む",
+  "chat.contextUsage.windowOverride.persistBusy": "書き込み中…",
   "chat.contextUsage.windowOverride.persistTitle": "ウィンドウをモデル設定に保存しますか？",
   "chat.contextUsage.windowOverride.persistDescription":
     "{window} を現在のモデル設定に保存します。このモデルを使うすべての会話に影響し、他のモデルには影響しません。この会話の一時上書きは解除されます。",
   "chat.contextUsage.windowOverride.persistConfirm": "保存する",
-  "chat.contextUsage.windowOverride.persistSuccess":
+  "chat.contextUsage.windowOverride.persistSuccess": "モデル設定に保存しました。",
+  "chat.contextUsage.windowOverride.persistSuccessWithOverride":
     "モデル設定に保存し、一時上書きを解除しました。",
+  "chat.contextUsage.windowOverride.persistModelMissing":
+    "このモデルはローカルのモデル設定にないため保存できません。先に設定画面でモデルを確認してください。",
   "chat.contextUsage.windowOverride.persistFailed":
     "モデル設定への保存に失敗しました。もう一度お試しください。",
   "tokenDebug.open": "トークンデバッグを開く",

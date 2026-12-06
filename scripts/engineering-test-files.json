@@ -225,5 +225,6 @@
   "packages/shared/test/global-execution-settings.test.ts",
   "packages/shared/test/app-compaction-preferences.test.ts",
   "packages/ui/test/intentContinuationEditorModel.test.ts",
-  "packages/ui/test/intentContinuationFanout.test.ts"
+  "packages/ui/test/intentContinuationFanout.test.ts",
+  "packages/ui/test/alertDialogHost.test.tsx"
 ]

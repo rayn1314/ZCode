@@ -5,6 +5,8 @@ export interface AlertDialogRequest {
   title: string;
   description?: string;
   actionLabel?: string;
+  /** 取消按钮文案；不传用 `common.cancel`。取消与 Esc 都归入未确认。 */
+  cancelLabel?: string;
 }
 
 interface PendingAlertDialogRequest extends AlertDialogRequest {

@@ -889,6 +889,8 @@ export function ChatContextUsage({
       usedTokens={contextUsedTokens}
       maxTokens={contextMaxTokens}
       open={contextOpen}
+      // 面板里有输入框：默认 0ms 关闭会让鼠标稍一移开就连草稿一起消失。
+      closeDelay={150}
       onOpenChange={handleContextOpenChange}
     >
       <ControlHintTooltip

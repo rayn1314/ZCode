@@ -102,6 +102,8 @@ export function ContextWindowOverrideControl({
   const [persisting, setPersisting] = useState(false);
   // 编辑中输入的草稿不能被外部值刷新覆盖；失焦提交或生效值本身变化时再同步。
   const editingRef = useRef(false);
+  // 写入按钮抢焦点不能顺带把草稿提交成临时覆盖：取消确认必须什么都不改。
+  const persistButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (editingRef.current) {
@@ -137,6 +139,9 @@ export function ContextWindowOverrideControl({
 
   const controlsDisabled = disabled || pending || persisting;
   const draftTokens = parseContextWindowInputK(draft);
+  // 输入框用 K，表盘用「万」；同屏把草稿换算成紧凑值，免得用户在两套量纲之间心算。
+  const draftCompactLabel =
+    draftTokens.kind === "value" ? formatCompactTokenNumber(locale, draftTokens.tokens) : null;
 
   // 持久应用与临时覆盖共用输入框的解析结果，不另造取值规则；确认弹层走全局 Host，
   // 避免嵌在 usage 弹层里被关闭/遮挡。
@@ -167,8 +172,16 @@ export function ContextWindowOverrideControl({
 
   const valueLabel =
     effectiveWindow !== null
-      ? formatCompactTokenNumber(locale, effectiveWindow)
+      ? intl.formatMessage(
+          { id: "chat.contextUsage.windowOverride.current" },
+          { window: formatCompactTokenNumber(locale, effectiveWindow) },
+        )
       : intl.formatMessage({ id: "chat.contextUsage.windowOverride.unknown" });
+  const persistLabel = intl.formatMessage({
+    id: persisting
+      ? "chat.contextUsage.windowOverride.persistBusy"
+      : "chat.contextUsage.windowOverride.persist",
+  });
 
   return (
     <div className="space-y-2 border-t border-border pt-3">
@@ -194,7 +207,11 @@ export function ContextWindowOverrideControl({
             type="number"
             value={draft}
             aria-invalid={invalid || undefined}
-            onBlur={() => {
+            onBlur={(event) => {
+              // 写入按钮要读草稿：让它拿到焦点，不能顺带触发「失焦即应用」。
+              if (event.relatedTarget === persistButtonRef.current) {
+                return;
+              }
               editingRef.current = false;
               commitDraft();
             }}
@@ -218,6 +235,11 @@ export function ContextWindowOverrideControl({
             }}
           />
           <span className="text-ui-sm text-foreground-subtle">K</span>
+          {draftCompactLabel ? (
+            <span className="font-mono text-ui-sm tabular-nums text-foreground-subtle">
+              = {draftCompactLabel}
+            </span>
+          ) : null}
         </div>
         <Button
           aria-label={intl.formatMessage({ id: "chat.contextUsage.windowOverride.minus" })}
@@ -243,34 +265,40 @@ export function ContextWindowOverrideControl({
         >
           +10K
         </Button>
-        {onPersist ? (
-          <Button
-            aria-label={intl.formatMessage({ id: "chat.contextUsage.windowOverride.persist" })}
-            className="px-2"
-            data-testid={TID_CHAT_CONTEXT_WINDOW_PERSIST}
-            disabled={controlsDisabled || draftTokens.kind === "invalid"}
-            size="sm"
-            type="button"
-            variant="outline"
-            onClick={() => void handlePersist()}
-          >
-            {intl.formatMessage({ id: "chat.contextUsage.windowOverride.persist" })}
-          </Button>
-        ) : null}
-        {overridden ? (
-          <Button
-            className="ml-auto px-2"
-            data-testid={TID_CHAT_CONTEXT_WINDOW_RESET}
-            disabled={controlsDisabled}
-            size="sm"
-            type="button"
-            variant="ghost"
-            onClick={() => onApply(null)}
-          >
-            {intl.formatMessage({ id: "chat.contextUsage.windowOverride.reset" })}
-          </Button>
-        ) : null}
       </div>
+      {onPersist || overridden ? (
+        // 写模型设置与恢复默认都是有副作用的动作，和步进分开一行，避免误点。
+        <div className="flex items-center gap-1.5">
+          {onPersist ? (
+            <Button
+              ref={persistButtonRef}
+              aria-label={persistLabel}
+              className="px-2"
+              data-testid={TID_CHAT_CONTEXT_WINDOW_PERSIST}
+              disabled={controlsDisabled || draftTokens.kind === "invalid"}
+              size="sm"
+              type="button"
+              variant="outline"
+              onClick={() => void handlePersist()}
+            >
+              {persistLabel}
+            </Button>
+          ) : null}
+          {overridden ? (
+            <Button
+              className="ml-auto px-2"
+              data-testid={TID_CHAT_CONTEXT_WINDOW_RESET}
+              disabled={controlsDisabled}
+              size="sm"
+              type="button"
+              variant="ghost"
+              onClick={() => onApply(null)}
+            >
+              {intl.formatMessage({ id: "chat.contextUsage.windowOverride.reset" })}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {invalid ? (
         <p className="text-ui-sm text-destructive" role="alert">
           {intl.formatMessage({ id: "chat.contextUsage.windowOverride.invalid" })}

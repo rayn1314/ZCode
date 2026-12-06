@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
+  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -36,15 +37,17 @@ export function AlertDialogHost() {
           ) : null}
         </AlertDialogHeader>
         <AlertDialogFooter className="gap-2 sm:justify-end">
+          {/* 取消必须是可见按钮：写入类确认（模型设置、重新登录）靠 Esc 反悔不可发现。 */}
+          <AlertDialogCancel size="lg" className="mt-0 h-9 sm:min-w-24">
+            {pendingRequest?.cancelLabel ?? intl.formatMessage({ id: "common.cancel" })}
+          </AlertDialogCancel>
+          {/* 有取消按钮后 Radix 默认把焦点给取消，回车不再等于确认，原来按钮上的 ⏎ 提示会误导。 */}
           <AlertDialogAction
             onClick={() => settleAlert(true)}
             size="lg"
-            className={cn("h-9 justify-between gap-3 sm:min-w-32")}
+            className={cn("h-9 sm:min-w-32")}
           >
-            <span>
-              {pendingRequest?.actionLabel ?? intl.formatMessage({ id: "common.confirm" })}
-            </span>
-            <span className="text-ui-base text-primary-foreground/60">⏎</span>
+            {pendingRequest?.actionLabel ?? intl.formatMessage({ id: "common.confirm" })}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
