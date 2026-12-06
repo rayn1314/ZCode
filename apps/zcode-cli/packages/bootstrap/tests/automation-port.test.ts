@@ -305,6 +305,141 @@ describe("createProtocolAutomationPort", () => {
     expect(listed[0]?.scheduleRule).toMatchObject({ unit: "hourly", interval: 200, minute: 49 });
   });
 
+  it("CronCreate/CronUpdate 透传 goal 目标、截止、补跑与结束时间并回读四字段", async () => {
+    // 回归：CLI 通道曾整段丢弃 objective/deadlineMs/catchUpMissed/endAt，
+    // 模型在会话里创建带目标与截止的定时任务时这些配置静默丢失。
+    const deadlineMs = 1_800_000_000_000;
+    const endAt = 1_800_086_400_000;
+    const requestClient = vi.fn(async (method: string) => {
+      if (method === zcodeProtocolMethods.automationCheckTaskBinding) return { bound: false };
+      if (method === zcodeProtocolMethods.automationCreate) {
+        return {
+          automation: {
+            automationId: "automation-goal",
+            title: "每天 9 点整理待办",
+            cronExpr: "0 9 * * *",
+            prompt: "整理待办并汇报",
+            objective: "整理待办并汇报",
+            deadlineMs,
+            catchUpMissed: true,
+            endAt,
+            enabled: true,
+            lifecycleStatus: "active" as const,
+            runCount: 0,
+            recurring: true,
+          },
+        };
+      }
+      if (method === zcodeProtocolMethods.automationUpdate) {
+        return {
+          automation: {
+            automationId: "automation-goal",
+            title: "每天 9 点整理待办",
+            cronExpr: "0 9 * * *",
+            prompt: "整理待办并汇报",
+            objective: undefined,
+            deadlineMs: undefined,
+            catchUpMissed: false,
+            endAt: undefined,
+            enabled: true,
+            lifecycleStatus: "active" as const,
+            runCount: 0,
+            recurring: true,
+          },
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+    const port = createProtocolAutomationPort({
+      requestClient,
+      sessions: new Map(),
+    } as unknown as ZCodeProtocolAgentServerContext);
+
+    const created = await port.create(
+      {
+        cron: "0 9 * * *",
+        prompt: "整理待办并汇报",
+        title: "每天 9 点整理待办",
+        objective: "  整理待办并汇报  ",
+        deadlineMs,
+        catchUpMissed: true,
+        endAt,
+      },
+      { sessionId: "session-1" },
+    );
+
+    expect(requestClient).toHaveBeenCalledWith(
+      zcodeProtocolMethods.automationCreate,
+      expect.objectContaining({
+        objective: "整理待办并汇报",
+        deadlineMs,
+        catchUpMissed: true,
+        endAt,
+      }),
+      expect.anything(),
+    );
+    expect(created).toMatchObject({ objective: "整理待办并汇报", deadlineMs, catchUpMissed: true, endAt });
+
+    const updated = await port.update({
+      id: "automation-goal",
+      title: "每天 9 点整理待办",
+      objective: null,
+      deadlineMs: null,
+      catchUpMissed: false,
+      endAt: null,
+    });
+
+    expect(requestClient).toHaveBeenCalledWith(
+      zcodeProtocolMethods.automationUpdate,
+      expect.objectContaining({
+        objective: null,
+        deadlineMs: null,
+        catchUpMissed: false,
+        endAt: null,
+      }),
+      expect.anything(),
+    );
+    expect(updated.catchUpMissed).toBe(false);
+  });
+
+  it("CronCreate 省略四字段时请求不携带任何额外键", async () => {
+    const requestClient = vi.fn(async (method: string) => {
+      if (method === zcodeProtocolMethods.automationCheckTaskBinding) return { bound: false };
+      if (method === zcodeProtocolMethods.automationCreate) {
+        return {
+          automation: {
+            automationId: "automation-plain",
+            title: "每天 9 点喝水",
+            cronExpr: "0 9 * * *",
+            prompt: "提醒我喝水",
+            enabled: true,
+            lifecycleStatus: "active" as const,
+            runCount: 0,
+            recurring: true,
+          },
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+    const port = createProtocolAutomationPort({
+      requestClient,
+      sessions: new Map(),
+    } as unknown as ZCodeProtocolAgentServerContext);
+
+    await port.create(
+      { cron: "0 9 * * *", prompt: "提醒我喝水", title: "每天 9 点喝水", objective: "   " },
+      { sessionId: "session-1" },
+    );
+
+    const payload = requestClient.mock.calls.find(
+      ([method]) => method === zcodeProtocolMethods.automationCreate,
+    )?.[1] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty("objective");
+    expect(payload).not.toHaveProperty("deadlineMs");
+    expect(payload).not.toHaveProperty("catchUpMissed");
+    expect(payload).not.toHaveProperty("endAt");
+  });
+
   it("将当前 Bot turn 的回推目标注入 automation/create，普通模型输入不能自行指定", async () => {
     const requestClient = vi.fn(async (method: string) => {
       if (method === zcodeProtocolMethods.automationCheckTaskBinding) return { bound: false };

@@ -68,6 +68,35 @@ export const CronCreateInputSchema = z
       .describe(
         "Maximum successful scheduled dispatch count. Use only with recurring=false; omit for a one-shot automation (defaults to 1).",
       ),
+    objective: z
+      .string()
+      .trim()
+      .optional()
+      .describe(
+        "Optional persistent goal for the session this automation runs in, written as a completion condition (for example 'summarize the issue backlog and post the result'). The goal keeps the session working across turns toward that outcome. Omit for ordinary scheduled prompts.",
+      ),
+    deadlineMs: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        "Optional absolute wall-clock deadline in Unix milliseconds for the objective. Must be in the future. Supply it only when the user names a deadline; never derive it from a cron expression or relative delay.",
+      ),
+    catchUpMissed: z
+      .boolean()
+      .optional()
+      .describe(
+        "Whether to run once after a missed trigger window (app closed, machine asleep, or process exited). Default false: missed runs are recorded as skipped and the next period is scheduled; true: dispatch once with the original scheduled time.",
+      ),
+    endAt: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        "Optional end of a repeating schedule as Unix milliseconds at the end of the local day the user selected (for example 'until the end of July 30'). Do not confuse it with deadlineMs, which bounds the goal's execution.",
+      ),
     // 会话侧「自定义重复」carrier。每 N 分钟/小时/天/周/月/年与 UI 一样由
     // intervalUnit + interval 表示，真实间隔由 host scheduleRule 承载；cron 仅是合法兼容展示。
     // 不能让 cron 字段步长上限（minute 59、hour 24、day-of-month 31、month 12）篡改真实频率。
@@ -161,6 +190,37 @@ const CronUpdateInputObjectSchema = z
       .describe(
         "Replacement maximum successful scheduled dispatch count for recurring=false. null clears the existing limit and is valid only when recurring=true is included in the same update; when recurring=true is supplied without maxRuns, the service clears the old limit automatically.",
       ),
+    objective: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "Replacement persistent goal for the automation's session. Omit to keep the current goal; null clears it.",
+      ),
+    deadlineMs: z
+      .number()
+      .int()
+      .positive()
+      .nullable()
+      .optional()
+      .describe(
+        "Replacement absolute wall-clock deadline in Unix milliseconds for the goal; must be in the future. Omit to keep the current deadline; null clears it.",
+      ),
+    catchUpMissed: z
+      .boolean()
+      .optional()
+      .describe(
+        "Replacement missed-window behavior. true runs once after a missed window; false skips the missed run. Omit to keep the current setting.",
+      ),
+    endAt: z
+      .number()
+      .int()
+      .positive()
+      .nullable()
+      .optional()
+      .describe(
+        "Replacement end of the repeating schedule as Unix milliseconds at the end of the selected local day. Omit to keep the current end; null removes the end date.",
+      ),
     // 自定义重复 carrier，语义同 create 侧 intervalUnit+interval（每 N 单位统一经 scheduleRule 执行）。
     intervalUnit: z
       .enum(["minute", "hourly", "daily", "weekly", "monthly", "yearly"])
@@ -186,6 +246,10 @@ const CRON_UPDATE_FIELDS = [
   "title",
   "recurring",
   "maxRuns",
+  "objective",
+  "deadlineMs",
+  "catchUpMissed",
+  "endAt",
   "intervalUnit",
   "interval",
 ] as const;
@@ -283,6 +347,10 @@ export const CronAutomationSchema = z
     runCount: z.number().int().nonnegative(),
     recurring: z.boolean(),
     maxRuns: z.number().int().positive().optional(),
+    objective: z.string().optional(),
+    deadlineMs: z.number().int().nonnegative().optional(),
+    catchUpMissed: z.boolean().optional(),
+    endAt: z.number().int().nonnegative().optional(),
     modelSelection: cronModelSelectionSchema.optional(),
     mode: z.enum(["build", "edit", "plan", "yolo", "guarded"]).optional(),
     // 自定义重复规则；缺省时调度回退到解析 cronExpr。会话卡片必须读到本字段才能展示

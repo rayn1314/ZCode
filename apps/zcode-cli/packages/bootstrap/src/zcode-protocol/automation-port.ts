@@ -141,6 +141,11 @@ export function createProtocolAutomationPort(
             // workspace 仍由 protocol server 从当前 session 注入。
             ...(runtimeModelSelection ? { modelSelection: runtimeModelSelection } : {}),
             ...(runtimeMode ? { mode: runtimeMode === "auto" ? "build" : runtimeMode } : {}),
+            // 目标描述为空串等同于「不设目标」；Host 侧只要 truthy 才会落 session goal。
+            ...(input.objective?.trim() ? { objective: input.objective.trim() } : {}),
+            ...(input.deadlineMs !== undefined ? { deadlineMs: input.deadlineMs } : {}),
+            ...(input.catchUpMissed !== undefined ? { catchUpMissed: input.catchUpMissed } : {}),
+            ...(input.endAt !== undefined ? { endAt: input.endAt } : {}),
             ...(createContext?.sessionId ? { targetTaskId: createContext.sessionId } : {}),
             ...(activeSession?.activeBotDeliveryTarget
               ? { botDeliveryTarget: activeSession.activeBotDeliveryTarget }
@@ -197,6 +202,11 @@ export function createProtocolAutomationPort(
           ...(input.title !== undefined ? { title: input.title } : {}),
           ...(input.cron !== undefined ? { cronExpr: input.cron } : {}),
           ...(input.prompt !== undefined ? { prompt: input.prompt } : {}),
+          // undefined=保留现值；null=清除。四字段与协议 automation/update 的 nullable 语义一致。
+          ...(input.objective !== undefined ? { objective: input.objective } : {}),
+          ...(input.deadlineMs !== undefined ? { deadlineMs: input.deadlineMs } : {}),
+          ...(input.catchUpMissed !== undefined ? { catchUpMissed: input.catchUpMissed } : {}),
+          ...(input.endAt !== undefined ? { endAt: input.endAt } : {}),
           ...(hasIntervalCarrier
             ? {
                 // 历史一次性任务只透传 carrier 会保留 recurring=false，首次派发后
@@ -284,6 +294,10 @@ function toCronAutomation(input: ZCodeAutomationProtocol): CronAutomation {
     runCount: input.runCount,
     recurring: input.recurring,
     maxRuns: input.maxRuns,
+    objective: input.objective,
+    deadlineMs: input.deadlineMs,
+    catchUpMissed: input.catchUpMissed,
+    endAt: input.endAt,
     modelSelection: input.modelSelection,
     // 显式按既有 session 权限语义降级，协议以后新增 mode 时由穷尽检查强制同步处理。
     mode: normalizeCronAutomationMode(input.mode),

@@ -58,6 +58,12 @@
 - `catchUpMissed=false` → 记 `skipped`，按周期推进（一次性进入终态）。
 - `catchUpMissed=true` → 照常派发，`scheduledAt` 保留原计划时刻，历史里能看到迟到的一轮。
 
+### 通道覆盖
+
+管理页、协议 `automation/create|update` 与会话内 `CronCreate`/`CronUpdate` 使用同一组字段：
+`objective` / `deadlineMs` / `catchUpMissed` / `endAt`。CLI 通道对 update 采用
+undefined=保留、null=清除；create 时空目标描述等同于不设目标。
+
 ## 所有权与不变式
 
 - `AutomationRepo` 是 `automations` 表的唯一写入者；`AutomationService` 是调度语义（`startAt`/`anchorAt`/`nextRunAt`/

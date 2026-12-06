@@ -95,6 +95,10 @@ function toModelAutomation(automation: CronAutomation): CronAutomation {
     runCount: automation.runCount,
     recurring: automation.recurring,
     maxRuns: automation.maxRuns,
+    objective: automation.objective,
+    deadlineMs: automation.deadlineMs,
+    catchUpMissed: automation.catchUpMissed,
+    endAt: automation.endAt,
     // 工具输出曾在此处重新投影 automation 时遗漏 scheduleRule，导致 CronCreate /
     // CronUpdate / CronList 虽收到真实间隔仍只展示兼容 cron，错误显示成每小时或每天。
     scheduleRule: automation.scheduleRule,

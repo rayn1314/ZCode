@@ -105,6 +105,78 @@ describe("automation tool contracts", () => {
     ).toBe(false);
   });
 
+  it("CronCreate/CronUpdate 支持 goal 目标、执行截止、补跑与结束日期", () => {
+    const deadlineMs = 1_800_000_000_000;
+    const endAt = 1_800_086_400_000;
+    expect(
+      CronCreateInputSchema.parse({
+        cron: "0 9 * * *",
+        prompt: "整理待办并汇报",
+        title: "每天 9 点整理待办",
+        objective: "整理待办并汇报",
+        deadlineMs,
+        catchUpMissed: true,
+        endAt,
+      }),
+    ).toMatchObject({ objective: "整理待办并汇报", deadlineMs, catchUpMissed: true, endAt });
+
+    expect(CronCreateInputJsonSchema).toHaveProperty(
+      "properties.objective.description",
+      expect.stringContaining("persistent goal"),
+    );
+    expect(CronCreateInputJsonSchema).toHaveProperty(
+      "properties.deadlineMs.description",
+      expect.stringContaining("never derive it from a cron expression"),
+    );
+    expect(CronCreateInputJsonSchema).toHaveProperty(
+      "properties.catchUpMissed.description",
+      expect.stringContaining("Default false"),
+    );
+    expect(CronCreateInputJsonSchema).toHaveProperty(
+      "properties.endAt.description",
+      expect.stringContaining("end of the local day"),
+    );
+    // 四字段均为可选，旧调用方不传也必须可用。
+    for (const field of ["objective", "deadlineMs", "catchUpMissed", "endAt"]) {
+      expect(CronCreateInputJsonSchema.required).not.toContain(field);
+    }
+
+    // 更新用 null 表达清除，与非空 patch 语义一致。
+    expect(
+      CronUpdateInputSchema.parse({
+        id: "automation-1",
+        title: "每天 9 点整理待办",
+        objective: null,
+        deadlineMs: null,
+        catchUpMissed: false,
+        endAt: null,
+      }),
+    ).toMatchObject({
+      objective: null,
+      deadlineMs: null,
+      catchUpMissed: false,
+      endAt: null,
+    });
+    // 时间戳必须是正整数毫秒；0 / 负数 / 小数拒绝。
+    for (const invalid of [0, -1, 1.5]) {
+      expect(
+        CronCreateInputSchema.safeParse({
+          cron: "0 9 * * *",
+          prompt: "x",
+          title: "t",
+          deadlineMs: invalid,
+        }).success,
+      ).toBe(false);
+      expect(
+        CronUpdateInputSchema.safeParse({
+          id: "automation-1",
+          title: "t",
+          endAt: invalid,
+        }).success,
+      ).toBe(false);
+    }
+  });
+
   it("CronUpdate 接受严格的非空 patch，并维护 recurring/maxRuns 组合不变量", () => {
     expect(
       CronUpdateInputSchema.parse({
