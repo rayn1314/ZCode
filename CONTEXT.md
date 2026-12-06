@@ -51,6 +51,10 @@ _Avoid_: 把「全局」理解成跨机器共享；用 `workspacePath` 判断环
 设置页先按「这个东西描述谁」分三类，再决定读写目标。**全局执行策略**（上下文压缩、工具搜索、原生搜索增强、问答自动选择、授权超时自动拒绝、model IO 保留、插件自动推荐）描述使用习惯与成本偏好，由**本机一份权威**自动下发到所有在线执行环境，不提供设备选择器；**设备/项目内容**（记忆、指令、技能、MCP、插件、命令、子智能体、钩子）描述某台机器或仓库里存了什么，用 `settings-scope` 显式选择；**本机界面偏好**（主题、语言、字体、快捷键、消息流展示）只影响这台电脑，不参与任何同步。判据三问与成员清单见 [packages/ui/spec/settings-scope-model.md](packages/ui/spec/settings-scope-model.md)。
 _Avoid_: 给全局策略加设备选择器（会造成同一策略多处漂移）；把设备/项目内容钉死本机；让本机界面偏好进入同步路径
 
+**光说不做自动继续（Intent Continuation Guard）**:
+模型输出一句「接下来要做某事」却在零工具调用处结束（`finishReason=stop`）时，运行时追加一条隐藏续跑提醒，让它接着做。判定是「五组可调词表 + 固定句子规则」，词表可在设置页编辑、默认开启；子代理不生效，每个用户轮最多自动催一次。设置归属全局执行策略（本机一份权威，自动下发）。判定入口在 core `turn-stop.ts` 的纯文本收尾分支，续跑提醒复用输出截断续写的隐藏提醒落库形态。规则见 [apps/zcode-cli/packages/core/spec/intent-continuation-guard.md](apps/zcode-cli/packages/core/spec/intent-continuation-guard.md)。
+_Avoid_: 把它当成提示词问题（提示词已尽力）；用界面提示代替续跑；对子代理生效
+
 **编辑对象（Settings Edit Target）**:
 设置页里「改的是哪台机器、哪个项目的哪份配置」。它是**分区自己的状态**（`settings-scope` 的设备 + 项目选择器），不是外层当前打开的对话：页面只把当前 workspace 所在设备/项目当初始默认值，之后由用户的选择决定。**只有设备/项目内容类分区**（插件、MCP、技能、命令、子智能体、钩子、记忆、指令）按这个目标解析服务与读写文件；选中设备离线时 fail-closed。规则见 [packages/ui/spec/settings-scope-target.md](packages/ui/spec/settings-scope-target.md)。
 _Avoid_: 用 `activeWorkspacePath` 当编辑目标；在分区内另建第二套项目选择器

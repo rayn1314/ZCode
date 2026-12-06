@@ -84,6 +84,7 @@ import {
   isGlobalExecutionSettingKey,
   resolveCompactionPreferencesFromSettings,
   resolveGlobalExecutionSettingsPatch,
+  resolveIntentContinuationPreferences,
   SESSION_MAILBOX_ROOT_ENV,
   OAUTH_LINKED_BIGMODEL_KEY,
   OAUTH_SESSION_REVISION_KEY,
@@ -2916,6 +2917,8 @@ export function createLocalServices(options: {
               modelContextBudgetStrategy,
               // 新会话/恢复会话的起始压缩策略：来自设置页的七项偏好。
               compaction: resolveCompactionPreferencesFromSettings(settings),
+              // 光说不做护栏：设置缺失时按默认词表开启，由 core 在判定入口消费。
+              intentContinuation: resolveIntentContinuationPreferences(settings.intentContinuation),
               // user-execution 只消费 Shell；共享默认策略是统一 result schema 的兼容占位，
               // 不会覆盖 runtime-materialization 阶段已经固定的 strategy。
               ...(scope === "user-execution" && settings.integratedTerminalShell

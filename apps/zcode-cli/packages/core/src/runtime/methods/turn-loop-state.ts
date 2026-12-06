@@ -136,6 +136,8 @@ export interface RegularTurnLoopState {
   repeatedToolCallStreakCount: number;
   pendingStreamRecoveryRequest?: PendingStreamRecoveryRequest;
   stopHookContinuationCount: number;
+  /** 本轮光说不做护栏已经催了几次；每个用户轮从 0 开始。 */
+  intentContinuationCount: number;
   /** 最终成功 product turn 的 raw transcript 起点；只有确认不再 continue 时才赋值。 */
   stableProductStartMessageId?: MessageId;
   /** 最终成功 assistant boundary；与 stableProductStartMessageId 成对出现。 */

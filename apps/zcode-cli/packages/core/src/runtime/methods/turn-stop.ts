@@ -14,6 +14,11 @@ import {
   markRepairedStep,
 } from "./turn-output-token-continuation.js";
 import { createRuntimeAssistantEntry } from "../../agent/message-history.js";
+import {
+  appendIntentContinuation,
+  evaluateIntentContinuation,
+  logIntentContinuation,
+} from "./turn-intent-continuation.js";
 
 export interface AssistantPersistenceAnchor {
   latestAssistantMessageId: AgentRuntimeInternal["latestAssistantMessageId"];
@@ -231,6 +236,22 @@ export async function finishModelStepWithoutToolCalls(
       hookEntry ? [hookEntry] : [],
       state.turnTraceContext,
     );
+    state.turnMachine = new TurnMachineImpl(state.turnMachine.aggregateResults());
+    return "continue";
+  }
+  // 最后一道兜底：行内引导与 Stop hook 都没要求继续时，才判断「说了要做却没调工具」。
+  // 命中时与 Stop hook 的 continue 分支一致，不改 steerable、不改投队列、不记录稳定边界。
+  const intentDecision = evaluateIntentContinuation({
+    text: state.modelResponse,
+    finishReason: options.result.finishReason,
+    turnToolCallCount: state.toolCallCount,
+    continuationCount: state.intentContinuationCount,
+    config: this.config.intentContinuation,
+    isSubagentChild: this.config.taskType === "subagent_child",
+  });
+  logIntentContinuation(this, state, intentDecision);
+  if (intentDecision.hit) {
+    await appendIntentContinuation(this, state);
     state.turnMachine = new TurnMachineImpl(state.turnMachine.aggregateResults());
     return "continue";
   }

@@ -220,5 +220,10 @@
   "packages/services/test/agentRuntimeExitRemoteNotification.test.ts",
   "packages/ui/test/agentRuntimeExitRemoteNotice.test.tsx",
   "packages/ui/test/contextWindowPersist.test.ts",
-  "packages/ui/test/contextWindowPersistControl.test.tsx"
+  "packages/ui/test/contextWindowPersistControl.test.tsx",
+  "packages/shared/test/intent-continuation-preferences.test.ts",
+  "packages/shared/test/global-execution-settings.test.ts",
+  "packages/shared/test/app-compaction-preferences.test.ts",
+  "packages/ui/test/intentContinuationEditorModel.test.ts",
+  "packages/ui/test/intentContinuationFanout.test.ts"
 ]

@@ -68,9 +68,9 @@ export function isOutputTokenLimitFinishReason(
   return finishReason === "length" || OUTPUT_LIMIT_RAW_REASONS.has(rawFinishReason ?? "");
 }
 
-function createOutputTokenContinuationEntry(): RuntimeMessageEntry {
+export function createContinuationReminderEntry(content: string): RuntimeMessageEntry {
   return {
-    message: { role: "user", content: OUTPUT_TOKEN_CONTINUE_PROMPT },
+    message: { role: "user", content },
     metadata: { source: OUTPUT_TOKEN_CONTINUATION_SOURCE },
   };
 }
@@ -202,22 +202,31 @@ export function markRepairedStep(
 export { hasAssistantReasoningContent };
 
 /**
- * 被截断的 assistant 之后追加一条 Continue：先按隐藏提醒记录写库，再进入 canonical 历史和本轮请求。
+ * 被截断的 assistant / 光说不做收尾之后追加一条隐藏提醒：先按隐藏提醒记录写库，再进入 canonical 历史与本轮请求。
  * 修复原因：Continue 原来只存在本轮请求里；下一轮第一个请求没有它，被截断的几段 assistant 还会合成一条，
  * 从截断处起前缀改变、缓存失效，冷恢复也一样。写库失败时向上抛错，不回退到只在内存里的 Continue。
+ * 两种续跑共用这一条写入路径，来源标记也共用 OUTPUT_TOKEN_CONTINUATION_SOURCE（旧版本按封闭清单校验）。
  */
-export async function appendOutputTokenContinuation(
+export async function appendContinuationReminder(
   runtime: AgentRuntimeInternal,
   state: RegularTurnLoopState,
+  content: string,
 ): Promise<void> {
   // 与其他隐藏提醒一样不移动对话指针。
   const entry = await persistRuntimeReminderMessage.call(
     runtime,
-    createOutputTokenContinuationEntry(),
+    createContinuationReminderEntry(content),
     state.turnTraceContext,
     { anchor: buildProjectionAnchor(state.turnTraceContext, "synthetic") },
   );
   commitTurnRequestEntries(runtime, state.turnRequestState, [entry]);
+}
+
+export async function appendOutputTokenContinuation(
+  runtime: AgentRuntimeInternal,
+  state: RegularTurnLoopState,
+): Promise<void> {
+  await appendContinuationReminder(runtime, state, OUTPUT_TOKEN_CONTINUE_PROMPT);
   state.turnRequestState.outputTokenContinuationCount += 1;
 }
 

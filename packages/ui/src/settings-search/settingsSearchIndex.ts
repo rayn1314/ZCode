@@ -176,6 +176,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     visibility: "all",
   },
   {
+    id: "settings.intentContinuation",
+    section: "agentBehavior",
+    description: "settings.intentContinuationDescription",
+    visibility: "all",
+  },
+  {
     id: "settings.modelIoFullRetention",
     section: "agentBehavior",
     description: "settings.modelIoFullRetentionDescription",

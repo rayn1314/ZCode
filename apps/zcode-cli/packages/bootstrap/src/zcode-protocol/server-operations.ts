@@ -4,9 +4,11 @@ import { resolveModelSelectionAtAdmission } from "../zcode-protocol-v4/commands/
 import { subscribeSessionContextComposition } from "./context-composition/index.js";
 
 import {
+  DEFAULT_INTENT_CONTINUATION_PREFERENCES,
   isAuxiliarySessionKind,
   isReadonlyAgentSessionKind,
   OFF_PEAK_EXECUTION_TOOL_DENYLIST,
+  type IntentContinuationPreferences,
 } from "@zcode/shared";
 /* eslint-disable max-lines -- ZCode Protocol 的 session/workspace 方法共享同一个 server context 与 snapshot helpers，迁移期先集中维护。 */
 import { observeSessionDebug } from "./session-debug.js";
@@ -240,6 +242,8 @@ interface SessionStartupPreferences {
   toolSearchMode: AppToolSearchMode;
   totalTokensReminderEnabled: boolean;
   agentAlwaysBackgroundEnabled: boolean;
+  /** 光说不做护栏；fork 与 inherit 子会话沿用父会话这一份。 */
+  intentContinuation?: IntentContinuationPreferences;
   resolveInitialBashShellSelection: () => Promise<ExecutionShellSelection | undefined>;
 }
 
@@ -851,18 +855,15 @@ async function readProtocolSessionEvents(
   const replayResult = options.limit ? visibleEvents.slice(-options.limit) : visibleEvents;
   const replayDurationMs = Date.now() - startedAt;
   if (replayDurationMs >= READ_PROTOCOL_REPLAY_SLOW_WARN_MS) {
-    context.logger?.warn(
-      "ZCode Protocol session event replay exceeded slow threshold",
-      {
-        event: "zcode_protocol.session.event_replay.slow",
-        sessionId: String(record.app.sessionId),
-        deliveryKind,
-        durationMs: replayDurationMs,
-        retainedEventRows: events.length,
-        replayEventCount: replayResult.length,
-        afterSeq: options.afterSeq,
-      },
-    );
+    context.logger?.warn("ZCode Protocol session event replay exceeded slow threshold", {
+      event: "zcode_protocol.session.event_replay.slow",
+      sessionId: String(record.app.sessionId),
+      deliveryKind,
+      durationMs: replayDurationMs,
+      retainedEventRows: events.length,
+      replayEventCount: replayResult.length,
+      afterSeq: options.afterSeq,
+    });
   }
   return replayResult;
 }
@@ -2752,9 +2753,7 @@ export async function goalSession(context: ZCodeProtocolAgentServerContext, rawP
   }
   if (!start) {
     return {
-      response: replacesExistingGoal
-        ? "Goal updated (not started)."
-        : "Goal saved (not started).",
+      response: replacesExistingGoal ? "Goal updated (not started)." : "Goal saved (not started).",
       snapshot: await afterStateMutation(
         context,
         record,
@@ -2795,7 +2794,8 @@ export const GEN_UI_RENDER_FAILURE_MAX_INJECTIONS = 5;
 const GEN_UI_RENDER_FAILURE_REASONS: Record<ZCodeGenUiRenderFailureKind, string> = {
   outside_root: "被引用的路径不在执行端输出根目录内（写端/读端跨执行端时根不互通）",
   invalid_path: "被引用的路径不是读端接受的绝对路径形态",
-  invalid_fragment: "被引用的文件是完整 HTML 文档（含 <!doctype>/<html>/<head>/<body>），而 ::visualize 只接受 HTML 片段",
+  invalid_fragment:
+    "被引用的文件是完整 HTML 文档（含 <!doctype>/<html>/<head>/<body>），而 ::visualize 只接受 HTML 片段",
   not_found: "被引用的文件不存在",
   sandbox_mismatch: "沙箱校验不匹配",
   other: "未知原因",
@@ -3244,9 +3244,7 @@ interface LegacyGoalContinuation {
   canContinue: boolean;
 }
 
-function resolveLegacyGoalContinuation(
-  record: ZCodeProtocolSessionRecord,
-): LegacyGoalContinuation {
+function resolveLegacyGoalContinuation(record: ZCodeProtocolSessionRecord): LegacyGoalContinuation {
   const isPlanMode = record.app.runtime.getPlanEnabled?.() ?? record.app.getMode?.() === "plan";
   return { isPlanMode, canContinue: !isPlanMode && !record.activeAbortController };
 }
@@ -3456,7 +3454,7 @@ export async function closeSession(context: ZCodeProtocolAgentServerContext, raw
     // immediate；条件关闭必须在 Agent record 上原子判断，不能依赖 renderer 的旧快照。
     return { closed: false };
   }
-// 会话关闭时 abort 仍在进行的插件 UI 工具调用，登记表不留孤儿。
+  // 会话关闭时 abort 仍在进行的插件 UI 工具调用，登记表不留孤儿。
   abortMcpUiToolCallsForSession(params.sessionId);
   // App-Provided Tools：结束本会话全部待执行的页面调用并丢弃登记。
   clearMcpUiAppToolsForSession(context, params.sessionId);
@@ -4029,6 +4027,8 @@ async function requestSessionRuntimePreferences(
         totalTokensReminderEnabled: false,
         // 旧 Host 不知道这个开关，按产品缺省开启。
         agentAlwaysBackgroundEnabled: true,
+        // 旧 Host / 纯 CLI 没有 App 设置可问，按产品默认开启（与协议 schema 的 default 同源）。
+        intentContinuation: { ...DEFAULT_INTENT_CONTINUATION_PREFERENCES },
       };
     }
     throw error;
@@ -4057,6 +4057,7 @@ async function resolveSessionStartupPreferences(
       toolSearchMode: source.parent.toolSearchMode,
       totalTokensReminderEnabled: source.parent.totalTokensReminderEnabled,
       agentAlwaysBackgroundEnabled: source.parent.agentAlwaysBackgroundEnabled,
+      intentContinuation: source.parent.intentContinuation,
       resolveInitialBashShellSelection: async () => inheritedShellSelection,
     };
   }
@@ -4090,6 +4091,7 @@ async function resolveSessionStartupPreferences(
     toolSearchMode: runtimePreferences.toolSearchMode,
     totalTokensReminderEnabled: runtimePreferences.totalTokensReminderEnabled,
     agentAlwaysBackgroundEnabled: runtimePreferences.agentAlwaysBackgroundEnabled,
+    intentContinuation: runtimePreferences.intentContinuation,
     resolveInitialBashShellSelection: async () => {
       const executionPreferences = await requestSessionRuntimePreferences(
         context,
@@ -4285,12 +4287,13 @@ async function createRecord(
       // 修复原因：协议侧的工具允许/拒绝列表是 session 级安全边界，必须进入 runtimeConfig，
       // 不能只依赖 prompt 文本约束，否则内置工具和动态 MCP 工具仍可能越过调用面。
       toolAllowlist: "toolAllowlist" in params ? params.toolAllowlist : undefined,
-toolDisallowlist: resolveSessionToolDenylist(params, workspace),
+      toolDisallowlist: resolveSessionToolDenylist(params, workspace),
       // 子会话覆盖上面两条会话级工具面：spawn 时冻结的快照才是真相。`enabled: false` 是无条件的，
       // 它同时是"子代理不得再派生子代理"的闸门（`Agent` 工具的注册门读 `Boolean(runtime.subagentPort)`，
       // 端口只在 `enabled === false` 时收回）——规格缺失也必须写，否则冷恢复的子会话重新拿到 `Agent`。
       ...subagentChildToolFace,
       nativeSearchEnhancementsEnabled: startupPreferences.nativeSearchEnhancementsEnabled,
+      intentContinuation: startupPreferences.intentContinuation,
       toolSearch: { mode: startupPreferences.toolSearchMode },
       totalTokensReminder: { enabled: startupPreferences.totalTokensReminderEnabled },
       // Agent 是否总在后台运行（07-subagent.md「ZCode 当前实现」）；bootstrap 合并 subagents 时保留其余字段。
@@ -4479,6 +4482,7 @@ function createSessionRecordShell(
     totalTokensReminderEnabled: input.startupPreferences.totalTokensReminderEnabled,
     agentAlwaysBackgroundEnabled: input.startupPreferences.agentAlwaysBackgroundEnabled,
     compaction: input.startupPreferences.compaction,
+    intentContinuation: input.startupPreferences.intentContinuation,
     ...(input.parentSessionId ? { parentSessionId: input.parentSessionId } : {}),
     persistence: input.persistence,
     protocolEventSequences: new Map(),
@@ -4605,6 +4609,7 @@ async function createSubagentChildRecord(
       ...bundle.runtimeConfig,
       // 以下四行与 `createRecord` 里同名几行是同一份逻辑（能从 startupPreferences 拿到的就用它）。
       nativeSearchEnhancementsEnabled: startupPreferences.nativeSearchEnhancementsEnabled,
+      intentContinuation: startupPreferences.intentContinuation,
       modelContextBudgetStrategy: startupPreferences.modelContextBudgetStrategy,
       ...(startupPreferences.memoryEnabled ? {} : { memory: { enabled: false } }),
       ...(Object.keys(compactionOverride).length > 0 ? { compact: compactionOverride } : {}),

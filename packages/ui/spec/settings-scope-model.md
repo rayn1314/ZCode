@@ -31,11 +31,11 @@
 
 设置项的归属由它**描述谁**决定，不由它出现在哪个页面决定。
 
-| 类别          | 判据                                                         | 归属                                                         | 现有成员                                                                                                     |
-| ------------- | ------------------------------------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| 全局执行策略  | 描述「我这个人的使用习惯与成本偏好」，换一台机器执行也应一样 | **本机一份权威**，自动下发所有在线执行环境；不提供设备选择器 | 上下文压缩 7 项；工具搜索模式；原生搜索增强；问答自动选择；授权超时自动拒绝；model IO 全量保留；插件自动推荐 |
-| 设备/项目内容 | 描述「某台机器或某个仓库里存了什么」：文件、目录、服务清单   | 显式选择设备或项目（`settings-scope`）                       | 记忆（内容与开关）、指令 `AGENTS.md`、技能、MCP、插件、命令、子智能体、钩子                                  |
-| 本机界面偏好  | 只影响这台电脑的渲染与输入方式                               | 本机，不参与任何同步                                         | 主题、语言、字体、快捷键、消息流展示、交互行为、文件树行为                                                   |
+| 类别          | 判据                                                         | 归属                                                         | 现有成员                                                                                                                       |
+| ------------- | ------------------------------------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| 全局执行策略  | 描述「我这个人的使用习惯与成本偏好」，换一台机器执行也应一样 | **本机一份权威**，自动下发所有在线执行环境；不提供设备选择器 | 上下文压缩 7 项；工具搜索模式；原生搜索增强；问答自动选择；授权超时自动拒绝；model IO 全量保留；插件自动推荐；光说不做自动继续 |
+| 设备/项目内容 | 描述「某台机器或某个仓库里存了什么」：文件、目录、服务清单   | 显式选择设备或项目（`settings-scope`）                       | 记忆（内容与开关）、指令 `AGENTS.md`、技能、MCP、插件、命令、子智能体、钩子                                                    |
+| 本机界面偏好  | 只影响这台电脑的渲染与输入方式                               | 本机，不参与任何同步                                         | 主题、语言、字体、快捷键、消息流展示、交互行为、文件树行为                                                                     |
 
 特例：**模型 Provider 配置**是「本机编辑权威 + Provisioning 单向同步到远端执行镜像」的既定设计
 （`docs/remote/provider-provisioning.md`），不纳入本 spec，也不用 `settings-scope`。
@@ -59,14 +59,14 @@
 │   └─ 写本机 setting.json（唯一权威）                            │
 │        ├─ platform.syncAppSettings：跨窗口刷新                  │
 │        └─ fanout（useGlobalExecutionSettingsFanout）            │
-│             对每台在线设备：读远端 setting.json → 比对 13 键     │
+│             对每台在线设备：读远端 setting.json → 比对 14 键     │
 │             有差异才写（source-settings attachment 的 setting）  │
 └────────────────────────────────────────────────────────────────┘
                               │ 写入远端 setting.json
                               ▼
 ┌─ 任一 Host（本机 / 云机 / WSL）─────────────────────────────────┐
 │ settingService.onDidUpdate（ObservableSettingService）          │
-│   └─ 命中 13 键                                                 │
+│   └─ 命中 14 键                                                 │
 │        └─ syncAppRuntimePreferences（本 Host 自己的 agents）     │
 │             ├─ 交互类 4 项：热更新活跃会话                       │
 │             └─ toolSearch / nativeSearch：下次创建会话生效（2 项） │
@@ -79,17 +79,18 @@
 
 ### 3.2 权威与副本
 
-- 唯一权威是本机 `setting.json` 里这 13 个字段。
+- 唯一权威是本机 `setting.json` 里这 14 个字段。
 - 远端 `setting.json` 的同名字段是**副本**，不提供编辑入口，不作为第二个权威。
 - 副本落后时以本机为准；对齐只发生在三个时机（见 D3）。
 
 ## 4. 设计决策
 
 - **D1 键集合单一来源。** 在 `packages/shared/src/app-runtime-preferences.ts` 定义
-  `GLOBAL_EXECUTION_SETTING_KEYS`（13 键）与 `resolveGlobalExecutionSettingsPatch(settings)`：
-  输入本机 `AppSettings`，输出这 13 键的**完整显式值**。注意这是 setting→setting 的原样复制
+  `GLOBAL_EXECUTION_SETTING_KEYS`（14 键）与 `resolveGlobalExecutionSettingsPatch(settings)`：
+  输入本机 `AppSettings`，输出这 14 键的**完整显式值**。注意这是 setting→setting 的原样复制
   （10 个布尔/枚举字段原值透传，`compactionBufferTokens` 原值或 `null`，
-  `compactionMicrocompactKeepRecentToolResults` / `compactionPostTurnThresholdOffsetTokens` 原值），
+  `compactionMicrocompactKeepRecentToolResults` / `compactionPostTurnThresholdOffsetTokens` 原值，
+  `intentContinuation` 整份对象），
   **不经过 `resolveCompactionPreferencesFromSettings` 的协议层归一**——那是 setting→协议偏好用的，
   会把「自动」改写成默认值 13000，破坏 `null` 的语义。UI、Host 订阅、测试都读这一处，避免逐页漏字段。
 - **D2 压缩分区不提供设备选择器。** `ContextCompactionSection` 维持「读写本机」，只增加一句「对
@@ -128,7 +129,7 @@
 
 ## 6. 所有权与不变式
 
-- **唯一权威**：本机 `settingService` 的 13 个字段；副本只在设备侧持久化，不提供编辑入口。
+- **唯一权威**：本机 `settingService` 的 14 个字段；副本只在设备侧持久化，不提供编辑入口。
 - **键集合单一来源**：新增/删除全局执行偏好只改 `GLOBAL_EXECUTION_SETTING_KEYS`，UI 与 Host 自动
   跟随；漏改会让该字段退化为「只在本机生效」，因此键集合必须有测试。
 - **写入顺序**：先本机成功，再后台下发；下发的成功与否不回滚本机值。

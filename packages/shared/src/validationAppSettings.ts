@@ -4,7 +4,7 @@ import {
   appToolSearchModeSchema,
   DEFAULT_APP_TOOL_SEARCH_MODE,
 } from "./app-runtime-preferences.js";
-import { SUPPORTED_LOCALES, type AppSettings } from "./protocol.js";
+import { SUPPORTED_LOCALES } from "./protocol.js";
 import { resolvePersistedUiLocale, resolvePersistedUiLocalePreference } from "./locale.js";
 import { REMOTE_ASSET_INSTALL_MODES } from "./remoteAssetInstallMode.js";
 import { isKnownRemoteResourcePackageId } from "./remoteResourcePackages.js";
@@ -22,6 +22,7 @@ import {
   sourceServerRecordSchema,
   sourceServerWorkspaceHistoryEntrySchema,
 } from "./source-server/contracts.js";
+import { intentContinuationPreferencesSchema } from "./intent-continuation-preferences.js";
 
 /** 引导职业枚举；单独导出供 onboarding 记录回填 settings 时做窄化校验。 */
 const appSettingsOccupationSchema = z.enum([
@@ -608,6 +609,7 @@ const appSettingsObjectSchema = z.object({
   compactionModelDownshiftEnabled: z.boolean().default(false),
   // 手改出的非法值（空串、超长）按未设置处理，不能让这一项把整份设置读坏。
   replyLanguage: replyLanguageSchema.optional().catch(undefined),
+  intentContinuation: intentContinuationPreferencesSchema.optional().catch(undefined),
   lastWorkspaceSession: z.array(appWorkspaceSessionEntrySchema).default([]),
   lastActiveWorkspace: appWorkspaceSessionEntrySchema.nullable().optional(),
   remoteConversationWorkspaceBySourceServerId: z
@@ -737,6 +739,7 @@ export const appSettingsPatchSchema = z.object({
   compactionPostTurnThresholdOffsetTokens: compactionPostTurnThresholdOffsetTokensSchema.optional(),
   compactionModelDownshiftEnabled: z.boolean().optional(),
   replyLanguage: replyLanguageSchema.optional(),
+  intentContinuation: intentContinuationPreferencesSchema.optional(),
   lastWorkspaceSession: z.array(appWorkspaceSessionEntrySchema).optional(),
   lastActiveWorkspace: appWorkspaceSessionEntrySchema.nullable().optional(),
   remoteConversationWorkspaceBySourceServerId: z

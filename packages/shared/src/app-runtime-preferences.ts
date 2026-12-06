@@ -4,6 +4,7 @@ import {
   DEFAULT_ZCODE_COMPACTION_PREFERENCES,
   zcodeCompactionPreferencesSchema,
 } from "./compaction-preferences.js";
+import { resolveIntentContinuationPreferences } from "./intent-continuation-preferences.js";
 
 export const appToolSearchModeSchema = z.enum(["auto", "local", "off"]);
 export type AppToolSearchMode = z.infer<typeof appToolSearchModeSchema>;
@@ -53,6 +54,7 @@ export const GLOBAL_EXECUTION_SETTING_KEYS = [
   "compactionPostTurnEnabled",
   "compactionPostTurnThresholdOffsetTokens",
   "compactionModelDownshiftEnabled",
+  "intentContinuation",
 ] as const satisfies readonly (keyof AppSettings)[];
 
 export type GlobalExecutionSettingKey = (typeof GLOBAL_EXECUTION_SETTING_KEYS)[number];
@@ -87,5 +89,6 @@ export function resolveGlobalExecutionSettingsPatch(
     compactionPostTurnEnabled: settings.compactionPostTurnEnabled === true,
     compactionPostTurnThresholdOffsetTokens: settings.compactionPostTurnThresholdOffsetTokens ?? 0,
     compactionModelDownshiftEnabled: settings.compactionModelDownshiftEnabled === true,
+    intentContinuation: resolveIntentContinuationPreferences(settings.intentContinuation),
   };
 }

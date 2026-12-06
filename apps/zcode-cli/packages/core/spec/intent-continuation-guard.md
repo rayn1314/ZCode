@@ -1,6 +1,6 @@
 # 光说不做自动继续（intent continuation guard）
 
-> 状态：方案，未实施。
+> 状态：已实施（2026-12-07）。实现与本文一致；与方案的偏差见 §15「实施记录」。
 > 主责包：`apps/zcode-cli/packages/core`。其它涉及包：`packages/shared`（默认值、校验、协议字段、
 > test-ids）、`packages/services`（Host 应答组装）、`packages/ui`（设置页、编辑对话框、下发比对）、
 > `apps/zcode-cli/packages/bootstrap`（启动偏好 → runtimeConfig）、`packages/desktop`（E2E）。
@@ -688,3 +688,15 @@ en-US 文案。
 2. **子代理不生效。** 推荐不做：误判代价高于收益。
 3. **命中时不做界面提示，只打日志。** 推荐不做：用户看到的只是「它自己接着干了」，符合预期。
 4. **每轮最多自动续跑 1 次。** 推荐保持 1：催一次无效说明模型确实不想做，继续催只会浪费额度。
+
+## 15. 实施记录
+
+- 日志里的 `status` 字段（`continued` / `skipped`）与公共 `LogContext["status"]` 的字面量集合冲突；
+  实现用一次类型收窄保留业务语义，并加中文注释说明，不扩张公共日志类型。
+- `packages/shared/test/global-execution-settings.test.ts` 从 13 键改为 14 键，并断言默认下发包含
+  默认词表；`packages/shared/vitest.config.ts` 把本次相关的四个 shared 测试登记进 include。
+- services 层没有新增独立单测：`resolveSessionRuntimePreferences` 是
+  `createNodeZCodeAgentService` 的内联闭包，无法低成本直测；正确性由「协议结果 schema 必填」
+  的类型约束与 shared 侧 `resolveIntentContinuationPreferences` 的单测共同覆盖。
+- E2E 是纯设置页用例（`prepareConversationE2E({ skipProvider: true })`），不依赖模型 fixture，
+  覆盖 §11 的六步交互。

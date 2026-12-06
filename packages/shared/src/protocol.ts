@@ -7,6 +7,7 @@ import type { WorkspacePurpose } from "./workspacePurpose.js";
 import type { DynamicWorkflowMode } from "./dynamic-workflow-feature.js";
 import type { EmbeddedBrowserViewportPreference } from "./browser-use/command-metadata.js";
 import type { AppToolSearchMode } from "./app-runtime-preferences.js";
+import type { IntentContinuationPreferences } from "./intent-continuation-preferences.js";
 
 // ── Domain types ──
 
@@ -400,6 +401,8 @@ export interface AppSettings {
   compactionModelDownshiftEnabled?: boolean;
   /** Agent 回复语言（自由文本，未设置时跟随对话语言）；只由 Main 写入，见 docs/i18n/agent-reply-language.md。 */
   replyLanguage?: string;
+  /** 光说不做自动继续：全局执行策略，缺省即按默认词表开启。 */
+  intentContinuation?: IntentContinuationPreferences;
   onboardingOccupation?:
     | "office"
     | "developer"

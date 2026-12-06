@@ -311,6 +311,8 @@ export function runtimeConfigLogContext(
     memoryExtractionEnabled: runtimeConfig.memory?.extractionEnabled !== false,
     memoryRoot,
     memoryUse: runtimeConfig.memory?.use !== false,
+    // 评测时据此确认光说不做护栏在本次 runtime 的开关状态。
+    intentContinuationEnabled: runtimeConfig.intentContinuation?.enabled === true,
     mcsMode: runtimeConfig.midConversationSystem?.mode,
     mode: runtimeConfig.mode,
     model: runtimeConfig.modelSelection

@@ -4222,6 +4222,61 @@ const enUS: Record<string, string> = {
   "settings.askUserQuestionAutoResolution": "Automatically continue questions",
   "settings.askUserQuestionAutoResolutionDescription":
     "When enabled, Agent questions automatically continue after 5 minutes without an answer. When disabled, current and future questions wait for your response.",
+  "settings.intentContinuation": "Auto-continue after announcing next steps",
+  "settings.intentContinuationDescription":
+    "When on, if the agent says what it will do next and then stops, it is automatically asked to continue.",
+  "settings.intentContinuationWordLists": "Keyword lists",
+  "settings.intentContinuationWordListsDescription":
+    "Used to decide whether the agent stopped without acting. The defaults were back-tested on real conversations and rarely need changes.",
+  "settings.intentContinuationEdit": "Edit",
+  "settings.intentContinuationDialogTitle": "Keywords for auto-continue",
+  "settings.intentContinuationDialogDescription":
+    "One word per line. Leave a group empty to skip it when deciding.",
+  "settings.intentContinuationWarningTitle": "Better left unchanged",
+  "settings.intentContinuationWarning":
+    "The defaults were back-tested on real conversations. Changes can cause false positives that make the agent redo finished work. Unless you are sure, leave them as they are.",
+  "settings.intentContinuationGroup.planMarkers": "Plan markers",
+  "settings.intentContinuationGroupHint.planMarkers":
+    "Words the agent uses to announce what it will do next.",
+  "settings.intentContinuationGroup.probeVerbs": "Action verbs",
+  "settings.intentContinuationGroupHint.probeVerbs":
+    "A plan marker counts only when one of these actions follows it.",
+  "settings.intentContinuationGroup.doneRoots": "Done words",
+  "settings.intentContinuationGroupHint.doneRoots":
+    'In "already …" or "… done" phrasing, these words mean the work is finished, so the agent will not be continued.',
+  "settings.intentContinuationGroup.handoffMarkers": "Hand-off words",
+  "settings.intentContinuationGroupHint.handoffMarkers":
+    "These words mean the agent is waiting for your decision, so it will not be continued.",
+  "settings.intentContinuationGroup.secondPerson": "Second-person words",
+  "settings.intentContinuationGroupHint.secondPerson":
+    "These words mean the agent is replying to you rather than stating its own next action, so it will not be continued.",
+  "settings.intentContinuationParamsTitle": "Thresholds",
+  "settings.intentContinuationParam.maxTextLength": "Max text length",
+  "settings.intentContinuationParamHint.maxTextLength":
+    "If the agent's final text is longer than this, it is treated as a normal report and not continued.",
+  "settings.intentContinuationParam.minToolCalls": "Min tool calls this turn",
+  "settings.intentContinuationParamHint.minToolCalls":
+    "The check only runs once the turn has made at least this many tool calls.",
+  "settings.intentContinuationParam.maxContinuations": "Max continuations",
+  "settings.intentContinuationParamHint.maxContinuations":
+    "How many times the agent may be continued within the same turn.",
+  "settings.intentContinuationWordCount": "{count} / {max}",
+  "settings.intentContinuationError.wordTooLong": "A word can be at most {max} characters",
+  "settings.intentContinuationError.tooManyWords":
+    "A group can have at most {max} words (now {count})",
+  "settings.intentContinuationError.numberRange": "Enter a whole number from {min} to {max}",
+  "settings.intentContinuationEffectiveNote":
+    "Saves sync automatically to online remote devices and apply to sessions opened from then on.",
+  "settings.intentContinuationRestoreDefaults": "Restore defaults",
+  "settings.intentContinuationSave": "Save",
+  "settings.intentContinuationSaving": "Saving…",
+  "settings.intentContinuationCancel": "Cancel",
+  "settings.intentContinuationSaveError": "Could not save. Try again.",
+  "settings.intentContinuationToggleSaveError": "Could not update the setting. Try again.",
+  "settings.intentContinuationDiscardTitle": "Discard unsaved changes?",
+  "settings.intentContinuationDiscardDescription":
+    "If you close now, these changes will not be saved.",
+  "settings.intentContinuationDiscardConfirm": "Discard",
   "settings.permissionRequestAutoDeny": "Auto-deny unanswered permission requests",
   "settings.permissionRequestAutoDenyDescription":
     "When on, a permission request that nobody answers is denied after 5 minutes so the agent can continue. When off, permission requests wait for your response indefinitely.",

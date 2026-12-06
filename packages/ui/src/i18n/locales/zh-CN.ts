@@ -3945,6 +3945,56 @@ const zhCN: Record<string, string> = {
   "settings.askUserQuestionAutoResolution": "提问自动继续",
   "settings.askUserQuestionAutoResolutionDescription":
     "开启后，Agent 提问 5 分钟未回答会自动继续；关闭后，当前和后续提问会一直等待你的回答。",
+  "settings.intentContinuation": "光说不做自动继续",
+  "settings.intentContinuationDescription":
+    "开启后，模型说了「接下来去做某事」却直接结束时，会自动让它接着做。",
+  "settings.intentContinuationWordLists": "关键词表",
+  "settings.intentContinuationWordListsDescription":
+    "用来判断模型是不是「光说不做」。默认值经过真实对话回测，一般不需要修改。",
+  "settings.intentContinuationEdit": "编辑",
+  "settings.intentContinuationDialogTitle": "光说不做的判断词表",
+  "settings.intentContinuationDialogDescription": "一行一个词。某一组留空，表示判断时不看这一组。",
+  "settings.intentContinuationWarningTitle": "尽量不要修改",
+  "settings.intentContinuationWarning":
+    "默认值经过真实对话回测。调整后可能误判，让模型重复做已经做完的事。除非你很确定，否则不要改动。",
+  "settings.intentContinuationGroup.planMarkers": "计划标记词",
+  "settings.intentContinuationGroupHint.planMarkers": "模型说「接下来要做什么」时会用的词。",
+  "settings.intentContinuationGroup.probeVerbs": "动作词",
+  "settings.intentContinuationGroupHint.probeVerbs":
+    "计划标记词后面跟着这些动作，才算「说了要做」。",
+  "settings.intentContinuationGroup.doneRoots": "已完成的词",
+  "settings.intentContinuationGroupHint.doneRoots":
+    "「已经…」「…了」里出现这些词，说明事情做完了，不会续跑。",
+  "settings.intentContinuationGroup.handoffMarkers": "交给用户决定的词",
+  "settings.intentContinuationGroupHint.handoffMarkers":
+    "出现这些词，说明模型在等你拿主意，不会续跑。",
+  "settings.intentContinuationGroup.secondPerson": "对用户说话的词",
+  "settings.intentContinuationGroupHint.secondPerson":
+    "出现这些词，说明模型在回复你，而不是在说自己要做的事，不会续跑。",
+  "settings.intentContinuationParamsTitle": "判定参数",
+  "settings.intentContinuationParam.maxTextLength": "文本长度上限",
+  "settings.intentContinuationParamHint.maxTextLength":
+    "模型最后一段文字超过这个字数，就当作正常汇报，不续跑。",
+  "settings.intentContinuationParam.minToolCalls": "本轮最少工具调用次数",
+  "settings.intentContinuationParamHint.minToolCalls":
+    "本轮至少调过这么多次工具，才会判断要不要续跑。",
+  "settings.intentContinuationParam.maxContinuations": "最多续跑次数",
+  "settings.intentContinuationParamHint.maxContinuations": "同一轮里最多自动让它继续几次。",
+  "settings.intentContinuationWordCount": "{count} / {max}",
+  "settings.intentContinuationError.wordTooLong": "单个词最多 {max} 个字符",
+  "settings.intentContinuationError.tooManyWords": "每组最多 {max} 个词，当前 {count} 个",
+  "settings.intentContinuationError.numberRange": "请输入 {min}–{max} 之间的整数",
+  "settings.intentContinuationEffectiveNote":
+    "保存后自动同步到在线的远程设备，对之后新建或重新打开的会话生效。",
+  "settings.intentContinuationRestoreDefaults": "恢复默认",
+  "settings.intentContinuationSave": "保存",
+  "settings.intentContinuationSaving": "保存中…",
+  "settings.intentContinuationCancel": "取消",
+  "settings.intentContinuationSaveError": "保存失败，请重试",
+  "settings.intentContinuationToggleSaveError": "设置失败，请重试",
+  "settings.intentContinuationDiscardTitle": "放弃未保存的修改？",
+  "settings.intentContinuationDiscardDescription": "关闭后，这次调整不会保存。",
+  "settings.intentContinuationDiscardConfirm": "放弃",
   "settings.permissionRequestAutoDeny": "授权超时自动拒绝",
   "settings.permissionRequestAutoDenyDescription":
     "开启后，授权请求 5 分钟未响应会自动拒绝，Agent 会继续运行；关闭后，授权请求会一直等待你的响应。",

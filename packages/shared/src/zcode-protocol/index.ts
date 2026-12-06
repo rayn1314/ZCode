@@ -3,6 +3,10 @@ import {
   DEFAULT_ZCODE_COMPACTION_PREFERENCES,
   zcodeCompactionPreferencesSchema,
 } from "../compaction-preferences.js";
+import {
+  DEFAULT_INTENT_CONTINUATION_PREFERENCES,
+  intentContinuationPreferencesSchema,
+} from "../intent-continuation-preferences.js";
 import { zcodeProtocolTraceSchema } from "./trace.js";
 export * from "../app-control/contract.js";
 import { appControlProtocol, appControlCancelMethod } from "../app-control/contract.js";
@@ -2263,6 +2267,10 @@ export const zcodeSessionRuntimePreferencesResultSchema = z
     ),
     // 兼容旧 Host：缺少压缩偏好时按「维持现状」默认值处理。
     compaction: zcodeCompactionPreferencesSchema.default(DEFAULT_ZCODE_COMPACTION_PREFERENCES),
+    // 旧 Host 缺席时按默认开启、默认词表处理，与设置项缺失的语义一致。
+    intentContinuation: intentContinuationPreferencesSchema.default(
+      DEFAULT_INTENT_CONTINUATION_PREFERENCES,
+    ),
   })
   .strict();
 export type ZCodeSessionRuntimePreferencesResult = z.infer<

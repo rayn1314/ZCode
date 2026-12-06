@@ -21,6 +21,7 @@ import type { AccountProviderConfigSnapshot } from "@zcode/provider";
 import {
   zcodeProtocolErrorCodes,
   type AppToolSearchMode,
+  type IntentContinuationPreferences,
   type ZCodeAutomationBotDeliveryTarget,
   type ZCodeDeliveryKind,
   type ModelSelection,
@@ -107,6 +108,8 @@ export interface ZCodeProtocolSessionRecord {
   modelContextBudgetStrategy: ZCodeModelContextBudgetStrategy;
   /** 会话起始压缩偏好；inherit 子会话直接沿用父会话这一份。 */
   compaction: ZCodeCompactionPreferences;
+  /** 光说不做护栏：创建或冷恢复时从 Host 读一次，fork 与旁路会话沿用父记录。 */
+  intentContinuation?: IntentContinuationPreferences;
   createdAt: number;
   deliveryKind?: ZCodeDeliveryKind;
   /**

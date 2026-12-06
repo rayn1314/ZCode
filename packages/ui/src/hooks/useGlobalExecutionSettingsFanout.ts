@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import {
   GLOBAL_EXECUTION_SETTING_KEYS,
+  isSameIntentContinuationPreferences,
   resolveGlobalExecutionSettingsPatch,
   type AppSettings,
 } from "@zcode/shared";
@@ -37,7 +38,12 @@ export function diffGlobalExecutionSettings(
   const desired = resolveGlobalExecutionSettingsPatch(local);
   let patch: Partial<AppSettings> | null = null;
   for (const key of GLOBAL_EXECUTION_SETTING_KEYS) {
-    if (Object.is(desired[key], remote[key])) continue;
+    // intentContinuation 是对象：Object.is 永远判不等，会把同一份词表反复写远端。
+    const same =
+      key === "intentContinuation"
+        ? isSameIntentContinuationPreferences(desired[key], remote[key])
+        : Object.is(desired[key], remote[key]);
+    if (same) continue;
     patch ??= {};
     // union key 直接下标写入会被 TS 当成交叉类型而报错，这里用 Object.assign 逐键赋值。
     Object.assign(patch, { [key]: desired[key] });

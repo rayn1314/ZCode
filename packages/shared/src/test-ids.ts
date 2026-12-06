@@ -518,6 +518,30 @@ export const TID_SETTINGS_ASK_USER_QUESTION_AUTO_RESOLUTION_SWITCH =
 /** 常规设置中的授权超时自动拒绝开关 */
 export const TID_SETTINGS_PERMISSION_REQUEST_AUTO_DENY_SWITCH =
   "settings-permission-request-auto-deny-switch";
+/** 常规设置中的光说不做自动继续开关 */
+export const TID_SETTINGS_INTENT_CONTINUATION_SWITCH = "settings-intent-continuation-switch";
+/** 常规设置中打开光说不做词表编辑器的按钮 */
+export const TID_SETTINGS_INTENT_CONTINUATION_EDIT_BUTTON =
+  "settings-intent-continuation-edit-button";
+/** 光说不做词表编辑对话框 */
+export const TID_SETTINGS_INTENT_CONTINUATION_DIALOG = "settings-intent-continuation-dialog";
+/** 词表输入框（动态后缀为词表组名） */
+export const TID_SETTINGS_INTENT_CONTINUATION_EDITOR_FIELD =
+  "settings-intent-continuation-editor-field";
+/** 判定参数输入框（动态后缀为参数名） */
+export const TID_SETTINGS_INTENT_CONTINUATION_EDITOR_PARAM =
+  "settings-intent-continuation-editor-param";
+/** 输入错误文案（动态后缀为字段名或参数名） */
+export const TID_SETTINGS_INTENT_CONTINUATION_ERROR = "settings-intent-continuation-error";
+/** 编辑对话框的恢复默认按钮 */
+export const TID_SETTINGS_INTENT_CONTINUATION_RESTORE_BUTTON =
+  "settings-intent-continuation-restore-button";
+/** 编辑对话框的保存按钮 */
+export const TID_SETTINGS_INTENT_CONTINUATION_SAVE_BUTTON =
+  "settings-intent-continuation-save-button";
+/** 编辑对话框的取消按钮 */
+export const TID_SETTINGS_INTENT_CONTINUATION_CANCEL_BUTTON =
+  "settings-intent-continuation-cancel-button";
 /** 设置页通用分区的界面语言下拉触发器 */
 export const TID_SETTINGS_LOCALE_SELECT_TRIGGER = "settings-locale-select-trigger";
 /** 设置页通用分区的界面语言下拉项（动态后缀为 locale preference） */

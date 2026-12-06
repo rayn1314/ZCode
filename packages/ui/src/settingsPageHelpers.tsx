@@ -50,6 +50,7 @@ import { isImeComposingKeyEvent } from "@/lib/imeComposition.js";
 import { logger } from "@/logger.js";
 import { ProactiveSuggestionsSetting } from "@/settings/ProactiveSuggestionsSetting.js";
 import { PluginAutoRecommendationSetting } from "@/settings/PluginAutoRecommendationSetting.js";
+import { IntentContinuationSetting } from "@/settings/IntentContinuationSetting.js";
 import { DynamicWorkflowModeSetting } from "@/settings/DynamicWorkflowModeSetting.js";
 import { normalizeInterfaceMode, type InterfaceMode } from "@/lib/interfaceMode.js";
 import {
@@ -1157,6 +1158,8 @@ export function AgentBehaviorSectionContent({
             />
           }
         />
+        {/* 光说不做自动继续：跟随「提问自动继续」，只在有本机权威服务时挂载。 */}
+        {hasServices ? <IntentContinuationSetting /> : null}
         {/* docs/dynamic-workflow/launch.md「The user's choice」：服务端未提供时整行不渲染。 */}
         {hasServices ? <PluginAutoRecommendationSetting /> : null}
         {hasServices ? <DynamicWorkflowModeSetting /> : null}
