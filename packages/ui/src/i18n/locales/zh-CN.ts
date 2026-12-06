@@ -2026,6 +2026,9 @@ const zhCN: Record<string, string> = {
   "subagentDirectory.title": "子智能体目录",
   "subagentDirectory.running": "正在运行",
   "subagentDirectory.runningEmpty": "没有正在运行的子智能体",
+  "subagentDirectory.empty": "本会话还没有派出过子代理",
+  "subagentDirectory.historyUnavailable":
+    "历史子代理记录读取失败，上面只列出了本进程仍在跟踪的条目。",
   "subagentDirectory.ended": "已结束",
   "subagentDirectory.showMore": "再显示 20 个",
   "subagentDirectory.loadFailed": "无法加载子智能体目录。",

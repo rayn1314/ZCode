@@ -2205,6 +2205,9 @@ const enUS: Record<string, string> = {
   "subagentDirectory.title": "Subagents",
   "subagentDirectory.running": "Running",
   "subagentDirectory.runningEmpty": "No running subagents",
+  "subagentDirectory.empty": "This session hasn't spawned any subagents yet",
+  "subagentDirectory.historyUnavailable":
+    "Subagent history couldn't be read; only entries still tracked by this process are listed above.",
   "subagentDirectory.ended": "Ended",
   "subagentDirectory.showMore": "Show 20 more",
   "subagentDirectory.loadFailed": "Unable to load subagents.",

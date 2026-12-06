@@ -29,6 +29,11 @@ export const TASK_OUTPUT_DISPLAY_MAX_STATUS_CHARS = 64;
 export const TASK_OUTPUT_DISPLAY_MAX_OUTPUT_CHARS = 2_000;
 export const MCP_TOOL_DISPLAY_MAX_NAME_CHARS = 256;
 export const MCP_TOOL_DISPLAY_MAX_DESCRIPTION_CHARS = 4 * 1024;
+/**
+ * ListAgents 卡一次最多画几行子代理。工具面有 24k 预算兜着，display 通道没有；
+ * 一个长会话派过几十个 child，超出由构造侧 slice 并打 truncated。
+ */
+export const LIST_AGENTS_DISPLAY_MAX_AGENTS = 100;
 export const CUA_TARGET_APP_DISPLAY_META_KEY = "zcode.cua/target-app-display-v1" as const;
 
 export const applicationIconLocatorSchema = z.discriminatedUnion("kind", [
@@ -288,6 +293,62 @@ const bashOutputDisplaySchema = z
   })
   .strict();
 
+/**
+ * ListAgents 的结果卡载荷。
+ *
+ * 根因与 saved_workflow_list / list_models 同一条：v4 wire 上 output.text 是
+ * formatModelContent 的 `<agents>` XML 投影，UI 侧的 JSON 探针永不命中。此前渲染器把
+ * 「解析失败」和「空列表」画成同一句话（「没有正在运行的子智能体」），于是同一个界面
+ * 底部显示「活跃 1」、卡片却说没有子代理——两条数据源各自成立却互相打脸。
+ *
+ * 字段就是卡要画的一行：谁（description）、什么类型（agentType）、什么状态（status），
+ * 加上 source 决定这行能不能用 `agent_*` 寻址。description 来自 Agent 入参（自由文本），
+ * display 不过 result budget，必须独立限长。
+ */
+export const listAgentsToolResultDisplayPayloadSchema = z
+  .object({
+    kind: z.literal("list_agents"),
+    agents: z
+      .array(
+        z
+          .object({
+            agentId: z.string().min(1),
+            childSessionId: z.string().min(1),
+            agentType: z.string().max(MCP_TOOL_DISPLAY_MAX_NAME_CHARS),
+            description: z.string().max(MCP_TOOL_DISPLAY_MAX_DESCRIPTION_CHARS),
+            // 与 contracts/tools/list-agents.ts 的 AGENT_TASK_STATUSES 同集；
+            // 两侧分叉的症状是合法状态整块被剥，卡退化成纯文本。
+            status: z.enum([
+              "running",
+              "completed",
+              "failed",
+              "cancelled",
+              "killed",
+              "stopped",
+              "lost",
+              "interrupted",
+            ]),
+            isBackgrounded: z.boolean(),
+            startedAt: z.number(),
+            endedAt: z.number().optional(),
+            source: z.enum(["live", "history"]),
+          })
+          .strict(),
+      )
+      .max(LIST_AGENTS_DISPLAY_MAX_AGENTS),
+    /**
+     * 历史投影读取失败：此时 agents 只含 live 行。卡上必须说「历史读不到」而不是
+     * 「没有历史」，与 renderer 的 null（读不懂）区分开。
+     */
+    historyUnavailable: z.literal(true).optional(),
+    truncated: z.boolean().optional(),
+  })
+  .strict();
+
+export type ListAgentsToolResultDisplayPayload = z.infer<
+  typeof listAgentsToolResultDisplayPayloadSchema
+>;
+
 export const toolResultDisplayPayloadSchema = z.discriminatedUnion("kind", [
   bashOutputDisplaySchema,
   fileDiffToolResultDisplayPayloadSchema,
@@ -305,6 +366,7 @@ export const toolResultDisplayPayloadSchema = z.discriminatedUnion("kind", [
   savedWorkflowListToolResultDisplayPayloadSchema,
   listModelsToolResultDisplayPayloadSchema,
   resumeWorkflowRunToolResultDisplayPayloadSchema,
+  listAgentsToolResultDisplayPayloadSchema,
 ]);
 
 export type FileDiffToolResultDisplayPayload = z.infer<

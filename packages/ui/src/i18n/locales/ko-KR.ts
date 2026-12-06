@@ -1777,6 +1777,9 @@ const koKR: Record<string, string> = {
   "subagentDirectory.title": "하위 에이전트",
   "subagentDirectory.running": "실행 중",
   "subagentDirectory.runningEmpty": "실행 중인 하위 에이전트가 없습니다",
+  "subagentDirectory.empty": "이 세션에서는 아직 하위 에이전트를 시작하지 않았습니다",
+  "subagentDirectory.historyUnavailable":
+    "하위 에이전트 기록을 읽지 못했습니다. 위에는 이 프로세스가 추적 중인 항목만 표시됩니다.",
   "subagentDirectory.ended": "종료됨",
   "subagentDirectory.showMore": "20개 더 보기",
   "subagentDirectory.loadFailed": "하위 에이전트를 불러올 수 없습니다.",

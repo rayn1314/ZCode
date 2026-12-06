@@ -11,6 +11,7 @@ import { toolCallCreateWorkflowDisplaySchema } from "./create-workflow-display.j
 import {
   toolCallEvalWorkflowSnippetDisplaySchema,
   toolCallGetWorkflowRunDisplaySchema,
+  toolCallListAgentsDisplaySchema,
   toolCallListModelsDisplaySchema,
   toolCallListWorkflowRunsDisplaySchema,
   toolCallSavedWorkflowListDisplaySchema,
@@ -156,6 +157,8 @@ export const toolResultDisplaySchema = z.discriminatedUnion("kind", [
   toolCallSavedWorkflowListDisplaySchema,
   toolCallListModelsDisplaySchema,
   toolCallResumeWorkflowRunDisplaySchema,
+  // ListAgents 的目录卡（同上：与 contracts 侧同步，缺成员 = 整块被剥，卡退化成 XML 纯文本）。
+  toolCallListAgentsDisplaySchema,
 ]);
 export type ToolResultDisplay = z.infer<typeof toolResultDisplaySchema>;
 
@@ -296,5 +299,6 @@ export const toolCallDisplaySchema = z.discriminatedUnion("kind", [
   toolCallSavedWorkflowListDisplaySchema,
   toolCallListModelsDisplaySchema,
   toolCallResumeWorkflowRunDisplaySchema,
+  toolCallListAgentsDisplaySchema,
 ]);
 export type ToolCallDisplay = z.infer<typeof toolCallDisplaySchema>;

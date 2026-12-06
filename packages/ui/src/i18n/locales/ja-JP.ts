@@ -1833,6 +1833,9 @@ const jaJP: Record<string, string> = {
   "subagentDirectory.title": "サブエージェント",
   "subagentDirectory.running": "実行中",
   "subagentDirectory.runningEmpty": "実行中のサブエージェントはありません",
+  "subagentDirectory.empty": "このセッションではまだサブエージェントを起動していません",
+  "subagentDirectory.historyUnavailable":
+    "サブエージェントの履歴を読み取れませんでした。上にはこのプロセスが追跡している項目だけを表示しています。",
   "subagentDirectory.ended": "終了",
   "subagentDirectory.showMore": "さらに 20 件を表示",
   "subagentDirectory.loadFailed": "サブエージェントを読み込めません。",

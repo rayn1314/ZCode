@@ -1255,4 +1255,95 @@ describe("workflow observation tool displays", () => {
     expect(createToolResultDisplay("ResumeWorkflowRun", { ok: false })).toBeUndefined();
     expect(createToolResultDisplay("ResumeWorkflowRun", { runId: "" })).toBeUndefined();
   });
+
+  // 根因回归：v4 wire 上 output.text 是 formatModelContent 的 `<agents>` XML，UI 的 JSON
+  // 探针永不命中。display 是渲染侧唯一能读到结构化行的通道；缺了它卡片只会显示「没有」。
+  it("projects ListAgents rows so the card can render live and history agents", () => {
+    const display = createToolResultDisplay("ListAgents", {
+      agents: [
+        {
+          agentId: "agent_live",
+          childSessionId: "sess_subagent_agent_live",
+          agentType: "coder",
+          description: "修复子代理生命周期竞态",
+          status: "running",
+          isBackgrounded: true,
+          startedAt: 1_791_000_000_000,
+          source: "live",
+        },
+        {
+          agentId: "agent_done",
+          childSessionId: "sess_subagent_agent_done",
+          agentType: "quality-auditor",
+          description: "审查官网内容口径",
+          status: "completed",
+          isBackgrounded: false,
+          startedAt: 1_790_999_000_000,
+          endedAt: 1_790_999_500_000,
+          source: "history",
+        },
+      ],
+    });
+    if (display?.kind !== "list_agents") {
+      throw new Error("Expected list_agents display payload");
+    }
+    expect(display.agents).toHaveLength(2);
+    expect(display.agents[0]).toEqual({
+      agentId: "agent_live",
+      childSessionId: "sess_subagent_agent_live",
+      agentType: "coder",
+      description: "修复子代理生命周期竞态",
+      status: "running",
+      isBackgrounded: true,
+      startedAt: 1_791_000_000_000,
+      source: "live",
+    });
+    // 终态行带 endedAt；缺席时不凭空补一个 0。
+    expect(display.agents[1]?.endedAt).toBe(1_790_999_500_000);
+    expect(display.truncated).toBeUndefined();
+    expect(parseToolResultDisplayPayload(display)).toEqual(display);
+  });
+
+  it("keeps an empty ListAgents result as an explicit empty list, not undefined", () => {
+    // 空列表与「读不懂」必须可分辨：伪造成非空载荷或返回 undefined 都会让卡片撒谎。
+    const display = createToolResultDisplay("ListAgents", { agents: [] });
+    expect(display).toEqual({ kind: "list_agents", agents: [] });
+    expect(parseToolResultDisplayPayload(display)).toEqual(display);
+  });
+
+  it("carries historyUnavailable and bounds ListAgents rows", () => {
+    const display = createToolResultDisplay("ListAgents", {
+      agents: Array.from({ length: 101 }, (_unused, index) => ({
+        agentId: `agent_${index}`,
+        childSessionId: `sess_subagent_agent_${index}`,
+        agentType: "a".repeat(300),
+        description: "d".repeat(5_000),
+        status: "completed",
+        isBackgrounded: false,
+        startedAt: 1_791_000_000_000,
+        source: "live",
+      })),
+      historyUnavailable: true,
+    });
+    if (display?.kind !== "list_agents") {
+      throw new Error("Expected list_agents display payload");
+    }
+    expect(display.agents).toHaveLength(100);
+    expect(display.agents[0]?.agentType.length).toBeLessThanOrEqual(256);
+    expect(display.agents[0]?.description.length).toBeLessThanOrEqual(4_096);
+    expect(display.historyUnavailable).toBe(true);
+    expect(display.truncated).toBe(true);
+    expect(parseToolResultDisplayPayload(display)).toEqual(display);
+  });
+
+  it("returns undefined for malformed ListAgents outputs", () => {
+    // 注册表缺席时 handler 返回失败而非空数组——那一路不构造 display，卡走文本兜底。
+    expect(createToolResultDisplay("ListAgents", { agents: "all" })).toBeUndefined();
+    expect(createToolResultDisplay("ListAgents", null)).toBeUndefined();
+    expect(
+      createToolResultDisplay("ListAgents", {
+        agents: [{ agentId: "agent_x", status: "running" }],
+      }),
+    ).toBeUndefined();
+  });
 });

@@ -14,12 +14,17 @@ import {
   EvalWorkflowSnippetOutputSchema,
   GET_WORKFLOW_RUN_TOOL_NAME,
   GetWorkflowRunOutputSchema,
+  LIST_AGENTS_DISPLAY_MAX_AGENTS,
+  LIST_AGENTS_TOOL_NAME,
   LIST_MODELS_TOOL_NAME,
+  ListAgentsOutputSchema,
   ListModelsOutputSchema,
   LIST_SAVED_WORKFLOWS_TOOL_NAME,
   ListSavedWorkflowsOutputSchema,
   LIST_WORKFLOW_RUNS_TOOL_NAME,
   ListWorkflowRunsOutputSchema,
+  MCP_TOOL_DISPLAY_MAX_DESCRIPTION_CHARS,
+  MCP_TOOL_DISPLAY_MAX_NAME_CHARS,
   RESUME_WORKFLOW_RUN_TOOL_NAME,
   ResumeWorkflowRunOutputSchema,
   WORKFLOW_OBSERVATION_DISPLAY_MAX_ACTORS,
@@ -47,7 +52,8 @@ export function createWorkflowObservationDisplay(
     createEvalWorkflowSnippetDisplay(toolName, output) ??
     createSavedWorkflowListDisplay(toolName, output) ??
     createListModelsDisplay(toolName, output) ??
-    createResumeWorkflowRunDisplay(toolName, output)
+    createResumeWorkflowRunDisplay(toolName, output) ??
+    createListAgentsDisplay(toolName, output)
   );
 }
 
@@ -332,4 +338,53 @@ function createResumeWorkflowRunDisplay(
   const parsed = ResumeWorkflowRunOutputSchema.safeParse(output);
   if (!parsed.success) return undefined;
   return { kind: "resume_workflow_run", runId: parsed.data.runId };
+}
+
+/**
+ * ListAgents 的结果卡。
+ *
+ * 根因与 ListSavedWorkflows / ListModels 同一条：v4 wire 上 output.text 是
+ * formatModelContent 的 `<agents>` XML 投影，UI 侧的 JSON 探针永不命中；渲染器此前把
+ * 「解析失败」画成「没有正在运行的子智能体」，于是同一界面底部「活跃 1」与卡片自相矛盾。
+ *
+ * 状态原样透传（不在这里改词表）：卡的中文标签由 UI 侧 statusLabel 映射，多一层翻译
+ * 只会让两侧的词表各自演化。description 是 Agent 入参的自由文本，display 不过 result
+ * budget，必须独立限长并打 truncated。
+ */
+function createListAgentsDisplay(
+  toolName: string,
+  output: unknown,
+): ToolResultDisplayPayload | undefined {
+  if (toolName !== LIST_AGENTS_TOOL_NAME) return undefined;
+  const parsed = ListAgentsOutputSchema.safeParse(output);
+  if (!parsed.success) return undefined;
+
+  const data = parsed.data;
+  let truncated = false;
+
+  const agents = data.agents.slice(0, LIST_AGENTS_DISPLAY_MAX_AGENTS).map((agent) => {
+    const description = boundDisplayText(agent.description, MCP_TOOL_DISPLAY_MAX_DESCRIPTION_CHARS);
+    if (description.truncated) truncated = true;
+    const agentType = boundDisplayText(agent.agentType, MCP_TOOL_DISPLAY_MAX_NAME_CHARS);
+    if (agentType.truncated) truncated = true;
+    return {
+      agentId: agent.agentId,
+      childSessionId: agent.childSessionId,
+      agentType: agentType.value,
+      description: description.value,
+      status: agent.status,
+      isBackgrounded: agent.isBackgrounded,
+      startedAt: agent.startedAt,
+      ...(agent.endedAt === undefined ? {} : { endedAt: agent.endedAt }),
+      source: agent.source,
+    };
+  });
+  if (agents.length < data.agents.length) truncated = true;
+
+  return {
+    kind: "list_agents",
+    agents,
+    ...(data.historyUnavailable === true ? { historyUnavailable: true as const } : {}),
+    ...(truncated ? { truncated: true } : {}),
+  };
 }

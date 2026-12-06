@@ -1,12 +1,14 @@
 import {
   toolCallEvalWorkflowSnippetDisplaySchema,
   toolCallGetWorkflowRunDisplaySchema,
+  toolCallListAgentsDisplaySchema,
   toolCallListModelsDisplaySchema,
   toolCallListWorkflowRunsDisplaySchema,
   toolCallResumeWorkflowRunDisplaySchema,
   toolCallSavedWorkflowListDisplaySchema,
   type ToolCallEvalWorkflowSnippetDisplay,
   type ToolCallGetWorkflowRunDisplay,
+  type ToolCallListAgentsDisplay,
   type ToolCallListModelsDisplay,
   type ToolCallListWorkflowRunsDisplay,
   type ToolCallResumeWorkflowRunDisplay,
@@ -78,7 +80,8 @@ export type ToolResultDisplay =
   | ToolCallEvalWorkflowSnippetDisplay
   | ToolCallSavedWorkflowListDisplay
   | ToolCallListModelsDisplay
-  | ToolCallResumeWorkflowRunDisplay;
+  | ToolCallResumeWorkflowRunDisplay
+  | ToolCallListAgentsDisplay;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -102,6 +105,7 @@ const WORKFLOW_DISPLAY_PARSERS_BY_KIND: Record<
   list_models: (value) => parseWorkflowDisplay(toolCallListModelsDisplaySchema, value),
   resume_workflow_run: (value) =>
     parseWorkflowDisplay(toolCallResumeWorkflowRunDisplaySchema, value),
+  list_agents: (value) => parseWorkflowDisplay(toolCallListAgentsDisplaySchema, value),
 };
 
 function parseWorkflowDisplay<T extends ToolResultDisplay>(

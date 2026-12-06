@@ -283,3 +283,43 @@ export const toolCallResumeWorkflowRunDisplaySchema = z
 export type ToolCallResumeWorkflowRunDisplay = z.infer<
   typeof toolCallResumeWorkflowRunDisplaySchema
 >;
+
+// ListAgents 的结果卡载荷。与 contracts 侧 listAgentsToolResultDisplayPayloadSchema 成员同步
+// ——两侧都 strict，缺成员整块被剥、工具卡退化成 `<agents>` 文本。根因与 saved_workflow_list
+// 同一条：v4 wire 上 output.text 是 formatModelContent 的 XML 投影，UI 的 JSON 探针永不命中，
+// 于是渲染器把「读不懂」画成「没有正在运行的子智能体」。限长与 CLI 侧一致
+// （100 行 / 256 字符类型名 / 4096 字符描述）。
+export const toolCallListAgentsDisplaySchema = z
+  .object({
+    kind: z.literal("list_agents"),
+    agents: z
+      .array(
+        z
+          .object({
+            agentId: z.string().min(1),
+            childSessionId: z.string().min(1),
+            agentType: z.string().max(256),
+            description: z.string().max(4_096),
+            status: z.enum([
+              "running",
+              "completed",
+              "failed",
+              "cancelled",
+              "killed",
+              "stopped",
+              "lost",
+              "interrupted",
+            ]),
+            isBackgrounded: z.boolean(),
+            startedAt: z.number(),
+            endedAt: z.number().optional(),
+            source: z.enum(["live", "history"]),
+          })
+          .strict(),
+      )
+      .max(100),
+    historyUnavailable: z.literal(true).optional(),
+    truncated: z.boolean().optional(),
+  })
+  .strict();
+export type ToolCallListAgentsDisplay = z.infer<typeof toolCallListAgentsDisplaySchema>;

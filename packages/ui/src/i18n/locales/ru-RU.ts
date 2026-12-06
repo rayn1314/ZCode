@@ -1810,6 +1810,9 @@ const ruRU: Record<string, string> = {
   "subagentDirectory.title": "Субагенты",
   "subagentDirectory.running": "Выполняются",
   "subagentDirectory.runningEmpty": "Нет выполняющихся субагентов",
+  "subagentDirectory.empty": "В этой сессии субагенты ещё не запускались",
+  "subagentDirectory.historyUnavailable":
+    "Не удалось прочитать историю субагентов; выше показаны только записи, которые отслеживает этот процесс.",
   "subagentDirectory.ended": "Завершённые",
   "subagentDirectory.showMore": "Показать ещё 20",
   "subagentDirectory.loadFailed": "Не удалось загрузить субагентов.",
