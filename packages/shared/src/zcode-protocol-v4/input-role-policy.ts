@@ -68,6 +68,12 @@ export const INPUT_COMMAND_ROLE_POLICY = {
       subagent_child: "guard.subagentCannotDeriveSession",
     },
   },
+  forkCompactionNode: {
+    deniedFor: {
+      selection_side_chat: "guard.selectionSideChatRestrictedCommand",
+      subagent_child: "guard.subagentCannotDeriveSession",
+    },
+  },
   applyFileRewind: {},
   editUserQuery: {
     deniedFor: { selection_side_chat: "guard.selectionSideChatRestrictedCommand" },

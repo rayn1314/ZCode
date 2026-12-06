@@ -329,19 +329,17 @@ describe("ConversationRowView 压缩摘要块契约", () => {
     resetCompactionSummaryCache();
   });
 
-  it("压缩块分叉按钮只在最近一个成功块上出现，点击直接分叉且不触发展开", () => {
-    const onForkCurrentContext = vi.fn();
-    const view = renderCompact(compactRow(), {
-      compactForkRowId: 21,
-      onForkCurrentContext,
-    });
+  it("压缩块分叉按钮以该块的 summaryRef 为节点，点击直接分叉且不触发展开", () => {
+    const onForkCompactionNode = vi.fn();
+    const view = renderCompact(compactRow(), { onForkCompactionNode });
     const forkButton = view.container.querySelector('[data-testid="v4-compact-fork-21"]');
     expect(forkButton).not.toBeNull();
-    expect(forkButton?.textContent).toContain("从压缩后继续");
+    expect(forkButton?.textContent).toContain("从这个压缩点分叉");
 
     fireEvent.click(forkButton!);
 
-    expect(onForkCurrentContext).toHaveBeenCalledTimes(1);
+    expect(onForkCompactionNode).toHaveBeenCalledTimes(1);
+    expect(onForkCompactionNode).toHaveBeenCalledWith("msg_summary_1");
     // 与展开正交：点分叉按钮不应把摘要展开，也不该触发读取。
     expect(
       view.container
@@ -352,24 +350,25 @@ describe("ConversationRowView 压缩摘要块契约", () => {
     view.unmount();
   });
 
-  it("非最近压缩块不显示分叉按钮；宿主缺席回调时也不显示", () => {
-    const onForkCurrentContext = vi.fn();
-    const wrongRow = renderCompact(compactRow(), {
-      compactForkRowId: 99,
-      onForkCurrentContext,
+  it("只要宿主给了节点回调，每个成功压缩块都能分叉；缺席回调时不显示", () => {
+    const onForkCompactionNode = vi.fn();
+    const secondBlock = renderCompact(compactRow({ summaryRef: "msg_summary_2" }), {
+      onForkCompactionNode,
     });
-    expect(wrongRow.container.querySelector('[data-testid="v4-compact-fork-21"]')).toBeNull();
-    wrongRow.unmount();
+    const forkButton = secondBlock.container.querySelector('[data-testid="v4-compact-fork-21"]');
+    expect(forkButton).not.toBeNull();
+    fireEvent.click(forkButton!);
+    expect(onForkCompactionNode).toHaveBeenCalledWith("msg_summary_2");
+    secondBlock.unmount();
 
-    const noCallback = renderCompact(compactRow(), { compactForkRowId: 21 });
+    const noCallback = renderCompact(compactRow());
     expect(noCallback.container.querySelector('[data-testid="v4-compact-fork-21"]')).toBeNull();
     noCallback.unmount();
   });
 
   it("会话级闸门拒绝时分叉按钮置灰但仍在原地", () => {
     const html = renderCompactMarkup(compactRow(), {
-      compactForkRowId: 21,
-      onForkCurrentContext: () => {},
+      onForkCompactionNode: () => {},
       forkDisabledReason: "压缩进行中，暂不能分叉",
     });
     expect(html).toContain('data-testid="v4-compact-fork-21"');

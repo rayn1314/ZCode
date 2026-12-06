@@ -2063,7 +2063,7 @@ const CompactSummaryMarkerRow = memo(function CompactSummaryMarkerRow({
   icon,
   label,
   markerSourceCommandId,
-  onForkCurrentContext,
+  onForkCompactionNode,
   forkDisabledReason,
 }: {
   rowId: number;
@@ -2074,7 +2074,7 @@ const CompactSummaryMarkerRow = memo(function CompactSummaryMarkerRow({
   icon: React.ReactNode;
   label: React.ReactNode;
   markerSourceCommandId?: string;
-  onForkCurrentContext?: () => void;
+  onForkCompactionNode?: () => void;
   forkDisabledReason?: string;
 }) {
   const { intl, locale } = useZCodeIntl();
@@ -2159,9 +2159,9 @@ const CompactSummaryMarkerRow = memo(function CompactSummaryMarkerRow({
     </span>
   );
 
-  // 一键「从压缩后继续」：直接以当前上下文分叉，不展开摘要、不选菜单。
+  // 一键「从这个压缩点分叉」：以该节点完成时的上下文开分支，不展开摘要、不选菜单。
   // 与 MarkerDividerRow（整行 button）并列而非嵌在里面——button 嵌套非法且点击会被外层吞掉。
-  const forkButton = onForkCurrentContext ? (
+  const forkButton = onForkCompactionNode ? (
     <ControlHintTooltip title={forkDisabledReason ?? compactForkLabel} side="bottom">
       {forkDisabledReason === undefined ? (
         <button
@@ -2169,7 +2169,7 @@ const CompactSummaryMarkerRow = memo(function CompactSummaryMarkerRow({
           data-testid={testId(TID_V4_COMPACT_FORK, String(rowId))}
           aria-label={compactForkLabel}
           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-ui-xs text-foreground-subtle hover:text-foreground"
-          onClick={onForkCurrentContext}
+          onClick={onForkCompactionNode}
         >
           <TrendingUpDownIcon className="size-3.5" aria-hidden="true" />
           {compactForkLabel}
@@ -2382,8 +2382,10 @@ const TimelineMarkerRowView = memo(function TimelineMarkerRowView({
         icon={view.icon}
         label={view.label}
         markerSourceCommandId={row.sourceCommandId}
-        onForkCurrentContext={
-          context.compactForkRowId === row.rowId ? context.onForkCurrentContext : undefined
+        onForkCompactionNode={
+          context.onForkCompactionNode
+            ? () => context.onForkCompactionNode!(marker.summaryRef!)
+            : undefined
         }
         forkDisabledReason={context.forkDisabledReason}
       />

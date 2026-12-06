@@ -1532,6 +1532,37 @@ export function createConversationV4Gateway(
       });
       return { forkedSessionId: String(fork.forkedSessionId) };
     },
+    // 以历史压缩节点分叉：选型/模式取父会话当前值；复制口径由 core 取该节点完成时的
+    // 上下文（摘要 + 保留段），节点之后的消息不进入 child。
+    forkCompactionNode: async (sessionId, options) => {
+      const record = context.sessions.get(sessionId);
+      if (!record) throw new Error("proto.sessionNotFound");
+      if (!context.deps.sessionStore) throw new Error("fault.command.stableForkStoreUnavailable");
+      const modelSelection = derivedSessionModelSelection(
+        undefined,
+        record.app.runtime.getSessionModelSelection(),
+      );
+      const fork = await record.app.runtime.forkConversationAtCompactionNode({
+        modelSelection,
+        sourceCommandId: options.sourceCommandId,
+        revisionAtDecision: options.revisionAtDecision,
+        summaryMessageId: options.summaryMessageId as MessageId,
+        traceContext: record.traceContext,
+      });
+      await registerCommittedForkBestEffort(context, record, fork, {
+        commandId: options.sourceCommandId,
+        runtimeConfig: {
+          mode: record.app.getMode(),
+          model: modelSelection ? `${modelSelection.providerId}/${modelSelection.modelId}` : "",
+          ...(modelSelection?.options?.reasoningLevel
+            ? { thoughtLevel: modelSelection.options.reasoningLevel }
+            : {}),
+        },
+        // core 已把节点边界之前的目标状态复制过去；禁止再用 parent 当前 target 覆盖。
+        inheritLatestTarget: false,
+      });
+      return { forkedSessionId: String(fork.forkedSessionId) };
+    },
     forkConversationBeforeInput: async (sessionId, { editTarget, envelope, admission }) => {
       const record = context.sessions.get(sessionId);
       if (!record) throw new Error("proto.sessionNotFound");

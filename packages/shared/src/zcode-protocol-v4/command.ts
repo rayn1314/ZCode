@@ -249,6 +249,9 @@ export const commandPayloadSchemas = {
   // （core `activeSessionMessages`，有压缩时从最后一个 compact boundary 起）。
   // 与 forkAssistant 是两种语义（按行回溯 / 按上下文），刻意不合并。
   forkCurrentContext: z.object({}),
+  // 以历史压缩节点分叉：复制口径 = 该次压缩完成时的模型可见上下文（摘要 + 保留段），
+  // 节点之后的对话不进入 child。summaryMessageId = 投影 compact marker 的 summaryRef。
+  forkCompactionNode: z.object({ summaryMessageId: z.string().min(1) }),
   applyFileRewind: z.object({ target: conversationRowTargetSchema }),
   editUserQuery: z
     .object({
@@ -450,6 +453,7 @@ export const COMMANDS_REQUIRING_BASE_REVISION: ReadonlySet<CommandType> = new Se
   "applyFileRewind",
   "forkAssistant",
   "forkCurrentContext",
+  "forkCompactionNode",
   "editUserQuery",
   "retryTurn",
   "setAssistantFeedback",
@@ -548,6 +552,7 @@ export const commandResultSchema = z.discriminatedUnion("type", [
       "createSelectionSideSession",
       "forkAssistant",
       "forkCurrentContext",
+      "forkCompactionNode",
     ]),
     sessionId: z.string(),
     input: z

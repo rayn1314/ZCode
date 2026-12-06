@@ -135,6 +135,7 @@ import type {
   ResumeSessionOptions,
   ResumeSessionResult,
   CurrentContextForkOptions,
+  CompactionNodeForkOptions,
   SelectionSideChatCreateOptions,
   StableConversationForkOptions,
   StopActiveForegroundExecutionOptions,
@@ -1041,6 +1042,9 @@ export interface AgentRuntime {
   ): Promise<WorkspaceForkResult>;
   forkConversationAtCurrentContext(
     options: CurrentContextForkOptions,
+  ): Promise<WorkspaceForkResult>;
+  forkConversationAtCompactionNode(
+    options: CompactionNodeForkOptions,
   ): Promise<WorkspaceForkResult>;
   createSelectionSideConversation(
     options: SelectionSideChatCreateOptions,

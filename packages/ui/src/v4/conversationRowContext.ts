@@ -70,15 +70,12 @@ export interface ConversationRowRenderContext {
    */
   forkDisabledReason?: string;
   /**
-   * 压缩块上的「从压缩后继续」入口：以当前模型可见上下文分叉（`forkCurrentContext`）。
+   * 压缩块上的「从这个压缩点分叉」入口：以该压缩节点完成时的上下文分叉
+   * （`forkCompactionNode`，参数据为该块的 summaryRef）。节点之后的对话不进入 child，
+   * 所以每个成功压缩块都能作为一个独立节点重开分支。
    * 是稳定桥接函数，宿主在 fork 回调定义后把真实实现写入其 ref；缺席即压缩块不显示按钮。
    */
-  onForkCurrentContext?: () => void;
-  /**
-   * 最近一个成功压缩标记的 rowId。压缩块按钮只在该行渲染：多次压缩时旧块上的按钮点了
-   * 也会复制到最新上下文，显示出来会误导。缺席（窗口外/无压缩）即所有压缩块都不显示按钮。
-   */
-  compactForkRowId?: number;
+  onForkCompactionNode?: (summaryMessageId: string) => void;
   /** 常规设置：是否在对话消息流中渲染 reasoning / thought 行。 */
   messageStreamShowReasoning?: boolean;
   /** 当前 assistant 轮次的第一条 reasoning row；关闭完整思考时仍需展示。 */

@@ -34,6 +34,8 @@ const EDIT_USER_QUERY_COMPLETED_EVENT = "conversation.command.edit_user_query.co
 const FORK_ASSISTANT_COMPLETED_EVENT = "conversation.command.fork_assistant.completed";
 const FORK_CURRENT_CONTEXT_COMPLETED_EVENT =
   "conversation.command.fork_current_context.completed";
+const FORK_COMPACTION_NODE_COMPLETED_EVENT =
+  "conversation.command.fork_compaction_node.completed";
 
 /** row target → messageId 翻译失败（非 assistant 行 / 迟到实体 / 会话无投影）。 */
 export class V4RowTranslationError extends Error {
@@ -449,9 +451,46 @@ async function forkCurrentContext(
   return result;
 }
 
+/**
+ * forkCompactionNode：以历史压缩节点开分支。载荷只有 summaryMessageId（投影 compact
+ * marker 的 summaryRef），复制口径由 core 取该节点完成时的摘要 + 保留段；节点之后的
+ * 对话不进入 child，因此父会话继续聊过也能回到更早的压缩点。
+ */
+async function forkCompactionNode(
+  host: V4CommandCoreHost,
+  envelope: CommandEnvelope,
+): Promise<CommandResult | undefined> {
+  const record = requireRecord(host, envelope.sessionId);
+  if (!host.forkCompactionNode) {
+    throw new Error("v4 forkCompactionNode requires host.forkCompactionNode capability");
+  }
+  const payload = envelope.payload as CommandPayloadMap["forkCompactionNode"];
+  const { forkedSessionId } = await host.forkCompactionNode(record.app.sessionId, {
+    summaryMessageId: payload.summaryMessageId,
+    sourceCommandId: envelope.commandId,
+    revisionAtDecision: envelope.baseRevision ?? 0,
+  });
+  host.logger?.info?.("v4 forkCompactionNode completed", {
+    ...traceContextToLogContext(record.traceContext),
+    childSessionId: forkedSessionId,
+    clientId: envelope.clientId,
+    commandId: envelope.commandId,
+    event: FORK_COMPACTION_NODE_COMPLETED_EVENT,
+    module: CONVERSATION_COMMAND_LOG_MODULE,
+    parentSessionId: record.app.sessionId,
+    revisionAtDecision: envelope.baseRevision ?? 0,
+    sessionId: record.app.sessionId,
+    status: "completed",
+    summaryMessageId: payload.summaryMessageId,
+  });
+  const result = { type: "forkCompactionNode" as const, sessionId: forkedSessionId };
+  return result;
+}
+
 export const forkEditRetryHandlers = {
   forkAssistant,
   forkCurrentContext,
+  forkCompactionNode,
   editUserQuery,
   retryTurn,
 };

@@ -58,6 +58,7 @@ import type {
   PermissionDecisionResult,
   ResolvedTurnAttachment,
   CurrentContextForkOptions,
+  CompactionNodeForkOptions,
   SelectionSideChatCreateOptions,
   StableConversationForkOptions,
   TurnResult,
@@ -278,6 +279,9 @@ export interface AgentRuntimeTurnMethods {
   ): Promise<WorkspaceForkResult>;
   forkConversationAtCurrentContext(
     options: CurrentContextForkOptions,
+  ): Promise<WorkspaceForkResult>;
+  forkConversationAtCompactionNode(
+    options: CompactionNodeForkOptions,
   ): Promise<WorkspaceForkResult>;
   createSelectionSideConversation(
     options: SelectionSideChatCreateOptions,

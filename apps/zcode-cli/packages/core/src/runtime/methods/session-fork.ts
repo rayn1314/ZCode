@@ -28,6 +28,10 @@ import type {
 } from "../deps.js";
 import { formatConversationForkNoticeBody } from "../helpers/index.js";
 import { isHiddenReminderMessage } from "../helpers/conversation.js";
+import {
+  compactActiveSessionMessages,
+  compactBoundaryFromMessage,
+} from "../../agent/compact-session.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { stableGoalSnapshot, verificationEntryIdsAtBoundary } from "./stable-fork-boundary.js";
 import type {
@@ -35,6 +39,7 @@ import type {
   StableConversationForkGoalBoundary,
   StableConversationForkOptions,
   ConversationBeforeInputForkOptions,
+  CompactionNodeForkOptions,
   CurrentContextForkOptions,
   SelectionSideChatCreateOptions,
   StableConversationForkTarget,
@@ -412,6 +417,82 @@ export async function forkConversationAtCurrentContext(
     revisionAtDecision: options.revisionAtDecision,
     sourceCommandId: options.sourceCommandId,
     targetMessageId: boundary.info.id,
+    traceContext: options.traceContext ?? this.rootTraceContext,
+  });
+}
+
+/**
+ * 以历史压缩节点分叉：复制口径 = 该次压缩完成时的模型可见上下文。
+ *
+ * 压缩节点是一个上下文快照：摘要消息 + 该次压缩保留的 tail（+ 摘要前公告）。
+ * 节点之后产生的对话属于后续分支，不进入 child —— 因此即便父会话又聊了很多轮，
+ * 仍可回到某个更早的压缩点重新开分支。与 `forkConversationAtCurrentContext` 的区别
+ * 只在"取哪个 boundary"：一个取最后一个，一个取 summaryMessageId 指定的那个。
+ */
+export async function forkConversationAtCompactionNode(
+  this: AgentRuntimeInternal,
+  options: CompactionNodeForkOptions,
+): Promise<WorkspaceForkResult> {
+  const store = this.sessionStore;
+  if (!store?.commitForkBundle) {
+    throw stableForkError("Fork requires a session adapter");
+  }
+  const parentSession = await store.getSession(this.sessionId);
+  if (!parentSession) throw stableForkError(`Session not found: ${this.sessionId}`);
+  const parentMessages = await store.messages({ sessionID: this.sessionId });
+  // 先按 rewind/branch-cut 选 active branch，再定位节点：不在活动分支上的压缩点
+  // 已经被后续编辑/回退取代，不能拿来开新分支。
+  const branchMessages = selectActiveConversationBranch(parentMessages, {
+    branchCutAfterMessageId: parentSession.revert?.branchCutAfterMessageID,
+    rewindCreatedMessageId: parentSession.revert?.createdMessageID,
+    rewindKeptMessageIds: parentSession.revert?.keptMessageIDs,
+    rewindTargetMessageId: parentSession.revert?.targetMessageID,
+  });
+  const boundaryIndex = branchMessages.findIndex(
+    (message) => String(message.info.id) === String(options.summaryMessageId),
+  );
+  const boundaryMessage = boundaryIndex >= 0 ? branchMessages[boundaryIndex] : undefined;
+  if (!boundaryMessage) {
+    throw stableForkError("Compaction node is not on the active conversation branch", {
+      summaryMessageId: options.summaryMessageId,
+    });
+  }
+  if (!compactBoundaryFromMessage(boundaryMessage)) {
+    throw stableForkError("Fork target is not a compaction boundary", {
+      summaryMessageId: options.summaryMessageId,
+    });
+  }
+  const contextMessages = compactActiveSessionMessages(
+    branchMessages.slice(0, boundaryIndex + 1),
+    boundaryIndex,
+    true,
+  );
+
+  const target =
+    typeof store.readTarget === "function"
+      ? await store.readTarget({ sessionID: this.sessionId })
+      : null;
+  const goalBoundary: StableConversationForkGoalBoundary = target
+    ? {
+        kind: "snapshot",
+        target: stableGoalSnapshot(target),
+        verificationEntryIds: await verificationEntryIdsAtBoundary(
+          this,
+          target,
+          new Set(contextMessages.map((message) => message.info.id)),
+        ),
+      }
+    : { kind: "none" };
+
+  return await commitAtomicConversationFork(this, {
+    modelSelection: options.modelSelection,
+    forkedSessionId: options.forkedSessionId,
+    goalBoundary,
+    messages: contextMessages,
+    parentSession,
+    revisionAtDecision: options.revisionAtDecision,
+    sourceCommandId: options.sourceCommandId,
+    targetMessageId: boundaryMessage.info.id,
     traceContext: options.traceContext ?? this.rootTraceContext,
   });
 }

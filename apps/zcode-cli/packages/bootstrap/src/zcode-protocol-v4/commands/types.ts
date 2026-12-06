@@ -338,6 +338,18 @@ export interface V4CommandCoreHost {
       revisionAtDecision: number;
     },
   ): Promise<{ forkedSessionId: string }>;
+  /**
+   * 以历史压缩节点分叉（summaryMessageId = compact marker 的 summaryRef）。复制口径由
+   * core 决定：该次压缩完成时的摘要 + 保留段，节点之后的对话不进入 child。
+   */
+  forkCompactionNode?(
+    sessionId: string,
+    options: {
+      summaryMessageId: string;
+      sourceCommandId: string;
+      revisionAtDecision: number;
+    },
+  ): Promise<{ forkedSessionId: string }>;
   /** @deprecated 仅旧宿主结构兼容；新 editUserQuery 永不调用，显式 forkAssistant 不受影响。 */
   forkConversationBeforeInput?(
     sessionId: string,

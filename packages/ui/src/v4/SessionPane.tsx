@@ -3411,31 +3411,13 @@ export function SessionPane({
     ],
   );
 
-  // 压缩块「从压缩后继续」的桥接：rowContext 在 handleFork 之前构造，不能提前引用它。
-  // 这里放一个稳定函数，真实实现（依赖 handleFork）在下方定义后写进 ref；调用时读最新值。
-  const forkCurrentContextRef = useRef<(() => void) | null>(null);
-  const forkCurrentContextBridge = useCallback(() => {
-    forkCurrentContextRef.current?.();
+  // 压缩块「从这个压缩点分叉」的桥接：rowContext 在 handleForkCompactionNode 之前构造，
+  // 不能提前引用它。这里放一个稳定函数，真实实现（依赖 dispatchCommand）在下方定义后
+  // 写进 ref；调用时读最新值。参数是该压缩块的 summaryRef。
+  const forkCompactionNodeRef = useRef<((summaryMessageId: string) => void) | null>(null);
+  const forkCompactionNodeBridge = useCallback((summaryMessageId: string) => {
+    forkCompactionNodeRef.current?.(summaryMessageId);
   }, []);
-
-  // 压缩块上的「从压缩后继续」只挂在最近一个成功压缩块上：多次压缩时旧块的按钮点了
-  // 也会复制到最新上下文，显示出来是误导。marker 行少，直接倒序扫一次即可。
-  const latestCompactRowId = useMemo(() => {
-    const rows = snapshot?.rows.window ?? [];
-    for (let index = rows.length - 1; index >= 0; index -= 1) {
-      const row = rows[index];
-      if (
-        row?.kind === "timelineMarker" &&
-        row.marker.type === "compact" &&
-        row.marker.status === "success"
-      ) {
-        return row.rowId;
-      }
-    }
-    return undefined;
-  }, [snapshot?.rows.window]);
-  // 真正下发给行的 rowId：可分才给。只读/辅助对话形态拿不到，按钮不渲染。
-  const [compactForkRowId, setCompactForkRowId] = useState<number | undefined>(undefined);
 
   const rowContext = useMemo<ConversationRowRenderContext>(
     () => ({
@@ -3453,8 +3435,7 @@ export function SessionPane({
       chatLoadingBlockedByActiveWork,
       chatLoadingBlockedByInteraction,
       forkDisabledReason,
-      onForkCurrentContext: forkCurrentContextBridge,
-      compactForkRowId,
+      onForkCompactionNode: forkCompactionNodeBridge,
       messageStreamShowReasoning,
       messageStreamShowTodos,
       onNavigateToRow: handleNavigateToRow,
@@ -3539,8 +3520,7 @@ export function SessionPane({
       chatLoadingBlockedByActiveWork,
       chatLoadingBlockedByInteraction,
       forkDisabledReason,
-      forkCurrentContextBridge,
-      compactForkRowId,
+      forkCompactionNodeBridge,
       messageStreamShowReasoning,
       messageStreamShowTodos,
       handleNavigateToRow,
@@ -4741,12 +4721,49 @@ export function SessionPane({
     [dispatchCommand, intl, onSessionCreated, sessionId],
   );
   /**
-   * 压缩块上的「从压缩后继续」：直接以当前上下文分叉，无 row target。
-   * 与 handleFork 的 currentContext 分支同源，但入口不依赖消息行，故单独给行渲染上下文。
+   * 压缩块上的「从这个压缩点分叉」：以该节点完成时的上下文开分支。与 handleFork 的
+   * currentContext 分支是两种语义——这里带 summaryMessageId，复制到该压缩点为止，
+   * 节点之后产生的对话不进入 child，所以父会话继续聊过也能回到更早的压缩点。
    */
-  const handleForkCurrentContextFromCompact = useCallback(() => {
-    handleFork({ rowId: 0, entityId: "" }, "currentContext");
-  }, [handleFork]);
+  const handleForkCompactionNode = useCallback(
+    (summaryMessageId: string) => {
+      const current = snapshotRef.current;
+      if (!sessionId || current === null) return;
+      const ack = dispatchCommand(
+        "forkCompactionNode",
+        { summaryMessageId },
+        sessionId,
+        current.revision,
+        current.logEpoch,
+      );
+      void ack.then(
+        (result) => {
+          if (result.status !== "accepted" && result.status !== "duplicate") {
+            logger.lifecycle.warn("[v4-pane] compact fork 被拒绝", {
+              sessionId,
+              status: result.status,
+              reasonCode: result.reasonCode,
+              summaryMessageId,
+            });
+            toast(intl.formatMessage({ id: "chat.contextCompaction.forkFromNodeFailed" }));
+            return;
+          }
+          const childSessionId =
+            result.result?.type === "forkCompactionNode" ? result.result.sessionId : undefined;
+          if (childSessionId) onSessionCreated?.(childSessionId);
+        },
+        (error: unknown) => {
+          logger.lifecycle.warn("[v4-pane] compact fork 请求失败", {
+            sessionId,
+            error,
+            summaryMessageId,
+          });
+          toast(intl.formatMessage({ id: "chat.contextCompaction.forkFromNodeFailed" }));
+        },
+      );
+    },
+    [dispatchCommand, intl, onSessionCreated, sessionId],
+  );
   const handleForkToWorktree = useCallback(
     (target: ConversationRowTarget) => {
       const current = snapshotRef.current;
@@ -6009,12 +6026,11 @@ export function SessionPane({
   // 桥接 ref 的写入点放在 fork 可用性裁决之后：只有可分时才把真实 handler 挂上，
   // 禁用形态下 ref 为 null，桥接调用空转，压缩块按钮对不可用会话等于不存在。
   useEffect(() => {
-    forkCurrentContextRef.current = forkActionsEnabled ? handleForkCurrentContextFromCompact : null;
-    setCompactForkRowId(forkActionsEnabled ? latestCompactRowId : undefined);
+    forkCompactionNodeRef.current = forkActionsEnabled ? handleForkCompactionNode : null;
     return () => {
-      forkCurrentContextRef.current = null;
+      forkCompactionNodeRef.current = null;
     };
-  }, [forkActionsEnabled, handleForkCurrentContextFromCompact, latestCompactRowId]);
+  }, [forkActionsEnabled, handleForkCompactionNode]);
   const forkToWorktreeSupport = useWorktreeSupport(
     workspacePath,
     workspaceIdentity,

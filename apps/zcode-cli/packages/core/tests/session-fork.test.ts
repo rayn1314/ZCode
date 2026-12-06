@@ -32,6 +32,7 @@ import {
   deriveForkedGoalStatusFromCopiedVerifications,
   buildAtomicForkNotice,
   createSelectionSideConversation,
+  forkConversationAtCompactionNode,
   forkConversationAtCurrentContext,
   forkConversationBeforeMessage,
   forkStableConversationAtMessage,
@@ -72,6 +73,35 @@ function userMessage(id: MessageId, text: string, created: number): MessageWithP
         text,
       },
     ],
+  };
+}
+
+/**
+ * 真实落库的 compact summary 一定带 `tail_start_id`（= 被总结的最后一条）和
+ * `compactBoundary.lastSummarizedMessageId`，二者都位于摘要消息之前。压缩后分叉只复制
+ * 摘要起的上下文，这两个引用天然落在 child 之外——测试夹具不带它们会掩盖这个回归。
+ */
+function withCompactBoundary(
+  message: MessageWithParts,
+  lastSummarizedMessageId: MessageId,
+): MessageWithParts {
+  return {
+    ...message,
+    parts: message.parts.map((part) =>
+      part.type === "compaction"
+        ? {
+            ...part,
+            tail_start_id: lastSummarizedMessageId,
+            compactBoundary: {
+              preCompactTokenCount: 1,
+              summarizedMessageCount: 1,
+              lastSummarizedMessageId,
+              summaryMessageIds: [message.info.id],
+              traceId: "trace_compact",
+            },
+          }
+        : part,
+    ),
   };
 }
 
@@ -2186,7 +2216,10 @@ describe("session fork history", () => {
       "压缩前的旧回复",
       2,
     );
-    const compact = compactSummaryMessage("msg_ctx_compact" as MessageId, 3);
+    const compact = withCompactBoundary(
+      compactSummaryMessage("msg_ctx_compact" as MessageId, 3),
+      oldAssistant.info.id,
+    );
     compact.info.semantics = {
       kind: "compact_summary",
       origin: "agent_runtime",
@@ -2265,6 +2298,16 @@ describe("session fork history", () => {
       uiVisibility: "hidden",
     });
     expect(compacted.result.parentSessionId).toBe(SESSION_ID);
+    // 复制起点之前的引用不能在 child 里留下父消息 id（tail 起点 / 被总结消息）。
+    const copiedCompaction = compacted
+      .committed!.messages.flatMap((message) => message.parts)
+      .find((part) => part.type === "compaction");
+    expect(copiedCompaction?.type).toBe("compaction");
+    if (copiedCompaction?.type === "compaction") {
+      expect(copiedCompaction.tail_start_id).toBeUndefined();
+      expect(copiedCompaction.compactBoundary?.lastSummarizedMessageId).toBeUndefined();
+      expect(copiedCompaction.compactBoundary?.summaryMessageIds).toHaveLength(1);
+    }
 
     // 无压缩：复制全部 active 消息（含真实用户输入），与按行分叉在模型上下文层面等价。
     const plain = await runFork([user, oldAssistant]);
@@ -2274,6 +2317,103 @@ describe("session fork history", () => {
 
     // 空上下文：拒绝，不创建空子会话。
     await expect(runFork([])).rejects.toThrow(/non-empty context/);
+  });
+
+  it("以压缩节点分叉：只复制该节点的摘要与保留段，不含节点之后的对话", async () => {
+    const oldUser = userMessage("msg_node_user" as MessageId, "压缩前的旧输入", 1);
+    const oldAssistant = assistantMessage(
+      "msg_node_old_assistant" as MessageId,
+      oldUser.info.id,
+      "压缩前的旧回复",
+      2,
+    );
+    const compactA = withCompactBoundary(
+      compactSummaryMessage("msg_node_compact_a" as MessageId, 3),
+      oldAssistant.info.id,
+    );
+    compactA.info.semantics = {
+      kind: "compact_summary",
+      origin: "agent_runtime",
+      providerVisibility: "visible",
+      transcriptVisibility: "hidden",
+      uiVisibility: "hidden",
+    };
+    const turnAfterA = userMessage("msg_node_after_user" as MessageId, "节点之后的新输入", 4);
+    const assistantAfterA = assistantMessage(
+      "msg_node_after_assistant" as MessageId,
+      turnAfterA.info.id,
+      "节点之后的新回复",
+      5,
+    );
+    // 第二次压缩说明"节点之后又压缩过"，节点分叉仍应回到第一个节点。
+    const compactB = withCompactBoundary(
+      compactSummaryMessage("msg_node_compact_b" as MessageId, 6),
+      assistantAfterA.info.id,
+    );
+
+    type ForkBundle = Parameters<NonNullable<SessionStorePort["commitForkBundle"]>>[0];
+    const parentSession = {
+      directory: "/workspace",
+      id: SESSION_ID,
+      path: "/workspace",
+      projectID: "project-compaction-node",
+      slug: "parent-compaction-node",
+      taskType: "interactive",
+      time: { created: 1, updated: 1 },
+      title: "parent",
+      version: "test",
+    } as SessionInfo;
+    let committed: ForkBundle | null = null;
+    const runtime = {
+      appendEvent: async () => undefined,
+      config: { agentName: "zcode-agent", mode: "build" },
+      createEvent: () => ({ type: "session.forked" }),
+      getSessionModelSelection: () => ({ modelId: "glm-4-air", providerId: "glm" }),
+      rootTraceContext: { traceId: "trace_compaction_node" },
+      sessionId: SESSION_ID,
+      sessionStore: {
+        async commitForkBundle(bundle: ForkBundle) {
+          committed = bundle;
+          return bundle.child as SessionInfo;
+        },
+        async getSession() {
+          return parentSession;
+        },
+        async messages() {
+          return [oldUser, oldAssistant, compactA, turnAfterA, assistantAfterA, compactB];
+        },
+      } satisfies Partial<SessionStorePort>,
+      workingDirectory: "/workspace",
+      workspaceRoot: "/workspace",
+    };
+
+    const result = await forkConversationAtCompactionNode.call(runtime as never, {
+      sourceCommandId: "cmd-compaction-node",
+      summaryMessageId: compactA.info.id,
+    });
+
+    const texts = (committed as ForkBundle | null)!.messages.flatMap((message) =>
+      message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])),
+    );
+    expect(texts).toContain("compact summary context");
+    expect(texts).not.toContain("压缩前的旧输入");
+    expect(texts).not.toContain("节点之后的新输入");
+    expect(texts).not.toContain("节点之后的新回复");
+    expect(result.targetMessageId).toBe(compactA.info.id);
+
+    // 节点不在 active branch / 不是压缩边界：明确拒绝，不静默改复制当前上下文。
+    await expect(
+      forkConversationAtCompactionNode.call(runtime as never, {
+        sourceCommandId: "cmd-missing-node",
+        summaryMessageId: "msg_not_there" as MessageId,
+      }),
+    ).rejects.toThrow(/not on the active conversation branch/);
+    await expect(
+      forkConversationAtCompactionNode.call(runtime as never, {
+        sourceCommandId: "cmd-not-compact",
+        summaryMessageId: turnAfterA.info.id,
+      }),
+    ).rejects.toThrow(/not a compaction boundary/);
   });
 
   it("fork transcript 保留 rewind active branch 但不按 compact 截断", () => {

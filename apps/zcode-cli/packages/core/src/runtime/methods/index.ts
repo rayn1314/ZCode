@@ -176,6 +176,7 @@ import { listWorkspaceCheckpoints } from "./workspace-checkpoints.js";
 import { forkWorkspaceFromCheckpoint } from "./workspace-checkpoints.js";
 import {
   createSelectionSideConversation,
+  forkConversationAtCompactionNode,
   forkConversationAtCurrentContext,
   forkConversationBeforeMessage,
   forkStableConversationAtMessage,
@@ -417,6 +418,7 @@ export function installAgentRuntimeMethods(ctor: AgentRuntimeConstructor): void 
   proto.forkWorkspaceFromCheckpoint = forkWorkspaceFromCheckpoint;
   proto.forkStableConversationAtMessage = forkStableConversationAtMessage;
   proto.forkConversationAtCurrentContext = forkConversationAtCurrentContext;
+  proto.forkConversationAtCompactionNode = forkConversationAtCompactionNode;
   proto.createSelectionSideConversation = createSelectionSideConversation;
   proto.forkConversationBeforeMessage = forkConversationBeforeMessage;
   proto.loadCheckpointMessagePreviews = loadCheckpointMessagePreviews;

@@ -19,6 +19,7 @@ const SUBAGENT_CHILD_DENIED: Partial<Record<CommandType, InputCommandDenialReaso
   createSelectionSideSession: "guard.subagentCannotDeriveSession",
   forkAssistant: "guard.subagentCannotDeriveSession",
   forkCurrentContext: "guard.subagentCannotDeriveSession",
+  forkCompactionNode: "guard.subagentCannotDeriveSession",
   startSavedWorkflow: "guard.subagentCannotDeriveSession",
   resumeWorkflowRun: "guard.subagentCannotDeriveSession",
   amendWorkflowRunSettings: "guard.subagentCannotDeriveSession",
@@ -28,7 +29,7 @@ const SUBAGENT_CHILD_DENIED: Partial<Record<CommandType, InputCommandDenialReaso
   pauseGoal: "guard.subagentCannotRunGoalLoop",
 };
 
-/** selection_side_chat 的完整拒绝集（8 条：既有 7 条 + forkCurrentContext）。 */
+/** selection_side_chat 的完整拒绝集（9 条：既有 7 条 + 两种上下文分叉）。 */
 const SIDE_CHAT_DENIED: CommandType[] = [
   "sendGoalCommand",
   "pauseGoal",
@@ -37,6 +38,7 @@ const SIDE_CHAT_DENIED: CommandType[] = [
   "retryTurn",
   "forkAssistant",
   "forkCurrentContext",
+  "forkCompactionNode",
   "discardSharedContext",
 ];
 

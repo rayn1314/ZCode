@@ -57,7 +57,6 @@ ZCode 的分叉只有一种语义：**回到某条消息那一刻**。它由 `fo
 新命令自己构造 segment（`activeSessionMessages` 的结果），因此不复用该校验；`forkAssistant` 路径保持原样。
 
 **D7 两种方式共用一个入口，只有产出不同时才展开成二级菜单。**
-
 产品上分叉是**一件事**（"从这里开个新分支"），不是两个平级功能：`forkAssistant` 与 `forkCurrentContext` 只在"活动上下文被压缩过"时才产出不同（没有被压缩时两者等价：可见转录就是模型上下文）。因此：
 
 - 入口 = 完成态 assistant 行 hover 工具栏上**原本那个**分叉按钮，位置、图标、tooltip 一律不变；
@@ -66,6 +65,14 @@ ZCode 的分叉只有一种语义：**回到某条消息那一刻**。它由 `fo
 - 已知边界：冷打开只水合窗口内的行，压缩边界落在窗口外时投影暂时读不到，会**少**给一个菜单（随补全恢复），不会凭空多给。
 
 原本的独立会话级入口（pane chrome 上的悬浮按钮）已删除：同一个能力摆两个位置，用户要先猜"这两个按钮有什么区别"，而其中一个还不在消息旁边。
+
+**D8 每次成功压缩都是一个独立可分叉节点（`forkCompactionNode`）。**
+
+- 语义：以该次压缩完成时的模型可见上下文开分支，**不包含节点之后的对话**。压缩节点是上下文层的快照（摘要消息 + 该次压缩的保留段 + 摘要前公告），不是对话轮；因此"父会话又聊了很多轮"不影响回到更早压缩点重开分支。
+- 命令载荷只有 `summaryMessageId`（投影 compact marker 的 `summaryRef`），仍走 CAS（`baseRevision`），仍不做 workspace rewind / 不 stop 父会话。
+- 解析：父消息按 `selectActiveConversationBranch` 选 active branch → 找到 `summaryMessageId` 所在消息 → 必须带 `compactBoundary` → 以该位置为 boundary 调 `compactActiveSessionMessages(prefix, boundaryIndex, true)`。节点不在 active branch（已被 rewind / branch-cut 移出）直接拒绝，不静默改复制到当前上下文。
+- 与 `forkCurrentContext` 的关系：只在"取哪个 boundary"上不同——一个取最后一个压缩边界，一个取指定节点。两者共用 `commitAtomicConversationFork` 与 conversation-only 语义。
+- 压缩 part 的内部引用（`tail_start_id`、`compactBoundary.lastSummarizedMessageId`、保留段/附件/hook 消息 id）可能天然落在 child 之外。它们是 provider-context 记账而非 UI 落位，严格 fork 必须**降级丢弃**而不是抛错，否则压缩后分叉会对所有真实压缩会话必然失败（见 §5）。
 
 ## 3. 行为
 
@@ -77,6 +84,10 @@ ZCode 的分叉只有一种语义：**回到某条消息那一刻**。它由 `fo
 | 复制        | `commitAtomicConversationFork`，`messages = segment`，`targetMessageId = 末条 id`。 |
 | 结果        | 返回 `{ type: "forkCurrentContext", sessionId }`；UI 原地切到子会话。         |
 | 子会话首屏  | 摘要块（若有压缩）+ boundary 之后的对话 + fork notice 分隔线。               |
+| 压缩节点入口 | 每个成功压缩块块头上的「从这个压缩点分叉」（`TID_V4_COMPACT_FORK`）。      |
+| 压缩节点载荷 | `forkCompactionNode { summaryMessageId }` + CAS 字段；`summaryMessageId` = 该块的 `summaryRef`。 |
+| 压缩节点复制 | active branch 上该消息之前（含自身）的前缀 → `compactActiveSessionMessages`；`targetMessageId = summaryMessageId`。 |
+| 压缩节点结果 | 返回 `{ type: "forkCompactionNode", sessionId }`；UI 原地切到子会话。       |
 
 ## 4. 所有权与不变式
 
@@ -87,6 +98,8 @@ ZCode 的分叉只有一种语义：**回到某条消息那一刻**。它由 `fo
 - **I4**：压缩摘要消息被复制时，其 `semantics`（hidden/provider-visible）逐位保持，不因复制而升级为可见气泡。
 - **I5**：`forkAssistant` 的全部既有约束不变（锚点是最新轮尾 assistant、需 `canFork`、需 stable anchor）。
 - **I6**：入口的三个事实各只有一个判定源 —— 渲不渲染读形态列 `capabilities.fork`；这一行能不能当锚点、要不要给方式菜单读行动作（`canFork` / `canForkCurrentContext`）；此刻能不能点读裁决表 `availability.fork`（经 `forkDisabledReason` 下发）。三者互不可反推。
+- **I7**：压缩节点分叉的上下文必须停在指定 boundary（含保留段），**不得**混入节点之后的消息；`summaryMessageId` 不在 active branch 时拒绝。
+- **I8**：压缩 part 的消息引用只允许 child 本地 id 或缺失；映射不到时丢弃该引用，不得把父消息 id 带进 child，也不得因该引用阻断 fork。
 
 ## 5. 失败语义
 
@@ -96,6 +109,9 @@ ZCode 的分叉只有一种语义：**回到某条消息那一刻**。它由 `fo
 | 上下文为空（新会话没有任何消息） | 拒绝，不创建空子会话。                                            |
 | 消息读取失败                  | 向上抛错。**禁止**静默降级为"复制完整可见转录"。                  |
 | CAS 落后                      | 现有 `baseRevision` 拒绝路径，不重试。                            |
+| 压缩节点不存在 / 不在 active branch | 拒绝（`Compaction node is not on the active conversation branch`），不创建 child，不改父会话。 |
+| 目标消息不是压缩边界          | 拒绝（`Fork target is not a compaction boundary`）。              |
+| 压缩 part 引用指向 child 之外 | 丢弃该引用（`tail_start_id` / `lastSummarizedMessageId` / 保留段等），fork 继续。 |
 
 ## 6. 迁移边界
 

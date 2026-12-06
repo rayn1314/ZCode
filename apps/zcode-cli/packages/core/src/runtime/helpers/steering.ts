@@ -245,14 +245,26 @@ export function clonePartForFork(
       cloned.verificationId = verificationId ?? cloned.verificationId;
     }
   }
-  // compaction 内部引用是 provider-context 语义（非 UI 落位）：可 remap 则换，
-  // 否则保留原值（保持既有语义，不引入破坏性变更）。
+  // compaction 内部引用是 provider-context 记账（非 UI 落位），且天然可能指向 child
+  // 之外：以当前上下文分叉时复制起点就是摘要消息，被总结的最后一条 / tail 起点都在
+  // 起点之前。严格 fork 若在此抛错，"压缩后分叉"会对所有真实压缩会话 100% 失败，
+  // 所以这里映射不到就丢弃该字段（保留语义上是 provenance 的部分不变）。
   if (cloned.type === "compaction") {
+    const mapCompactionMessage = (id: MessageId): MessageId | undefined => {
+      const mapped = messageIdMap.get(id);
+      if (mapped) return mapped;
+      // 旧的非严格 fork 路径仍保留父 id，维持既有行为。
+      return options.strictLocalReferences ? undefined : id;
+    };
     if (cloned.summaryMessageId) {
-      cloned.summaryMessageId = mapMessage(cloned.summaryMessageId, "compaction summaryMessageId");
+      const mapped = mapCompactionMessage(cloned.summaryMessageId);
+      if (mapped) cloned.summaryMessageId = mapped;
+      else delete cloned.summaryMessageId;
     }
     if (cloned.tail_start_id) {
-      cloned.tail_start_id = mapMessage(cloned.tail_start_id, "compaction tail_start_id");
+      const mapped = mapCompactionMessage(cloned.tail_start_id);
+      if (mapped) cloned.tail_start_id = mapped;
+      else delete cloned.tail_start_id;
     }
     const leadingIds: unknown = cloned.metadata?.compactLeadingMessageIds;
     if (Array.isArray(leadingIds)) {
@@ -266,49 +278,52 @@ export function clonePartForFork(
       };
     }
     if (cloned.compactBoundary) {
-      const boundary = cloned.compactBoundary;
+      const {
+        lastSummarizedMessageId: rawLastSummarized,
+        preservedSegment: rawPreserved,
+        summaryMessageIds: rawSummaryIds,
+        attachmentMessageIds: rawAttachmentIds,
+        hookResultMessageIds: rawHookIds,
+        ...boundary
+      } = cloned.compactBoundary;
+      const lastSummarized = rawLastSummarized
+        ? mapCompactionMessage(rawLastSummarized)
+        : undefined;
+      const summaryMessageIds = rawSummaryIds.flatMap((id) => {
+        const mapped = mapCompactionMessage(id);
+        return mapped ? [mapped] : [];
+      });
+      const mapIdList = (ids: readonly string[] | undefined): MessageId[] =>
+        (ids ?? []).flatMap((id) => {
+          const mapped = mapCompactionMessage(id as MessageId);
+          return mapped ? [mapped] : [];
+        });
+      const attachmentMessageIds = mapIdList(rawAttachmentIds);
+      const hookResultMessageIds = mapIdList(rawHookIds);
+      // 保留段三个锚点必须同进同退：缺一个就无法表达连续段，整体丢弃而不是留半截。
+      const preservedHead = rawPreserved
+        ? mapCompactionMessage(rawPreserved.headMessageId)
+        : undefined;
+      const preservedAnchor = rawPreserved
+        ? mapCompactionMessage(rawPreserved.anchorMessageId)
+        : undefined;
+      const preservedTail = rawPreserved
+        ? mapCompactionMessage(rawPreserved.tailMessageId)
+        : undefined;
       cloned.compactBoundary = {
         ...boundary,
-        ...(boundary.lastSummarizedMessageId
-          ? {
-              lastSummarizedMessageId: mapMessage(
-                boundary.lastSummarizedMessageId,
-                "compact boundary lastSummarizedMessageId",
-              ),
-            }
+        ...(lastSummarized ? { lastSummarizedMessageId: lastSummarized } : {}),
+        summaryMessageIds,
+        ...(rawAttachmentIds && attachmentMessageIds.length > 0
+          ? { attachmentMessageIds }
           : {}),
-        summaryMessageIds: boundary.summaryMessageIds.map((id) =>
-          mapMessage(id, "compact boundary summaryMessageId"),
-        ),
-        ...(boundary.attachmentMessageIds
-          ? {
-              attachmentMessageIds: boundary.attachmentMessageIds.map((id) =>
-                mapMessage(id as MessageId, "compact boundary attachmentMessageId"),
-              ),
-            }
-          : {}),
-        ...(boundary.hookResultMessageIds
-          ? {
-              hookResultMessageIds: boundary.hookResultMessageIds.map((id) =>
-                mapMessage(id as MessageId, "compact boundary hookResultMessageId"),
-              ),
-            }
-          : {}),
-        ...(boundary.preservedSegment
+        ...(rawHookIds && hookResultMessageIds.length > 0 ? { hookResultMessageIds } : {}),
+        ...(rawPreserved && preservedHead && preservedAnchor && preservedTail
           ? {
               preservedSegment: {
-                headMessageId: mapMessage(
-                  boundary.preservedSegment.headMessageId,
-                  "compact preserved headMessageId",
-                ),
-                anchorMessageId: mapMessage(
-                  boundary.preservedSegment.anchorMessageId,
-                  "compact preserved anchorMessageId",
-                ),
-                tailMessageId: mapMessage(
-                  boundary.preservedSegment.tailMessageId,
-                  "compact preserved tailMessageId",
-                ),
+                headMessageId: preservedHead,
+                anchorMessageId: preservedAnchor,
+                tailMessageId: preservedTail,
               },
             }
           : {}),

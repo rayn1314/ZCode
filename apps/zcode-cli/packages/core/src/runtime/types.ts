@@ -895,6 +895,20 @@ export interface CurrentContextForkOptions {
   traceContext?: TraceContext;
 }
 
+/**
+ * 以历史压缩节点分叉：复制口径 = 该次压缩完成时的模型可见上下文
+ * （摘要 + 该压缩的保留段），节点之后的对话不进入 child。
+ */
+export interface CompactionNodeForkOptions {
+  forkedSessionId?: SessionId;
+  modelSelection?: ModelSelection;
+  sourceCommandId: string;
+  revisionAtDecision?: number;
+  /** 该压缩节点的摘要消息 id（投影 compact marker 的 `summaryRef`）。 */
+  summaryMessageId: MessageId;
+  traceContext?: TraceContext;
+}
+
 /** 从父会话稳定落盘边界创建隐藏副屏 child；不复制 goal/queue/阻塞运行态。 */
 export interface SelectionSideChatCreateOptions {
   modelSelection?: ModelSelection;

@@ -607,6 +607,8 @@ describe("zcode-protocol-v4 command", () => {
         "forkAssistant",
         // 本地新增：按当前上下文分叉同样是无 row target 的 CAS 命令（spec fork-at-current-context.md D1）。
         "forkCurrentContext",
+        // 本地新增：压缩节点分叉同属上下文快照语义，同样走 CAS。
+        "forkCompactionNode",
         // 本地新增：引导档队列项的提交要跟着基准 revision 走（消息三档投递特性）。
         "guideQueueItem",
         "pauseGoal",
