@@ -19,6 +19,8 @@ function isNotFoundError(error: unknown): boolean {
 }
 
 function getProjectMemoriesRoot(): string {
+  // CLI 存储根默认取身份数据根（resolveZCodeDataRoot），桌面服务同源读取，
+  // 否则 sealDataRoot 钉住的临时根只隔离一半，真实服务会读到另一身份的记忆。
   return join(getZCodeDataRootDir(), "cli", "memories", "projects");
 }
 

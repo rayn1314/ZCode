@@ -375,46 +375,51 @@
 
 ## 七、逐块执行记录
 
-（执行中回填：每块的实测结果、与预处置的偏差、六类合并缺陷排查结论。）
+（已回填：每块的实测结果、与预处置的偏差、六类合并缺陷排查结论。）
 
-| 块  | 状态   | 实测与偏差 |
-| --- | ------ | ---------- |
-| B0  | 未开始 |            |
-| B1  | 未开始 |            |
-| B2  | 未开始 |            |
-| B3  | 未开始 |            |
-| B4  | 未开始 |            |
-| B5  | 未开始 |            |
-| B6  | 未开始 |            |
-| B7  | 未开始 |            |
-| B8  | 未开始 |            |
-| B9  | 未开始 |            |
-| B10 | 未开始 |            |
-| B11 | 未开始 |            |
+| 块  | 状态         | 实测与偏差                                                                                                                                                                                                                                                                                          |
+| --- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| B0  | 完成         | 备份分支 `backup/pre-merge-v4.2.0`；同步 worktree `sync/upstream-420`（HEAD `97f2587d`，MERGE_HEAD `82a618d4`）；既有红基线已记录，见 P17。                                                                                                                                                         |
+| B1  | 完成         | 根 `pnpm install` EXIT=0（59 workspace projects）；lock 三点核验通过（`chokidar@4.0.3` patch_hash 共 54、`@vitest/coverage-v8`、`@ai-sdk/google`）；`pnpm-lock.yaml` 增量仅 `undici 6.28.0→6.29.1` 与 `@opentelemetry/sdk-trace-base@2.6.1` 的 deprecated 标记。                                    |
+| B2  | 完成         | shared/基础包并集落盘；`SessionSummary` 双字段合一（D10）；无冲突标记。                                                                                                                                                                                                                             |
+| B3  | 完成         | contracts 导出面按上游换代（`EffectiveModelSelectionResolver` 等），旧名调用方全部改到新签名；contracts 先 build 再跑下游测试。                                                                                                                                                                     |
+| B4  | 完成         | runner 五处嫁接（B9–B20）按函数签名重组；`noteParked` 通知补 `agentType`（`LocalAgentTaskNotificationInput.agentType` 必填）；core 阶段测试 256/256。                                                                                                                                               |
+| B5  | 完成         | 迁移链尾 `0027/0028/0029` 保留，上游 `0027_session_owner_project_path` 改号 `0030`（不加 previousIds，SQL 原样），`migrations.ts` 共 30 条；identity 用例按实现定案为 30 行（Agent 29 + Source 0024，D14 结清）；session-store 双 0029/0030/`0.17.3`；permanent 删除 `migrate(db, released)` 5 处。 |
+| B6  | 完成         | `paths.copyDataDirectory` 三参签名与 `getProjectMemoriesRoot()` 身份根均已适配；P4 46 测试 41/5，5 红与干净 HEAD 基线逐一吻合（dataMigration 2 + tasksDatabaseMigration 3，属既存过期断言，只记账不碰），合并引入的 2 红已修；`max-lines` warn 登记三文件。                                         |
+| B7  | 完成         | P16 五符号核清：桌面 host 只用 `dispatchAutomationRun`（import 115、调用 1026），其余四符号由 services 的 `automationRunDispatch.ts` 编排（定义 199，调用 143/156/179/277/343），`packages/services/src/node.ts` 441/453/455/457/467 统一导出；`typecheck:critical` 无新增。                        |
+| B8  | 完成         | server-cli import 并集；server 侧测试随 turbo 阶段通过（唯一失败 `zcode-site-plugin` 属环境既存，见第八节）。                                                                                                                                                                                       |
+| B9  | 完成         | SessionPane 按 D11 四步嫁接，修两处语法（`onCancelBackgroundWork` 键名、底部 dock 多余 `) : null;`），parseDiagnostics=0，无 `gitSummary=` 残留；P19 定锤 handle 4px（`w-1` + SPT-E2E-000 `handleWidth: 4`）、TurnNavigator 800px，文档已对齐；根 typecheck/lint/fmt 全过。                         |
+| B10 | 完成         | docs 27 文件按 D13 合并；catalog 审计生成稿与现文件计数一致：review-queue 232/127/36、workflow-board 88/34/18；相对 HEAD 差异 221→232、125→127、89→88、35→34（N05 行 missing→partial/implemented），仅剩 oxfmt 表格填充差异。                                                                       |
+| B11 | 完成（本地） | 根 typecheck 0 / critical 0 / lint 0（556 warnings）/ fmt 0；CLI 阶段一 256/256，turbo 阶段 22 成功 + 1 环境红（`zcode-site-plugin`，包未改动）；CLI typecheck 0 / CLI lint 0；架构 `--base HEAD` new:0。部署与远端冒烟按本轮任务约定不做。                                                         |
 
 ## 八、门禁结果表
 
-（执行中回填真实结果：命令 + 退出码 + 关键输出摘要。）
+（已回填真实结果：命令 + 退出码 + 关键输出摘要。）
 
-| 门禁           | 命令                                        | 结果 |
-| -------------- | ------------------------------------------- | ---- |
-| 根类型检查     | `pnpm typecheck`                            | 未跑 |
-| 致命类型错误   | `pnpm typecheck:critical`                   | 未跑 |
-| CLI 类型检查   | `pnpm typecheck:cli`                        | 未跑 |
-| Lint           | `pnpm lint` + CLI 目录 `oxlint --no-ignore` | 未跑 |
-| 格式           | `npx oxfmt --check --threads=2`             | 未跑 |
-| 架构           | `pnpm architecture:check --changed`         | 未跑 |
-| CLI 全量测试   | `apps/zcode-cli` 内全量（concurrency=2）    | 未跑 |
-| 部署与远程冒烟 | `deploy:wsl-server` + 远程会话              | 未跑 |
+| 门禁           | 命令                                                                                                        | 结果                                                                                                                                                                                                                                                                                                                                                                                       |
+| -------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 根类型检查     | `pnpm typecheck`                                                                                            | EXIT=0（`z420-final-typecheck.log`）                                                                                                                                                                                                                                                                                                                                                       |
+| 致命类型错误   | `pnpm typecheck:critical`                                                                                   | EXIT=0；4 个工程，基线 2 条无新增（`z420-final-critical.log`）                                                                                                                                                                                                                                                                                                                             |
+| CLI 类型检查   | `pnpm typecheck:cli`                                                                                        | EXIT=0；34/34 tasks successful（`z420-final-typecheck-cli.log`）                                                                                                                                                                                                                                                                                                                           |
+| Lint           | `pnpm lint` + `pnpm --dir apps/zcode-cli lint`                                                              | 根 EXIT=0，556 warnings / 0 errors；CLI EXIT=0，103 warnings / 0 errors（3 条上游 pristine 行数诊断）；`z420-final-lint.log`、`z420-final-cli-lint.log`                                                                                                                                                                                                                                    |
+| 格式           | `oxfmt --check --threads=2`                                                                                 | EXIT=0，10781 文件全过（`z420-final-fmt.log`）；CLI 目录由 CLI 自带 oxfmt 0.47.0 单独检查，本轮 12 个改动文件全过                                                                                                                                                                                                                                                                          |
+| 架构           | `pnpm architecture:check -- --changed` / `pnpm architecture:check -- --base HEAD`                           | `--changed` EXIT=1：56 项 `unmanaged-new-file`，逐项在 HEAD `97f2587d` 中已存在（抽查 `packages/ui/src/hooks/useOffPeakEligibility.ts`、`packages/provider/src/config/rule-data-schema.ts` 均在 HEAD），属 `a4b44451` 之后的 fork 存量，干净 HEAD 工作树复现同批；`--base HEAD` EXIT=0：violations 1 / baseline 1 / new 0（`z420-final-arch-changed.log`、`z420-final-arch-basehead.log`） |
+| CLI 全量测试   | 阶段一 `node --import tsx --test "packages/core/test/*.test.ts"`；阶段二根 `turbo run test --concurrency=2` | 阶段一 256/256；阶段二 22 成功，唯一失败 `@zcode/zcode-site-plugin`（Windows GNU tar 把 `E:` 当远端主机 + Node 原生断言崩溃，该包本轮零改动，属环境既存）；`z420-clitest-stage3.log`、`z420-turbo-test-stage3.log`                                                                                                                                                                         |
+| 部署与远程冒烟 | `deploy:wsl-server` + 远程会话                                                                              | 本轮不做（任务约定：不部署、不替换安装包、不推 fork）                                                                                                                                                                                                                                                                                                                                      |
 
 ## 九、遗留与平行轨道
 
 ### 本轮必须做完（挡验收的）
 
-- 迁移演练（P4）：真实配置目录副本上跑一遍数据目录迁移，收据/核验/身份后缀全对，再动真数据。
-- 间距定锤（P19）：3px/4px 以代码与断言定锤并回填台账。
-- `session-database-identity-migration` 行为分歧随 B5 实现定案后测试对齐（D14），不得悬置。
-- `subagent-session-query` 两套 suite 优先级随 B5 定案；若互斥删一边须在本节登记。
+- 迁移演练（P4）：已完成测试级演练——`dataMigration`/`tasksDatabaseMigration` 在临时 home 副本上执行（46 测试 41 过，5 红与干净 HEAD 基线逐一吻合，属既存过期断言，见 P17 与 `z420-p4-after.log`）；真实配置目录副本的手工演练并入部署前检查（本轮不部署）。
+- 间距定锤（P19）：已定锤并回填——handle 4px（`w-1` + SPT-E2E-000 `handleWidth: 4`），TurnNavigator 800px，`docs/design/workspace-independent-panels.md` 与 `docs/ui/conversation-turn-navigator.md` 已改。
+- `session-database-identity-migration` 行为分歧（D14）：已随 B5 实现定案，期望改为 30 行（Agent 29 + Source `0024`），注释同步；未推翻实现。
+- `subagent-session-query` 两套 suite：随 B5 定案保留 fork 分流（`launchAcknowledged && agentId !== undefined && hasRuntimeTask` 三条件、`latestEndedAt` 层级 + 上游 `parked→lost`），无删边。
+
+### 本轮实测补充
+
+- `@zcode/zcode-site-plugin` 全量测试红为 Windows 环境既存：GNU tar 把 `E:` 解析成远端主机（`Cannot connect to E:`）以及 Node 24 原生断言崩溃；该包本轮零改动，未列入本合并回归。
+- `subagent-background-watchdog` 与 `agent-launch-handle` 的等待/清理窗口改为真实时间兜底：并发负载下终态事件延迟、Windows 临时目录 `ENOTEMPTY` 会造成假红，契约与断言未放宽。
 
 ### 排期轨道（不在本轮）
 

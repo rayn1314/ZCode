@@ -19,6 +19,7 @@ import type {
   OpenPlanDetailSideTabRequest,
   OpenWorkflowActorSessionSideTabRequest,
   OpenWorkflowArtifactSideTabRequest,
+  OpenAttachmentPreviewSideTabRequest,
   OpenWorkflowRunSideTabRequest,
   OpenWorkflowWorkspaceSideTabRequest,
   OpenSubagentSideTabRequest,
@@ -119,6 +120,11 @@ export interface ConversationRowRenderContext {
    * requestComposerTextInsert 实现。只读 / runtime 未就绪时不下发，气泡即不显示撤回按钮。
    */
   onRecallPendingGuide?: (queueItemId: string, text: string) => void;
+  /**
+   * 附件预览 tab 入口（docs/ui/chat-file-attachments.md「附件预览落点」）。只在有右侧面板的
+   * 布局存在；缺席时（手机远控移动壳、侧栏里的会话）文本、PDF、视频附件继续走弹窗。
+   */
+  onOpenAttachmentPreview?: (request: OpenAttachmentPreviewSideTabRequest) => void;
   /**
    * 取消一项后台工作（`cancelBackgroundWork{workId}`），由宿主绑定 dispatchCommand + sessionId。
    *
@@ -256,6 +262,7 @@ export interface ConversationFileChangesRequestOptions {
   cachePolicy: "in-flight" | "terminal";
   /** rewind 会在同一 logEpoch 内切换 active/reverted，终态缓存必须按该语义状态隔离。 */
   fileChangesState?: ConversationFileChangesState;
+  fileChangesVersion?: number;
 }
 
 export type ConversationReasoningVisibility = Pick<

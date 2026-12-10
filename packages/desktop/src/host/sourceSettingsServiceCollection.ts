@@ -22,16 +22,34 @@ import {
   ISettingsSyncService,
   IUsageLedgerService,
   createReadOnlyUsageLedgerService,
+  IManagedWorktreeInventoryService,
   type IServiceAccessor,
   type ServiceDescriptor,
 } from "@zcode/services";
+import { Event } from "@zcode/rpc";
 import { createRedactedModelSelectionService } from "./redactedModelSelectionService.js";
-import type { SourceServerConnectionState } from "@zcode/shared";
+import {
+  MANAGED_WORKTREE_UNSUPPORTED_DEVICE_ERROR,
+  type SourceServerConnectionState,
+} from "@zcode/shared";
 
 export function shouldDetachSourceSettingsAttachment(state: SourceServerConnectionState): boolean {
   // 只有 online generation 可继续服务设置，updating 也可能已经 dispose 旧连接。
   return state !== "online";
 }
+
+const rejectUnsupportedDevice = async (): Promise<never> => {
+  throw new Error(MANAGED_WORKTREE_UNSUPPORTED_DEVICE_ERROR);
+};
+
+/** 远端没有声明 managedWorktrees 能力（旧版本 Core）时的 inventory：读写一律报"设备不支持"。 */
+const UNSUPPORTED_DEVICE_INVENTORY: IManagedWorktreeInventoryService = {
+  listWorktrees: rejectUnsupportedDevice,
+  measureWorktree: rejectUnsupportedDevice,
+  removeWorktree: rejectUnsupportedDevice,
+  pruneWorktrees: rejectUnsupportedDevice,
+  onDidChangeWorktrees: Event.None,
+};
 
 /**
  * Source settings attachment 只暴露 skills/MCP/plugins/hooks/settings-sync 等远端配置面。
@@ -44,9 +62,14 @@ export function shouldDetachSourceSettingsAttachment(state: SourceServerConnecti
  * 用量账本在该 attachment 上只读：远端价格写的是对端主机上的文件，桌面只查看数据，
  * 不吃价格编辑。它同时必须是可选能力——旧 Server / 旧 attachment 没有该 channel，
  * 惰性代理也无法提前证明远端已注册，缺失时静默跳过，不能拖垮整个设置 attachment。
+ *
+ * managedWorktreeInventory 是该设备物理连接上的 inventory 代理，只在握手声明 managedWorktrees 时存在。
+ * 设置页 Worktrees 总是经这个频道读取（docs/git/worktree.md §6.1）：renderer 从端口得不到设备能力，
+ * 向未注册的频道发请求要等超时才失败，所以没有能力时注册"设备不支持"的实现。
  */
 export function createSourceSettingsServiceCollection(
   services: IServiceAccessor | ServiceCollection,
+  managedWorktreeInventory?: IManagedWorktreeInventoryService,
 ): ServiceCollection {
   const read = <T>(descriptor: ServiceDescriptor<T>, get: (accessor: IServiceAccessor) => T): T =>
     services instanceof ServiceCollection ? services.get(descriptor) : get(services);
@@ -137,6 +160,10 @@ export function createSourceSettingsServiceCollection(
     .register(
       ISettingsSyncService,
       read(ISettingsSyncService, (accessor) => accessor.settingsSyncService),
+    )
+    .register(
+      IManagedWorktreeInventoryService,
+      managedWorktreeInventory ?? UNSUPPORTED_DEVICE_INVENTORY,
     );
 
   const usageLedgerService = readOptional(

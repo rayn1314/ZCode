@@ -1,16 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-  InMemoryRuntimeTaskRegistry,
-  MAX_PENDING_MESSAGES,
-  RuntimeTaskMessageQueueFullError,
-} from "../src/runtime-task/registry.js";
+import { InMemoryRuntimeTaskRegistry } from "../src/runtime-task/registry.js";
 import { createExploreSubagentPort } from "../src/subagent/runner.js";
-import { createSubagentSeatGate } from "../src/subagent/seat-gate.js";
-import type { SubagentSendMessageRequest } from "@zcode/contracts";
 import {
   ListAgentsOutputSchema,
   type ListAgentsOutput,
@@ -22,18 +13,10 @@ import { taskOutputToolEntry } from "../src/tool/handlers/task-output.js";
 /**
  * 注册表的有界保留契约（spec: core/spec/subagent-seat-gate-and-registry-bounds.md）：
  * - 终态条目超过 N=50 按 settle 时间最旧先出，running 永不被驱逐；
- * - 驱逐不破坏 list-agents：live 缺失时 history 行仍可见；
- * - pendingMessages 超限 queueMessage 拒绝，SendMessage 如实拿到 agent_queue_full。
+ * - 驱逐不破坏 list-agents：live 缺失时 history 行仍可见。
  */
 
 const STARTED_AT = new Date("2026-10-04T08:00:00.000Z");
-const TRACE = {
-  traceId: "trace_bounds",
-  spanId: "span_bounds",
-  sessionId: "sess_parent",
-  turnId: "turn_1",
-};
-
 function registerTerminal(
   registry: InMemoryRuntimeTaskRegistry,
   index: number,
@@ -159,125 +142,3 @@ test("驱逐后 task-output / stopTask 对未知 id 明确 not-found，不 crash
   });
   assert.equal(await port.stopTask("agent_000"), undefined);
 });
-
-test("pendingMessages 超限：queueMessage 拒绝并抛队列满错误", () => {
-  const registry = new InMemoryRuntimeTaskRegistry();
-  registry.register({
-    taskId: "agent_queue",
-    agentId: "agent_queue",
-    agentType: "general-purpose",
-    childSessionId: "sess_subagent_agent_queue",
-    description: "queue target",
-    isBackgrounded: true,
-    startedAt: STARTED_AT,
-    status: "running",
-    taskType: "local_agent",
-    type: "local_agent",
-  });
-
-  for (let index = 0; index < MAX_PENDING_MESSAGES; index++) {
-    registry.queueMessage("agent_queue", {
-      id: `msg_${index}`,
-      message: `payload ${index}`,
-      queuedAt: new Date(),
-    });
-  }
-  assert.equal(registry.get("agent_queue")?.pendingMessages?.length, MAX_PENDING_MESSAGES);
-
-  assert.throws(
-    () =>
-      registry.queueMessage("agent_queue", {
-        id: "msg_overflow",
-        message: "overflow",
-        queuedAt: new Date(),
-      }),
-    (error: unknown) =>
-      error instanceof RuntimeTaskMessageQueueFullError && error.capacity === MAX_PENDING_MESSAGES,
-  );
-  // 拒绝是原子的：溢出那条不入队，队列保持原样。
-  assert.equal(registry.get("agent_queue")?.pendingMessages?.length, MAX_PENDING_MESSAGES);
-
-  // drain 后恢复容量：上限只挡堆积，不永久封死。
-  const drained = registry.drainMessages("agent_queue");
-  assert.equal(drained.length, MAX_PENDING_MESSAGES);
-  registry.queueMessage("agent_queue", { id: "msg_after", message: "ok", queuedAt: new Date() });
-  assert.equal(registry.get("agent_queue")?.pendingMessages?.length, 1);
-});
-
-test("SendMessage 队列满：错误如实传出（agent_queue_full），不假成功", async () => {
-  const harness = await createSendMessageHarness();
-  try {
-    const task = await harness.port.start({
-      sessionId: "sess_parent",
-      turnId: "turn_1",
-      parentToolCallId: "toolu_seat",
-      agentType: "general-purpose",
-      description: "队列满测试",
-      prompt: "挂起",
-      workingDirectory: "/tmp",
-      workspaceRoot: "/tmp",
-      trace: TRACE,
-    } as never);
-    // 等子会话 ready（此时无 messageSink 注册，SendMessage 走 queued 分支）。
-    await harness.childStarted;
-
-    const request: SubagentSendMessageRequest = {
-      sessionId: "sess_parent",
-      turnId: "turn_1",
-      parentToolCallId: "toolu_msg",
-      to: task.agentId,
-      message: "补充任务",
-      workingDirectory: "/tmp",
-      workspaceRoot: "/tmp",
-      trace: TRACE,
-    };
-    for (let index = 0; index < MAX_PENDING_MESSAGES; index++) {
-      const result = await harness.port.sendMessage(request);
-      assert.equal(result.status, "success");
-      assert.equal(result.delivery, "queued");
-    }
-
-    const overflow = await harness.port.sendMessage(request);
-    assert.equal(overflow.status, "failed");
-    assert.equal(overflow.errorCode, "agent_queue_full");
-    assert.match(String(overflow.message), /agent_queue_full/);
-    assert.match(String(overflow.message), /NOT queued/);
-  } finally {
-    await harness.cleanup();
-  }
-});
-
-interface SendMessageHarness {
-  childStarted: Promise<void>;
-  cleanup(): Promise<void>;
-  port: ReturnType<typeof createExploreSubagentPort>;
-}
-
-async function createSendMessageHarness(): Promise<SendMessageHarness> {
-  const outputRootDir = await mkdtemp(join(tmpdir(), "zcode-subagent-queue-"));
-  let markStarted!: () => void;
-  const childStarted = new Promise<void>((resolve) => {
-    markStarted = resolve;
-  });
-
-  const port = createExploreSubagentPort({
-    outputRootDir,
-    // 独立闸门：不污染进程级单例的计数。
-    seatGate: createSubagentSeatGate(1),
-    // 0 = 禁用看门狗：本测试的子任务故意永不结算，不留 600s 计时器拖住测试进程退出。
-    inactivityTimeoutMs: 0,
-    enqueueParentTaskNotification: () => undefined,
-    emitParentEvent: async () => {},
-    runExploreAgent: async (request) => {
-      await request.onSessionReady?.();
-      markStarted();
-      return await new Promise<never>(() => {});
-    },
-  });
-
-  return {
-    childStarted,
-    cleanup: () => rm(outputRootDir, { force: true, recursive: true }),
-    port,
-  };
-}

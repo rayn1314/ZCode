@@ -19,7 +19,7 @@ import {
  * 后台子代理活动看门狗的核心契约（spec: core/spec/subagent-background-watchdog.md）：
  * - 后台派发（默认路径）与前台同构地武装看门狗：零活动到点 → abort → failed 终态，
  *   registry 离开 running（父会话才不会被 residency 永久 pin）；
- * - 前台转后台后看门狗不随前台帧停表，超时照样落终态；
+ * - 前台转后台当帧停表：后台无进展由 background-stall 报告，不中止执行、不误杀；
  * - reportActivity 由子会话事件订阅驱动，活动会重置计时（证明接线存在，不误杀）；
  * - settle 必停表：结算后推进时钟不会二次开火。
  *
@@ -128,12 +128,32 @@ async function createHarness(options: { autoBackgroundMs?: number } = {}): Promi
 }
 
 async function cleanup(harness: Harness): Promise<void> {
+  // Windows 上子任务的 metadata.json 可能还在异步落盘，单次 rm 会 ENOTEMPTY；重试等写入收尾。
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      await rm(harness.outputRootDir, { force: true, recursive: true });
+      return;
+    } catch {
+      await new Promise((resolve) => realSetTimeout(resolve, 50));
+    }
+  }
   await rm(harness.outputRootDir, { force: true, recursive: true });
 }
 
 /** 推进真实的事件循环若干轮，让 microtask 与真实 I/O 结算完（mock timers 不影响它）。 */
 function flushEventLoop(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
+}
+
+/** 等待可观测条件成立；registry 先落终态、父事件随后异步写出，断言前必须等事件抵达。 */
+async function waitForCondition(predicate: () => boolean, label: string): Promise<void> {
+  // 必须用真实时间做预算：全量套件并发跑时，终态事件链里的文件写入可能远超
+  // 若干次 setImmediate 的时间片，按轮数计会在负载下假红。
+  for (let attempt = 0; attempt < 500; attempt++) {
+    if (predicate()) return;
+    await new Promise((resolve) => realSetTimeout(resolve, 10));
+  }
+  assert.fail(`等待超时：${label}`);
 }
 
 /** 用真实定时器给关键等待加兜底：看门狗没按预期开火时给出明确失败，而不是挂死。 */
@@ -176,6 +196,13 @@ test(
       assert.match(String(task?.error), /Subagent was inactive for 1000ms/);
 
       // 父会话必须拿到终态事件与通知：registry 非 running 之外的可观测信号。
+      // registry 先落终态、父事件随后写出，必须等事件抵达再断言（waitForTask 只等 registry）。
+      await waitForCondition(
+        () =>
+          harness.events.some((event) => event.type === SessionEventType.BackgroundTaskCompleted) &&
+          harness.notifications.length >= 1,
+        "终态事件与通知送达",
+      );
       const completedEvent = harness.events.find(
         (event) => event.type === SessionEventType.BackgroundTaskCompleted,
       );
@@ -202,7 +229,7 @@ test(
 );
 
 test(
-  "前台转后台（autoBackground）后看门狗仍活着：转换点之后超时同样落 failed",
+  "前台转后台（autoBackground）后前台看门狗停表：长时间无活动不误杀",
   { timeout: 15_000 },
   async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -220,12 +247,15 @@ test(
       assert.equal(converted?.status, "running");
       assert.equal(converted?.isBackgrounded, true);
 
-      // 关键：看门狗没有随前台帧停表，仍按「上次活动 + 1000ms」在 t=1000 开火。
-      t.mock.timers.tick(INACTIVITY_MS - 200);
-      const task = await within(harness.port.waitForTask(output.agentId), "转换后超时落到终态");
-      assert.equal(task?.status, "failed");
-      assert.match(String(task?.error), /Subagent was inactive for 1000ms/);
-      assert.equal(timeoutFiredCount(harness.warns), 1);
+      // 定版语义（ff7aaabf）：转后台当帧停前台表；后台无进展由 background-stall
+      // 报告给父会话，不中止执行。推进 5 倍于 inactivity 的时长仍应 running。
+      t.mock.timers.tick(5 * INACTIVITY_MS);
+      await flushEventLoop();
+      assert.equal((await harness.port.getTask(output.agentId))?.status, "running");
+      assert.equal(timeoutFiredCount(harness.warns), 0);
+
+      // 收尾：停掉挂起的执行体，避免计时器与子任务残留拖住进程。
+      await harness.port.stopTask?.(output.agentId);
     } finally {
       t.mock.timers.reset();
       await cleanup(harness);

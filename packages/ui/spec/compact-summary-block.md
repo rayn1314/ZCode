@@ -73,15 +73,15 @@
 
 压缩块块头右侧常驻一个「从这个压缩点分叉」按钮（`TID_V4_COMPACT_FORK`），点一下以**该压缩节点完成时的模型可见上下文**分叉出新会话（`forkCompactionNode`，载荷是该块的 `summaryRef`），不展开摘要、不弹二级菜单。压缩被当作一个可回溯的上下文节点：节点之后产生的对话不进入 child，因此父会话继续聊过之后，仍可回到任意更早的压缩点重新分支。
 
-| 面           | 规则                                                                                                                                               |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 出现条件     | 每个成功的压缩块，且宿主提供 `onForkCompactionNode`（分叉能力可用的 pane 形态）。不再限制"只有最近一个块"。                                         |
-| 不出现       | running/failed/cancelled/noop 状态的块、没有 `summaryRef` 的纯分隔线、只读/辅助对话等无分叉能力的形态。                                             |
-| 点击         | 直接派发 `forkCompactionNode { summaryMessageId: summaryRef }`，成功后原地切到子会话；失败 toast `forkFromNodeFailed`。                            |
-| 禁用态       | 会话级闸门 `availability.fork` 拒绝时（如压缩进行中）按钮置灰，理由经 `forkDisabledReason` 显示在 tooltip；不隐藏，避免入口忽隐忽现。              |
-| 与展开的关系 | 按钮与整行块头 `<button>` **并列**（不是嵌套），点按钮不会触发展开；二者互不改变对方状态。                                                         |
-| 复制口径     | 该压缩节点完成时的上下文（摘要 + 该次压缩保留段 + 摘要前公告），见 `fork-at-current-context.md` D8；节点之后的对话不复制。                          |
-| 节点失效     | `summaryMessageId` 不在 active branch（已被 rewind / branch-cut 移出）时拒绝并保持父会话不变，不静默改复制到当前上下文。                            |
+| 面           | 规则                                                                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 出现条件     | 每个成功的压缩块，且宿主提供 `onForkCompactionNode`（分叉能力可用的 pane 形态）。不再限制"只有最近一个块"。                           |
+| 不出现       | running/failed/cancelled/noop 状态的块、没有 `summaryRef` 的纯分隔线、只读/辅助对话等无分叉能力的形态。                               |
+| 点击         | 直接派发 `forkCompactionNode { summaryMessageId: summaryRef }`，成功后原地切到子会话；失败 toast `forkFromNodeFailed`。               |
+| 禁用态       | 会话级闸门 `availability.fork` 拒绝时（如压缩进行中）按钮置灰，理由经 `forkDisabledReason` 显示在 tooltip；不隐藏，避免入口忽隐忽现。 |
+| 与展开的关系 | 按钮与整行块头 `<button>` **并列**（不是嵌套），点按钮不会触发展开；二者互不改变对方状态。                                            |
+| 复制口径     | 该压缩节点完成时的上下文（摘要 + 该次压缩保留段 + 摘要前公告），见 `fork-at-current-context.md` D8；节点之后的对话不复制。            |
+| 节点失效     | `summaryMessageId` 不在 active branch（已被 rewind / branch-cut 移出）时拒绝并保持父会话不变，不静默改复制到当前上下文。              |
 
 时序不变式：压缩完成的**当轮**就要能点到这个按钮并让助手行的二级菜单就绪。投影的 `hasActiveCompactBoundary` 必须读本事件归约后的候选行，不能读已提交的旧快照——后者在压缩完成那轮还没有成功 marker，会误判成"没压缩过"。
 

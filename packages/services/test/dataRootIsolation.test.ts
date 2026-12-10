@@ -103,26 +103,51 @@ test("copyDataDirectory migrates the identity data root: user config moves, poin
   const oldBase = join(root, "old-base");
   const newBase = join(root, "new-base");
   try {
-    const oldV2 = join(identityDataRoot(oldBase), "v2");
-    await mkdir(join(oldV2, "sessions"), { recursive: true });
-    await writeFile(join(oldV2, "personal.json"), '{"schemaVersion":1}');
-    await writeFile(join(oldV2, "sessions", "task.json"), "{}");
-    await writeFile(join(oldV2, "setting.json"), '{"dataBaseDir":"old"}');
-    // setting.json 的原子写入中间态（lock/tmp）同样不迁移。
-    await writeFile(join(oldV2, "setting.json.lock"), "");
-    // 数据根之外的兄弟目录不属于迁移范围。
-    await mkdir(join(oldBase, "unrelated"), { recursive: true });
-    await writeFile(join(oldBase, "unrelated", "keep.txt"), "keep");
+    await withTempHome(async () => {
+      const bootstrap = paths.getBootstrapSettingsFile();
+      await mkdir(dirname(bootstrap), { recursive: true });
+      await writeFile(bootstrap, JSON.stringify({ dataBaseDir: oldBase }));
 
-    // 迁移必须按给定 base dir 推导身份根，而不是当前进程的 ZCODE_DATA_ROOT。
-    await paths.copyDataDirectory(oldBase, newBase);
+      const oldV2 = join(identityDataRoot(oldBase), "v2");
+      await mkdir(join(oldV2, "sessions"), { recursive: true });
+      await writeFile(join(oldV2, "personal.json"), '{"schemaVersion":1}');
+      await writeFile(join(oldV2, "sessions", "task.json"), "{}");
+      await writeFile(join(oldV2, "setting.json"), '{"dataBaseDir":"old"}');
+      // setting.json 的原子写入中间态（lock/tmp）同样不迁移。
+      await writeFile(join(oldV2, "setting.json.lock"), "");
+      // 数据根之外的兄弟目录不属于迁移范围。
+      await mkdir(join(oldBase, "unrelated"), { recursive: true });
+      await writeFile(join(oldBase, "unrelated", "keep.txt"), "keep");
 
-    const newV2 = join(identityDataRoot(newBase), "v2");
-    assert.equal(await readFile(join(newV2, "personal.json"), "utf8"), '{"schemaVersion":1}');
-    assert.equal(await readFile(join(newV2, "sessions", "task.json"), "utf8"), "{}");
-    assert.equal(existsSync(join(newV2, "setting.json")), false);
-    assert.equal(existsSync(join(newV2, "setting.json.lock")), false);
-    assert.equal(existsSync(join(newBase, "unrelated")), false);
+      let committedDataBaseDir: string | undefined;
+      // 迁移必须按给定 base dir 推导身份根，而不是当前进程的 ZCODE_DATA_ROOT；
+      // 提交点只更新 bootstrap 指针，业务文件不包含 setting.json。
+      await paths.copyDataDirectory(oldBase, newBase, {
+        bootstrapSettingsFile: bootstrap,
+        prepareCommit: async () => undefined,
+        commit: async (selectionId) => {
+          const raw = JSON.parse(await readFile(bootstrap, "utf8")) as Record<string, unknown>;
+          committedDataBaseDir = newBase;
+          await writeFile(
+            bootstrap,
+            JSON.stringify({
+              ...raw,
+              dataBaseDir: newBase,
+              ...(selectionId ? { dataDirectorySelectionId: selectionId } : {}),
+            }),
+          );
+        },
+      });
+
+      const newV2 = join(identityDataRoot(newBase), "v2");
+      assert.equal(await readFile(join(newV2, "personal.json"), "utf8"), '{"schemaVersion":1}');
+      assert.equal(await readFile(join(newV2, "sessions", "task.json"), "utf8"), "{}");
+      assert.equal(existsSync(join(newV2, "setting.json")), false);
+      assert.equal(existsSync(join(newV2, "setting.json.lock")), false);
+      assert.equal(existsSync(join(newBase, "unrelated")), false);
+      assert.equal(committedDataBaseDir, newBase);
+      assert.equal(JSON.parse(await readFile(bootstrap, "utf8")).dataBaseDir, newBase);
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

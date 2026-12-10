@@ -81,6 +81,15 @@ async function cleanup(harness: Harness, agentId?: string): Promise<void> {
     // 等后台收尾结束再删输出目录，避免和 finalize 的写文件竞态。
     await harness.port.waitForTask?.(agentId);
   }
+  // registry 先落终态，metadata.json 仍可能异步落盘；Windows 上单次 rm 会 ENOTEMPTY。
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      await rm(harness.outputRootDir, { force: true, recursive: true });
+      return;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
   await rm(harness.outputRootDir, { force: true, recursive: true });
 }
 

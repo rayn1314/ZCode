@@ -1,6 +1,6 @@
 # 子代理驻留座位闸门与注册表有界保留（Subagent seat gate & registry bounds）
 
-涉及包：`core`（本 spec 主责：`src/subagent/seat-gate.ts`、`src/subagent/runner.ts`、`src/runtime-task/registry.ts`、`src/tool/handlers/send-message.ts` 相关链路）。配置通道涉及 `contracts`（`subagents.maxConcurrent` 键与 SendMessage 失败码）、`adapters`（env / 文件 schema / ConfigStore）、`bootstrap`（`runtime-config.ts` 接线）。设置页 UI 见「遗留」第 1 条——本轮**不加** UI 输入项。
+涉及包：`core`（本 spec 主责：`src/subagent/seat-gate.ts`、`src/subagent/runner.ts`、`src/runtime-task/registry.ts`、`src/tool/handlers/send-message.ts` 相关链路）。配置通道涉及 `contracts`（`subagents.maxConcurrent` 键）、`adapters`（env / 文件 schema / ConfigStore）、`bootstrap`（`runtime-config.ts` 接线）。设置页 UI 见「遗留」第 1 条——本轮**不加** UI 输入项。
 
 ## 背景与问题
 
@@ -10,10 +10,9 @@
 
 工作流侧已有一道独立的 run 级座位闸门（`bootstrap/src/app/workflow-seat-gate.ts`）：它绑 workflow ask 生命周期、把上界压到「下一次模型请求」上，且依赖 driver 的 ask 观察面。它**不能复用**——派发发生在 core 的 `subagent/runner.ts`，core 不能 import bootstrap；且语义维度不同（它管请求步进，本闸门管驻留数）。
 
-### E：runtime task 注册表与消息队列无界增长
+### E：runtime task 注册表无界增长
 
 - `runtime-task/registry.ts` 的 Map **只增不删**：终态只 `update`，`remove` 仅 4 处启动前早期失败点。一个长会话派出的每个子代理/任务都永久留一条，内存单调膨胀。
-- `pendingMessages` 无界 `append`：目标子代理长期不消费时，SendMessage 的 queued 分支无限堆积消息，没有背压、没有失败信号。
 
 ## 设计决策
 
@@ -53,7 +52,7 @@
 ### E-1：终态有界保留 N=50
 
 - `MAX_TERMINAL_RETAINED = 50`（常量+注释）：终态条目超过 50 时按 settle 时间（`completedAt`，缺省 `startedAt`）最旧先出。
-- 只在「条目刚离开非终态」的 `update` 与「以终态 register」时做驱逐检查——任务活动期的高频 update（messageSink、消息入队）不触发全表扫描。
+- 只在「条目刚离开非终态」的 `update` 与「以终态 register」时做驱逐检查——任务活动期的高频 update（messageSink 等）不触发全表扫描。
 - **驱逐不破坏契约**：
   - `list-agents`：live 缺失本就由 roster 的 history 行补齐（并标注 `source: "history"` 只能按 childSessionId 寻址）；
   - `task-output` 对未知 id 返回 `TASK_NOT_FOUND`，`task-stop` 返回明确 not-found 错误——都不 crash；
@@ -61,11 +60,10 @@
   - 终态通知在 settle 时入队、随即被消费，50 条余量远超消费窗口；
   - running 条目**永不**被驱逐。
 
-### E-2：pendingMessages 容量 100 + `agent_queue_full`
+### E-2：pending 队列已删除（D3，随上游 v4.2.0 合并）
 
-- `MAX_PENDING_MESSAGES = 100`（常量+注释）：`queueMessage` 超限**拒绝**，抛 `RuntimeTaskMessageQueueFullError`（patcher 内抛错不落 `tasks.set`，注册表状态原子保持）。
-- 调用方（runner 的 `deliverMessageToRunningAgent` queued 分支，含 sink 投递失败回落）捕获后映射为 SendMessage 结构化失败：`status: "failed"` + `errorCode: "agent_queue_full"`（contracts `SendMessageErrorCode`，schema 同步加 `errorCode` 字段）+ 文案前缀 `agent_queue_full:` 说明**本条未入队**。不降级成假成功。
-- `flushPendingMessages` 的 fire-and-forget 重排路径对队列满防御：丢弃剩余并 warn，绝不冒泡成 unhandled rejection。
+- 旧待投递队列（`queueMessage`/`drainMessages` 及 `agent_queue_full` 失败码）已整套删除，不再保留容量契约。
+- 运行中子代理的 SendMessage 改走 `messageSink.send()`：`steered` 转向进行中轮、`new_turn` 为 parked 子代理开新轮；两者皆不可用时如实失败，本条不落任何队列。
 
 ### E-3：`registry.all()` 不改签名（记录在案）
 
@@ -79,7 +77,6 @@
 - **等座期间 watchdog 不武装**：拿到座位之后才 `watchdog.start()`；等座取消靠 `taskAbort`。
 - **终态必释放**：completed / failed / stopped(killed) / 看门狗超时 / TaskStop / 复活失败 / setup 失败，全部归还座位；重复归还不多放。
 - **终态驱逐**：第 51 个终态条目出现时，最旧的一条被 `remove`；`list-agents` 通过 history 仍可见它。
-- **队列满**：第 101 条 SendMessage 排队请求返回 `failed` + `agent_queue_full`，前 100 条不受影响；drain 后恢复容量。
 
 ## 所有权与不变式
 
@@ -88,13 +85,12 @@
 - **等座不占座**：被 abort 的等待者从不出现在 `held` 计数里。
 - **上界 ≥ 1**：容量读数经 clamp，配置非法值不落地。
 - **终态条目有界**：每 runtime ≤ 50 条终态；running 永不驱逐。
-- **队列有界**：单任务 pendingMessages ≤ 100，超限拒绝且状态原子。
 - **闸门纯的**：不读时钟、不做 I/O；时序全由调用方的 settle 事件驱动。
 
 ## 失败语义
 
 - **等座被 abort**：前台 = 抛 `signal.reason`（父 turn 取消原样透传）；后台 = 走既有 setup 失败路径（readyGate reject）。两者都不占座、不留 fake running。
-- **队列满**：SendMessage 返回 `status:"failed"` + `errorCode:"agent_queue_full"`，文案明确「未入队、稍后重试」；模型据此可以等待或改用直接对话，不会以为消息已排队。
+- **sink 不可用**：SendMessage 返回 `status:"failed"`，文案明确本条未投递；模型可稍后重试或改走终态复活，不会以为消息已排队。
 - **env 非法值**：不写入配置（缺省 10 生效），不 crash、不静默降级。
 - **配置文件越界（<1 或 >64）**：schema 拒绝该文件配置，配置加载报诊断。
 
@@ -103,7 +99,7 @@
 - 历史会话无迁移；行为随代码即时生效。测试：
   - `packages/core/test/subagent-seat-gate.test.ts`（FIFO、abort 出队、重复 release 幂等、容量迟绑定）；
   - `packages/core/test/subagent-seat-dispatch.test.ts`（第 11 个等座 + FIFO 起跑、等座 abort、看门狗超时/TaskStop/复活失败必释放、配置键生效）；
-  - `packages/core/test/runtime-task-registry-bounds.test.ts`（终态驱逐 + list-agents history、队列满 + SendMessage 如实传出）；
+  - `packages/core/test/runtime-task-registry-bounds.test.ts`（终态驱逐 + list-agents history）；
   - `packages/adapters/test/subagent-max-concurrent-config.test.ts`（env / 文件 / merger / ConfigStore 通道端到端）。
 
 遗留（有意不做）：
@@ -111,7 +107,7 @@
 1. **设置页 UI 输入项本轮不加**——调查结论：settings 页到 CLI runtime 的既有管线有两条，都不适配本项：
    - `requestPolicy` 通路是 **provider 域专属**的（设置页 → provider 个人配置 JSON → registry → 每次模型请求读取），只承载 provider 级字段，没有通用「运行时配置项」入口；
    - 通用的 `sessionRequestRuntimePreferences` RPC 是**会话创建期静态快照**（runtime-materialization 时机取一次，`.strict()` 协议 schema），改设置只影响**之后新建的会话**，达不到「每请求/每派发即时生效」，且加字段要动 shared 协议 schema、Host 侧 resolver 与 UI 组件三处。
-   因此本轮按 config 键 + `ZCODE_SUBAGENT_MAX_CONCURRENT` 落地（运行时读数已经迟绑定，配置文件/环境变量是 CLI 用户的标准通道）。若将来要进设置页，需要先给 `sessionRequestRuntimePreferences` 增加按需重取（或新的运行时设置通道），另立任务。
+     因此本轮按 config 键 + `ZCODE_SUBAGENT_MAX_CONCURRENT` 落地（运行时读数已经迟绑定，配置文件/环境变量是 CLI 用户的标准通道）。若将来要进设置页，需要先给 `sessionRequestRuntimePreferences` 增加按需重取（或新的运行时设置通道），另立任务。
 2. **与工作流座位闸门并存**：两道闸门维度不同——工作流闸门把 run 的并发压到模型请求步进上，模型请求层已共享 `workflow-concurrency-governor` 的 observer 治理器；本闸门只管**驻留数**（多少个子代理执行体同时活着）。两者不共享状态、互不调用，靠「子代理的每个模型请求都要过治理器」在运行时自然叠加。
 3. **不提供 `setLimit` API**：容量由配置读数驱动，没有主动改容量的入口；如将来需要动态 retune（如 UI 实时调节），再扩闸门接口。
 4. **驱逐策略只按 settle 时间**：不区分任务类型/大小；若将来终态条目承载更重的状态（如大结果驻留），需要按体积驱逐时另立任务。

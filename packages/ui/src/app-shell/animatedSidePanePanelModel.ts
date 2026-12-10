@@ -16,51 +16,46 @@ export type OpenTabLauncherItemId =
 
 export function resolveOpenTabLauncherItemIds({
   developerToolsEnabled,
-  hasReviewTab,
+  hasReviewTab = false,
+  isOfficeMode = false,
   canOpenSelectionSideConversation = false,
   canOpenModelTrajectory = false,
   canOpenSites = false,
   supportsEmbeddedBrowser = true,
 }: {
   developerToolsEnabled: boolean;
-  hasReviewTab: boolean;
+  hasReviewTab?: boolean;
+  isOfficeMode?: boolean;
   canOpenSelectionSideConversation?: boolean;
   canOpenModelTrajectory?: boolean;
   canOpenSites?: boolean;
   supportsEmbeddedBrowser?: boolean;
 }): OpenTabLauncherItemId[] {
   const itemIds: OpenTabLauncherItemId[] = ["files"];
-
   if (supportsEmbeddedBrowser) {
     itemIds.push("browser");
   }
-
   itemIds.push("terminal");
-
   if (!hasReviewTab) {
     itemIds.push("review");
   }
-
   // Sites 面板是官方插件 zcode-site 的 UI surface，产品要求作为内置入口排在辅助对话前。
   if (canOpenSites) {
     itemIds.push("sites");
   }
-
   if (canOpenSelectionSideConversation) {
     itemIds.push("selection-side-conversation");
     itemIds.push("selection-side-conversation-history");
   }
-
   // 调用轨迹按 task（sessionId）取数，草稿态没有任务可看，因此只在有 activeTaskId 时提供。
   if (canOpenModelTrajectory) {
     itemIds.push("model-trajectory");
   }
-
   if (developerToolsEnabled) {
     itemIds.push("developer-tools");
   }
-
-  return itemIds;
+  // 办公模式只隐藏新建终端和审查入口。
+  return itemIds.filter((id) => !isOfficeMode || (id !== "terminal" && id !== "review"));
 }
 
 export function shouldOfferSelectionSideConversation({

@@ -8,7 +8,7 @@
 
 1. **`start()`（默认派发路径，`launch` 不带 `wait` 即走它）**：`runBackgroundAgent` 调 `runAgentToCompletion` 时第 6 参 monitorOptions 传的是空对象，`reportActivity` 为 undefined；
 2. **SendMessage 复活**（`resumeTerminalAgentInBackground`）：同样走 `runBackgroundAgent`，同样无表；
-3. **前台转后台**（`autoBackgroundMs` 到点或 TaskOutput/`requestBackground` 放行）：执行体继续跑，但 `run()` 帧的 `finally` 把表停了，从转换那一刻起再没人兜底。
+3. **前台转后台**（`autoBackgroundMs` 到点或 TaskOutput/`requestBackground` 放行）：执行体继续跑；定版语义（`ff7aaabf`）为转后台当帧显式停前台表，后台无进展由 `background-stall` 报告给父会话、不中止执行，故此路不靠活动看门狗落终态。
 
 后果链：后台子代理卡在工具/MCP/文件 IO 时模型流不再产出事件，只剩模型流自身的 600s idle 兜底；一旦模型流根本不在进行中（例如阻塞在工具段），兜底也不触发 → registry 条目恒 `running` → `hasRunningBackgroundRuntimeTask`/`hasResidencyBlockingWork` 判定父会话仍有阻塞工作 → 父会话被永久 pin 在驻留池，永不回收。
 
@@ -18,7 +18,7 @@
 
 - **同一张表，一处装配**：前台 `run()` 与后台 `runBackgroundAgent` 都经 `createTaskActivityWatchdog` 装配同一个 `createSubagentActivityWatchdog`，共用 `options.inactivityTimeoutMs` 注入点与缺省 `DEFAULT_MODEL_STREAM_IDLE_TIMEOUT_MS`（600_000ms，与模型流 idle 同源常量）。`inactivityTimeoutMs` 非有限数或 ≤ 0 仍是「禁用看门狗」的显式开关。
 - **看门狗创建在执行体帧内**：后台表在 `runBackgroundAgent` 函数体里创建/武装/停表，`start()` 与 SendMessage 复活两个入口自动继承，后续新增后台入口也不会漏装。
-- **转后台不停旧表，owner 跟着执行体走**：转换分支置 `handedOffToBackground`，前台帧 `finally` 不停表；表改由后台 continuation 在 settle 时 `stop()`。选「不停旧的」而不是「换新表」，因为 `reportActivity` 是执行体启动时捕获的函数引用，换实例接不上线；而旧表从「上次活动 + timeout」继续计时，语义无缝。
+- **转后台当帧停表**（`ff7aaabf` 定版）：转换分支置 `handedOffToBackground` 并立即 `activityWatchdog.stop()`；前台帧 `finally` 因该标志跳过停表/放座位。后台执行体无进展时由 `background-stall` 的停滞提醒报告给父会话，不中止执行，故不再让前台表跟进后台。纯后台派发（`runBackgroundAgent`）仍自带表（见行为节），不受此条影响。
 - **后台执行体包 `guardSubagentPromiseWithAbort`**（与前台同构）：abort 必须能确定性地让执行体 settle，`finalizeBackgroundFailure` 才必然执行。guard 的 `then/catch` 挂在原始 promise 上，原始 promise 迟到的 settle/拒绝不会变成 unhandled rejection。
 - **只加 inactivity，不加绝对最长时长**：轮数已有上限（子会话 `maxTurns` 缺省 4），模型流另有 600s idle 兜底，活动看门狗补上「工具/MCP/IO 段」这个兜底够不到的面；wall-clock 上限会误杀合法长任务（长编译、大批量文件处理），且与「一直有产出就不该被判死」的活动语义直接冲突。
 
@@ -31,17 +31,17 @@
   - 后台且已 ready → guard 以 ToolTimeout 原因拒绝 → `finalizeBackgroundFailure`：registry 落 `failed`（终态）、写 output/metadata（错误正文）、发 `BackgroundTaskCompleted(status: "failed")` 与 `SubagentStopped(background, failed)`、入队 task-notification（status failed）、warn `subagent.background.failed`；
   - 后台但 setup 未 ready → `onSessionStartFailed` → readyGate 拒绝 → `start()` 抛出并 `registry.remove`、SendMessage 复活还原旧 terminal snapshot——不留下 fake running 条目；
   - 前台未转后台 → ToolTimeout 原样抛给父 Agent 工具（既有行为）；
-  - 前台转后台之后 → 与后台失败路径一致（由 continuation 的 `finalizeBackgroundFailure` 落地）。
+  - 前台转后台之后 → 前台表已停，不再有看门狗超时落终态；无进展由 `background-stall` 报告，执行体靠正常 settle / TaskStop 收口。
 - **活动续命**：持续有事件到达时表不断后移，不会误杀（见测试「活动事件重置计时」）。
 - **settle 必停表**：completed / failed / stopped / setup 失败 / 转后台 continuation 结算，全部 `stop()`；`stop()` 是终局语义（闩锁），结算后迟到的活动事件不再重新武装计时器。
 
 ## 所有权与不变式
 
-- **在跑就有表**：任意时刻只要某子代理执行体仍在跑（前台帧、转后台 continuation、`runBackgroundAgent` 帧三者之一），就存在一张属于它的、未被 stop 的看门狗；执行体 owner 转移时看门狗 owner 同步转移。
+- **在跑就有表（转后台除外）**：前台帧与 `runBackgroundAgent` 帧在跑时各有一张未被 stop 的看门狗；前台转后台当帧停表，之后该执行体只靠 `background-stall` 报告无进展，不再归看门狗。
 - **settle 必停表**：执行体结算后计时器一定被清掉，且不可被晚到事件复活。
 - **看门狗不拥有终态**：它只负责 abort；registry 终态的唯一写入者仍是 `finalizeBackgroundCompletion/Failure`（与既有 `stopTask` 先写 killed 再 abort 的边界一致）。
 - **活动单向**：子会话事件 → 看门狗 `reportActivity`，看门狗不向子会话回传任何事件。
-- **registry 不再存在「静默挂死」形态**：abort + guard 让「超时 → 终态」有界，`hasResidencyBlockingWork` 读到的 running 一定对应一个仍在被看护的执行体。
+- **registry 不再存在「静默挂死」形态**：abort + guard 让「超时 → 终态」有界，`hasResidencyBlockingWork` 读到的 running 一定对应一个仍在被看护的执行体（前台帧与纯后台派发帧）；转后台后的执行体由 `background-stall` 持续报告，靠正常 settle / TaskStop 离开 running。
 
 ## 失败语义
 
@@ -53,7 +53,7 @@
 
 ## 迁移边界与遗留
 
-- 历史会话无迁移；行为随代码即时生效。测试：`packages/core/test/subagent-background-watchdog.test.ts`（后台超时、转后台后仍活着、活动续命 + 表清理）。
+- 历史会话无迁移；行为随代码即时生效。测试：`packages/core/test/subagent-background-watchdog.test.ts`（后台超时、转后台停表不误杀、活动续命 + 表清理）。
 
 遗留（有意不做）：
 

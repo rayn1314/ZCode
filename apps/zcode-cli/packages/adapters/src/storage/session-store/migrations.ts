@@ -1209,4 +1209,14 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
       alter table session_runtime_presence add column pid_start_time text;
     `,
   },
+  {
+    // 上游编为 0027，与本 fork 已发布的 0027_session_permanent_deletion 同号，顺延为 0030
+    // （D9）。SQL 原样保留，touchedTables 不变；本迁移首次随 v4.2.0 进入 fork，无旧账本
+    // 记录，不加 previousIds（同号不同 SQL 会按 previousIds 校验 checksum 直接失败）。
+    id: "0030_session_owner_project_path",
+    appVersion: "0.17.3",
+    touchedTables: ["session", "session_purge"],
+    sql: `alter table session add column owner_project_path text;
+          alter table session_purge add column owner_project_path text;`,
+  },
 ];

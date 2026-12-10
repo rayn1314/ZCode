@@ -38,6 +38,10 @@ App 控制创建与普通创建共用 `reserveCreatedTask` 的创建回执：会
 
 启动入口复用 session 模块公开的旧 Repo 与迁移适配器：先 SQL 迁移并提交，再逐一 ensureReady/close，最后标记 prepared。Worker 必须注入旧 settings 以完成首次项目导入；进度复制迁移事实，失败不撤回已提交计数。storage-startup 子路径保持不变。
 
+桌面启动 Worker 可在有核验线索时对生效任务库执行完整性检查及原位索引修复。只为已知二级索引的可验证不一致执行 `REINDEX`；写锁内复核通过才单独提交，不重写业务表、迁移账本或 SQLite 主文件，不替换/删除 WAL。未知问题不得采用该写入路径。普通无核验线索的启动不遍历全库；迁移目标检查与远端持库服务不获得启动修复权限。
+
+显式本地打开目录使用 saveProject 的 reuseExistingRoot 选项：仅接受无 ID、无编辑字段的单 root 请求。目录异步校验与 normalize 后，由同一 Host 写事务复用包含该 root 的未删除项目或创建单 root 项目；主要目录匹配优先，其后按 position、ID 稳定选择。复用不改项目元数据，不恢复已删除项目。普通保存、全局新任务和远程入口不启用此选项。
+
 ## 2026-10-27 同根唯一
 
 saveProject 在写事务内保证同 Host 的同一 root 集合最多被一个活项目占用：新建同根直接返回已有活项目且不新增 projects/project_roots 行；恢复已删除项目而该根被占用时抛 `project.restore-root-claimed`；编辑把根改到另一个活项目占用的同根集合时抛 `project.root-claimed`（根集合未变动的改名/置顶不拒绝，既存同根重复仍可编辑）。判定只认 root 集合完全相同（顺序无关），软删项目不参与，多 root 项目共享部分目录仍是合法组织态。既存同根重复数据不自动收敛，由写入侧约束后续。详见 [同根项目身份](../../../ui/spec/remote-project-root-identity.md) 与 [workspace/项目身份一致性](../../spec/workspace-project-identity-consistency.md)。

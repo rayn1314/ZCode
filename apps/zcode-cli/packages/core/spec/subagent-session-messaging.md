@@ -117,7 +117,7 @@ ZCode 已有子代理能力，但协作体验与 Codex 差距集中在四点：
 
 **决策**：`agent_*` 的语义是**跨进程持久**的。
 
-- 注册表命中且非终态：原路径（`messageSink.steer` / `registry.queueMessage`）。
+- 注册表命中且非终态：`messageSink.send()` 投递（`steered` 转向进行中轮、`new_turn` 为 parked 开新轮）；皆不可用时如实失败，不排队（D3）。
 - 注册表命中且终态：原路径（`resumeTerminalAgentInBackground`）。
 - **注册表未命中**：按 `subagentLifecycleEntryId(agentId)` 读父会话的 lifecycle entry（`sessionEntry` 单行读；旧宿主未实现时回退 `sessionEntries` 过滤），命中且带 `childSessionId` 就用 entry 重建一个**终态** task 快照，交给**同一条** `resumeTerminalAgentInBackground`。entry 缺失时再用确定性 ``createSessionId(`subagent_${agentId}`)`` 读孤儿 child session；只有 `parentID` 是当前父会话且 `taskType === "subagent_child"` 才据 session 事实重建 `lost` 快照（详见 `subagent-continuation-copy.md` D9b）。两者都没有或身份不匹配 → 维持原失败文案。
 - 状态归一用 `mapSubagentLifecycleStatus`：spawn-only 或仍是 `running` 的陈旧 entry 落成 `lost`（与 D8「history 行只报 lost，不报 running」同一口径）。`lost` 在终态表内，因此走续跑。
@@ -142,7 +142,7 @@ ZCode 已有子代理能力，但协作体验与 Codex 差距集中在四点：
   SendMessage(to)
     ├─ agent_* ─► runtimeTaskRegistry(本会话子代理)
     │              ├─ 运行中+sink ─► messageSink.steer（guide，注入下一模型步）
-    │              ├─ 运行中无 sink ─► registry.queueMessage（下一工具轮）
+    │              ├─ 运行中无 sink ─► 如实失败（不排队，D3）
     │              └─ 终态 ─► resumeTerminalAgentInBackground（复用同一 agentId）
     └─ sess_*  ─► SessionMessagePort（bootstrap 实现）
                    ├─ 本进程常驻 ─► sendText(guide)（恒 guide；忙 steer/排队，闲开新轮）

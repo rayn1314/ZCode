@@ -153,6 +153,7 @@ export function V4ChatPane({
         paneId="workspace-main"
         // 形态列决定能力面（observe = 只读），上游新增的 Esc 越界停止由显式开关放开。
         shape={readOnly ? "observe" : "interactive"}
+        feedbackModelSource
         allowEscapeStopOutsidePane={allowEscapeStopOutsidePane}
         sessionId={sessionId}
         openTrigger={openTrigger}

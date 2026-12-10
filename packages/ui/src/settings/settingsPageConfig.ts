@@ -3,6 +3,7 @@ import {
   Archive,
   Share2,
   Folders,
+  FolderGit2,
   Monitor,
   Moon,
   Settings,
@@ -224,6 +225,13 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     titleId: "projectManagement.nav",
     groupId: "dataAndStats",
   },
+  // 受管 worktree 按设备统一管理，紧跟项目管理（docs/git/worktree.md §3.10），仅桌面端。
+  {
+    id: "worktrees",
+    icon: FolderGit2,
+    titleId: "git.managedWorktree.manage.nav",
+    groupId: "dataAndStats",
+  },
   {
     id: "archives",
     icon: Archive,
@@ -299,6 +307,7 @@ const DESKTOP_ONLY_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
   "remoteDevices",
   "dataSync",
   "shares",
+  "worktrees",
 ]);
 
 export function isSettingsSectionAvailable(

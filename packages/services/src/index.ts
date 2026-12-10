@@ -237,6 +237,7 @@ export type {
   BotCreateBindCodeParams,
   BotListWorkspaceRefsParams,
   BotSaveBotParams,
+  BotStorageIssue,
   BotTestResult,
 } from "./bots/bots.js";
 
@@ -400,8 +401,8 @@ export type {
 
 export { IProjectService, LEGACY_SINGLE_ROOT_PROJECT_PREFIX } from "#src/project/contract.js";
 export {
+  IManagedWorktreeInventoryService,
   IManagedWorktreeService,
-  type ManagedWorktreeGroup,
   type ManagedWorktreeWorkspace,
   type StartManagedWorktreeCreationResult,
 } from "#src/managed-worktree-tasks/contract.js";
@@ -421,6 +422,8 @@ export type {
   RemoteProjectEntry,
   RemoteProjectCache,
   RemoteProjectDirectory,
+  RemoteProjectHostUpdateOutcome,
+  RemoteProjectHostUpdateResult,
 } from "#src/remote-projects/contract.js";
 
 export { readProjectCatalog, projectSelectionId } from "#src/project-catalog/index.js";

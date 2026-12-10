@@ -24,21 +24,19 @@ export interface RuntimeTaskUsageSnapshot {
   totalTokens?: number;
 }
 
-export interface RuntimeTaskPendingMessage {
+/** SendMessage 交给运行中 agent 的消息；只交付 message，summary 只用于 UI 预览，不在这里。 */
+export interface RuntimeTaskMessage {
   id: string;
-  isMeta?: boolean;
   message: string;
-  origin?: {
-    kind: "coordinator";
-    toolCallId?: string;
-  };
-  queuedAt: Date;
-  summary?: string;
   traceContext?: TraceContext;
 }
 
 export interface RuntimeTaskMessageSink {
-  send(message: RuntimeTaskPendingMessage): Promise<"queued" | "steered">;
+  /**
+   * steered：投递进正在跑的一轮；new_turn：agent parked，消息作为新的一轮放进 child 命令队列。
+   * 抛错表示这次运行接不了这条消息，runner 返回失败，不排队（07-subagent.md「SendMessage 当前范围」）。
+   */
+  send(message: RuntimeTaskMessage): Promise<"steered" | "new_turn">;
 }
 
 export interface SubagentRunningToolActivity {
@@ -85,14 +83,21 @@ export interface RuntimeTaskSnapshot extends SubagentTaskSnapshot {
   messageSink?: RuntimeTaskMessageSink;
   output?: AgentOutput;
   parentSessionId?: SessionId;
-  pendingMessages?: RuntimeTaskPendingMessage[];
   prompt?: string;
   /**
    * runner 以前台模型覆盖（modelOverride）借跑本任务时为 true。这种运行没有
    * background request waiter，requestBackground 只改快照、放行不了前台等待；
    * 调用方（如 subagent 回复入队）必须据此如实报告协调者不可达，不能假装已转后台。
+   * （合并 R-1：fork 字段与上游 restoredFromRunMetadata 并存。）
    */
   foregroundModelOverride?: boolean;
+  /**
+   * 占位快照：SendMessage 冷恢复失败后，runner 把按 metadata.json 重建的终态快照写回登记表
+   * （subagent/runner.ts 的 settleSubagentSetupFailure），之后的 SendMessage 还要读它。它不是本 runtime
+   * 实例启动或恢复的任务，这个实例没有任何关于它的事件。按任务记录判断「本实例有没有活事实」的地方必须
+   * 排除它（AgentRuntime.hasRuntimeTask）。
+   */
+  restoredFromRunMetadata?: true;
   /**
    * workflow run 产物的序列化文本。TaskOutput 的投影只读得到 registry 条目（dwf 从不写
    * outputFile），所以产物必须在终态更新时就存到条目上。
@@ -121,8 +126,6 @@ export interface RuntimeTaskRegistry {
   setOffPeakExecutionId?(executionId: string | undefined): void;
   all(): Record<string, RuntimeTaskSnapshot>;
   get(id: string): RuntimeTaskSnapshot | undefined;
-  drainMessages(id: string): RuntimeTaskPendingMessage[];
-  queueMessage(id: string, message: RuntimeTaskPendingMessage): RuntimeTaskSnapshot | undefined;
   register(task: RuntimeTaskSnapshot): void;
   remove(id: string): void;
   /**
@@ -179,29 +182,6 @@ const TERMINAL_STATUSES = new Set<RuntimeTaskSnapshot["status"]>([
  * - 通知在终态入队时消费，先入队后驱逐的窗口由 N 的余量覆盖。
  */
 const MAX_TERMINAL_RETAINED = 50;
-
-/**
- * 单个任务的待投递消息队列上限。`queueMessage` 超限**拒绝**并抛
- * {@link RuntimeTaskMessageQueueFullError}，由调用方把失败如实回给 SendMessage 调用方
- *（错误码 `agent_queue_full`），而不是无限堆积内存。
- */
-export const MAX_PENDING_MESSAGES = 100;
-
-/**
- * 目标任务的消息队列已满：本条消息**未入队**。调用方（runner 的 queued 分支）据此
- * 映射 SendMessage 的 `agent_queue_full` 失败，不得降级成假成功。
- */
-export class RuntimeTaskMessageQueueFullError extends Error {
-  readonly agentId: string;
-  readonly capacity: number;
-
-  constructor(agentId: string, capacity: number) {
-    super(`Message queue for ${agentId} is full (capacity ${capacity})`);
-    this.name = "RuntimeTaskMessageQueueFullError";
-    this.agentId = agentId;
-    this.capacity = capacity;
-  }
-}
 
 export class InMemoryRuntimeTaskRegistry implements RuntimeTaskRegistry {
   private offPeakExecutionId: string | undefined;
@@ -285,30 +265,6 @@ export class InMemoryRuntimeTaskRegistry implements RuntimeTaskRegistry {
 
   all(): Record<string, RuntimeTaskSnapshot> {
     return Object.fromEntries(this.tasks);
-  }
-
-  queueMessage(id: string, message: RuntimeTaskPendingMessage): RuntimeTaskSnapshot | undefined {
-    return this.update(id, (task) => {
-      const pending = task.pendingMessages ?? [];
-      // 超限拒绝：抛出交调用方如实回给 SendMessage；patcher 内抛错不会走到 tasks.set，
-      // 注册表状态保持原样（不产生半入队）。
-      if (pending.length >= MAX_PENDING_MESSAGES) {
-        throw new RuntimeTaskMessageQueueFullError(id, MAX_PENDING_MESSAGES);
-      }
-      return {
-        ...task,
-        pendingMessages: [...pending, message],
-      };
-    });
-  }
-
-  drainMessages(id: string): RuntimeTaskPendingMessage[] {
-    const task = this.tasks.get(id);
-    if (!task || !task.pendingMessages || task.pendingMessages.length === 0) return [];
-    const messages = task.pendingMessages;
-    this.tasks.set(id, { ...task, pendingMessages: [] });
-    this.changed();
-    return messages;
   }
 
   waitForBackgroundRequest(
@@ -446,7 +402,14 @@ function settledAtMs(task: RuntimeTaskSnapshot): number {
 }
 
 export function hasRunningBackgroundRuntimeTask(registry: RuntimeTaskRegistry): boolean {
-  return Object.values(registry.all()).some(
+  return runningBackgroundRuntimeTasks(registry).length > 0;
+}
+
+/** 后台且还在运行的任务；「还有后台工作」只用这一个判据。 */
+export function runningBackgroundRuntimeTasks(
+  registry: RuntimeTaskRegistry,
+): RuntimeTaskSnapshot[] {
+  return Object.values(registry.all()).filter(
     (task) => task.isBackgrounded === true && task.status === "running",
   );
 }

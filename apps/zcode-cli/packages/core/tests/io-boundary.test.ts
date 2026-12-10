@@ -8,10 +8,10 @@ const allowedNetworkBoundaryFiles = new Set([
   "packages/adapters/src/http/index.ts",
   // 仅使用 node:http 的状态码/类型，不执行网络请求。
   "packages/adapters/src/http/public-egress-policy.ts",
-  // 它就是 MCP 的正式出网边界：把请求交给 network/proxy-fetch.ts 的代理 fetch。
-  "packages/adapters/src/mcp/network.ts",
   // 通过调用方注入的 fetch 执行正式 Adapter 网络边界。
   "packages/adapters/src/model/model-option-map-fetch.ts",
+  // 模型执行层只调用装配后的 ProviderFetch；已有响应头观测器不是新的全局网络出口。
+  "packages/adapters/src/model/model-execution.ts",
   "packages/adapters/src/model/provider-endpoint-routing-fetch.ts",
   // 只读 node:http 的 IncomingMessage 类型，把已到手的响应交给 http/index.ts 与 proxy-fetch.ts，不发请求。
   "packages/adapters/src/network/incoming-response.ts",

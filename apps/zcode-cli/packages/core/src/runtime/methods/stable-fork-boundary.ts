@@ -6,6 +6,8 @@ import type {
   SessionGoal,
   TraceContext,
 } from "../deps.js";
+import { selectActiveConversationBranch } from "../deps.js";
+import type { StableForkGoalBoundaryMetadata } from "@zcode/contracts";
 import type { AgentRuntimeInternal } from "../internal.js";
 
 interface VerificationEntryPayload {
@@ -97,6 +99,32 @@ export function stableGoalSnapshot(target: SessionGoal): SessionGoal {
     activeRunStartedAtMs: null,
     activeRunLastSeenAtMs: null,
     time: { ...target.time },
+  };
+}
+
+/** Capture the pre-goal state on the user anchor, rather than guessing it at a future edit. */
+export async function captureGoalInputBoundary(
+  runtime: AgentRuntimeInternal,
+  target: SessionGoal | null,
+): Promise<StableForkGoalBoundaryMetadata> {
+  if (!target) return { kind: "none" };
+  const store = runtime.sessionStore;
+  const session = await store?.getSession(runtime.sessionId);
+  const messages = (await store?.messages({ sessionID: runtime.sessionId })) ?? [];
+  const active = selectActiveConversationBranch(messages, {
+    branchCutAfterMessageId: session?.revert?.branchCutAfterMessageID,
+    rewindCreatedMessageId: session?.revert?.createdMessageID,
+    rewindKeptMessageIds: session?.revert?.keptMessageIDs,
+    rewindTargetMessageId: session?.revert?.targetMessageID,
+  });
+  return {
+    kind: "snapshot",
+    target: stableGoalSnapshot(target),
+    verificationEntryIds: await verificationEntryIdsAtBoundary(
+      runtime,
+      target,
+      new Set(active.map((message) => String(message.info.id))),
+    ),
   };
 }
 

@@ -73,8 +73,7 @@
 2. 重建快照：`status: running`、`notified: false`、`inputRevival: true`、
    `isBackgrounded: true`（无前台等待者）、`startedAt/turnId/traceContext` 取本轮，
    清 `completedAt/error/usage`，保留 `parentToolCallId`（父卡片锚点）、`parentSessionId`、
-   `outputFile`、`prompt`、`pendingMessages`。附 messageSink（steer 注入）并 flush 积压消息，
-   与 runner 的 sink 注册同一条实现。重建路径下 `prompt` 为空，由本轮宿主从子会话首条
+   `outputFile`、`prompt`。附 messageSink（steer 注入），与 runner 的 sink 注册同一条实现。重建路径下 `prompt` 为空，由本轮宿主从子会话首条
    真实 user 消息补回（D10 边界 2）。
 3. 安装 `stopTurn` 句柄到桥（供 `port.stopTask` 停掉真实执行的轮），随后补发
    `BackgroundTaskStarted(running)`（D7，投影追齐新生命）、向父代理入队

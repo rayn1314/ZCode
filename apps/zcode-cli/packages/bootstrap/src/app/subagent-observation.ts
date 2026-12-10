@@ -16,6 +16,7 @@ import {
   loadPreviousRuntimeRunMetadata,
   paginateEndedSubagents,
   projectSessionSubagents,
+  resolveSubagentLeftoverInput,
 } from "../zcode-protocol/subagent-session-query.js";
 import { getCliStorageRoot, getSubagentOutputRootDir } from "./paths.js";
 
@@ -83,13 +84,14 @@ export function createSubagentObservation(deps: ObservationDeps) {
         }),
       );
       const valid = children.filter((child) => child !== null);
-      const runtimeStartedAt = performance.timeOrigin;
+      // 是否为上一代 runtime 的遗留按当前 runtime 的登记表判断，与 zcode protocol 的目录查询同一条规则。
+      const leftoverInput = resolveSubagentLeftoverInput(deps.runtime);
       const previousRuntimeRunMetadata = await loadPreviousRuntimeRunMetadata({
         parentSession,
         messages,
         parentEvents,
         lifecycleIndex,
-        runtimeStartedAt,
+        runtimeStartedAt: leftoverInput.runtimeStartedAt,
         resolveOutputRootDir: () =>
           deps.configResult
             ? getSubagentOutputRootDir(
@@ -104,7 +106,7 @@ export function createSubagentObservation(deps: ObservationDeps) {
         parentEvents,
         parentProjection: await deps.runtime.getProjection(),
         lifecycleIndex,
-        runtimeStartedAt,
+        ...leftoverInput,
         previousRuntimeRunMetadata,
         childSessionsById: new Map(valid.map((child) => [child.session.id, child.session])),
         childMessagesById: new Map(valid.map((child) => [child.session.id, child.messages])),

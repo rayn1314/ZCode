@@ -236,6 +236,8 @@ const modelAnomalyGuardSchema = z.object({
   toolCallWarningThreshold: positiveIntegerSchema.optional(),
   repeatedToolCallWarningThreshold: positiveIntegerSchema.optional(),
   maxBudgetWarningsPerTurn: z.number().int().nonnegative().optional(),
+  repeatedToolResultWarningThreshold: z.number().int().nonnegative().optional(),
+  repetitionLoopMaxResends: z.number().int().nonnegative().optional(),
 });
 
 // 压缩配置：只校验用户可写开关。阈值百分比限制在 1–100 整数，

@@ -1,5 +1,15 @@
 # Bots E2E Coverage Matrix
 
+## BOT-E2E-STORAGE-01：损坏文件保存保护
+
+- 恢复入口增量：covered / manual-review pending。2026-12-01 Windows common-only replay 4/4 通过（取消/确认、原件备份、有效文件保留及同弹窗创建 Telegram Bot），深浅主题、1200/560 px 窗口截图已检查。证据：`packages/desktop/.e2e-artifacts/desktop-e2e-20261201070353730-p22424-dbf1f2dc6b7188c3`。同批 Feishu/Lark 群授权回归 2/2 通过。用例未转正或新增 CI 准入。
+- 恢复运行时补验：24 项通过，包括微信/飞书 × 当前/旧版文件 × 空字节/schema 损坏的 20 项恢复后创建成功，以及备份失败、旧确认、非法请求、双文件损坏保护。另 3 项通过：旧快照返回不重新订阅、IO 错误不提供重建、并发恢复拒绝旧确认。网络调用和密钥删除均为 0。
+
+- Spec：`bots/runtime/manual-review/pending/bot-corrupt-storage.test.ts`。
+- Scope：微信/飞书 × 配置/状态损坏，真实桌面保存提示与文件字节不变；无渠道凭据。
+- Status：covered / manual-review pending。2026-12-01 Windows Desktop 隔离 common-only replay 4/4 通过，证据：`packages/desktop/.e2e-artifacts/desktop-e2e-20261201063524303-p12952-16b91bde82c654be`（截图、Host/RPC 日志、用例结果）。用例未转正或新增 CI 准入。
+- 补验：隔离真实服务运行时 14 项通过（2 项正常、12 项损坏保护），另验证修复文件后同实例重试成功、诊断不输出损坏内容。未验证实际用户文件、损坏来源、macOS/Linux、手机或真实渠道。
+
 2026-11-12：BOT-E2E-RW-03 已转正，独立夹具与默认回放各 1/1 通过；产物为 `packages/desktop/.e2e-artifacts/r3-server-p1112-formal-strict-botprivateclientid` 与 `r3-server-p1112-formal-default-botprivateclientid`。验证合成 Bot 输入经真实 SSH CLI 的私聊身份，不代表真实 Telegram 平台投递。
 
 2026-11-10：`bots/delivery/bot-large-attachment.test.ts` 已人工复核并转正，独立夹具与默认回放

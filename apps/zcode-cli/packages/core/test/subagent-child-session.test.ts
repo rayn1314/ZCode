@@ -175,6 +175,8 @@ function createHarness(options: { withHost?: boolean } = {}): Harness {
     enqueueSubagentMessage: () => undefined,
     getPlanEnabled: () => false,
     getSessionModelSelection: () => ({ ...PARENT_SELECTION }),
+    // undefined = 本测试会话无子代理模型覆盖，回落 profile 选择。
+    getSubagentModelSelectionOverride: () => undefined,
     getTools: () => [
       { name: "Read", permission: { permission: "allow" } },
       { name: "Grep", permission: { permission: "allow" } },
@@ -332,8 +334,8 @@ test("送序：落库 → 启动规格 → 模型选型 → executeTurn(subagent
     "modelSelected",
     "executeTurn:subagent",
     "seal",
-    // 正常终态保留可续跑句柄，释放走 retire 而不是 close。
-    "retire",
+    // 上游 v4.2.0 起运行结束统一走 close（封存通知后关 child runtime 并停后台工作），不再走 retire 保留句柄。
+    "close",
   ]);
   assert.equal(harness.entries.length, 1);
   assert.equal(harness.entries[0]?.sessionID, harness.bundles[0]?.childSessionId);
@@ -389,10 +391,6 @@ test("resume 不重写启动规格、不重发模型选型，且以 resume 标�
   // 规格不可变（spec D2）：只在首次 spawn 写一次，resume 不覆写。
   assert.equal(harness.entries.length, 1);
   // resume 先重水化已有 transcript，再执行本轮；模型选型与首轮一致时不重发（无 pendingModel/modelSelected）。
-  assert.deepEqual(harness.order, [
-    "resumeFromStore",
-    "executeTurn:subagent",
-    "seal",
-    "retire",
-  ]);
+  // 与上一用例同理：运行结束统一 close，不再 retire。
+  assert.deepEqual(harness.order, ["resumeFromStore", "executeTurn:subagent", "seal", "close"]);
 });

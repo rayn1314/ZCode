@@ -134,7 +134,6 @@ export const FeatureRequestDialog = memo(function FeatureRequestDialogComponent(
         ticketType: "feature",
         ticketSeverity: "P3-低",
         ticketModule: "其它",
-        modelContext: {},
         locale,
         copy,
         formatMessage: intl.formatMessage,

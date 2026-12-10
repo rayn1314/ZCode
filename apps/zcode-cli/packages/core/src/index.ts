@@ -147,7 +147,10 @@ export type { PermissionConfig } from "./permission/index.js";
 // Runtime
 export { AgentRuntime } from "./runtime.js";
 export { createExternalTurnFaultError } from "./runtime/helpers/turn-errors.js";
-export { repairPersistedRemoteSessionPaths } from "./runtime/helpers/persisted-remote-session-path-repair.js";
+export {
+  repairPersistedRemoteSessionPaths,
+  resolveRemoteWorkspaceExecutionPath,
+} from "./runtime/helpers/persisted-remote-session-path-repair.js";
 // 会话级子智能体覆盖表的落档解析（entry `runtime/subagent_model_overrides`）。bootstrap 的
 // 冷开首帧种子与 core 的 resume 必须按同一套校验/克隆规则读，不各写一份。
 export { readSubagentModelSelectionOverridesEntry } from "./runtime/methods/steering.js";

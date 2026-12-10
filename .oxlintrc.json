@@ -185,7 +185,16 @@
         "src/runtime/methods/turn-model-step.ts",
         "src/tool/executor/background-tasks.ts",
         "src/runtime/agent-runtime.ts",
-        "**/packages/ui/src/remote-connection-flow/index.ts"
+        "**/packages/ui/src/remote-connection-flow/index.ts",
+        // 路径规则单源：上游数据目录迁移骨架（收据+锁+恢复）与 fork 产品身份数据根层叠加后超限；
+        // 职责仍是路径派生与迁移，不为行数机械拆分。
+        "**/packages/services/src/paths.ts",
+        // 子代理会话查询为双侧判定链 union 后 804 行；职责仍是单文件查询与判定，不为行数机械拆分。
+        "**/apps/zcode-cli/packages/bootstrap/src/zcode-protocol/subagent-session-query.ts",
+        "src/zcode-protocol/subagent-session-query.ts",
+        // 冷恢复历史水合为双侧逻辑叠加后 825 行；职责仍是单文件水合，不为行数机械拆分。
+        "**/apps/zcode-cli/packages/core/src/agent/session-history-hydrator.ts",
+        "src/agent/session-history-hydrator.ts"
       ],
       "rules": {
         "max-lines": ["warn", { "max": 800, "skipBlankLines": true, "skipComments": true }]

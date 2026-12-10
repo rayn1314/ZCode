@@ -948,6 +948,7 @@ describe("SQLite session store", () => {
       "0027_session_permanent_deletion",
       "0028_dwf_run_parent_session_index",
       "0029_session_runtime_presence_boot_identity",
+      "0030_session_owner_project_path",
     ];
 
     try {
@@ -991,6 +992,7 @@ describe("SQLite session store", () => {
         "0.17.1",
         "0.17.3",
         "0.18.1",
+        "0.17.3",
       ]);
 
       db.close();
@@ -1263,10 +1265,50 @@ describe("SQLite session store", () => {
         "0027_session_permanent_deletion",
         "0028_dwf_run_parent_session_index",
         "0029_session_runtime_presence_boot_identity",
+        "0030_session_owner_project_path",
       ]);
       store.close();
     } finally {
       await removeTempRoot(tempRoot);
+    }
+  });
+
+  it("exposes a startup gate opener for migrated session stores", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-startup-session-store-"));
+    const dbPath = join(tempRoot, "session.sqlite");
+
+    try {
+      const store = await openStartupSqliteSessionStore({ dbPath });
+      expect(store.debugMigrationIds()).toEqual([
+        "0001_base_session_store",
+        "0002_local_setting",
+        "0003_backfill_permission_local_setting",
+        "0004_session_target",
+        "0005_session_target_accounting",
+        "0006_input_history_attachments",
+        "0007_workflow_script_runtime",
+        "0008_workflow_definition_scope",
+        "0009_session_title_metadata",
+        "0010_usage_observability",
+        "0011_session_target_summary_title",
+        "0012_session_trace_id",
+        "0013_session_target_active_run_accounting",
+        "0014_message_part_sequence",
+        "0015_message_part_sequence_backfill_and_guard",
+        "0016_session_input_ledger",
+        "0017_session_input_start_now_delivery",
+        "0018_session_input_failed_status",
+        "0019_dwf_journal",
+        "0020_provider_model_selection",
+        "0021_official_glm_selection",
+        "0022_backfilled_session_reasoning",
+        "0023_session_soft_delete_outcome",
+        "0024_session_database_identity",
+        "0025_session_permanent_deletion",
+      ]);
+      store.close();
+    } finally {
+      await rm(tempRoot, { force: true, recursive: true });
     }
   });
 
@@ -2736,6 +2778,62 @@ describe("SQLite session store", () => {
     } finally {
       store.close();
       await removeTempRoot(tempRoot);
+    }
+  });
+
+  it("commits a rewind and restores the old goal atomically without migrating stored data", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-rewind-target-"));
+    const store = await createSqliteSessionStore({ dbPath: join(tempRoot, "session.sqlite") });
+    const sessionID = createSessionId("rewind-target");
+    try {
+      await store.createSession({
+        id: sessionID,
+        projectID: createProjectId("rewind-target"),
+        slug: "rewind-target",
+        directory: tempRoot,
+        title: "rewind target",
+        version: "0.1.0",
+      });
+      const old = await store.setTarget({ objective: "Old goal", sessionID });
+      await store.setTarget({ objective: "Replacement to remove", sessionID });
+      const messageID = createMessageId("rewind-target");
+      const revert = {
+        messageID,
+        targetMessageID: messageID,
+        kind: "conversation_rewind" as const,
+        branchGeneration: 1,
+        keptMessageIDs: [],
+      };
+      const restored = await store.commitConversationRewind({
+        sessionID,
+        revert,
+        restoreGoal: old,
+      });
+      expect(restored).toMatchObject({
+        targetID: old.targetID,
+        objective: "Old goal",
+        status: "paused",
+        activeInputId: null,
+      });
+      expect((await store.getSession(sessionID))?.revert).toMatchObject(revert);
+      await expect(
+        store.commitConversationRewind({
+          sessionID,
+          revert: { ...revert, branchGeneration: 2 },
+          restoreGoal: { ...old, sessionID: createSessionId("other-session") },
+        }),
+      ).rejects.toThrow("Goal snapshot belongs to another session");
+      expect((await store.getSession(sessionID))?.revert?.branchGeneration).toBe(1);
+      expect((await store.readTarget({ sessionID }))?.targetID).toBe(old.targetID);
+      await store.commitConversationRewind({
+        sessionID,
+        revert: { ...revert, branchGeneration: 2 },
+        restoreGoal: null,
+      });
+      expect(await store.readTarget({ sessionID })).toBeNull();
+    } finally {
+      await store.close();
+      await rm(tempRoot, { recursive: true, force: true });
     }
   });
 

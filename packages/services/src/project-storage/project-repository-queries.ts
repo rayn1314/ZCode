@@ -63,17 +63,16 @@ export function tableExists(db: DatabaseSync, name: string): boolean {
 
 /**
  * worktree 任务的放置：workspace 是项目，cwd 位于受管 worktree 内（docs/git/worktree.md §6.6.1）。
- * 只允许本地、有项目归属、cwd 在 worktree 根内的组合；其他组合说明调用方装配错误，直接拒绝。
+ * 只允许有项目归属、cwd 在 worktree 根内的组合；其他组合说明调用方装配错误，直接拒绝。
+ * 本地与远程相同（§3.13）：远程项目的 Host 是 Source Server Core，worktree 在它所在的机器上。
  */
 export function resolveWorktreePlacement(input: {
-  task: { workspaceIdentity?: string };
   projectId: string | null;
   cwd?: string;
   worktreeRoot?: string;
 }): { cwd: string; worktreeRoot: string } | null {
   if (input.cwd === undefined && input.worktreeRoot === undefined) return null;
   if (!input.cwd || !input.worktreeRoot) throw new Error("project.worktree-placement-incomplete");
-  if (input.task.workspaceIdentity?.trim()) throw new Error("project.worktree-local-only");
   if (!input.projectId) throw new Error("project.worktree-requires-project");
   const relativeCwd = relative(input.worktreeRoot, input.cwd);
   if (relativeCwd.startsWith("..") || isAbsolute(relativeCwd))
@@ -100,7 +99,11 @@ export function resolveDirectories(
   const row = readTask(db, task);
   // 旧远端影子行仍可能保留；行与项目一致不代表当前 Host 有权加载其目录。
   if (row && row.host_id !== ownerHostId)
-    throw hostMismatch("owner", task, { rowHostId: row.host_id, ownerHostId });
+    throw hostMismatch("owner", task, {
+      rowHostId: row.host_id,
+      ownerHostId,
+      projectId: row.project_id,
+    });
   // root_path 是 cwd；worktree 任务的 workspace 是 workspace_path（项目主目录），两者分开返回，
   // 导航等调用方打开的是 workspace，执行目录只给需要 cwd 的调用方（§6.6.1）。
   const cwd = row ? String(row.root_path) : task.workspacePath;
@@ -110,6 +113,7 @@ export function resolveDirectories(
   if (project && row?.host_id !== project.hostId)
     throw hostMismatch("project", task, {
       rowHostId: row?.host_id,
+      ownerHostId,
       projectId: project.id,
       projectHostId: project.hostId,
     });
@@ -120,6 +124,7 @@ export function resolveDirectories(
     typeof row?.execution_directories === "string"
       ? executionDirectoriesSchema.parse(JSON.parse(row.execution_directories))
       : [],
+    typeof row?.worktree_root === "string" ? row.worktree_root : null,
   );
   return {
     workspacePath,

@@ -8,7 +8,12 @@ import { formatTaskNotification } from "../runtime-task/notification.js";
 import type { SubagentFailureRecovery } from "./failure-recovery.js";
 import { formatSubagentFailureGuidance } from "./failure-recovery.js";
 
-export type LocalAgentTaskNotificationStatus = "completed" | "failed" | "stopped";
+/**
+ * parked：后台子代理 parked 时的中间通知，不是这次运行的终态（07-subagent.md「子代理自己的后台工作」）。
+ * 崩溃后的对账按 `<status>` 区分中间通知和终态通知。
+ * 合并 D4：fork 的 stopped 与上游的 killed 并集为五值内部词表，结构化结果映射 stopped→killed、排除 parked。
+ */
+export type LocalAgentTaskNotificationStatus = "completed" | "failed" | "stopped" | "killed" | "parked";
 
 const UNKNOWN_ERROR = "Unknown error";
 /** 结构化 error 的上限，与 workflow 行的 error 相同。 */
@@ -53,9 +58,9 @@ export function formatLocalAgentTaskNotification(input: LocalAgentTaskNotificati
     taskId: input.agentId,
     taskType: "local_agent",
     toolUseId: input.parentToolCallId,
-    // 只有 completed 通知带 <usage>；failed / killed 不带。
+    // completed 与 parked（中间通知，统计到此为止）带 <usage>；failed / killed 不带。
     usage:
-      input.status === "completed"
+      input.status === "completed" || input.status === "parked"
         ? {
             durationMs: input.totalDurationMs,
             modelUsage: input.usage,
@@ -83,11 +88,12 @@ function insertBeforeTaskNotificationClose(notification: string, nextSteps: stri
 
 /**
  * 与通知文本同一份输入生成的结构化终态，随 originMeta 下发。
- * App 的“执行失败”hover 读这里的 error，不解析 summary 文本。
+ * App 的“执行失败”hover 读这里的 error，不解析 summary 文本。中间通知（parked）不是终态，没有这一项。
  */
-export function localAgentSubagentResult(
-  input: Pick<LocalAgentTaskNotificationInput, "error" | "status">,
-): SubagentResultMeta {
+export function localAgentSubagentResult(input: {
+  error?: string;
+  status: Exclude<LocalAgentTaskNotificationStatus, "parked">;
+}): SubagentResultMeta {
   if (input.status === "failed") {
     return { status: "failed", error: boundStructuredError(failureReason(input.error)) };
   }
@@ -114,8 +120,13 @@ function formatLocalAgentNotificationSummary(
     "agentType" | "description" | "error" | "result" | "status" | "stopInitiator"
   >,
 ): string {
-  // 谁停的是运行时已知的事实，写进 summary：通知被 120k 截断后，父代理至少还读得到这一行。
-  if (input.status === "stopped") {
+  // parked 是中间通知：补上游分支文案，明确它在等自己的后台工作、不是终态（合并 D4）。
+  if (input.status === "parked") {
+    return `Agent ${input.agentType} task "${input.description}" is waiting on its own background work.`;
+  }
+  // 谁停的是运行时已知的事实，写进 summary：通知被 120k 上限截断后，父代理至少还读得到这一行。
+  // 上游调用点用 killed 表达同一终态，合并后一并走 stoppedSummaryPhrase（输入字段统一 stopInitiator）。
+  if (input.status === "stopped" || input.status === "killed") {
     return `Agent ${input.agentType} task "${input.description}" ${stoppedSummaryPhrase(input.stopInitiator)}`;
   }
   const summary = `Agent ${input.agentType} task "${input.description}" ${input.status}.`;
@@ -182,7 +193,7 @@ function formatLocalAgentNextSteps(
       "This agent failed; the <error> above is the cause. If it looks like something interrupted work the agent had already done (a timeout, a provider failure, a truncated stream), resume it with SendMessage to its agentId instead of re-dispatching; otherwise fix what the error names, or change the scope and dispatch a new agent.",
     ].join("\n");
   }
-  if (input.status === "stopped") {
+  if (input.status === "stopped" || input.status === "killed") {
     // 「谁停的」是运行时已知的事实（spec D8）：三档给不同动作，不让模型猜。
     // 对用户刚停掉的代理说「还想要就续跑」，正是工作流 deliveryGuidance 点名的反模式。
     switch (input.stopInitiator) {

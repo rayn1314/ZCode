@@ -264,6 +264,7 @@ export function App({
     handleOpenWorkflowActorSession,
     handleOpenWorkflowWorkspace,
     handleOpenWorkflowArtifact,
+    handleOpenAttachmentPreview,
     handleToggleTerminal,
     handleToggleSidebar,
     handleToggleSidePaneCollapse,
@@ -650,6 +651,7 @@ export function App({
   const handleOpenCodeViewerIfWritable = useCallback(
     (...args: Parameters<typeof handleOpenCodeViewer>) => {
       if (!workspaceReadOnlyReason) {
+        if (args[0].type === "agent-turn-review") setGitSelectedSourceId("last-turn");
         handleOpenCodeViewer(...args);
       }
     },
@@ -1458,6 +1460,7 @@ export function App({
             handleOpenWorkflowActorSession={handleOpenWorkflowActorSession}
             handleOpenWorkflowWorkspace={handleOpenWorkflowWorkspace}
             handleOpenWorkflowArtifact={handleOpenWorkflowArtifact}
+            handleOpenAttachmentPreview={handleOpenAttachmentPreview}
             handleCloseCodeViewer={handleCloseCodeViewer}
             handleCloseGit={handleCloseGit}
             handleActivateSidePaneTab={handleActivateSidePaneTab}
