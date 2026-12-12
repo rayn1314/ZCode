@@ -121,6 +121,10 @@ import {
   resolveAutomationPreferredModelValue,
 } from "@/settings/automationAgentConfigOptions.js";
 import {
+  readAutomationRecentChoice,
+  rememberAutomationRecentChoice,
+} from "@/settings/automationComposerRecent.js";
+import {
   resolveChangedAutomationEditFields,
   type AutomationEditDirtyField,
   type AutomationEditFieldSignatures,
@@ -133,6 +137,7 @@ import {
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useConfirmDialog, useYoloModeConfirmation } from "@/hooks/useConfirmDialog.js";
 import { useAutomationProjectOptions } from "@/hooks/useAutomationProjectOptions.js";
+import { useComposerClientNamespace } from "@/hooks/useServices.js";
 import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js";
 import {
   AUTOMATION_LOCAL_ENVIRONMENT_KEY,
@@ -144,6 +149,7 @@ import { useModelSelectionServiceView } from "@/hooks/useModelSelectionView.js";
 import { resolveModelThoughtOption } from "@/lib/modelThoughtOption.js";
 import { decodeCustomModelValue, encodeCustomModelValue } from "@/lib/zcodeCustomModelValue.js";
 import { parseModelPickerValue } from "@/lib/zcodeSessionProjection.js";
+import { resolveComposerScope, type ComposerScope } from "@/v4/composer/composerDraftStore.js";
 import { startUserAction } from "@/lib/userActionTelemetry.js";
 import { logger } from "@/logger.js";
 import {
@@ -1133,6 +1139,7 @@ export function AutomationEditView({
   onOpenSession,
 }: AutomationEditViewProps) {
   const { intl } = useZCodeIntl();
+  const clientNamespace = useComposerClientNamespace();
   const confirmDialog = useConfirmDialog();
   // 已知环境端点复用面板同一来源（含当前 tab 的补充端点）：目标环境离线时禁止提交，
   // 旧版行给出迁移说明。
@@ -1156,6 +1163,7 @@ export function AutomationEditView({
   const modelSelection = useRef("");
   const [mode, setMode] = useState<string>(AUTOMATION_DEFAULT_MODE);
   const modeRef = useRef(AUTOMATION_DEFAULT_MODE);
+  const modeManuallyChangedRef = useRef(false);
   const [thoughtLevel, setThoughtLevel] = useState<string>("");
   const thoughtLevelRef = useRef("");
   const modelManuallyChangedRef = useRef(false);
@@ -1255,6 +1263,7 @@ export function AutomationEditView({
     if (editing) {
       setScheduleRemoved(false);
       titleTouchedRef.current = false;
+      modeManuallyChangedRef.current = false;
       modelManuallyChangedRef.current = false;
       thoughtManuallyChangedRef.current = false;
       setTitle(editing.title);
@@ -1280,6 +1289,7 @@ export function AutomationEditView({
       setScheduleRemoved(!initialDraft);
       // 新建页的默认标题可随 locale 更新；模板标题、会话预填标题仍属于用户明确上下文的内容。
       titleTouchedRef.current = false;
+      modeManuallyChangedRef.current = false;
       modelManuallyChangedRef.current = false;
       thoughtManuallyChangedRef.current = false;
       setTitle(
@@ -1483,6 +1493,16 @@ export function AutomationEditView({
   // 新建态无有效项目时保留空目标，避免模型配置读取悄悄回退到 conversation/default workspace。
   const selectedWorkspacePath = selectedWorkspace?.workspacePath ?? "";
   const selectedWorkspaceIdentity = selectedWorkspace?.workspaceIdentity;
+  // 与新建对话同一 scope 口径：同一个项目、同一环境里的偏好才互相带出。
+  const composerScope = useMemo<ComposerScope>(
+    () =>
+      resolveComposerScope(
+        selectedWorkspace?.projectId,
+        selectedWorkspaceIdentity,
+        clientNamespace,
+      ),
+    [clientNamespace, selectedWorkspace?.projectId, selectedWorkspaceIdentity],
+  );
 
   // 目标项目所属环境：离线时禁止提交并说明原因（D7）。环境 key 由 identity 的 host 段决定。
   const selectedEnvironmentKey = selectedWorkspace
@@ -1588,6 +1608,25 @@ export function AutomationEditView({
   );
   const modelSelectionView =
     modelSelectionRead.state.status === "ready" ? modelSelectionRead.state.view : null;
+  const automationRecent = useMemo(
+    () =>
+      editing
+        ? null
+        : readAutomationRecentChoice({
+            workspacePath: selectedWorkspacePath,
+            workspaceIdentity: selectedWorkspaceIdentity,
+            scope: composerScope,
+            view: modelSelectionView,
+          }),
+    [composerScope, editing, modelSelectionView, selectedWorkspaceIdentity, selectedWorkspacePath],
+  );
+  useEffect(() => {
+    if (editing || modeManuallyChangedRef.current) return;
+    const nextMode = automationRecent?.mode;
+    if (!nextMode || nextMode === modeRef.current) return;
+    modeRef.current = nextMode;
+    setMode(nextMode);
+  }, [automationRecent?.mode, editing]);
   const effectiveSelection = modelSelectionView?.effectiveSelection;
   // Start Plan 预约：View 解析不出可执行选择（effectiveSelection 为 null），但「待生效」不是
   // 失效——草稿展示与保存都回落到原始选择，不能因当前不可用而清空。
@@ -1649,6 +1688,7 @@ export function AutomationEditView({
     : (selectedWorkspace?.label ?? workspaceLabelFromPath(defaultWorkspacePath));
   const handleSelectProject = (key: string) => {
     if (!findAutomationWorkspaceOptionByKey(workspaceOptions, key)) return;
+    modeManuallyChangedRef.current = false;
     modelManuallyChangedRef.current = false;
     thoughtManuallyChangedRef.current = false;
     modelSelection.current = "";
@@ -1741,22 +1781,33 @@ export function AutomationEditView({
   useEffect(() => {
     if (
       editing ||
-      !preferredModelValue ||
+      !modelSelectionView ||
       modelManuallyChangedRef.current ||
       persistedSelectionInvalid
     )
       return;
     if (model) return;
-    // 旧表单把“默认模型”保存为空值，却又要求提交前必须存在具体候选，
-    // 导致初次创建按钮永远禁用。目标 Host ready 后直接选中并固化 preferredSelection。
-    modelSelection.current = preferredModelValue;
-    setModel(preferredModelValue);
+    // 上次对话/定时任务的选择优先；没有记忆时仍固化 Host 首选模型，避免创建按钮永远禁用。
+    const rememberedModel = automationRecent?.modelValue;
+    const nextModel = rememberedModel ?? preferredModelValue;
+    if (!nextModel) return;
+    modelSelection.current = nextModel;
+    setModel(nextModel);
     thoughtManuallyChangedRef.current = false;
-    const preferredReasoning =
-      modelSelectionView?.preferredSelection?.options?.reasoningLevel ?? "";
-    thoughtLevelRef.current = preferredReasoning;
-    setThoughtLevel(preferredReasoning);
-  }, [editing, model, modelSelectionView, persistedSelectionInvalid, preferredModelValue]);
+    const nextReasoning = rememberedModel
+      ? (automationRecent?.reasoningLevel ?? "")
+      : (modelSelectionView.preferredSelection?.options?.reasoningLevel ?? "");
+    thoughtLevelRef.current = nextReasoning;
+    setThoughtLevel(nextReasoning);
+  }, [
+    automationRecent?.modelValue,
+    automationRecent?.reasoningLevel,
+    editing,
+    model,
+    modelSelectionView,
+    persistedSelectionInvalid,
+    preferredModelValue,
+  ]);
   const selectedModelMetadataThoughtOption = useMemo(() => {
     if (!selectedModelItem) return null;
     const decodedModel = decodeCustomModelValue(selectedModelItem.value);
@@ -2113,6 +2164,18 @@ export function AutomationEditView({
       try {
         const ok = await onSubmit({ input, ...target });
         if (ok) {
+          if (!editing) {
+            // 创建成功后写回同一份 composerRecent，下次新建对话/定时任务都能带出。
+            rememberAutomationRecentChoice({
+              scope: resolveComposerScope(
+                selectedWorkspace?.projectId ?? null,
+                target.workspaceIdentity,
+                clientNamespace,
+              ),
+              mode: input.mode ?? undefined,
+              modelSelection: input.modelSelection,
+            });
+          }
           trace.complete({ resultSource: "platform_result" });
           if (options?.returnToList !== false) onBack();
         } else {
@@ -2127,6 +2190,7 @@ export function AutomationEditView({
     [
       buildSubmitInput,
       changedFields,
+      clientNamespace,
       recommendStartPlan,
       canSubmit,
       editing,
@@ -3066,6 +3130,7 @@ export function AutomationEditView({
                       onValueChange={(value) =>
                         confirmMode(value, () => {
                           markFieldTouched("mode");
+                          modeManuallyChangedRef.current = true;
                           modeRef.current = value;
                           setMode(value);
                         })
