@@ -105,15 +105,50 @@ struct CatalogSearch {
   }
 };
 
+// mingw-w64 随附的 libwintrust.a 仍缺 Win8+ 导出，直接链接
+// CryptCATAdminAcquireContext2 / CryptCATAdminCalcHashFromFileHandle2 在 MinGW
+// 构建会失败；改为运行时从 wintrust.dll 取地址。系统低于 Win8 时取不到，按
+// fail-closed 语义返回 unavailable，绝不把“查不了”当成“可信”。
+using AcquireContext2Fn = BOOL(WINAPI*)(HCATADMIN*, const GUID*, LPCWSTR,
+                                        PCCERT_STRONG_SIGN_PARA, DWORD);
+using CalcHashFromFileHandle2Fn = BOOL(WINAPI*)(HCATADMIN, HANDLE, DWORD*, BYTE*, DWORD);
+
+struct CatalogAdminApi {
+  AcquireContext2Fn acquireContext2 = nullptr;
+  CalcHashFromFileHandle2Fn calcHashFromFileHandle2 = nullptr;
+
+  bool available() const { return acquireContext2 && calcHashFromFileHandle2; }
+};
+
+const CatalogAdminApi& catalogAdminApi() {
+  static const CatalogAdminApi api = [] {
+    CatalogAdminApi resolved;
+    HMODULE module = GetModuleHandleW(L"wintrust.dll");
+    if (!module) return resolved;
+    // GetProcAddress 返回 FARPROC，先经 void* 再转，避免 -Wcast-function-type。
+    auto resolve = [module](const char* name) {
+      return reinterpret_cast<void*>(GetProcAddress(module, name));
+    };
+    resolved.acquireContext2 =
+        reinterpret_cast<AcquireContext2Fn>(resolve("CryptCATAdminAcquireContext2"));
+    resolved.calcHashFromFileHandle2 =
+        reinterpret_cast<CalcHashFromFileHandle2Fn>(resolve("CryptCATAdminCalcHashFromFileHandle2"));
+    return resolved;
+  }();
+  return api;
+}
+
 Verification verifyCatalogs(const wchar_t* path, HANDLE file, const wchar_t* algorithm) {
   CatalogSearch search;
-  if (!CryptCATAdminAcquireContext2(&search.admin, nullptr, algorithm, nullptr, 0))
+  const auto& api = catalogAdminApi();
+  if (!api.available()) return {lastFailure(), {}};
+  if (!api.acquireContext2(&search.admin, nullptr, algorithm, nullptr, 0))
     return {lastFailure(), {}};
   BYTE hash[32]{};
   DWORD length = sizeof(hash);
   LARGE_INTEGER start{};
   if (!SetFilePointerEx(file, start, nullptr, FILE_BEGIN) ||
-      !CryptCATAdminCalcHashFromFileHandle2(search.admin, file, &length, hash, 0))
+      !api.calcHashFromFileHandle2(search.admin, file, &length, hash, 0))
     return {lastFailure(), {}};
 
   constexpr wchar_t hex[] = L"0123456789ABCDEF";

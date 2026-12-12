@@ -13,7 +13,10 @@ foreach(target zcode-runtime-host zcode-runtime-host-acceptance zcode-installer-
   if(MSVC)
     target_compile_options(${target} PRIVATE /W4 /utf-8)
   else()
-    target_compile_options(${target} PRIVATE -Wall -Wextra)
+    # 非 MSVC 分支（MinGW）显式声明 Win10 平台底线：mingw-w64 在未定义 _WIN32_WINNT 时
+    # 按 WS03 裁剪头文件，v4.2.0 的 update-signature.cpp 需要的 WINTRUST_CATALOG_INFO.hCatAdmin
+    # 只在 NTDDI_VERSION >= NTDDI_WIN8 时才可见，不声明会编译失败（上游 MSVC 用最新 SDK 不会暴露）。
+    target_compile_options(${target} PRIVATE -Wall -Wextra -D_WIN32_WINNT=0x0A00)
     target_link_options(${target} PRIVATE -municode -static)
   endif()
 endforeach()
