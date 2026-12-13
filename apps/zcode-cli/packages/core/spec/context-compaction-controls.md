@@ -234,9 +234,9 @@ adapters 侧共三处必须同时改，缺一处就是**静默失效**（schema 
 2. **唯一一张卡片**（`SettingsGroupCard`），内部按下面的顺序放行（`SettingsRow` + 分割线）。**不再拆成多张单行卡片**：这些控件同属"上下文压缩"一个话题，多张卡片只会多出容器边框，属于无谓的视觉噪音（Steve Krug：不要让用户费脑子）。
    1. **安全余量**（`data-testid="compaction-buffer-tokens-input"`）
       - 标题 `安全余量`（key `settings.contextCompaction.buffer.label`）。
-      - 控件：数字输入（`Input`，`type="number"`，`inputMode="numeric"`，`min=1`，`max=100`，`step=1`，右对齐、宽 `w-20`）+ 后缀 `K`；右侧附「恢复默认」文字按钮（key `...buffer.reset`，已在默认态时禁用），点击写 `null`。输入为空 = `null`（不覆盖）。
+      - 控件：数字输入（`Input`，`type="number"`，`inputMode="numeric"`，`min=1`，`max=100`，`step=1`，右对齐、宽 `w-20`）+ 后缀 `K`；右侧附「恢复默认」文字按钮（key `...buffer.reset`，已在默认态时禁用），点击写 `null`。输入为空 = `null`（不覆盖），且空时用 `placeholder` 显示默认余量 `13`（`DEFAULT_COMPACTION_BUFFER_TOKENS / 1000`，灰字提示，不进入草稿、不随提交落库）——默认值必须看得见，不能靠读代码或反推阈值才知道是 13K。
       - 输入单位是**千 tokens**，落库是 tokens（K × 1000）：`1` → 1000，`100` → 100000。
-      - 行内只读信息（key `...buffer.info`）：`当前模型：窗口 {window}K → 阈值 {threshold}K（约 {percent}%）`——窗口与阈值按 core 同款公式算出（`窗口 − min(maxOutputTokens, 21000) − 余量`），百分比是反算值。取不到模型窗口时只显示 `自动`（key `...buffer.infoUnknown`），不编数字。
+      - 行内只读信息（key `...buffer.info`）：`当前模型：窗口 {window}K → 阈值 {threshold}K（约 {percent}%）`——窗口与阈值按 core 同款公式算出（`窗口 − min(maxOutputTokens, 21000) − 余量`），百分比是反算值。取不到模型窗口时显示 `自动（默认余量 {defaultBufferK}K）`（key `...buffer.infoUnknown`），`defaultBufferK` 同样取自 `DEFAULT_COMPACTION_BUFFER_TOKENS / 1000`，不在文案里写死数字；该文案说的是代码默认值，CLI 文件另行设过 `compact.bufferTokens` 时以文件值为准（§1.1），但设置页只展示代码默认。
       - 交互：失焦或回车提交；非法值（<1 / >100 / 非整数）不提交并在行内显示 key `settings.contextCompaction.bufferInvalid`（zh:「请输入 1–100 之间的整数（单位：千 tokens）。」）。
    2. **局部压缩**
       - `Switch`：`局部压缩`，副标题 `清理较早的工具结果正文，只保留最近若干条，降低上下文占用。`

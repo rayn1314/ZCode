@@ -4268,7 +4268,7 @@ const enUS: Record<string, string> = {
   "settings.contextCompaction.buffer.label": "Safety margin",
   "settings.contextCompaction.buffer.info":
     "Current model: window {window}K → threshold {threshold}K (about {percent}%)",
-  "settings.contextCompaction.buffer.infoUnknown": "Automatic",
+  "settings.contextCompaction.buffer.infoUnknown": "Automatic (default margin {defaultBufferK}K)",
   "settings.contextCompaction.buffer.reset": "Reset to default",
   "settings.contextCompaction.bufferInvalid":
     "Enter an integer between 1 and 100 (in thousands of tokens).",

@@ -5,12 +5,23 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
+  DEFAULT_COMPACTION_BUFFER_TOKENS,
   parseBufferTokensInput,
   parseKeepRecentToolResultsInput,
   parsePostTurnThresholdOffsetTokensInput,
   resolveAutoThresholdTokens,
   resolveThresholdPercent,
 } from "../src/lib/contextCompactionSettings.js";
+
+test("默认安全余量就是设置页自动态的口径：13000 tokens，且占位符按千 tokens 换算为 13", () => {
+  assert.equal(DEFAULT_COMPACTION_BUFFER_TOKENS, 13_000);
+  assert.equal(DEFAULT_COMPACTION_BUFFER_TOKENS / 1_000, 13);
+  // 自动态的阈值只能由这个默认值算出，不能另写一份 13000。
+  assert.equal(
+    resolveAutoThresholdTokens(200_000, null),
+    200_000 - 21_000 - DEFAULT_COMPACTION_BUFFER_TOKENS,
+  );
+});
 
 test("安全余量输入：空串表示「不覆盖」，1–100 千 tokens 为显式余量", () => {
   assert.deepEqual(parseBufferTokensInput(""), { kind: "auto" });
@@ -67,7 +78,7 @@ test("自动阈值与 core 的公式口径一致（200K 窗口 166K ≈ 83%）",
   assert.equal(resolveAutoThresholdTokens(200_000, 20_000), 159_000);
 });
 
-test("拿不到模型窗口时返回 null，UI 只显示「自动」而不编数字", () => {
+test("拿不到模型窗口时返回 null，UI 显示自动态文案（含默认余量）而不编阈值", () => {
   for (const window of [undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
     assert.equal(resolveAutoThresholdTokens(window, null), null, `应返回 null：${String(window)}`);
     assert.equal(resolveThresholdPercent(window, 166_000), null, `应返回 null：${String(window)}`);

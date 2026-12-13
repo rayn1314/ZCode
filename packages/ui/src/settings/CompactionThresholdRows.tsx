@@ -9,6 +9,7 @@ import {
   COMPACTION_BUFFER_INPUT_K_MIN,
   COMPACTION_KEEP_RECENT_TOOL_RESULTS_MAX,
   COMPACTION_KEEP_RECENT_TOOL_RESULTS_MIN,
+  DEFAULT_COMPACTION_BUFFER_TOKENS,
   formatTokensAsThousandsDraft,
   parseBufferTokensInput,
   parseKeepRecentToolResultsInput,
@@ -74,7 +75,10 @@ export function BufferTokensRow({
         <>
           <div className="text-ui-base text-foreground-subtle">
             {contextWindow === undefined || thresholdTokens === null
-              ? intl.formatMessage({ id: "settings.contextCompaction.buffer.infoUnknown" })
+              ? intl.formatMessage(
+                  { id: "settings.contextCompaction.buffer.infoUnknown" },
+                  { defaultBufferK: DEFAULT_COMPACTION_BUFFER_TOKENS / 1_000 },
+                )
               : intl.formatMessage(
                   { id: "settings.contextCompaction.buffer.info" },
                   {
@@ -105,6 +109,7 @@ export function BufferTokensRow({
               aria-invalid={invalid}
               aria-label={intl.formatMessage({ id: "settings.contextCompaction.buffer.label" })}
               data-testid="compaction-buffer-tokens-input"
+              placeholder={String(DEFAULT_COMPACTION_BUFFER_TOKENS / 1_000)}
               onChange={(event) => setDraft(event.target.value)}
               onBlur={commit}
               onKeyDown={(event) => {

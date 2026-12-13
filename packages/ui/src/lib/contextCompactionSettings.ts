@@ -12,7 +12,12 @@ import type { ModelSelectionView } from "@zcode/services";
  * 用户调的是**安全余量**（tokens），百分比只是反算出来的只读展示值。
  */
 const AUTOCOMPACT_OUTPUT_RESERVE_CAP_TOKENS = 21_000;
-const AUTOCOMPACT_BUFFER_TOKENS = 13_000;
+/**
+ * 自动压缩的默认安全余量，与 core `AUTOCOMPACT_BUFFER_TOKENS` 同值。
+ * 导出给设置页展示：自动态只能靠常数告诉用户「默认留多少」，靠阈值反推在 CLI 文件改过
+ * `compact.bufferTokens` 时会算错。
+ */
+export const DEFAULT_COMPACTION_BUFFER_TOKENS = 13_000;
 
 export const COMPACTION_BUFFER_INPUT_K_MIN = 1;
 export const COMPACTION_BUFFER_INPUT_K_MAX = 100;
@@ -110,7 +115,7 @@ export function resolveAutoThresholdTokens(
   const buffer =
     bufferTokens !== null && Number.isFinite(bufferTokens) && bufferTokens > 0
       ? bufferTokens
-      : AUTOCOMPACT_BUFFER_TOKENS;
+      : DEFAULT_COMPACTION_BUFFER_TOKENS;
   return Math.max(0, effectiveContextWindow - buffer);
 }
 

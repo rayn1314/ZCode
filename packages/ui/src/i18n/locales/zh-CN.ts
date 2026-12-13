@@ -3976,7 +3976,7 @@ const zhCN: Record<string, string> = {
   "settings.contextCompaction.buffer.label": "安全余量",
   "settings.contextCompaction.buffer.info":
     "当前模型：窗口 {window}K → 阈值 {threshold}K（约 {percent}%）",
-  "settings.contextCompaction.buffer.infoUnknown": "自动",
+  "settings.contextCompaction.buffer.infoUnknown": "自动（默认余量 {defaultBufferK}K）",
   "settings.contextCompaction.buffer.reset": "恢复默认",
   "settings.contextCompaction.bufferInvalid": "请输入 1–100 之间的整数（单位：千 tokens）。",
   "settings.contextCompaction.keepRecentInvalid": "请输入 1–50 之间的整数。",
