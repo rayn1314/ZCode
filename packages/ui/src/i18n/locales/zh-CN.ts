@@ -3390,9 +3390,7 @@ const zhCN: Record<string, string> = {
   "settings.source.hideProjectDeviceNames": "隐藏项目行设备名",
   "settings.source.hideProjectDeviceNamesDescription":
     "在任务列表的项目行中隐藏远程设备名，悬停仍可查看。",
-  "settings.source.startupAutoReconnect": "启动时自动重连",
-  "settings.source.startupAutoReconnectDescription":
-    "启动时自动重连最近 7 天内在线过的设备。修改在下次启动时生效。",
+  "settings.source.deviceStartupAutoReconnect": "启动时自动重连此设备",
   "settings.source.updateAvailableVersion": "可更新到 v{version}",
   "settings.source.error.source-server-remove-callback-missing":
     "无法移除设备：桌面连接清理未就绪。",

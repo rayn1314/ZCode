@@ -1,7 +1,11 @@
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createServer } from "node:net";
-import { buildRemoteHostWorkspaceIdentity, ServiceChannels } from "@zcode/shared";
+import {
+  buildRemoteHostWorkspaceIdentity,
+  parseRemoteWorkspaceIdentity,
+  ServiceChannels,
+} from "@zcode/shared";
 import type { RemoteProjectDirectory } from "@zcode/services";
 import { callHandoffHost, installHandoffRpcProbe } from "#e2e/helpers/remote-project-handoff-probe";
 import {
@@ -11,7 +15,12 @@ import {
   TID_SETTINGS_SECTION_NAV,
   testId,
 } from "@zcode/shared/test-ids";
-import { clearAppData, clickTestIdByDom, waitForWorkspaceApp } from "#e2e/helpers/desktop-app";
+import {
+  clearAppData,
+  clickTestIdByDom,
+  readSettings,
+  waitForWorkspaceApp,
+} from "#e2e/helpers/desktop-app";
 import { prepareV4ConversationE2E } from "#e2e/helpers/v4-conversation";
 import { selectTaskOrganizeMode } from "#e2e/helpers/workspace-agent-warmup";
 import {
@@ -230,6 +239,20 @@ describe(`${CASE_MARKER}: 设置设备列表与未完成连接`, () => {
     expect(menuTexts[1]).toContain("断开");
     expect(menuTexts[1]).toContain("远端任务会继续运行");
     expect(await $("[data-device-info]").getText()).toContain("设备 ID");
+    // 逐设备启动重连开关：默认参与，手动关掉后写入设置且菜单勾选态同步。
+    const reconnectToggle = $("[data-device-startup-reconnect]");
+    await reconnectToggle.waitForDisplayed();
+    expect(await reconnectToggle.getAttribute("aria-checked")).toBe("true");
+    await reconnectToggle.click();
+    await browser.waitUntil(
+      async () =>
+        (await $("[data-device-startup-reconnect]").getAttribute("aria-checked")) === "false",
+      { timeout: 10_000, timeoutMsg: `${CASE_MARKER}: 逐设备启动重连开关没有切换到关闭` },
+    );
+    const sourceId = parseRemoteWorkspaceIdentity(identity)?.sourceServerId;
+    if (!sourceId) throw new Error(`${CASE_MARKER}: 缺少 Source 身份`);
+    const afterToggle = await readSettings();
+    expect(afterToggle.remoteStartupAutoReconnectBySourceServerId?.[sourceId]).toBe(false);
     await browser.keys("Escape");
     await $("[data-device-info]").waitForDisplayed({ reverse: true });
     // 最近日志收在展开区页脚；短密码不能把固定文案按子串遮蔽（曾出现 "[redacted]ice"）。

@@ -3632,9 +3632,7 @@ const ptBR: Record<string, string> = {
   "settings.source.hideProjectDeviceNames": "Ocultar nomes de dispositivos nas linhas de projeto",
   "settings.source.hideProjectDeviceNamesDescription":
     "Oculta os nomes de dispositivos remotos nas linhas de projeto da lista de tarefas. Passe o cursor para vê-los.",
-  "settings.source.startupAutoReconnect": "Reconectar automaticamente ao iniciar",
-  "settings.source.startupAutoReconnectDescription":
-    "Reconecta ao iniciar os dispositivos que estiveram online nos últimos 7 dias. As alterações entram em vigor na próxima inicialização.",
+  "settings.source.deviceStartupAutoReconnect": "Reconectar este dispositivo ao iniciar",
   "settings.source.updateAvailableVersion": "Atualizar para v{version}",
   "settings.source.error.source-server-remove-callback-missing":
     "Não é possível remover o dispositivo porque a limpeza de conexões do desktop não está pronta.",

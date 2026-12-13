@@ -3595,10 +3595,8 @@ const idID: Record<string, string> = {
   "settings.source.hideProjectDeviceNames": "Sembunyikan nama perangkat di baris proyek",
   "settings.source.hideProjectDeviceNamesDescription":
     "Sembunyikan nama perangkat jarak jauh di baris proyek pada daftar tugas. Arahkan penunjuk ke baris untuk melihat namanya.",
-  "settings.source.startupAutoReconnect":
-    "Sambungkan kembali secara otomatis saat aplikasi dimulai",
-  "settings.source.startupAutoReconnectDescription":
-    "Saat aplikasi dimulai, perangkat yang terdeteksi online dalam 7 hari terakhir akan dihubungkan kembali. Perubahan berlaku saat aplikasi dimulai lagi.",
+  "settings.source.deviceStartupAutoReconnect":
+    "Sambungkan kembali perangkat ini saat aplikasi dimulai",
   "settings.source.updateAvailableVersion": "Perbarui ke v{version}",
   "settings.source.error.source-server-remove-callback-missing":
     "Perangkat tidak dapat dihapus karena pembersihan koneksi desktop belum siap.",

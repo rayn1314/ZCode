@@ -3486,9 +3486,7 @@ const hiIN: Record<string, string> = {
   "settings.source.hideProjectDeviceNames": "प्रोजेक्ट की पंक्तियों में डिवाइस के नाम छिपाएँ",
   "settings.source.hideProjectDeviceNamesDescription":
     "टास्क सूची में प्रोजेक्ट की पंक्तियों से रिमोट डिवाइस के नाम छिपाएँ। नाम देखने के लिए पंक्ति पर कर्सर रखें।",
-  "settings.source.startupAutoReconnect": "स्टार्टअप पर अपने आप दोबारा कनेक्ट करें",
-  "settings.source.startupAutoReconnectDescription":
-    "स्टार्टअप पर उन डिवाइस से अपने आप दोबारा कनेक्ट होता है जो पिछले 7 दिनों में ऑनलाइन दिखे थे। बदलाव अगले स्टार्टअप पर लागू होंगे।",
+  "settings.source.deviceStartupAutoReconnect": "इस डिवाइस से स्टार्टअप पर दोबारा कनेक्ट करें",
   "settings.source.updateAvailableVersion": "v{version} पर अपडेट करें",
   "settings.source.error.source-server-remove-callback-missing":
     "डिवाइस हटाया नहीं जा सकता क्योंकि डेस्कटॉप कनेक्शन साफ़ करने की प्रक्रिया अभी तैयार नहीं है।",

@@ -141,6 +141,7 @@
   "packages/desktop/test/sharpComputerUseRequirement.test.ts",
   "packages/desktop/test/signWindowsHook.test.ts",
   "packages/desktop/test/sourceServerCloneSuspect.test.ts",
+  "packages/desktop/test/sourceServerStartupReconnect.test.ts",
   "packages/desktop/test/sourceServerReleaseFaults.test.ts",
   "packages/desktop/test/sourceServerUpdateDisconnectFixture.test.ts",
   "packages/desktop/test/sourceServerUpdateFixture.test.ts",

@@ -3654,9 +3654,7 @@ const enUS: Record<string, string> = {
   "settings.source.hideProjectDeviceNames": "Hide device names in project rows",
   "settings.source.hideProjectDeviceNamesDescription":
     "Hide remote device names in task list project rows. Hover to view them.",
-  "settings.source.startupAutoReconnect": "Reconnect automatically at startup",
-  "settings.source.startupAutoReconnectDescription":
-    "Reconnects devices seen online in the last 7 days at startup. Changes take effect on the next startup.",
+  "settings.source.deviceStartupAutoReconnect": "Reconnect this device at startup",
   "settings.source.updateAvailableVersion": "Update to v{version}",
   "settings.source.error.source-server-remove-callback-missing":
     "The device cannot be removed because desktop connection cleanup is not ready.",

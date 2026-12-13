@@ -3663,9 +3663,7 @@ const esES: Record<string, string> = {
     "Ocultar nombres de dispositivo en las filas de proyecto",
   "settings.source.hideProjectDeviceNamesDescription":
     "Oculta los nombres de dispositivos remotos en las filas de proyecto de la lista de tareas. Pasa el cursor para verlos.",
-  "settings.source.startupAutoReconnect": "Reconectar automáticamente al iniciar",
-  "settings.source.startupAutoReconnectDescription":
-    "Al iniciar, reconecta los dispositivos que estuvieron en línea en los últimos 7 días. Los cambios se aplicarán en el próximo inicio.",
+  "settings.source.deviceStartupAutoReconnect": "Reconectar este dispositivo al iniciar",
   "settings.source.updateAvailableVersion": "Actualizar a v{version}",
   "settings.source.error.source-server-remove-callback-missing":
     "No se puede quitar el dispositivo porque la limpieza de conexiones del escritorio no está lista.",

@@ -4797,6 +4797,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
             (await services.get(IRemoteProjectService).readDirectory()).hosts.filter(
               (host) => host.kind === "server",
             ),
+          deviceIdForCandidate: (host) => host.id,
           reconnect: (hosts) =>
             Promise.all(
               hosts.map(async (host) => {
@@ -4828,6 +4829,9 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
               },
               reconnect: (candidates) =>
                 sourceServerConnectionManager!.reconnectOnStartup(candidates),
+              deviceIdForCandidate: (candidate) =>
+                candidate.profile.sourceServerId ??
+                remoteProjectHostIdForProfile(candidate.profile),
             }),
           )
           .then((results) => {

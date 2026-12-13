@@ -3612,9 +3612,7 @@ const trTR: Record<string, string> = {
   "settings.source.hideProjectDeviceNames": "Proje satırlarında cihaz adlarını gizle",
   "settings.source.hideProjectDeviceNamesDescription":
     "Görev listesindeki proje satırlarında uzak cihaz adlarını gizler. Adları görmek için imleci satırın üzerine getirin.",
-  "settings.source.startupAutoReconnect": "Başlangıçta otomatik olarak yeniden bağlan",
-  "settings.source.startupAutoReconnectDescription":
-    "Başlangıçta, son 7 gün içinde çevrimiçi görülen cihazlara yeniden bağlanır. Değişiklikler bir sonraki başlatmada geçerli olur.",
+  "settings.source.deviceStartupAutoReconnect": "Bu cihaza başlangıçta yeniden bağlan",
   "settings.source.updateAvailableVersion": "v{version} sürümüne güncelle",
   "settings.source.error.source-server-remove-callback-missing":
     "Masaüstü bağlantılarını temizleme işlemi henüz hazır olmadığı için cihaz kaldırılamıyor.",

@@ -3194,9 +3194,7 @@ const jaJP: Record<string, string> = {
   "settings.source.hideProjectDeviceNames": "プロジェクト行のデバイス名を非表示",
   "settings.source.hideProjectDeviceNamesDescription":
     "タスク一覧のプロジェクト行でリモートデバイス名を非表示にします。ホバーすると表示されます。",
-  "settings.source.startupAutoReconnect": "起動時に自動で再接続",
-  "settings.source.startupAutoReconnectDescription":
-    "過去 7 日以内にオンラインだったデバイスに起動時に再接続します。変更は次回の起動時に反映されます。",
+  "settings.source.deviceStartupAutoReconnect": "このデバイスに起動時に再接続する",
   "settings.source.updateAvailableVersion": "v{version}に更新",
   "settings.source.error.source-server-remove-callback-missing":
     "デスクトップの接続クリーンアップの準備ができていないため、デバイスを削除できません。",

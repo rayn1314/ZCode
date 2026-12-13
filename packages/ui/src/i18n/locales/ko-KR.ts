@@ -3104,9 +3104,7 @@ const koKR: Record<string, string> = {
   "settings.source.hideProjectDeviceNames": "프로젝트 행에서 기기 이름 숨기기",
   "settings.source.hideProjectDeviceNamesDescription":
     "작업 목록의 프로젝트 행에서 원격 기기 이름을 숨깁니다. 마우스를 올리면 볼 수 있습니다.",
-  "settings.source.startupAutoReconnect": "시작 시 자동으로 다시 연결",
-  "settings.source.startupAutoReconnectDescription":
-    "최근 7일 이내에 온라인이었던 기기를 시작 시 다시 연결합니다. 변경 사항은 다음 시작 시 적용됩니다.",
+  "settings.source.deviceStartupAutoReconnect": "시작 시 이 기기에 다시 연결",
   "settings.source.updateAvailableVersion": "v{version}(으)로 업데이트",
   "settings.source.error.source-server-remove-callback-missing":
     "데스크톱 연결 정리가 준비되지 않아 기기를 제거할 수 없습니다.",

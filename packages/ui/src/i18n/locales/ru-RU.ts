@@ -3166,9 +3166,7 @@ const ruRU: Record<string, string> = {
   "settings.source.hideProjectDeviceNames": "Скрывать имена устройств в строках проектов",
   "settings.source.hideProjectDeviceNamesDescription":
     "Скрывать имена удалённых устройств в строках проектов списка задач. Наведите курсор, чтобы увидеть.",
-  "settings.source.startupAutoReconnect": "Автоматически переподключаться при запуске",
-  "settings.source.startupAutoReconnectDescription":
-    "При запуске переподключает устройства, бывшие в сети за последние 7 дней. Изменения вступят в силу при следующем запуске.",
+  "settings.source.deviceStartupAutoReconnect": "Переподключаться к этому устройству при запуске",
   "settings.source.updateAvailableVersion": "Обновить до v{version}",
   "settings.source.error.source-server-remove-callback-missing":
     "Устройство нельзя удалить: очистка подключений приложения не готова.",

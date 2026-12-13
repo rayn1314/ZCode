@@ -99,6 +99,7 @@ import {
 } from "@/lib/sourceServerUpdateAction.js";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -268,7 +269,7 @@ export function SourceServerManagementPanel({
   /** 有已打开 workspace tab 的设备 id 集合；「新任务」仅对这些设备渲染。 */
   settings?: Pick<
     AppSettings,
-    "remoteStartupAutoReconnectEnabled" | "remoteConversationWorkspaceBySourceServerId"
+    "remoteStartupAutoReconnectBySourceServerId" | "remoteConversationWorkspaceBySourceServerId"
   > | null;
   onUpdateSettings?: (patch: Partial<AppSettings>) => Promise<unknown> | void;
   hideProjectDeviceNames?: boolean;
@@ -279,12 +280,12 @@ export function SourceServerManagementPanel({
   const confirmDialog = useConfirmDialog();
   const platform = useOptionalPlatform();
   const deferredUpdates = useDeferredSourceServerUpdates();
-  const [startupAutoReconnect, setStartupAutoReconnect] = useState(
-    settings?.remoteStartupAutoReconnectEnabled ?? true,
+  const [startupReconnectByDevice, setStartupReconnectByDevice] = useState<Record<string, boolean>>(
+    settings?.remoteStartupAutoReconnectBySourceServerId ?? {},
   );
   useEffect(() => {
-    setStartupAutoReconnect(settings?.remoteStartupAutoReconnectEnabled ?? true);
-  }, [settings?.remoteStartupAutoReconnectEnabled]);
+    setStartupReconnectByDevice(settings?.remoteStartupAutoReconnectBySourceServerId ?? {});
+  }, [settings?.remoteStartupAutoReconnectBySourceServerId]);
   const [editingConnection, setEditingConnection] = useState<{
     profile: ConnectionProfile;
     server?: SourceServerRecord;
@@ -426,6 +427,23 @@ export function SourceServerManagementPanel({
       }
     },
     [applySnapshot, refreshSnapshot, intl, hasBusyScope],
+  );
+
+  const toggleStartupReconnect = useCallback(
+    (sourceServerId: string, enabled: boolean) => {
+      const previous = startupReconnectByDevice;
+      const next = { ...previous, [sourceServerId]: enabled };
+      setStartupReconnectByDevice(next);
+      void run(`startup-reconnect:${sourceServerId}`, async () => {
+        try {
+          await onUpdateSettings?.({ remoteStartupAutoReconnectBySourceServerId: next });
+        } catch (cause) {
+          setStartupReconnectByDevice(previous);
+          throw cause;
+        }
+      });
+    },
+    [onUpdateSettings, run, startupReconnectByDevice],
   );
 
   /** 设备操作失败提示；凭据不可静默取得时与内联错误共用补充凭据文案，不提供无内容的详情。 */
@@ -668,7 +686,7 @@ export function SourceServerManagementPanel({
               description: getRemoteServiceLifecycleDescription({
                 action,
                 runningTasks,
-                startupAutoReconnect,
+                startupAutoReconnect: startupReconnectByDevice[server.sourceServerId] !== false,
                 formatMessage: (id) => intl.formatMessage({ id }),
               }),
               confirmLabel: intl.formatMessage({ id: copy.label }),
@@ -704,7 +722,7 @@ export function SourceServerManagementPanel({
         [`source:${server.sourceServerId}`],
       );
     },
-    [confirmDialog, intl, management, run, showOperationFailureToast, startupAutoReconnect],
+    [confirmDialog, intl, management, run, showOperationFailureToast, startupReconnectByDevice],
   );
 
   /**
@@ -1477,6 +1495,27 @@ export function SourceServerManagementPanel({
                           align="end"
                           className="w-max min-w-64 [&_[data-slot=dropdown-menu-item]]:whitespace-nowrap"
                         >
+                          <DropdownMenuCheckboxItem
+                            data-device-startup-reconnect
+                            className="whitespace-nowrap"
+                            checked={startupReconnectByDevice[server.sourceServerId] !== false}
+                            disabled={
+                              !onUpdateSettings ||
+                              busyOperations.has(`startup-reconnect:${server.sourceServerId}`)
+                            }
+                            aria-busy={busyOperations.has(
+                              `startup-reconnect:${server.sourceServerId}`,
+                            )}
+                            onSelect={(event) => event.preventDefault()}
+                            onCheckedChange={(checked) =>
+                              toggleStartupReconnect(server.sourceServerId, checked)
+                            }
+                          >
+                            {intl.formatMessage({
+                              id: "settings.source.deviceStartupAutoReconnect",
+                            })}
+                          </DropdownMenuCheckboxItem>
+                          <DropdownMenuSeparator />
                           {/* RDUX-13：编辑与已连接设备的断开从行上移入菜单，断开仍不弹确认。 */}
                           {displayedProfile ? (
                             <DropdownMenuItem
@@ -2297,40 +2336,6 @@ export function SourceServerManagementPanel({
                 disabled={!onHideProjectDeviceNamesChange}
                 onCheckedChange={onHideProjectDeviceNamesChange}
                 aria-label={intl.formatMessage({ id: "settings.source.hideProjectDeviceNames" })}
-              />
-            </div>
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-ui-base text-foreground">
-                  {intl.formatMessage({
-                    id: "settings.source.startupAutoReconnect",
-                  })}
-                </p>
-                <p className="text-ui-sm text-remote-foreground-muted">
-                  {intl.formatMessage({
-                    id: "settings.source.startupAutoReconnectDescription",
-                  })}
-                </p>
-              </div>
-              <Switch
-                checked={startupAutoReconnect}
-                disabled={busyOperations.has("startup-reconnect") || !onUpdateSettings}
-                aria-busy={busyOperations.has("startup-reconnect")}
-                onCheckedChange={(checked) => {
-                  const previous = startupAutoReconnect;
-                  setStartupAutoReconnect(checked);
-                  void run("startup-reconnect", async () => {
-                    try {
-                      await onUpdateSettings?.({ remoteStartupAutoReconnectEnabled: checked });
-                    } catch (cause) {
-                      setStartupAutoReconnect(previous);
-                      throw cause;
-                    }
-                  });
-                }}
-                aria-label={intl.formatMessage({
-                  id: "settings.source.startupAutoReconnect",
-                })}
               />
             </div>
           </div>

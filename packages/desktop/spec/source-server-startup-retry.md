@@ -75,5 +75,5 @@
 - 仅覆盖 `SourceServerConnectionManager.reconnectOnStartup` 候选（ssh / wsl / docker）；
   index.ts 中 URL Server（`kind === "server"`）的启动批次走 `IRemoteProjectService.connectHost`
   链路，不在本 spec 范围。
-- `remoteStartupAutoReconnectEnabled === false` 的门禁不变（`runStartupReconnectBatch` 整批跳过，
-  补试随批次不存在）。
+- 参与补试的候选先经逐设备手动开关过滤（见 `source-server-startup-reconnect-per-device.md`）：
+  被用户在该设备上关掉启动重连时，整批不枚举该候选，补试随批次不存在。
