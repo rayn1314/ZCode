@@ -269,7 +269,9 @@ export function SourceServerManagementPanel({
   /** 有已打开 workspace tab 的设备 id 集合；「新任务」仅对这些设备渲染。 */
   settings?: Pick<
     AppSettings,
-    "remoteStartupAutoReconnectBySourceServerId" | "remoteConversationWorkspaceBySourceServerId"
+    | "remoteStartupAutoReconnectEnabled"
+    | "remoteStartupAutoReconnectBySourceServerId"
+    | "remoteConversationWorkspaceBySourceServerId"
   > | null;
   onUpdateSettings?: (patch: Partial<AppSettings>) => Promise<unknown> | void;
   hideProjectDeviceNames?: boolean;
@@ -286,6 +288,13 @@ export function SourceServerManagementPanel({
   useEffect(() => {
     setStartupReconnectByDevice(settings?.remoteStartupAutoReconnectBySourceServerId ?? {});
   }, [settings?.remoteStartupAutoReconnectBySourceServerId]);
+  // 旧全局开关显式关闭时继承为逐设备默认关闭；新写入的逐设备值始终优先。
+  const isStartupReconnectEnabled = useCallback(
+    (sourceServerId: string) =>
+      startupReconnectByDevice[sourceServerId] ??
+      settings?.remoteStartupAutoReconnectEnabled !== false,
+    [startupReconnectByDevice, settings?.remoteStartupAutoReconnectEnabled],
+  );
   const [editingConnection, setEditingConnection] = useState<{
     profile: ConnectionProfile;
     server?: SourceServerRecord;
@@ -686,7 +695,7 @@ export function SourceServerManagementPanel({
               description: getRemoteServiceLifecycleDescription({
                 action,
                 runningTasks,
-                startupAutoReconnect: startupReconnectByDevice[server.sourceServerId] !== false,
+                startupAutoReconnect: isStartupReconnectEnabled(server.sourceServerId),
                 formatMessage: (id) => intl.formatMessage({ id }),
               }),
               confirmLabel: intl.formatMessage({ id: copy.label }),
@@ -722,7 +731,7 @@ export function SourceServerManagementPanel({
         [`source:${server.sourceServerId}`],
       );
     },
-    [confirmDialog, intl, management, run, showOperationFailureToast, startupReconnectByDevice],
+    [confirmDialog, intl, management, run, showOperationFailureToast, isStartupReconnectEnabled],
   );
 
   /**
@@ -1498,7 +1507,7 @@ export function SourceServerManagementPanel({
                           <DropdownMenuCheckboxItem
                             data-device-startup-reconnect
                             className="whitespace-nowrap"
-                            checked={startupReconnectByDevice[server.sourceServerId] !== false}
+                            checked={isStartupReconnectEnabled(server.sourceServerId)}
                             disabled={
                               !onUpdateSettings ||
                               busyOperations.has(`startup-reconnect:${server.sourceServerId}`)

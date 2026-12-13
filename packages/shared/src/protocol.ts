@@ -453,9 +453,9 @@ export interface AppSettings {
   connectionProfiles?: import("./source-server/contracts.js").ConnectionProfile[];
   /** R3 workspace 打开历史；连接线路与 workspace 实体分离。 */
   sourceServerWorkspaceHistory?: import("./source-server/contracts.js").SourceServerWorkspaceHistoryEntry[];
-  /** 已废弃：旧全局启动重连开关，仅保留兼容读取，不再参与行为判定。 */
+  /** 已废弃：仅作逐设备未设置时的默认值来源，UI 不再提供该开关。 */
   remoteStartupAutoReconnectEnabled?: boolean;
-  /** 逐设备手动开关：显式为 false 的设备不参与启动静默重连，缺失或 true 沿用既有行为。 */
+  /** 逐设备手动开关：显式值优先；缺失时继承旧全局开关（默认参与启动静默重连）。 */
   remoteStartupAutoReconnectBySourceServerId?: Record<string, boolean>;
   sourceServerDirectoryMigrationVersion?: 1;
   /** 旧客户端只接受 2；保留回滚兼容，新介绍不使用该字段判断已读。 */
