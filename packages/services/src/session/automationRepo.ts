@@ -31,7 +31,10 @@ import {
   type ZCodeAutomationUpdateParams,
 } from "@zcode/shared";
 import { getTasksIndexDatabasePath } from "#src/paths.js";
+import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import { runTasksDatabaseMigrations } from "#src/session/tasksDatabase/migrations.js";
+
+const logger = createServiceLogger("automation-repo");
 
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
@@ -332,6 +335,83 @@ export class AutomationRepo {
     if (isTasksStoragePrepared(path, this.db)) return;
     if (!isTasksStorageMigrated(path, this.db))
       this.migrationBackupSkipped = (await runTasksDatabaseMigrations(this.db, path)).backupSkipped;
+    // 存量收口：已躺成 completed 的一次性任务在每次真实初始化后扫一次（亦是终态轮询兜底路径）。
+    // 放在 prepared 检查之后是因为 prepared 早退代表启动准备流程刚走完清理通道，此处清更不重复；
+    // 清理失败仅 warn——存量行留待下次初始化重试，绝不能挡住启动。
+    try {
+      const cleaned = this.cleanupCompletedOneShotSync();
+      if (cleaned > 0) {
+        logger.info(undefined, `初始化清理已完成的一次性定时任务 count=${cleaned}`);
+      }
+    } catch (error) {
+      logger.warn(undefined, "初始化清理已完成的一次性定时任务失败（留待下次初始化重试）", error);
+    }
+  }
+
+  /**
+   * 自动清理已完成的一次性任务：以「completed 且 isOneShotAutomation」为唯一谓词，
+   * 同行删 automations 后同事务删其全部 automation_runs，释放 20 名额的计数。
+   * 循环任务因 end_at 转 completed、有限次（maxRuns>1）虽跑完、failed/paused/active 一律保留。
+   *
+   * 触发时机由调用方负责：必须在本行真正终态收口之后。派发瞬间（markDispatched 当刻 turn 还在跑）
+   * 调用会让后续 markRunOutcome/listRuns/宿主回写找不到行；skipAndReschedule(finalize)/claimDue end_at
+   * 两处不经 turn 的收口点由调度循环在收口后补调，存量行由 initialize 兜底扫表。
+   * 幂等 best-effort：行不存在/状态已变/并发下已被删都是正常 no-op，返回实际删除的行数。
+   */
+  async cleanupCompletedOneShot(automationId?: string): Promise<number> {
+    await this.ensureReady();
+    return this.cleanupCompletedOneShotSync(automationId);
+  }
+
+  private cleanupCompletedOneShotSync(automationId?: string): number {
+    const db = this.getDatabase();
+    // 全表谓词直接在 SQL 里收紧到完成的一次性行；isOneShotAutomation 的 SQL 展开为
+    // recurring=0 AND (max_runs IS NULL OR max_runs<=1)——与 automationCron.ts 的权威判定逐字对齐
+    // （仓储内禁止散抄一份判定口径，改口径只改 automationCron.ts 后此处同步）。
+    const deleteAutomation = db.prepare(
+      `DELETE FROM automations
+        WHERE automation_id = @id
+          AND lifecycle_status = 'completed'
+          AND recurring = 0
+          AND (max_runs IS NULL OR max_runs <= 1)`,
+    );
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      let cleaned = 0;
+      if (automationId !== undefined) {
+        // 先删主行再删 runs：主行删不到（不存在/非终态/非一次性）就一个字节都不碰它的历史；
+        // 同事务保证主键与历史同生同死，不存在「文件删了、账本还在」的半删窗口。
+        if (deleteAutomation.run({ id: automationId }).changes > 0) {
+          db.prepare(`DELETE FROM automation_runs WHERE automation_id = @id`).run({
+            id: automationId,
+          });
+          cleaned += 1;
+        }
+      } else {
+        const ids = db
+          .prepare(
+            `SELECT automation_id FROM automations
+             WHERE lifecycle_status = 'completed'
+               AND recurring = 0
+               AND (max_runs IS NULL OR max_runs <= 1)`,
+          )
+          .all() as Array<{ automation_id: string }>;
+        for (const { automation_id } of ids) {
+          // 每行仍过 deleteAutomation 的完整谓词：选行与删行之间状态可能已变，删不到就跳过。
+          if (deleteAutomation.run({ id: automation_id }).changes > 0) {
+            db.prepare(`DELETE FROM automation_runs WHERE automation_id = @id`).run({
+              id: automation_id,
+            });
+            cleaned += 1;
+          }
+        }
+      }
+      db.exec("COMMIT");
+      return cleaned;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   private getDatabase(): DatabaseSyncInstance {

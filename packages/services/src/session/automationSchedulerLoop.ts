@@ -4,6 +4,7 @@
 // 不碰 UI 与 agent runtime，也不预设派发链是「desktop → main → host」还是「云机进程内直连」。
 // 契约与不变量见 packages/services/spec/automation-scheduler-loop.md。
 import { computeAutomationNextRunAt, isOneShotAutomation } from "./automationCron.js";
+import { cleanupCompletedOneShotBestEffort } from "./automationRunLifecycle.js";
 import type { AutomationRepo } from "./automationRepo.js";
 import type { OffPeakTaskRepo } from "./offPeakTaskRepo.js";
 import type { AutomationDispatchEntitlement } from "./automationModelSelection.js";
@@ -106,6 +107,7 @@ type AutomationLoopRepo = Pick<
   | "releaseClaim"
   | "releaseManualClaim"
   | "deferDispatchUntil"
+  | "cleanupCompletedOneShot"
 >;
 
 type OffPeakLoopRepo = Pick<
@@ -405,6 +407,17 @@ export function createAutomationSchedulerLoop(
         nextRunAt,
         finalize,
       });
+      // skip finalize 是不经 turn 的真终态收口：其 skipped run 没有后续回写，收口后立即回收整行，
+      // 不必等下次 initialize/扫表（清理谓词由仓储统一守，失败只 warn）。
+      if (finalize) {
+        await cleanupCompletedOneShotBestEffort({
+          automationId: automation.automationId,
+          runId,
+          repo: deps.automationRepo,
+          logWarn: (message, error) =>
+            log("warn", error ? `${message}: ${errorMessage(error)}` : message),
+        });
+      }
       log(
         "info",
         `skip missed window automation=${automation.automationId} scheduledAt=${scheduledAt}${finalize ? " finalized=one-shot" : ""}`,
@@ -698,6 +711,10 @@ export function createAutomationSchedulerLoop(
   /** 单轮本体：顺序与拆分前的 tick 逐条一致。 */
   async function runTickOnce(): Promise<void> {
     const at = now();
+    // claimDue 内部会把 end_at 过期行转 completed，但这类行不在本轮认领返回里、也不经任何 turn 收口：
+    // 每轮 tick 后全表扫一次即时回收已终态的一次性行（胜过等下次列表/初始化）；
+    // 失败只 warn——下轮 tick 与初始化扫表都会重试。放在认领派发之后，避免刚转 completed 的行
+    // 在派发环里被当成在途对象碰到。
     const claimed = await deps.automationRepo.claimDue(at);
     for (const automation of claimed) {
       await dispatchClaimedAutomation(automation, at);
@@ -712,6 +729,11 @@ export function createAutomationSchedulerLoop(
         await dispatchClaimedOffPeakTask(offPeak, task, at);
       }
       await reportOffPeakActiveCount();
+    }
+    try {
+      await deps.automationRepo.cleanupCompletedOneShot();
+    } catch (error) {
+      log("warn", `自动清理已完成的一次性定时任务失败: ${errorMessage(error)}`);
     }
   }
 

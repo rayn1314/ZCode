@@ -16,6 +16,7 @@ export interface AutomationRunLifecycleRepo {
   }): Promise<void>;
   touchManualClaim(automationId: string, workspaceKey: string): Promise<void>;
   releaseManualClaim(automationId: string, workspaceKey: string): Promise<void>;
+  cleanupCompletedOneShot(automationId?: string): Promise<number>;
 }
 
 export interface AutomationRunLifecycleIdentity {
@@ -50,6 +51,29 @@ export function startManualClaimHeartbeat(
   return { dispose: () => clearInterval(timer) };
 }
 
+/** 已完成一次性任务的自动清理是纯回收动作：失败只记日志，永不改变终态收口结果。 */
+export async function cleanupCompletedOneShotBestEffort(
+  params: Pick<AutomationRunLifecycleIdentity, "automationId" | "runId"> & {
+    repo: Pick<AutomationRunLifecycleRepo, "cleanupCompletedOneShot">;
+    logWarn: LogWarn;
+  },
+): Promise<void> {
+  try {
+    const cleaned = await params.repo.cleanupCompletedOneShot(params.automationId);
+    if (cleaned > 0) {
+      params.logWarn(
+        `已自动清理完成的一次性定时任务 automation=${params.automationId} runId=${params.runId} count=${cleaned}`,
+        undefined,
+      );
+    }
+  } catch (error) {
+    params.logWarn(
+      `自动清理已完成的一次性定时任务失败 automation=${params.automationId} runId=${params.runId}`,
+      error,
+    );
+  }
+}
+
 export async function recordAutomationRunOutcomeBestEffort(
   params: AutomationRunLifecycleIdentity & {
     repo: AutomationRunLifecycleRepo;
@@ -66,7 +90,12 @@ export async function recordAutomationRunOutcomeBestEffort(
       `回写定时任务运行结果失败 automation=${params.automationId} runId=${params.runId}`,
       error,
     );
+    // 回写失败不触发清理：本行是否终态尚未落库，宁可留到下次收口/初始化扫表。
+    return;
   }
+  // 触发口径必须在回写成功且写入终态之后：outcome=running 不是终态，一次性任务此刻还不能删。
+  if (params.outcome === "running") return;
+  await cleanupCompletedOneShotBestEffort(params);
 }
 
 export async function releaseManualClaimBestEffort(
