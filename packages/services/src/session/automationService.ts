@@ -207,8 +207,13 @@ export class AutomationService {
         );
       }
     }
+    // 执行快照缺身份不得覆盖调用方告知的远端目标身份，否则会落成无法打开的裸路径行。
+    const mergedExecution =
+      execution && execution.workspaceIdentity === undefined && createParams.workspaceIdentity
+        ? { ...execution, workspaceIdentity: createParams.workspaceIdentity }
+        : execution;
     return this.repo.create(
-      { ...createParams, ...execution },
+      { ...createParams, ...mergedExecution },
       {
         nextRunAt: endedBeforeFirstRun ? null : nextRunAt,
         ...(endedBeforeFirstRun ? { lifecycleStatus: "completed" as const } : {}),

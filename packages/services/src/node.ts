@@ -2632,14 +2632,14 @@ export function createLocalServices(options: {
       projectId,
       ...(hostId !== ownerHostId ? { hostId } : {}),
     });
+    // Bug 原因：用 hostId !== ownerHostId 决定是否保留 identity，在 Source Server 上目标
+    // Host 就是自己，导致远端目标的行被写成裸路径、随后新建会话打不开（project.remote-project-required）。
+    // identity 只认解析结果或调用方传入的真实身份；本机项目两者都没有，不会在这里被编造。
+    const workspaceIdentity = prepared.workspaceIdentity ?? target?.workspaceIdentity;
     return {
       ...prepared,
       hostId,
-      // 本机项目不编造 identity；远端目标保留真实身份，派发按 identity 找 logical session。
-      workspaceIdentity:
-        hostId !== ownerHostId
-          ? (prepared.workspaceIdentity ?? target?.workspaceIdentity)
-          : undefined,
+      ...(workspaceIdentity ? { workspaceIdentity } : {}),
     };
   };
   let appControlService: AppControlService | undefined;

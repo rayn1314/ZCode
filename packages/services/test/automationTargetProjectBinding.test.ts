@@ -120,4 +120,40 @@ describe("automation 目标项目绑定", () => {
     expect(created.hostId).toBe("local");
     expect(created.workspaceIdentity).toBeUndefined();
   });
+
+  it("keeps the caller remote identity when the execution snapshot omits it", async () => {
+    // Source Server 的 ownerHostId 就是目标 hostId，prepareProjectExecution 可能只返回目录而不带 identity；
+    // 调用方传入的远端身份不能被 undefined 覆盖成裸路径行。
+    const repo = await createSealedRepo("zcode-automation-self-host-");
+    const service = new AutomationService(repo, async (projectId) => ({
+      projectId,
+      hostId: REMOTE_HOST_ID,
+      workspacePath: REMOTE_ROOT,
+      additionalDirectories: [],
+    }));
+
+    const created = await service.create({
+      projectId: "self-host-project",
+      title: "云机项目巡检",
+      cronExpr: "0 9 * * *",
+      prompt: "检查云机构建",
+      workspacePath: REMOTE_ROOT,
+      workspaceIdentity: REMOTE_IDENTITY,
+      recurring: true,
+    });
+
+    expect(created).toMatchObject({
+      projectId: "self-host-project",
+      hostId: REMOTE_HOST_ID,
+      workspacePath: REMOTE_ROOT,
+      workspaceIdentity: REMOTE_IDENTITY,
+      workspaceKey: REMOTE_IDENTITY,
+      locationKind: "remote",
+    });
+    const reloaded = await service.get(created.automationId, {
+      workspacePath: REMOTE_ROOT,
+      workspaceIdentity: REMOTE_IDENTITY,
+    });
+    expect(reloaded?.workspaceKey).toBe(REMOTE_IDENTITY);
+  });
 });
