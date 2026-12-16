@@ -142,9 +142,10 @@ SQLite migration `0011_session_target_summary_title` adds nullable `summary_titl
 
 Built-in model tools:
 
-- `GoalRead`: read the current session goal.
+- `GoalRead`: defined but not registered as a provider-visible tool (goal state reaches the model through runtime continuation/resume prompts).
+- `GoalSet`: propose creation/replacement (`set`), `pause`, `resume`, or `clear` of the current session goal. Every call requires explicit user approval (`needsApproval: true`, `sideEffectScope: "session"`); a denied approval writes nothing.
 
-`GoalRead` is read-only. Goal creation, replacement, pause/resume, clear, and completion are control/runtime operations rather than model tool mutations.
+Completion is never a model tool mutation: `GoalSet` has no `complete` action and no `status` input. `complete` is written only by the completion verifier, and `deadline_reached` only by runtime settlement. Goal creation, replacement, pause/resume and clear via `/goal` remain user control operations; `GoalSet` is the model-proposed, user-approved equivalent.
 
 ## Completion Verification
 
@@ -264,7 +265,7 @@ calls retain their own existing policy.
 
 - Migration list includes `0004_session_target`, `0005_session_target_accounting`, and `0011_session_target_summary_title`, and remains reopen-idempotent.
 - Store can set, read, update status, update summary title, reject stale summary title writes, replace with a new `targetId`, and clear goals.
-- Tool registry exposes `GoalRead` only; create/update completion tools are not registered.
+- Tool registry exposes `GoalSet` (approval-gated) but not `GoalRead`; no tool can write `complete`.
 - Goal prompts escape user-provided objectives before embedding them in system-reminder XML and explicitly say that plans, todos, checklists, proxy signals, and elapsed effort are not completion evidence by themselves. The verifier prompt also requires unfinished todos to be completed before the goal can pass.
 - Successful goal mutations emit `target_changed`; projection updates `SessionProjection.target`; ZCode app-server forwards the event through `_meta.zcode.target`.
 - Runtime verifies post-turn goal completion through a separate no-tool model request; tests cover verifier pass, verifier fail continuation, disabled verifier, and prompt/query source projection.

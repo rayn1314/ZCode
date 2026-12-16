@@ -9,13 +9,20 @@ import {
   failOpenGoalCompletionVerification,
   failedGoalCompletionVerification,
   parseGoalCompletionVerificationText,
+  GoalSetInputSchema,
+  SessionEventType,
   type SessionEvent,
   type SessionStorePort,
   type SessionGoal,
   type GoalStatus,
 } from "@zcode/contracts";
 import { builtInTools } from "../src/tool/handlers/index.js";
-import { targetReadHandler, targetReadToolEntry } from "../src/tool/handlers/target.js";
+import {
+  targetReadHandler,
+  targetReadToolEntry,
+  targetSetHandler,
+  targetSetToolEntry,
+} from "../src/tool/handlers/target.js";
 import type { ToolExecutionContext } from "../src/tool/types.js";
 
 describe("goal tools", () => {
@@ -48,6 +55,84 @@ describe("goal tools", () => {
     expect(builtInTools.map((tool) => tool.metadata.name)).not.toEqual(
       expect.arrayContaining(["GoalCreate", "GoalUpdate"]),
     );
+  });
+
+  it("exposes GoalSet as an approval-gated session mutation that cannot complete a goal", () => {
+    expect(targetSetToolEntry.metadata).toMatchObject({
+      needsApproval: true,
+      readOnly: false,
+      sideEffectScope: "session",
+      riskLevel: "medium",
+    });
+    expect(targetSetToolEntry.permission).toMatchObject({
+      permission: "target.write",
+      needsApproval: true,
+      sideEffectScope: "session",
+      denyPriority: "beforeAsk",
+    });
+    expect(targetSetToolEntry.metadata.description).toContain("cannot mark a goal complete");
+    expect(builtInTools.map((tool) => tool.metadata.name)).toContain("GoalSet");
+    // 完成态永远不能由工具写入：schema 值域里没有 complete。
+    expect(GoalSetInputSchema.safeParse({ action: "complete" }).success).toBe(false);
+    expect(GoalSetInputSchema.safeParse({ action: "set", objective: "x" }).success).toBe(true);
+    expect(GoalSetInputSchema.safeParse({ action: "set" }).success).toBe(false);
+  });
+
+  it("sets a goal through GoalSet and emits a tool-sourced target_changed event", async () => {
+    const store = createTargetStore();
+    const emitted: SessionEvent[] = [];
+    const context = createContext(store, emitted);
+
+    const result = await targetSetHandler(
+      { action: "set", objective: "Ship the approved goal" },
+      context,
+    );
+
+    expect(result.goal).toMatchObject({
+      objective: "Ship the approved goal",
+      status: "active",
+    });
+    expect(await store.readTarget({ sessionID: context.sessionId })).toMatchObject({
+      objective: "Ship the approved goal",
+    });
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toMatchObject({
+      type: SessionEventType.TargetChanged,
+      payload: {
+        action: "set",
+        source: "tool",
+        target: result.goal,
+      },
+    });
+  });
+
+  it("pauses, resumes and clears a goal without letting the model claim completion", async () => {
+    const store = createTargetStore();
+    const emitted: SessionEvent[] = [];
+    const context = createContext(store, emitted);
+
+    await targetSetHandler({ action: "set", objective: "Lifecycle goal" }, context);
+    const paused = await targetSetHandler({ action: "pause" }, context);
+    expect(paused.goal?.status).toBe("paused");
+
+    const resumed = await targetSetHandler({ action: "resume" }, context);
+    expect(resumed.goal?.status).toBe("active");
+
+    const cleared = await targetSetHandler({ action: "clear" }, context);
+    expect(cleared.goal).toBeNull();
+    expect(await store.readTarget({ sessionID: context.sessionId })).toBeNull();
+    expect(emitted.length).toBe(4);
+    expect(emitted.every((event) => event.type === SessionEventType.TargetChanged)).toBe(true);
+  });
+
+  it("treats pause/resume on a missing goal as a noop with no event", async () => {
+    const store = createTargetStore();
+    const emitted: SessionEvent[] = [];
+    const context = createContext(store, emitted);
+
+    expect(await targetSetHandler({ action: "pause" }, context)).toEqual({ goal: null });
+    expect(await targetSetHandler({ action: "resume" }, context)).toEqual({ goal: null });
+    expect(emitted).toHaveLength(0);
   });
 
   it("warns against plan-only completion and escapes goal objectives in prompts", () => {
@@ -162,6 +247,19 @@ function createTargetStore(): SessionStorePort {
   return {
     async readTarget(input) {
       return targets.get(input.sessionID) ?? null;
+    },
+    async setTarget(input) {
+      const next = buildTarget(
+        input.sessionID,
+        input.objective,
+        input.status ?? "active",
+        input.tokenBudget ?? null,
+      );
+      targets.set(input.sessionID, next);
+      return next;
+    },
+    async clearTarget(input) {
+      return targets.delete(input.sessionID);
     },
     async createTarget(input) {
       if (targets.has(input.sessionID)) return null;

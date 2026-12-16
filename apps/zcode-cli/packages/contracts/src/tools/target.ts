@@ -18,8 +18,7 @@ export const GoalStatus = {
 export type GoalStatus = (typeof GoalStatus)[keyof typeof GoalStatus];
 
 export const MAX_GOAL_OBJECTIVE_CHARS = 4_000;
-export const GOAL_COMPLETION_VERIFICATION_QUERY_SOURCE =
-  "target_completion_verification";
+export const GOAL_COMPLETION_VERIFICATION_QUERY_SOURCE = "target_completion_verification";
 export const GOAL_COMPLETION_VERIFICATION_FALLBACK_REASON =
   "The completion verifier could not confirm that every goal requirement is complete.";
 /**
@@ -176,6 +175,51 @@ export interface GoalReadOutput {
 
 export const GoalReadOutputJsonSchema = toToolJsonSchema(GoalReadOutputSchema);
 
+/**
+ * GoalSet：经用户审批的会话目标变更。action 值域刻意不含完成态——
+ * complete 只由 completion verifier 写，deadline_reached 只由 runtime 结算。
+ */
+export const GoalSetActionSchema = z.enum(["set", "pause", "resume", "clear"]);
+export type GoalSetAction = z.infer<typeof GoalSetActionSchema>;
+
+export const GoalSetInputSchema = z
+  .object({
+    action: GoalSetActionSchema,
+    /**
+     * set 必填；其余动作忽略。这里用纯字符串校验以便生成 provider JSON Schema
+     * （transform 无法表达成 JSON Schema）；正式 trim 与 code-point 长度校验在
+     * handler 里走 normalizeGoalObjective，与 /goal 同一套规则。
+     */
+    objective: z.string().min(1).max(MAX_GOAL_OBJECTIVE_CHARS).optional(),
+    tokenBudget: GoalTokenBudgetSchema.optional(),
+    /** set/resume 可重设截止时间；省略保持原值，null 清除。 */
+    endAtMs: GoalDeadlineSchema.optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.action === "set" && value.objective === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "objective is required for action 'set'",
+        path: ["objective"],
+      });
+    }
+  });
+export type GoalSetInput = z.infer<typeof GoalSetInputSchema>;
+export const GoalSetInputJsonSchema = toToolJsonSchema(GoalSetInputSchema);
+
+export const GoalSetOutputSchema = z
+  .object({
+    goal: SessionGoalSchema.nullable(),
+  })
+  .strict();
+
+export interface GoalSetOutput {
+  goal: SessionGoal | null;
+}
+
+export const GoalSetOutputJsonSchema = toToolJsonSchema(GoalSetOutputSchema);
+
 export const GoalCompletionVerificationOutputSchema = z
   .object({
     nextAction: z.string().optional(),
@@ -198,8 +242,7 @@ export function formatGoalStateForModel(
 ): string {
   if (!goal) return "";
 
-  const budget =
-    goal.tokenBudget === null ? "none" : goal.tokenBudget.toString();
+  const budget = goal.tokenBudget === null ? "none" : goal.tokenBudget.toString();
   return [
     "Current session goal state (authoritative):",
     `Status: ${goal.status}`,
@@ -279,14 +322,10 @@ function goalDeadlineContinuationLines(goal: SessionGoal, nowMs: number): string
 
 export function formatGoalContinuationPrompt(
   goal: SessionGoal,
-  verification?: Pick<
-    GoalCompletionVerificationOutput,
-    "nextAction" | "reason"
-  > | null,
+  verification?: Pick<GoalCompletionVerificationOutput, "nextAction" | "reason"> | null,
   nowMs: number = Date.now(),
 ): string {
-  const tokenBudget =
-    goal.tokenBudget === null ? "none" : goal.tokenBudget.toString();
+  const tokenBudget = goal.tokenBudget === null ? "none" : goal.tokenBudget.toString();
   const remainingTokens =
     goal.tokenBudget === null
       ? "unbounded"
@@ -342,8 +381,7 @@ export function formatGoalCompletionVerificationPrompt(
   goal: SessionGoal,
   nowMs: number = Date.now(),
 ): string {
-  const tokenBudget =
-    goal.tokenBudget === null ? "none" : goal.tokenBudget.toString();
+  const tokenBudget = goal.tokenBudget === null ? "none" : goal.tokenBudget.toString();
   const deadlineLines =
     goal.endAtMs === null
       ? []
@@ -436,10 +474,7 @@ export function formatGoalCompletionVerificationPassedContent(input: {
 }
 
 export function escapeGoalPromptText(input: string): string {
-  return input
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+  return input.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
 export function parseGoalCompletionVerificationText(
@@ -449,14 +484,11 @@ export function parseGoalCompletionVerificationText(
   if (!parsed) {
     // verifier 是 goal 完成闸门，但 provider 偶发坏 JSON 属于裁判链路故障；
     // 按产品语义 fail-open，避免已经交付的 goal 被格式错误卡在继续迭代。
-    return failOpenGoalCompletionVerification(
-      "The completion verifier did not return valid JSON.",
-    );
+    return failOpenGoalCompletionVerification("The completion verifier did not return valid JSON.");
   }
 
   const passed = parsed.passed === true;
-  const reason =
-    readString(parsed.reason) ?? GOAL_COMPLETION_VERIFICATION_FALLBACK_REASON;
+  const reason = readString(parsed.reason) ?? GOAL_COMPLETION_VERIFICATION_FALLBACK_REASON;
   const nextAction = readString(parsed.nextAction);
 
   return {
@@ -466,9 +498,7 @@ export function parseGoalCompletionVerificationText(
   };
 }
 
-export function failedGoalCompletionVerification(
-  reason: string,
-): GoalCompletionVerificationOutput {
+export function failedGoalCompletionVerification(reason: string): GoalCompletionVerificationOutput {
   // 这个兜底表示 verifier 自身失败，不是模型给出的下一步。
   // 若写入 nextAction，UI 会把内部控制文案当成下一轮迭代标题展示。
   return {
@@ -512,9 +542,7 @@ function collectJsonObjectCandidates(text: string): string[] {
   return candidates;
 }
 
-function parseJsonObjectCandidate(
-  text: string,
-): Record<string, unknown> | undefined {
+function parseJsonObjectCandidate(text: string): Record<string, unknown> | undefined {
   const trimmed = text.trim();
   const start = trimmed.indexOf("{");
   const end = trimmed.lastIndexOf("}");
@@ -532,9 +560,7 @@ function parseJsonObjectCandidate(
 function parseJsonString(text: string): string | undefined {
   try {
     const parsed = JSON.parse(text) as unknown;
-    return typeof parsed === "string" && parsed.trim().length > 0
-      ? parsed.trim()
-      : undefined;
+    return typeof parsed === "string" && parsed.trim().length > 0 ? parsed.trim() : undefined;
   } catch {
     return undefined;
   }
@@ -543,16 +569,12 @@ function parseJsonString(text: string): string | undefined {
 function extractFencedJsonCandidate(text: string): string | undefined {
   // goal verifier 偶尔会把结构化 JSON 包进 Markdown code fence，
   // 甚至被外层编码成字符串；这里统一剥出 fenced 内容后再走同一个 JSON object 解析。
-  const match = text
-    .trim()
-    .match(/^```[ \t]*(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n?```$/i);
+  const match = text.trim().match(/^```[ \t]*(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n?```$/i);
   return match?.[1]?.trim();
 }
 
 function readString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : undefined;
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
 export const TargetStatus = GoalStatus;
@@ -571,23 +593,17 @@ export const TargetReadInputJsonSchema = GoalReadInputJsonSchema;
 export const TargetReadOutputSchema = GoalReadOutputSchema;
 export type TargetReadOutput = GoalReadOutput;
 export const TargetReadOutputJsonSchema = GoalReadOutputJsonSchema;
-export const TargetCompletionVerificationOutputSchema =
-  GoalCompletionVerificationOutputSchema;
-export type TargetCompletionVerificationOutput =
-  GoalCompletionVerificationOutput;
+export const TargetCompletionVerificationOutputSchema = GoalCompletionVerificationOutputSchema;
+export type TargetCompletionVerificationOutput = GoalCompletionVerificationOutput;
 export const normalizeTargetObjective = normalizeGoalObjective;
 export const formatTargetStateForModel = formatGoalStateForModel;
 export const formatTargetContinuationPrompt = formatGoalContinuationPrompt;
-export const formatTargetCompletionVerificationPrompt =
-  formatGoalCompletionVerificationPrompt;
+export const formatTargetCompletionVerificationPrompt = formatGoalCompletionVerificationPrompt;
 export const formatTargetCompletionVerificationFailurePrompt =
   formatGoalCompletionVerificationFailurePrompt;
 export const formatTargetCompletionVerificationPassedContent =
   formatGoalCompletionVerificationPassedContent;
-export const parseTargetCompletionVerificationText =
-  parseGoalCompletionVerificationText;
-export const failedTargetCompletionVerification =
-  failedGoalCompletionVerification;
-export const failOpenTargetCompletionVerification =
-  failOpenGoalCompletionVerification;
+export const parseTargetCompletionVerificationText = parseGoalCompletionVerificationText;
+export const failedTargetCompletionVerification = failedGoalCompletionVerification;
+export const failOpenTargetCompletionVerification = failOpenGoalCompletionVerification;
 export const escapeTargetPromptText = escapeGoalPromptText;
