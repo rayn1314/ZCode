@@ -1,4 +1,15 @@
-import { access, chmod, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createRuntimeManifest, type ServerTarget } from "../runtime/manifest.js";
@@ -432,10 +443,20 @@ export async function stageRelease(options: StageOptions): Promise<StagedRelease
   if (options.archive !== false) {
     const extension = options.target.startsWith("win32-") ? "zip" : "tar.gz";
     archivePath = join(outputRoot, `${releaseName}.${extension}`);
-    await rm(archivePath, { force: true });
-    if (extension === "zip")
-      await runPackagingCommand("zip", ["-qr", archivePath, releaseName], outputRoot);
-    else await runPackagingCommand("tar", ["-czf", archivePath, releaseName], outputRoot);
+    // Bug 原因：归档直接写最终路径，写到一半被中断会留下一个截断的归档文件，
+    // 后续步骤可能把它当成完整包消费（现场实证：dist-release 下的 47MB linux-x64 包
+    // tar -tzf 报 unexpected end of file）。改为写临时文件再 rename 发布。
+    const temporaryArchivePath = `${archivePath}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      if (extension === "zip")
+        await runPackagingCommand("zip", ["-qr", temporaryArchivePath, releaseName], outputRoot);
+      else
+        await runPackagingCommand("tar", ["-czf", temporaryArchivePath, releaseName], outputRoot);
+      await rm(archivePath, { force: true });
+      await rename(temporaryArchivePath, archivePath);
+    } finally {
+      await rm(temporaryArchivePath, { force: true }).catch(() => undefined);
+    }
   }
 
   return {

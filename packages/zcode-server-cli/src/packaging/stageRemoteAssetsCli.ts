@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCommand } from "./runCommand.js";
@@ -6,6 +6,7 @@ import {
   SOURCE_SERVER_REMOTE_RELEASE_TARGETS,
   beginSourceServerRemoteReleaseGeneration,
   collectSourceServerRemoteReleaseArchives,
+  publishSourceServerRemoteRelease,
 } from "./remoteAssetRelease.js";
 
 async function main(): Promise<void> {
@@ -13,7 +14,7 @@ async function main(): Promise<void> {
   // E2E onPrepare 已在本轮构建 agent bundle 时传入：所有 target 复用它，不再构建第二轮。
   const callerBuiltAgent = process.argv.slice(2).includes("--skip-agent-build");
   const targets = linuxOnly
-    ? SOURCE_SERVER_REMOTE_RELEASE_TARGETS.filter((target) => target.startsWith("linux-"))
+    ? SOURCE_SERVER_REMOTE_RELEASE_TARGETS.filter((target: string) => target.startsWith("linux-"))
     : SOURCE_SERVER_REMOTE_RELEASE_TARGETS;
   const env = { ...process.env };
   if (linuxOnly) {
@@ -31,36 +32,47 @@ async function main(): Promise<void> {
     version: string;
   };
   const versionReleaseDir = join(repoRoot, "packages/desktop/mock-cdn/releases", version);
-  await beginSourceServerRemoteReleaseGeneration({ versionReleaseDir });
-  await runCommand("pnpm", ["--filter", "@zcode/server-cli", "build"], {
-    cwd: repoRoot,
-    env,
-    stdin: "inherit",
-  });
-  for (const [index, target] of targets.entries()) {
-    await runCommand(
-      "pnpm",
-      [
-        "--filter",
-        "@zcode/server-cli",
-        "exec",
-        "tsx",
-        "src/packaging/stageCli.ts",
-        "--target",
-        target,
-        ...(linuxOnly ? ["--skip-component-archives"] : []),
-        ...(index === 0 && !callerBuiltAgent ? [] : ["--skip-agent-build"]),
-      ],
-      { cwd: repoRoot, env, stdin: "inherit" },
-    );
+  // staging 期间不触碰已发布的资产目录：本轮产物先写进 staging 目录，
+  // 全部就绪后一次性原子切换。中途失败时已发布资产（含旧 descriptor）原封不动，
+  // 远端连接不会因一次失败的构建而失效。
+  const stagingDir = await beginSourceServerRemoteReleaseGeneration({ versionReleaseDir });
+  try {
+    await runCommand("pnpm", ["--filter", "@zcode/server-cli", "build"], {
+      cwd: repoRoot,
+      env,
+      stdin: "inherit",
+    });
+    for (const [index, target] of targets.entries()) {
+      await runCommand(
+        "pnpm",
+        [
+          "--filter",
+          "@zcode/server-cli",
+          "exec",
+          "tsx",
+          "src/packaging/stageCli.ts",
+          "--target",
+          target,
+          ...(linuxOnly ? ["--skip-component-archives"] : []),
+          ...(index === 0 && !callerBuiltAgent ? [] : ["--skip-agent-build"]),
+        ],
+        { cwd: repoRoot, env, stdin: "inherit" },
+      );
+    }
+    const collected = await collectSourceServerRemoteReleaseArchives({
+      distReleaseDir: join(packageRoot, "dist-release"),
+      versionReleaseDir,
+      version,
+      targets,
+      stagingDir,
+    });
+    await publishSourceServerRemoteRelease({ versionReleaseDir, stagingDir });
+    for (const path of collected) console.log(`[source-server-release] ${path}`);
+  } catch (error) {
+    // 只清 staging 目录；已发布资产不动，保证失败不降低远端可用性。
+    await rm(stagingDir, { force: true, recursive: true }).catch(() => undefined);
+    throw error;
   }
-  const collected = await collectSourceServerRemoteReleaseArchives({
-    distReleaseDir: join(packageRoot, "dist-release"),
-    versionReleaseDir,
-    version,
-    targets,
-  });
-  for (const path of collected) console.log(`[source-server-release] ${path}`);
 }
 
 await main();

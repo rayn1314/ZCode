@@ -3,10 +3,11 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { spawn, begin, collect } = vi.hoisted(() => ({
+const { spawn, begin, collect, publish } = vi.hoisted(() => ({
   spawn: vi.fn(),
   begin: vi.fn(),
   collect: vi.fn(),
+  publish: vi.fn(),
 }));
 vi.mock("node:child_process", () => ({ spawn }));
 
@@ -17,12 +18,14 @@ const cliModulePath = fileURLToPath(
   new URL("../src/packaging/stageRemoteAssetsCli.ts", import.meta.url),
 );
 const allTargets = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"];
+const stagingDir = "/tmp/mock-cdn/releases/.staging-4.2.0";
 
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
-  begin.mockResolvedValue(undefined);
+  begin.mockResolvedValue(stagingDir);
   collect.mockResolvedValue([]);
+  publish.mockResolvedValue(undefined);
   spawn.mockImplementation(() => {
     const child = new EventEmitter();
     queueMicrotask(() => child.emit("exit", 0));
@@ -32,6 +35,7 @@ beforeEach(() => {
     SOURCE_SERVER_REMOTE_RELEASE_TARGETS: allTargets,
     beginSourceServerRemoteReleaseGeneration: begin,
     collectSourceServerRemoteReleaseArchives: collect,
+    publishSourceServerRemoteRelease: publish,
   }));
 });
 
@@ -136,7 +140,9 @@ describe("remote asset staging CLI", () => {
   it("skips the agent build for every target when the caller already built it", async () => {
     vi.stubEnv("ZCODE_ENV", "test");
     await runCli(["--linux", "--skip-agent-build"]);
-    const stageCalls = spawn.mock.calls.slice(1).map((call) => call[1]);
+    // Windows 上 spawn 走 shell：args 已被拼成命令行字符串，取值口径必须用 spawnArgs，
+    // 否则 call[1] 是字符串，args.filter 直接抛 TypeError（本用例在 Windows 上恒红）。
+    const stageCalls = spawn.mock.calls.slice(1).map((call) => spawnArgs(call));
     expect(stageCalls).toHaveLength(2);
     for (const args of stageCalls) {
       expect(args.filter((arg: string) => arg === "--skip-agent-build")).toHaveLength(1);
@@ -188,5 +194,19 @@ describe("remote asset staging CLI", () => {
     await expect(runCli(["--linux"])).rejects.toThrow(/exited with code 1/);
     expect(begin).toHaveBeenCalledOnce();
     expect(collect).not.toHaveBeenCalled();
+    // 关键不变式：中途失败不得发布，已发布资产（含旧 descriptor）必须原封不动。
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("publishes the staged release only after every target succeeds", async () => {
+    await runCli(["--linux"]);
+    expect(collect).toHaveBeenCalledWith(
+      expect.objectContaining({ targets: ["linux-x64", "linux-arm64"], stagingDir }),
+    );
+    expect(publish).toHaveBeenCalledWith(expect.objectContaining({ stagingDir }));
+    // publish 必须晚于 collect：产物没收齐不能切换发布目录。
+    expect(publish.mock.invocationCallOrder[0]).toBeGreaterThan(
+      collect.mock.invocationCallOrder[0]!,
+    );
   });
 });

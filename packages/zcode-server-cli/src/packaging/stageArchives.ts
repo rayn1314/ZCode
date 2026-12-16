@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { access, cp, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { access, cp, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { create as createTar } from "tar";
 import type { ServerTarget } from "../runtime/manifest.js";
@@ -135,11 +135,18 @@ export async function createComponentArchive(
   const archivePath = join(outputDir, "components", target, `${id}-${info.sha256}.${extension}`);
   await mkdir(dirname(archivePath), { recursive: true });
   await rm(archivePath, { force: true });
-  if (extension === "zip") {
-    await runPackagingCommand("zip", ["-qr", archivePath, "."], componentRoot);
-  } else {
-    await runPackagingCommand("tar", ["-czf", archivePath, "."], componentRoot);
+  // 与 stage.ts 的主归档同款保护：写临时文件再 rename，避免中断留下截断包。
+  const temporaryArchivePath = `${archivePath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    if (extension === "zip") {
+      await runPackagingCommand("zip", ["-qr", temporaryArchivePath, "."], componentRoot);
+    } else {
+      await runPackagingCommand("tar", ["-czf", temporaryArchivePath, "."], componentRoot);
+    }
+    await rename(temporaryArchivePath, archivePath);
+  } finally {
+    await rm(temporaryArchivePath, { force: true }).catch(() => undefined);
+    await rm(componentRoot, { force: true, recursive: true });
   }
-  await rm(componentRoot, { force: true, recursive: true });
   return { archivePath, ...info };
 }
