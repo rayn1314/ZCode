@@ -34,9 +34,8 @@ export const AgentInputSchema = z.object({
     .describe(
       "Defaults to false: the agent is launched in the background and the call returns a handle " +
         "(agentId, childSessionId) immediately, without waiting for any model call. Keep steering it with " +
-        "SendMessage, or wait for the result with TaskOutput(task_id, block:true); you are notified " +
-        "automatically when it completes. Set true to block until the agent finishes and return its final " +
-        "message in this same tool result.",
+        "SendMessage; you are notified automatically when it completes. Set true to block until the agent " +
+        "finishes and return its final message in this same tool result.",
     ),
   /**
    * 调用级 model：**三态**，与 `AmendWorkflow.subagent_model` 同规——省略 = 沿用该类型在设置页的

@@ -22,6 +22,7 @@ import {
   resolveRuntimeAgentAlwaysBackground,
   resolveRuntimeDisallowedTools,
   resolveRuntimeDynamicWorkflowToolsIncluded,
+  sessionTaskTypeHasTaskOutput,
 } from "./tool-allowlist.js";
 import { isStaleBranchRuntimeTaskEvent } from "../methods/runtime-command-generation.js";
 import { resolveEnabledProjectMemoryRoot } from "./project-memory.js";
@@ -95,6 +96,9 @@ function registerRuntimeBuiltInTools(runtime: AgentRuntimeInternal, deps: AgentR
     // 取值收在 tool-allowlist.ts，与分支刷新那个入口共用同一个推导。
     includeDynamicWorkflow: resolveRuntimeDynamicWorkflowToolsIncluded(runtime),
     agentAlwaysBackground: resolveRuntimeAgentAlwaysBackground(runtime.config),
+    // Agent 的模型可见文案（描述与启动回执）必须与 TaskOutput 的注册面同源：主会话没有那个工具，
+    // 不能再把它写进文案（修复原因见 handlers/agent.ts）。
+    agentTaskOutputAvailable: sessionTaskTypeHasTaskOutput(runtime.config.taskType),
     includePluginDiscovery:
       Boolean(deps.pluginDiscoveryPort) && runtime.config.taskType !== "subagent_child",
     // 与 MCP 会话同门（agent-runtime 在有 mcpPort 时创建会话）；本轮是否可见由 getTools(model) 决定。

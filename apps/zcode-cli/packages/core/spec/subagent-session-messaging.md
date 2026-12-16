@@ -159,7 +159,9 @@ ZCode 已有子代理能力，但协作体验与 Codex 差距集中在四点：
 - 默认（`wait` 缺省或 `false`）：注册任务 → 等 ready gate → 返回 `AgentBackgroundedOutput`（`status: "async_launched"`，含 `agentId`/`childSessionId`/`backgroundTaskId`/`outputFile`）。子代理继续运行，完成时经 task-notification 回流。
 - `wait: true`：阻塞到完成，返回 `AgentCompletedOutput`（现行为）。
 - 模型可见文案（`formatAgentOutputForModel`）：
-  - `async_launched`：明确给出 `agentId` 与 `childSessionId`，并写明"可用 `SendMessage` 继续指挥；用 `TaskOutput(task_id, block:true)` 等待结果；完成会自动通知"。
+  - `async_launched`：明确给出 `agentId` 与 `childSessionId`，并写明"可用 `SendMessage` 继续指挥；完成会自动通知"。
+    等待提示按运行时分开：只有注册了 `TaskOutput` 的 workflow actor 追加"用 `TaskOutput(task_id, block:true)` 等待"
+    一句；主会话没有那个工具，改为"没有可阻塞的工具，结束本轮等通知"（判据 `sessionTaskTypeHasTaskOutput`）。
   - `completed`：保持现有"正文 + agentId + 使用提示"。
 - 子代理运行时自身仍不注册 `Agent`/`Task`（不允许套娃），此约束不变。
 

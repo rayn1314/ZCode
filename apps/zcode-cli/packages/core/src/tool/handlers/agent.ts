@@ -118,6 +118,12 @@ function buildAgentProviderDescription(
   options: {
     alwaysBackground?: boolean;
     dynamicWorkflowEnabled?: boolean;
+    /**
+     * 当前运行时是否注册 TaskOutput（判据见 tool-allowlist.ts 的 sessionTaskTypeHasTaskOutput）。
+     * 修复原因：4.2.0 把 TaskOutput 从主会话摘掉时没清这段文案，主会话被告知「用 TaskOutput 等结果」，
+     * 只能撞一次 Tool not found。文案必须与注册面同源，不能对所有 runtime 共用一份。
+     */
+    taskOutputAvailable?: boolean;
   } = {},
 ): string {
   return [
@@ -131,7 +137,9 @@ function buildAgentProviderDescription(
     "",
     "Reach for this when the task matches an available agent type, when you have independent work to run in parallel, or when answering would mean reading across several files — delegate it and you keep the conclusion, not the file dumps. For a single-fact lookup where you already know the file, symbol, or value, search directly. Once you've delegated a search, don't also run it yourself — wait for the result.",
     "",
-    "- By default the call returns immediately with a handle (agentId + childSessionId) while the agent keeps running in the background. Keep steering it with SendMessage using the returned agentId, or wait for the result with TaskOutput(task_id, block:true); you are notified automatically when it finishes.",
+    options.taskOutputAvailable === true
+      ? "- By default the call returns immediately with a handle (agentId + childSessionId) while the agent keeps running in the background. Keep steering it with SendMessage using the returned agentId, or wait for the result with TaskOutput(task_id, block:true); you are notified automatically when it finishes."
+      : "- By default the call returns immediately with a handle (agentId + childSessionId) while the agent keeps running in the background. Keep steering it with SendMessage using the returned agentId; you are notified automatically when it finishes — end the turn and continue when the notification arrives.",
     "- Pass `wait: true` when you want the agent's final message inline in this same tool result and are willing to block until it finishes — the typical case for a one-shot delegation you consume right away.",
     // 调用级 model 的口径照 ListModels / CreateWorkflow：只在用户要求时设，且只动这个子代理。
     // 三态必须**拆开写**：`override(turn) > 调用级 > profile(该类型的设置页) > 会话模型`，所以
@@ -230,7 +238,10 @@ function formatAgentFailureForModel(error: unknown): string | undefined {
   ].join("\n");
 }
 
-function formatAgentOutputForModel(output: unknown): string {
+function formatAgentOutputForModel(
+  output: unknown,
+  options: { taskOutputAvailable?: boolean } = {},
+): string {
   const parsed = AgentOutputSchema.safeParse(output);
   if (!parsed.success) {
     return typeof output === "string" ? output : (JSON.stringify(output) ?? String(output));
@@ -259,7 +270,15 @@ function formatAgentOutputForModel(output: unknown): string {
     `agentId: ${data.agentId} (internal ID - do not mention to user. Use SendMessage with to: '${data.agentId}', summary: '<5-10 word recap>' to continue this agent.)`,
     `childSessionId: ${data.childSessionId}`,
     "The agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.",
-    `To wait for its result now, call TaskOutput with task_id: '${data.backgroundTaskId}' and block: true.`,
+    // 修复原因（4.2.0 摘除 TaskOutput 时漏改）：主会话没有 TaskOutput，回执却叫它去调，模型只能撞一次
+    // Tool not found。判据与注册面同源；workflow actor 仍保留那一行。
+    ...(options.taskOutputAvailable === true
+      ? [
+          `To wait for its result now, call TaskOutput with task_id: '${data.backgroundTaskId}' and block: true.`,
+        ]
+      : [
+          "There is no tool to block on an already-launched background agent — end the turn if nothing else remains; the completion notification will resume the session.",
+        ]),
   ];
 
   if (data.canReadOutputFile) {
@@ -525,9 +544,12 @@ export function createAgentToolEntry(
     alwaysBackground?: boolean;
     /** 见 buildAgentProviderDescription：缺省 true，只有灰度显式关闭时才去掉工作流那一行。 */
     dynamicWorkflowEnabled?: boolean;
+    /** 见 buildAgentProviderDescription：缺省 false（主会话口径，文案不提 TaskOutput）。 */
+    taskOutputAvailable?: boolean;
   } = {},
 ): ToolEntry {
   const alwaysBackground = options.alwaysBackground !== false;
+  const taskOutputAvailable = options.taskOutputAvailable === true;
   return {
     ...agentToolEntry,
     metadata: {
@@ -535,6 +557,8 @@ export function createAgentToolEntry(
       description: buildAgentProviderDescription(options),
     },
     handler: alwaysBackground ? ALWAYS_BACKGROUND_AGENT_HANDLER : OPTIONAL_BACKGROUND_AGENT_HANDLER,
+    // 启动回执的等待提示按同一个开关分叉，与描述、注册面同源。
+    formatModelContent: (output) => formatAgentOutputForModel(output, { taskOutputAvailable }),
     // 修复原因：输入 schema 必须跟随开关。合并后只剩总后台形态的 schema，关闭开关时模型看到的
     // 工具契约里没有 run_in_background、执行前又会被剥掉，可选后台形态等于不可用。
     inputSchema: alwaysBackground ? AgentInputJsonSchema : AgentInputWithBackgroundJsonSchema,
@@ -547,6 +571,7 @@ export function createTaskToolEntry(
     /** Task 是 Agent 的兼容别名，描述与 schema 整段沿用 Agent 的，因此同样的选项一起传下去。 */
     alwaysBackground?: boolean;
     dynamicWorkflowEnabled?: boolean;
+    taskOutputAvailable?: boolean;
   } = {},
 ): ToolEntry {
   return createTaskToolEntryFromAgent(createAgentToolEntry(options));

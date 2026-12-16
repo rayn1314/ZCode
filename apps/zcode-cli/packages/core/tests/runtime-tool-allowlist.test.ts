@@ -289,6 +289,43 @@ describe("AgentRuntime：workflow 子会话的 Agent 固定按开关关闭运行
   });
 });
 
+// 修复原因（2026-12-17）：4.2.0 把 TaskOutput 从主会话摘掉时漏改了 Agent 描述与启动回执，两句仍然叫模型
+// 「用 TaskOutput 等结果」，主会话只能撞一次 Tool not found。文案现在与注册面同源（sessionTaskTypeHasTaskOutput）。
+describe("Agent 的模型可见文案跟随 TaskOutput 的注册面", () => {
+  it.each([
+    { taskType: "interactive", mentionsTaskOutput: false },
+    { taskType: "workflow_child", mentionsTaskOutput: true },
+  ] as const)("taskType $taskType", ({ taskType, mentionsTaskOutput }) => {
+    const runtime = new AgentRuntime(
+      createSessionId(`agent-task-output-${taskType}`),
+      { taskType },
+      { eventStore: createTestSessionEventStore(), toolRegistry: createToolRegistry() },
+    );
+    const entry = runtime.getToolRegistry().get("Agent");
+
+    expect(entry?.metadata.description?.includes("TaskOutput")).toBe(mentionsTaskOutput);
+    const ack = String(
+      entry?.formatModelContent?.({
+        status: "async_launched",
+        isAsync: true,
+        agentId: "agent_copy",
+        agentType: "Explore",
+        description: "scan cache",
+        prompt: "scan cache boundaries",
+        childSessionId: "sess_child",
+        backgroundTaskId: "agent_copy",
+        outputFile: "/tmp/agent_copy/output.txt",
+        canReadOutputFile: false,
+      }),
+    );
+    expect(ack.includes("TaskOutput")).toBe(mentionsTaskOutput);
+    // 两种 runtime 都保留服务侧识别启动回执所需的固定片段。
+    expect(ack).toContain("Async agent launched successfully.");
+    expect(ack).toContain("The agent is working in the background.");
+    expect(ack).toContain("notified automatically when it completes");
+  });
+});
+
 // docs/dynamic-workflow/launch.md「Gray release」DWG-03 / DWG-04。
 // 规格 0.14 / 0.15：ListModels **不在**这份名单里——这份名单同时是冷恢复激活判据，而只为挑模型
 // 调过一次 ListModels 不说明会话用过工作流。它的注册另有条件：有消费者才注册（见下方用例）。

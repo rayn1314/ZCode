@@ -189,6 +189,12 @@ child runtime → runner 收尾 → registry / 父命令队列 → 结果文件 
   等完成通知；CreateWorkflow、AmendWorkflow、ResumeWorkflowRun、FillWorkflowHole 的回执删掉 `or poll it with
   TaskOutput`；后台 Agent 无进展提醒删掉 `TaskOutput with block=false shows its current activity.`（提醒正文已列出
   在途工具）；捆绑 skill `dynamic-workflows` 同步改。
+- 补漏（2026-12-17，fork）：上面那轮漏了 Agent 工具自己的两处文案——provider 描述里「or wait for the result with
+  TaskOutput」与 `async_launched` 启动回执里「To wait for its result now, call TaskOutput…」，两者对全部 runtime
+  共用一份文字，主会话照读照调，白撞一次 `Tool not found`。现在两处按 `sessionTaskTypeHasTaskOutput(taskType)`
+  分叉（与注册面同一判据）：workflow actor 保留原句，其余 runtime 改为「结束本轮、等完成通知唤醒」与「没有可阻塞
+  的工具」。`AgentInputSchema.wait` 的参数说明对两种 runtime 都不再点名 `TaskOutput`（要本轮拿结果用 `wait: true`）。
+  判据经 `registerBuiltInTools` 的 `agentTaskOutputAvailable` 传进 Agent/Task 条目，首次装配与分支刷新共用。
 - 不变：`TaskOutput` 的 schema、描述、handler、输出投影和完成通知去重；provider 工具顺序名单里仍有它（workflow
   actor 用）；App 的 TaskOutput 卡片保留（历史消息仍会显示）。main 调用它时得到未知工具错误
   `No such tool available: TaskOutput`。已发送的历史不改写；升级后第一个请求的 tools 段变化一次（所有 runtime 的

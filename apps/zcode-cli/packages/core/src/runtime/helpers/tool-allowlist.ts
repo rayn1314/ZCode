@@ -90,6 +90,14 @@ const TASK_OUTPUT_TASK_TYPES: ReadonlySet<SessionTaskType> = new Set<SessionTask
 ]);
 
 /**
+ * 该 taskType 的运行时是否注册 TaskOutput。注册面（上面的禁用名单）与 Agent 的模型可见文案
+ * （工具描述、启动回执）必须读同一个判据，否则主会话会被指去调一个不存在的工具。
+ */
+export function sessionTaskTypeHasTaskOutput(taskType: SessionTaskType | undefined): boolean {
+  return taskType !== undefined && TASK_OUTPUT_TASK_TYPES.has(taskType);
+}
+
+/**
  * 运行时最终的工具禁用名单：turn 级 `toolDisallowlist` 叠加按 taskType 推导出的结构性禁用。
  * 放在这里而不是各个 child runtime 的构造点，是因为构造点有两个
  * （`workflow-facade.ts` 与 `script-workflow-child-runtime.ts`），两份名单必然漂移。
@@ -97,9 +105,7 @@ const TASK_OUTPUT_TASK_TYPES: ReadonlySet<SessionTaskType> = new Set<SessionTask
 export function resolveRuntimeDisallowedTools(config: AgentRuntimeConfig): readonly string[] {
   const structural = [
     ...(config.taskType === "workflow_child" ? WORKFLOW_CHILD_DISALLOWED_TOOLS : []),
-    ...(config.taskType !== undefined && TASK_OUTPUT_TASK_TYPES.has(config.taskType)
-      ? []
-      : [TASK_OUTPUT_TOOL_NAME]),
+    ...(sessionTaskTypeHasTaskOutput(config.taskType) ? [] : [TASK_OUTPUT_TOOL_NAME]),
     ...(config.taskType !== undefined && CHILD_TASK_TYPES_WITHOUT_RUN_PORT.has(config.taskType)
       ? RUN_INTROSPECTION_TOOLS
       : []),

@@ -59,6 +59,8 @@ const DIRECT_BRANCH_EXPECTED_PROVIDER_TOOL_ORDER = [
   // 上游把 ReadSessionContext 并入 ReadTopicResource（同一附件读取面，注册序不变）；
   // ReplyToChannel 仍未默认注册，故不在期望序列里。
   "ReadTopicResource",
+  // GoalSet（d471b7e4 新增）不进 SORTED_PROVIDER_TOOL_NAMES，按注册序紧随 ReadTopicResource。
+  "GoalSet",
   "CreateWorkflow",
   // 修订入口紧随 CreateWorkflow 注册（docs/dynamic-workflow/launch.md「The `AmendWorkflow` tool」）。
   "AmendWorkflow",
@@ -152,7 +154,7 @@ const SOURCE_DERIVED_AGENT_DESCRIPTION = [
   "",
   "Reach for this when the task matches an available agent type, when you have independent work to run in parallel, or when answering would mean reading across several files — delegate it and you keep the conclusion, not the file dumps. For a single-fact lookup where you already know the file, symbol, or value, search directly. Once you've delegated a search, don't also run it yourself — wait for the result.",
   "",
-  "- By default the call returns immediately with a handle (agentId + childSessionId) while the agent keeps running in the background. Keep steering it with SendMessage using the returned agentId, or wait for the result with TaskOutput(task_id, block:true); you are notified automatically when it finishes.",
+  "- By default the call returns immediately with a handle (agentId + childSessionId) while the agent keeps running in the background. Keep steering it with SendMessage using the returned agentId; you are notified automatically when it finishes — end the turn and continue when the notification arrives.",
   "- Pass `wait: true` when you want the agent's final message inline in this same tool result and are willing to block until it finishes — the typical case for a one-shot delegation you consume right away.",
   "- Pass `model` only when the user asks this agent to run on a different model (`providerId/modelId` from ListModels, optionally `$<reasoningLevel>`). It applies to this one spawn only: that agent type's own setting and the session model are untouched, and you stay on the session model yourself.",
   '- To make this one spawn inherit the session model, pass `model` as null: it ignores that agent type\'s configured model (the setting is untouched) and applies to both launch modes. That is how to honor a user asking for "inherit" / "follow my session model" — no ListModels lookup and no settings change needed.',
@@ -686,8 +688,10 @@ describe("tool contract declarations", () => {
     );
     expect(asyncContent).toContain("childSessionId: sess_child");
     expect(asyncContent).toContain("The agent is working in the background.");
+    // 主会话没有 TaskOutput（4.2.0 起只给 workflow actor），回执不能再叫模型去调它。
+    expect(asyncContent).not.toContain("TaskOutput");
     expect(asyncContent).toContain(
-      "To wait for its result now, call TaskOutput with task_id: 'agent_async' and block: true.",
+      "There is no tool to block on an already-launched background agent — end the turn if nothing else remains; the completion notification will resume the session.",
     );
     expect(asyncContent).toContain("output_file: /tmp/agent_async/output.txt");
     expect(asyncContent).toContain("Do NOT Read or tail this file via the shell tool");
@@ -1317,9 +1321,8 @@ describe("tool contract declarations", () => {
     expect(agentInput.properties.wait.description).toBe(
       "Defaults to false: the agent is launched in the background and the call returns a handle " +
         "(agentId, childSessionId) immediately, without waiting for any model call. Keep steering it with " +
-        "SendMessage, or wait for the result with TaskOutput(task_id, block:true); you are notified " +
-        "automatically when it completes. Set true to block until the agent finishes and return its final " +
-        "message in this same tool result.",
+        "SendMessage; you are notified automatically when it completes. Set true to block until the agent " +
+        "finishes and return its final message in this same tool result.",
     );
     expect(agentInput.properties.subagent_type.enum).toBeUndefined();
     expect(agentInput.properties).not.toHaveProperty("run_in_background");

@@ -235,6 +235,13 @@ interface RegisterBuiltInToolsOptions {
    * **缺席即开启**，只有显式 false 回到可选 run_in_background 的旧形态。
    */
   agentAlwaysBackground?: boolean;
+  /**
+   * 当前运行时是否注册 TaskOutput（只有 workflow actor 有）。缺省 false = 主会话口径：Agent 的描述与
+   * 启动回执都不提 TaskOutput，避免模型去调一个不存在的工具。取值的唯一判据是
+   * tool-allowlist.ts 的 sessionTaskTypeHasTaskOutput；两个注册入口都必须显式传，否则刷新会把
+   * workflow actor 的文案换回主会话口径。
+   */
+  agentTaskOutputAvailable?: boolean;
   /** WaitForMcpServers：runtime 持有可等待的 MCP 会话时才注册。 */
   includeMcpServerWait?: boolean;
   /** node_repl（js）默认关闭，由官方 browser-use 插件启用。 */
@@ -392,12 +399,14 @@ function resolveBuiltInToolEntryForBranch(
     return createAgentToolEntry({
       alwaysBackground: options.agentAlwaysBackground !== false,
       dynamicWorkflowEnabled: options.includeDynamicWorkflow !== false,
+      taskOutputAvailable: options.agentTaskOutputAvailable === true,
     });
   }
   if (entry.metadata.name === "Task") {
     return createTaskToolEntry({
       alwaysBackground: options.agentAlwaysBackground !== false,
       dynamicWorkflowEnabled: options.includeDynamicWorkflow !== false,
+      taskOutputAvailable: options.agentTaskOutputAvailable === true,
     });
   }
   if (entry.metadata.name === "EnterPlanMode") {

@@ -7,6 +7,7 @@ import {
   resolveRuntimeAgentAlwaysBackground,
   resolveRuntimeDisallowedTools,
   resolveRuntimeDynamicWorkflowToolsIncluded,
+  sessionTaskTypeHasTaskOutput,
 } from "../helpers/tool-allowlist.js";
 import { isToolNameDisallowed } from "../../tool/tool-visibility.js";
 
@@ -43,6 +44,8 @@ export function refreshBranchAwareBuiltInTools(runtime: AgentRuntimeInternal): v
     includeDynamicWorkflow: resolveRuntimeDynamicWorkflowToolsIncluded(runtime),
     // Agent 后台开关同样「缺席即开启」，省略会在刷新时把关闭开关的 Agent 换回总在后台的形态。
     agentAlwaysBackground: resolveRuntimeAgentAlwaysBackground(runtime.config),
+    // 与注册面同源：workflow actor 的 Agent 文案保留 TaskOutput 提示，主会话不保留。
+    agentTaskOutputAvailable: sessionTaskTypeHasTaskOutput(runtime.config.taskType),
     // 会话工具同名两种实现，刷新必须沿用首次装配选定的运行位置，不能回落到另一种。
     sessionControlKind: runtime.sessionControlKind,
     allowedTools: resolveBuiltInToolAllowlist(runtime.config),
