@@ -47,7 +47,13 @@ describe("desktop-diagnostics contract", () => {
     expect(registered).toEqual(["uncaughtException", "unhandledRejection"]);
 
     listeners.get("uncaughtException")?.(new Error("boom") as never);
-    expect(logged).toEqual([["[crash-capture] uncaughtException:", expect.any(Error)]]);
+    // Error 必须展开成可序列化字段：desktop logger 对对象做 JSON.stringify，直传 Error 只会落成 `{}`。
+    expect(logged).toEqual([
+      [
+        "[crash-capture] uncaughtException:",
+        { name: "Error", message: "boom", stack: expect.stringContaining("Error: boom") },
+      ],
+    ]);
     // 日志同步落盘后让出一轮事件循环才退出：同进程其它监听者（ARMS jsError）得先跑完。
     expect(exits).toEqual([]);
     await nextImmediate();
@@ -57,6 +63,13 @@ describe("desktop-diagnostics contract", () => {
     expect(logged[1]).toEqual(["[crash-capture] unhandledRejection:", "nope"]);
     await nextImmediate();
     expect(exits).toEqual([1]);
+
+    // Error 型 rejection 同样展开，非 Error 原样保留。
+    listeners.get("unhandledRejection")?.(new Error("rejected") as never);
+    expect(logged[2]).toEqual([
+      "[crash-capture] unhandledRejection:",
+      { name: "Error", message: "rejected", stack: expect.stringContaining("Error: rejected") },
+    ]);
   });
 
   it("导出包路径策略默认拒绝：crashpad dump 与顶层数据库不进包，前缀只按 / 边界匹配", () => {

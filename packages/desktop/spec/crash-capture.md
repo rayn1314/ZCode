@@ -32,11 +32,15 @@
 
 - `registerProcessLevelErrorCapture(logger)`（`desktopProcessErrorCapture.ts`）在 main 进程
   启动最早期注册两个监听：
-  - `uncaughtException`：`logger.error("[crash-capture] uncaughtException:", error)` 后
-    下一轮事件循环 `process.exit(1)`。
-  - `unhandledRejection`：`logger.error("[crash-capture] unhandledRejection:", reason)`，
+  - `uncaughtException`：`logger.error("[crash-capture] uncaughtException:", formatCrashErrorForLog(error))`
+    后下一轮事件循环 `process.exit(1)`。
+  - `unhandledRejection`：`logger.error("[crash-capture] unhandledRejection:", formatCrashErrorForLog(reason))`，
     不退出（维持既有语义）。
   - 进程内幂等，重复注册为空操作。
+- **错误对象不得以 `{}` 落盘**：desktop logger 对非字符串参数做 `JSON.stringify`，而 `Error` 的
+  `name`/`message`/`stack` 都是不可枚举属性，直接传 `Error` 只会得到 `{}`——2026-12-17 定时任务
+  崩溃三连就是因为这一点完全拿不到抛错栈。捕获层负责把 `Error` 展开成
+  `{ name, message, stack }` 再落盘；非 `Error` 的 reason 原样保留（新增）。
 - 自建/无端点运行态启动后，日志出现
   `[crash-capture] local crashReporter started without remote upload`；
   原生崩溃 dump 会出现在 `crash/live/reports/`，下次启动被归档并打出
@@ -66,3 +70,5 @@
   `remoteCrashReporterEnabled=false` 行取代原误导性的 `=true`。
 - 历史日志中 `unhandledRejection:` 前缀变为 `[crash-capture] unhandledRejection:`，
   排查工具如有字面匹配需同步。
+- 崩溃行参数从 `{}`（旧）变为 `{"name","message","stack"}` JSON（新，2026-12-17）；
+  只匹配过 `{}` 的排查脚本需要同步。

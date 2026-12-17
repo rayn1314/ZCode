@@ -140,6 +140,7 @@ preflightAutomation?(request: {
 - `packages/desktop/src/scheduler/index.ts` 的 executor 增加 `preflightAutomation`：用 `preflightId` 维护配对表，像 `cron-dispatch-request` 一样发给 main，等结果回来。
 - main 按既有 host 解析规则转发给目标 window host；host 用本进程的 `AutomationRepo` + `IModelSelectionService` 调用上面的预检函数。host 侧已有 `cronAutomationRepo`，不需要新开库。
 - 预检请求必须有超时（建议 30s）；超时按 transient 处理，不能把 automation 永久挂在 running。
+- **wire schema 约束**：`hostAutomationPreflightResultResponseSchema` 三态共用布尔判别键 `ok`（`true` / 两个 `false`）；不得把三个分支放进同一个 `z.discriminatedUnion("ok", …)`——Zod 构建判别表时会因重复的 `false` 抛 `Duplicate discriminator value`，且该异常从 `safeParse` 冒出、在 main 的 host message 监听里成为 uncaughtException 打崩主进程（2026-12-17 定时任务预检崩溃根因）。正确形状是顶层 `ok` 两支（`true` / `false` 各唯一），`false` 分支再按 `kind` 二级判别（`defer` / `transient` / `permanent` 各唯一）；`packages/shared/test/validation.test.ts` 覆盖全部四类合法形状与非法形状。
 
 **云机通道**：`packages/services/src/session/automationRuntime.ts` 的 executor 直接拿本进程 `IModelSelectionService` 调用同一个预检函数，不经过 RPC。
 
@@ -268,6 +269,8 @@ SET running = 1, claimed_at = @now, claim_owner = @owner, claim_heartbeat_at = @
 | permanent              | `provider-not-found` / `model-not-found` / reasoning 类；`endAt < effectiveAt`；等待超上限或超激活宽限；手动运行命中 pending | 立即 `failed` / 返回错误，不重试                             |
 
 预检阶段不建 run，因此 transient/permanent 直接调 `markDispatchFailed`；进入 fetch/派发后的失败仍走现有 run 台账结算，不产生第二套失败记录。
+
+**schema 自身不得抛错**：host→main 的预检结果由 main 在 host message 监听里直接 `safeParse`，没有接管异常抛出的 catch 边界；schema 内部抛出非 ZodError 会直接成为 main 的 uncaughtException（2026-12-17 三次定时任务崩溃即此）。三态 schema 按 `ok` 由外到内二级判别，并在共享测试里覆盖 `ok:true`、`defer`、`transient`/`permanent` 四类合法形状与非法形状。
 
 ## 迁移边界
 

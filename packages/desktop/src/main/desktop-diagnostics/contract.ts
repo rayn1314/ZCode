@@ -27,11 +27,13 @@ export type {
  * `appendFileSync` 同步落盘，无需额外 flush）；`target` 默认当前进程，测试注入 EventEmitter 以隔离
  * node:test 的全局兜底；`exit` 默认 `process.exit`，测试注入以断言。
  * 后置（契约要点）：
- * - `uncaughtException` → `logger.error("[crash-capture] uncaughtException:", error)`，随后
- *   **下一轮事件循环** `exit(1)`。让出一次事件循环是为了让同进程其它监听者（如 ARMS SDK 的
+ * - `uncaughtException` → `logger.error("[crash-capture] uncaughtException:", formatCrashErrorForLog(error))`
+ *   后下一轮事件循环 `exit(1)`。`Error` 展开成 `{ name, message, stack }` 再落盘——desktop logger 对
+ *   非字符串参数做 `JSON.stringify`，`Error` 的 name/message/stack 不可枚举，直传只会落成 `{}`；
+ *   非 `Error` 值原样保留。让出一次事件循环是为了让同进程其它监听者（如 ARMS SDK 的
  *   jsError 采集）先跑完；desktop logger 是 `appendFileSync` 同步落盘，日志无需额外 flush。
  *   不改用优雅退出：异常后进程状态未定义，优雅路径可能挂死在 host 清理等待上。
- * - `unhandledRejection` → 只 `logger.error("[crash-capture] unhandledRejection:", reason)`，
+ * - `unhandledRejection` → 只 `logger.error("[crash-capture] unhandledRejection:", formatCrashErrorForLog(reason))`，
  *   **不退出**（进程状态未定义，由后续操作自行暴露）。
  * - **进程内幂等**：同一 target 重复注册是空操作（否则同一次崩溃会被记录两遍、退出两次）。
  */

@@ -28,6 +28,18 @@ export interface ProcessErrorCaptureOptions {
 
 const guardedTargets = new WeakSet<ProcessErrorCaptureTarget>();
 
+/**
+ * desktop logger 对非字符串参数做 `JSON.stringify`；`Error` 的 name/message/stack 都是
+ * 不可枚举属性，直接传只会落成 `{}`（2026-12-17 三连崩溃取证失败的原因）。
+ * 捕获层负责展开成可序列化字段；非 Error 原样保留。
+ */
+function formatCrashErrorForLog(error: unknown): unknown {
+  if (!(error instanceof Error)) {
+    return error;
+  }
+  return { name: error.name, message: error.message, stack: error.stack };
+}
+
 export function registerProcessLevelErrorCapture(
   logger: ProcessErrorCaptureLogger,
   options: ProcessErrorCaptureOptions = {},
@@ -42,11 +54,11 @@ export function registerProcessLevelErrorCapture(
   const exitProcess = options.exit ?? ((code: number) => process.exit(code));
 
   target.on("uncaughtException", (error) => {
-    logger.error("[crash-capture] uncaughtException:", error);
+    logger.error("[crash-capture] uncaughtException:", formatCrashErrorForLog(error));
     setImmediate(() => exitProcess(1));
   });
 
   target.on("unhandledRejection", (reason) => {
-    logger.error("[crash-capture] unhandledRejection:", reason);
+    logger.error("[crash-capture] unhandledRejection:", formatCrashErrorForLog(reason));
   });
 }
