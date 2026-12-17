@@ -491,9 +491,10 @@ const BACKGROUND_LAUNCH_ACK_PREFIX = "Async agent launched successfully.";
 // 只认 `<task-notification>` 块里的 task-id：无进展提醒（`<background-agent-stall>`）也带同一个
 // task-id，但它不是终态通知，不能让崩溃前收到过提醒的 Agent 被当成「已通知」。取整个块（到结束标签或
 // 下一个块之前），同时读 task-id 与 status。
-const TASK_NOTIFICATION_BLOCK_PATTERN = /<task-notification>(?:(?!<\/?task-notification>)[\s\S])*/g;
-const TASK_ID_PATTERN = /<task-id>([^<]+)<\/task-id>/;
-const TASK_STATUS_PATTERN = /<status>([^<]+)<\/status>/;
+export const TASK_NOTIFICATION_BLOCK_PATTERN =
+  /<task-notification>(?:(?!<\/?task-notification>)[\s\S])*/g;
+export const TASK_ID_PATTERN = /<task-id>([^<]+)<\/task-id>/;
+export const TASK_STATUS_PATTERN = /<status>([^<]+)<\/status>/;
 
 interface PreviousRuntimeBackgroundLaunch {
   agentId: string;

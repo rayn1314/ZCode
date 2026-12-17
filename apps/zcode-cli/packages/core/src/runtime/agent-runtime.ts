@@ -279,7 +279,7 @@ export class AgentRuntime {
   private sessionStore?: SessionStorePort;
   private sessionPersisted = false;
   private needsPlanModeExitReminder = false;
-  private pendingPreviousRuntimeAgentNotice?: string;
+  private pendingPreviousRuntimeNotice?: string;
   private transcriptAgentOutputFiles = new Map<string, string>();
   private latestConversationMessageId?: MessageId;
   private latestAssistantMessageId?: MessageId;

@@ -55,6 +55,7 @@ import { mainTurnCacheHitAggregateFromMessages } from "./turn-model-step-usage.j
 import { loadPromptSnapshot } from "../helpers/prompt-snapshot.js";
 import { stageSessionStartContext } from "./hooks.js";
 import { collectPreviousRuntimeAgentInterruptions } from "./background-notifications.js";
+import { collectPreviousRuntimeBashInterruptions } from "./previous-runtime-background-bash.js";
 import { isSubagentDispatchToolName } from "../../tool/compat.js";
 import { createTotalTokensBudgetState } from "../helpers/total-tokens-budget.js";
 
@@ -321,7 +322,7 @@ export async function resumeFromStore(
     traceContext,
   });
   await this.discardPersistedPendingSteerInputs(traceContext);
-  this.pendingPreviousRuntimeAgentNotice = await collectPreviousRuntimeAgentInterruptions
+  const previousRuntimeAgentNotice = await collectPreviousRuntimeAgentInterruptions
     .call(this, activeMessages)
     .catch((error: unknown) => {
       // 对账只补一条提醒；读取 child 失败不能让会话恢复失败。
@@ -333,6 +334,21 @@ export async function resumeFromStore(
       });
       return undefined;
     });
+  const previousRuntimeBashNotice = await collectPreviousRuntimeBashInterruptions
+    .call(this, activeMessages)
+    .catch((error: unknown) => {
+      // 同上：后台 Bash 对账失败只告警，不阻断恢复。
+      this.logger?.warn("Previous runtime background Bash reconciliation failed", {
+        ...traceContextToLogContext(traceContext),
+        errorMessage: error instanceof Error ? error.message : String(error),
+        event: "session.resume.previous_runtime_bash_failed",
+        module: "core.runtime",
+      });
+      return undefined;
+    });
+  this.pendingPreviousRuntimeNotice =
+    [previousRuntimeAgentNotice, previousRuntimeBashNotice].filter(Boolean).join("\n\n") ||
+    undefined;
   const recoveredSteerInputCount = 0;
   const resumedTodos = await this.readSessionTodosForContext(traceContext);
   const resumedTarget = await this.readSessionTargetForContext(traceContext);

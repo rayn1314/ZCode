@@ -1002,8 +1002,14 @@ export const SESSION_ENTRY_PROMPT_SNAPSHOT = "runtime/prompt_snapshot" as const;
  * 为什么需要 entry 而不只靠 `SubagentModelOverrideChanged` 事件：事件存储是进程内内存，
  * 真重启后读不回来（与 `runtime/model_selection` 同一理由）。
  */
-export const SESSION_ENTRY_SUBAGENT_MODEL_OVERRIDES =
-  "runtime/subagent_model_overrides" as const;
+export const SESSION_ENTRY_SUBAGENT_MODEL_OVERRIDES = "runtime/subagent_model_overrides" as const;
+/**
+ * 上一代 runtime 停机时后台 Bash 的精确终态（spec 见 core
+ * `previous-runtime-background-bash-reconciliation.md`）。id 稳定为
+ * `previous-runtime-background-notice:<taskId>`，同一任务重复写入覆盖同一行。
+ */
+export const SESSION_ENTRY_PREVIOUS_RUNTIME_BACKGROUND_NOTICE =
+  "runtime/previous_runtime_background_notice" as const;
 
 export const SESSION_ENTRY_TYPES = [
   SESSION_ENTRY_TARGET_COMPLETION_VERIFICATION,
@@ -1015,6 +1021,7 @@ export const SESSION_ENTRY_TYPES = [
   SESSION_ENTRY_WORKSPACE_FILE_REWIND,
   SESSION_ENTRY_SUBAGENT_LIFECYCLE,
   SESSION_ENTRY_SUBAGENT_MODEL_OVERRIDES,
+  SESSION_ENTRY_PREVIOUS_RUNTIME_BACKGROUND_NOTICE,
   SESSION_ENTRY_SUBAGENT_LAUNCH_SPEC,
   SESSION_ENTRY_DYNAMIC_WORKFLOW_ACTIVATION,
   SESSION_ENTRY_SESSION_FEATURES,
