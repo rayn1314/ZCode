@@ -173,18 +173,39 @@ export interface OfflineAutomationEnvironment {
 }
 
 /**
+ * 离线提示的作用域：默认（缺省）为全部项目。
+ * 「当前项目」视图只看当前 workspace 所在环境；其它环境离线与列表内容无关，
+ * 放在当前项目页面上只会让人误以为当前项目自己也断开了。
+ */
+export interface OfflineAutomationEnvironmentScope {
+  scope: "current" | "all";
+  workspacePath?: string | null;
+  workspaceIdentity?: string | null;
+}
+
+/**
  * 未连接的环境：远端端点已判定不可用，或最近一次读取把它标成失败。
  * 本机不参与——本机没有「连接」这回事，它的失败走列表自身的错误提示。
+ * 给定 `scope: "current"` 时只保留当前 workspace 所属环境；其余环境在该视图里没有行可看。
  */
 export function resolveOfflineAutomationEnvironments(
   environments: readonly AutomationEnvironmentEndpoint[],
   environmentStatus: Readonly<Record<string, { online: boolean } | undefined>> = {},
+  scope?: OfflineAutomationEnvironmentScope,
 ): OfflineAutomationEnvironment[] {
+  const currentEnvironmentKey =
+    scope?.scope === "current"
+      ? resolveAutomationEnvironmentKey({
+          workspacePath: scope.workspacePath,
+          workspaceIdentity: scope.workspaceIdentity,
+        })
+      : null;
   return environments
     .filter(
       (environment) =>
         environment.kind === "remote" &&
-        (!environment.online || environmentStatus[environment.key]?.online === false),
+        (!environment.online || environmentStatus[environment.key]?.online === false) &&
+        (currentEnvironmentKey === null || environment.key === currentEnvironmentKey),
     )
     .map((environment) => ({
       key: environment.key,
