@@ -416,6 +416,8 @@ export interface V4GatewayHost {
   invalidatePersistentCommandFacts?(sessionId: string): void;
   /** canonical goal complete 已进入 projection；宿主副作用必须 detached，禁止阻塞 ingest。 */
   onTargetCompleted?(sessionId: string, event: SessionEvent): void;
+  /** 任意轮次终态（TurnComplete/TurnError）已进入 projection；宿主副作用必须 detached。 */
+  onTurnTerminal?(sessionId: string, event: SessionEvent): void;
   /** Highspeed 真实耗时在 CLI 终态落 transcript；宿主副作用必须 detached。 */
   onHighspeedTurnTerminal?(
     sessionId: string,
@@ -1383,6 +1385,11 @@ export class ConversationV4Gateway {
         this.host.onHighspeedTurnTerminal?.(sessionId, event, publisher.getSnapshot());
       } catch (error) {
         this.host.onError?.("v4.projection.highspeedMetrics", error);
+      }
+      try {
+        this.host.onTurnTerminal?.(sessionId, event);
+      } catch (error) {
+        this.host.onError?.("v4.projection.turnTerminal", error);
       }
     }
     if (
