@@ -4,6 +4,8 @@
 // 事件订阅与 flush 调度归 gateway（v4-gateway）。
 import {
   deriveSessionWorkflowActivity,
+  isTerminalSessionPhase,
+  isSessionWorkflowRunLive,
   type ConversationSnapshot,
   type SessionSummary,
   type SessionsIndexDelta,
@@ -43,6 +45,10 @@ export function deriveSessionSummary(
     if (lastAssistantPreview) break;
   }
   const hasBackgroundWork = snapshot.backgroundWorks.some((work) => work.status === "running");
+  // resultPending 是保留在活动面板的历史条目，只有结果还没投递给前台时才阻止停稳。
+  const hasPendingBackgroundResult = snapshot.backgroundWorks.some(
+    (work) => work.status === "resultPending" && work.resultDelivered !== true,
+  );
   // 左栏父条目角标：`subagents.running` 已把 running/waiting/blocked 都算作在跑
   // （三者都是未收口的子代理，见 product-projection 的 materializeSubagentProjection）。
   // 为 0 或缺席时整键不出：避免给所有会话挂一个恒定 0 造成无谓 delta。
@@ -93,6 +99,23 @@ export function deriveSessionSummary(
           ...(pending.autoResolution ? { autoResolution: pending.autoResolution } : {}),
         }
       : undefined;
+  const activeWorkflow =
+    workflowActivity?.runs.some((run) => isSessionWorkflowRunLive(run.status)) ?? false;
+  const goalAutoContinues =
+    snapshot.goal?.status === "active" ||
+    snapshot.goal?.status === "verifying" ||
+    snapshot.goal?.status === "notSatisfied";
+  const settled =
+    isTerminalSessionPhase(snapshot.control.phase) &&
+    snapshot.control.activeWorks.length === 0 &&
+    !hasBackgroundWork &&
+    !hasPendingBackgroundResult &&
+    runningSubagentCount === 0 &&
+    !activeWorkflow &&
+    !goalAutoContinues &&
+    !(snapshot.queue.items.length > 0 && snapshot.queue.autoDrain) &&
+    snapshot.pendingCommands.length === 0 &&
+    snapshot.pendingInteractions.length === 0;
   return {
     sessionId: snapshot.sessionId,
     workspaceId: extra.workspaceId,
@@ -104,6 +127,7 @@ export function deriveSessionSummary(
     // 忠实透传 control.sessionEnded（语义：成功轮收口后即 true，不代表已删除）。
     sessionEnded: snapshot.control.sessionEnded,
     hasBackgroundWork,
+    settled,
     hasCompactWork: snapshot.control.activeWorks.some((work) => work.kind === "compact"),
     ...(workflowActivity === undefined ? {} : { workflowActivity }),
     ...(pendingInteraction ? { pendingInteraction } : {}),
@@ -136,6 +160,7 @@ function summariesEqual(a: SessionSummary, b: SessionSummary): boolean {
     a.phase === b.phase &&
     a.sessionEnded === b.sessionEnded &&
     a.hasBackgroundWork === b.hasBackgroundWork &&
+    a.settled === b.settled &&
     // compact 不翻转 phase，必须单独判等，避免开始或结束被合流丢弃；旧帧缺失等同 false。
     Boolean(a.hasCompactWork) === Boolean(b.hasCompactWork) &&
     // phase 翻转 / 结算 / 在跑子代理数变化永不被 conflation 吃掉；反之只改 node 的事件在这里判等
@@ -210,6 +235,8 @@ export class SessionsIndexProjection {
       if (summary.phase === "draft" && prev.phase !== "draft") {
         summary.phase = prev.phase;
         summary.sessionEnded = prev.sessionEnded;
+        if (prev.settled === undefined) delete summary.settled;
+        else summary.settled = prev.settled;
         if (summary.goalStatus === undefined && prev.goalStatus !== undefined) {
           summary.goalStatus = prev.goalStatus;
         }

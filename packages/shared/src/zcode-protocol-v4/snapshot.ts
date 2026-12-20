@@ -409,9 +409,10 @@ export const backgroundWorkSummarySchema = z.object({
   // CLI 与桌面同批发布才使它可接受。
   kind: z.enum(["bash", "subagent", "workflow"]),
   title: z.string(),
-  // resultPending = 已完成、结果在 continuation inbox 等待前台空闲；
-  // 投递后条目消失（结果本体成为 origin=backgroundResult 的 userInput row）。
+  // resultPending = 已完成、结果等待投递给前台；条目本身作为历史保留在活动面板。
   status: z.enum(["running", "resultPending", "failed", "cancelled"]),
+  // 仅 resultPending 有意义：通知已注入模型上下文（true）还是仍待投递（false/缺省）。
+  resultDelivered: z.boolean().optional(),
   startedAt: timestampSchema,
   endedAt: timestampSchema.optional(),
   cancellable: z.boolean().optional(),

@@ -1,10 +1,11 @@
 import type { TaskNotificationPayload } from "@zcode/shared";
-import type {
-  ConversationSnapshot,
-  PendingInteraction,
-  SessionPhase,
-  SessionSummary,
-  UserInputRequestPayload,
+import {
+  isSessionSettled,
+  type ConversationSnapshot,
+  type PendingInteraction,
+  type SessionPhase,
+  type SessionSummary,
+  type UserInputRequestPayload,
 } from "@zcode/shared/zcode-protocol-v4";
 import type { IntlInstance } from "@/i18n/index.js";
 
@@ -64,13 +65,13 @@ export function collectTerminalTaskNotificationPayloads(params: {
   const payloads: TaskNotificationPayload[] = [];
   for (const session of params.sessions) {
     const status = terminalStatusForPhase(session.phase);
-    if (!status) continue;
+    if (!status || !isSessionSettled(session)) continue;
 
     const previous = params.previousBySessionId.get(session.sessionId);
     if (!previous) continue;
 
     const previousStatus = terminalStatusForPhase(previous.phase);
-    if (previousStatus === status) continue;
+    if (previousStatus === status && isSessionSettled(previous)) continue;
 
     payloads.push(terminalPayloadForSession(session, status, params.formatMessage));
   }

@@ -1,7 +1,10 @@
 // sessions-index topic：列表活性数据源；conflated 最新态，永不溢出。
 import { z } from "zod";
 import { timestampSchema } from "./core.js";
-import { sessionWorkflowActivitySchema } from "./sessions-index-workflow-activity.js";
+import {
+  isSessionWorkflowRunLive,
+  sessionWorkflowActivitySchema,
+} from "./sessions-index-workflow-activity.js";
 import {
   goalStateSchema,
   interactionAutoResolutionSchema,
@@ -70,6 +73,10 @@ export const sessionSummarySchema = z.object({
   // CLI 只透传原值；Host 手机推送据此跳过 ZBot 派发的执行（mobile-event-push.md §3.3）。
   // optional 兼容旧 frame / 旧 CLI，缺失按非 ZBot 处理。
   activeInputClientId: z.string().min(1).optional(),
+  // 会话是否真正停稳：phase 终态且没有会自动续跑/仍在进行的工作（队列 autoDrain、goal 续跑、
+  // 后台工作/子代理/workflow、compact、pending 命令或交互）。CLI 从完整快照派生；旧 CLI 缺省，
+  // 消费方统一走 isSessionSettled 回退判据。
+  settled: z.boolean().optional(),
   // 未读推导：客户端本地记 lastSeenActivityAt 比较（不用 seq，epoch 会重置）。
   lastActivityAt: timestampSchema,
   // ≤120 字符。
@@ -77,6 +84,45 @@ export const sessionSummarySchema = z.object({
   createdAt: timestampSchema,
 });
 export type SessionSummary = z.infer<typeof sessionSummarySchema>;
+
+/** 判断会话是否真正停稳所需的事实子集（SessionSummary 与旧的观察者窄视图都满足）。 */
+export interface SessionSettledFacts {
+  phase: SessionPhase;
+  settled?: boolean;
+  hasBackgroundWork?: boolean;
+  hasCompactWork?: boolean;
+  workflowActivity?: SessionSummary["workflowActivity"];
+  pendingInteraction?: SessionSummary["pendingInteraction"];
+  pendingInteractionSummary?: SessionSummary["pendingInteractionSummary"];
+  runningSubagentCount?: number;
+  goalStatus?: SessionSummary["goalStatus"];
+}
+
+/**
+ * 任务完成/失败通知的唯一停稳判据。
+ * 新 CLI 的 `settled` 为权威值；旧 CLI 缺省时用摘要现有字段保守回退。
+ */
+export function isSessionSettled(facts: SessionSettledFacts): boolean {
+  if (!isTerminalSessionPhase(facts.phase)) return false;
+  if (typeof facts.settled === "boolean") return facts.settled;
+  if (facts.hasBackgroundWork === true) return false;
+  if (facts.hasCompactWork === true) return false;
+  if ((facts.runningSubagentCount ?? 0) > 0) return false;
+  if (facts.workflowActivity?.runs.some((run) => isSessionWorkflowRunLive(run.status)) === true) {
+    return false;
+  }
+  if (
+    facts.goalStatus === "active" ||
+    facts.goalStatus === "verifying" ||
+    facts.goalStatus === "notSatisfied"
+  ) {
+    return false;
+  }
+  if (facts.pendingInteraction) return false;
+  const pending = facts.pendingInteractionSummary;
+  if (pending && pending.permissionCount + pending.userInputCount > 0) return false;
+  return true;
+}
 
 export const sessionsIndexSnapshotSchema = z.object({
   protocolVersion: z.literal(1),

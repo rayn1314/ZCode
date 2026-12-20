@@ -2412,6 +2412,8 @@ export class ProductProjection {
       case SessionEventType.BackgroundTaskUpdated:
       case SessionEventType.BackgroundTaskCompleted:
         return this.onBackgroundTaskLifecycle(event);
+      case SessionEventType.BackgroundTaskNotificationDelivered:
+        return this.onBackgroundTaskNotificationDelivered(event);
       case SessionEventType.DynamicWorkflowRunProgress:
         return this.onDynamicWorkflowRunProgress(event);
       case SessionEventType.SubagentSpawned:
@@ -3154,9 +3156,40 @@ export class ProductProjection {
   private applyBackgroundTaskNotification(fact: CanonicalUserIntentFact): ConversationDelta[] {
     // 终态与失败原文优先取本轮 originMeta 的结构化结果，不解析 summary 文本。
     // 合并轮的每条通知各自更新自己的工具行。
-    return parseZCodeBackgroundTaskNotifications(fact.input, fact.originMeta).flatMap((parsed) =>
+    const parsedNotifications = parseZCodeBackgroundTaskNotifications(fact.input, fact.originMeta);
+    const rowDeltas = parsedNotifications.flatMap((parsed) =>
       this.applyBackgroundTaskNotificationBlock(fact, parsed),
     );
+    const deliveredTaskIds = parsedNotifications.flatMap((parsed) =>
+      parsed.notification.taskId ? [parsed.notification.taskId] : [],
+    );
+    return [...rowDeltas, ...this.markBackgroundResultsDelivered(deliveredTaskIds)];
+  }
+
+  private onBackgroundTaskNotificationDelivered(event: SessionEvent): ConversationDelta[] {
+    const payload = event.payload as { taskIds?: unknown };
+    const taskIds = Array.isArray(payload.taskIds)
+      ? payload.taskIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+      : [];
+    return this.markBackgroundResultsDelivered(taskIds);
+  }
+
+  private markBackgroundResultsDelivered(taskIds: readonly string[]): ConversationDelta[] {
+    if (taskIds.length === 0) return [];
+    const delivered = new Set(taskIds);
+    let changed = false;
+    const backgroundWorks = this.snapshot.backgroundWorks.map((work) => {
+      if (
+        work.status !== "resultPending" ||
+        work.resultDelivered === true ||
+        !delivered.has(work.workId)
+      ) {
+        return work;
+      }
+      changed = true;
+      return { ...work, resultDelivered: true };
+    });
+    return changed ? [{ op: "state.updated", patch: { backgroundWorks } }] : [];
   }
 
   private applyBackgroundTaskNotificationBlock(
@@ -5896,6 +5929,12 @@ export class ProductProjection {
       ...(status !== "running" && (payload.stderrTail || payload.outputTail)
         ? { resultSummary: (payload.stderrTail || payload.outputTail)!.slice(-4096) }
         : {}),
+      ...(status === "resultPending"
+        ? {
+            resultDelivered:
+              existing?.status === "resultPending" && existing.resultDelivered === true,
+          }
+        : {}),
       workId,
       kind,
       title,
@@ -5934,7 +5973,8 @@ export class ProductProjection {
       existing.blocked === next.blocked &&
       existing.parked === next.parked &&
       existing.childSessionId === next.childSessionId &&
-      existing.resultSummary === next.resultSummary
+      existing.resultSummary === next.resultSummary &&
+      existing.resultDelivered === next.resultDelivered
     ) {
       return [];
     }

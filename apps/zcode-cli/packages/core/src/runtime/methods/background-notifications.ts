@@ -2,6 +2,7 @@ import {
   createMessageId,
   createSessionId,
   HookEventName,
+  SessionEventType,
   STREAM_RECOVERY_DISCARDED_ERROR_NAME,
   traceContextToLogContext,
 } from "../deps.js";
@@ -154,6 +155,18 @@ export async function persistBackgroundTaskNotificationCommand(
   command: TaskNotificationRuntimeCommand,
 ): Promise<MessageId> {
   const persisted = await persistBackgroundTaskNotificationBatch.call(this, [command], true);
+  if (command.taskId) {
+    // active-loop 不新开 TurnStarted；显式告知投影结果已注入当前轮上下文，
+    // 否则 resultPending 永远停在未投递，会话终态永远不算停稳。
+    await this.appendEvent(
+      this.createEvent(
+        SessionEventType.BackgroundTaskNotificationDelivered,
+        { taskIds: [command.taskId] },
+        command.traceContext,
+      ),
+      command.traceContext,
+    );
+  }
   return persisted.messageId;
 }
 

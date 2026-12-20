@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import { SessionEventType } from "@zcode/contracts";
 import { MessageHistoryImpl } from "../src/agent/message-history.js";
 import { createSubagentMessageSink } from "../src/subagent/message-steering.js";
 import { persistSubagentMessageCommand } from "../src/runtime/methods/subagent-messages.js";
-import { persistBackgroundTaskNotificationBatch } from "../src/runtime/methods/background-notifications.js";
+import {
+  persistBackgroundTaskNotificationBatch,
+  persistBackgroundTaskNotificationCommand,
+} from "../src/runtime/methods/background-notifications.js";
 import { formatTaskNotification } from "../src/runtime-task/notification.js";
 
 function runtime() {
@@ -96,6 +100,29 @@ describe("incoming message trusted producers", () => {
       expect(persisted.text).toBe("one\n\ntwo");
     },
   );
+  it("mid-turn notification delivery reports its taskId to the projection", async () => {
+    const traceContext = { traceId: "trace-1" };
+    const target = {
+      ...runtime(),
+      createEvent: vi.fn((type, payload, trace) => ({ type, payload, trace })),
+      appendEvent: vi.fn(async () => {}),
+    };
+    await persistBackgroundTaskNotificationCommand.call(
+      target as never,
+      {
+        id: "command",
+        taskId: "bg-1",
+        text: "<task-notification><task-id>bg-1</task-id></task-notification>",
+        traceContext,
+      } as never,
+    );
+    expect(target.createEvent).toHaveBeenCalledWith(
+      SessionEventType.BackgroundTaskNotificationDelivered,
+      { taskIds: ["bg-1"] },
+      traceContext,
+    );
+    expect(target.appendEvent).toHaveBeenCalledOnce();
+  });
   it.each(["local_agent", "local_bash", "local_workflow", "monitor_mcp"] as const)(
     "stores only raw notification payload for %s",
     (taskType) => {

@@ -147,6 +147,8 @@ export const SessionEventType = {
   BackgroundTaskStarted: "background_task_started",
   BackgroundTaskUpdated: "background_task_updated",
   BackgroundTaskCompleted: "background_task_completed",
+  // 后台任务通知已注入模型上下文；idle 轮由 TurnStarted 消费，mid-turn 靠这条事件告知投影。
+  BackgroundTaskNotificationDelivered: "background_task_notification_delivered",
   // workflow run 的实时进度：一条引擎 RunEvent 一条事件，追加到**父会话**（run 自己没有会话）。
   // v4 侧归约成 workflowRuns 状态键；v3 侧在 shouldExposeSessionEventToProtocol 剥离。
   // 命名刻意带 dynamic_：legacy `Workflow` 工具的 script run 事件（workflow_started /
@@ -1102,6 +1104,10 @@ export type BackgroundTaskCompletedPayload = BackgroundTaskPayloadBase & {
   status: Exclude<BackgroundTaskStatus, "running">;
 };
 
+export interface BackgroundTaskNotificationDeliveredPayload {
+  taskIds: string[];
+}
+
 /**
  * 一条 workflow run 进度事件（父会话）。字段与 {@link DynamicWorkflowRunEvent} 同形——
  * **一次序列化、两个消费者**：`listEvents` 的事件页与这里的会话事件用同一个有界载荷，
@@ -1449,6 +1455,7 @@ export type SessionEventPayload =
   | BackgroundTaskStartedPayload
   | BackgroundTaskUpdatedPayload
   | BackgroundTaskCompletedPayload
+  | BackgroundTaskNotificationDeliveredPayload
   | DynamicWorkflowRunProgressPayload
   | PermissionRequestedPayload
   | PermissionResolvedPayload
