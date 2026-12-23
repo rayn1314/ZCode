@@ -465,6 +465,12 @@ describe("runtime compact helpers", () => {
     );
     expect(fullPrompt).toContain("Current Work");
     expect(fullPrompt).toContain("Optional Next Step");
+    expect(fullPrompt).toContain(
+      "record the exact file paths that must be re-read from disk rather than presenting a paraphrase as authoritative",
+    );
+    expect(fullPrompt).toContain(
+      "list the exact paths of files that must be re-read from disk before continuing",
+    );
     expect(fullPrompt).toContain("Additional Instructions:\nKeep exact file paths.");
 
     expect(fullPrompt).toContain("Tool calls will be rejected and you will fail the task.");
@@ -518,6 +524,18 @@ describe("runtime compact helpers", () => {
     expect(continuation).toContain("read the full transcript at: /tmp/session.jsonl");
     expect(continuation).toContain(
       "Variables defined in REPL calls before this point are no longer accessible — redefine any you still need.",
+    );
+    expect(continuation).toContain(
+      "The summary above is a lossy reconstruction, not a verbatim record.",
+    );
+    expect(continuation).toContain(
+      "re-read the original files from disk and treat them as authoritative wherever they differ from the summary",
+    );
+    expect(continuation).toContain(
+      "Do this silently as part of resuming; do not mention the summary or compaction to the user.",
+    );
+    expect(continuation.indexOf("lossy reconstruction")).toBeLessThan(
+      continuation.indexOf("Resume directly — do not acknowledge the summary"),
     );
     expect(continuation).toContain("Resume directly — do not acknowledge the summary");
   });

@@ -99,6 +99,11 @@ Compact summary 应稳定覆盖这些信息：
 
 Summary prompt 可以要求模型先写内部分析块，但进入 post-compact context 的内容必须是清洗后的 summary。ZCode 不应把 summary agent 的草稿推回主上下文。
 
+生成摘要的 prompt 与压缩后的续接消息分工不同：
+
+- 生成摘要的 prompt 要求摘要充当索引：在 `Current Work` 里列出续接前必须从磁盘重读的文件路径（方案、spec、清单、将要改的源码），不要把概括当作原文。
+- 压缩后的续接消息声明摘要是有损重建，要求模型在依赖精确内容前从磁盘重读原文，与摘要冲突时以磁盘原文为准，并静默执行（不向用户提摘要或压缩）。
+
 ### 1.5 Microcompact 和 full compact 的边界
 
 Microcompact 只处理局部上下文压力，不应等同于 full compact。
@@ -263,6 +268,7 @@ Compact 的主要收益是降低 token 压力，但副作用是信息损失和�
 缓解要求：
 
 - summary prompt 必须强调用户显式要求、文件路径、错误修复和当前工作。
+- 压缩后的续接消息必须声明摘要是有损的、精确内容以磁盘原文为准；summary prompt 负责列出续接前必读文件路径。
 - compact 结果要保留 transcript 路径或 artifact 引用，让 agent 能主动查旧历史。
 - 关键 tool result 应进入 artifact/storage，而不是只靠 summary。
 - compact 后第一轮应可观测，包括 token、cache、summary size、是否马上再次触发 compact。
