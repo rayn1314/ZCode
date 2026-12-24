@@ -2164,8 +2164,10 @@ export const zcodeSessionMessagesParamsSchema = z
   .object({
     sessionId: nonEmptyString,
     afterMessageId: nonEmptyString.optional(),
+    // 向前翻页：取该消息之前最近的一批；与 backward 方向配合服务 ReadSession。
+    beforeMessageId: nonEmptyString.optional(),
     limit: z.number().int().positive().optional(),
-    // 缺省保留最近历史窗口；forward 从 cursor 后最早消息开始分页。
+    // 缺省保留最近历史窗口；forward 从 cursor 后最早消息开始分页；beforeMessageId 走最近窗口。
     direction: z.enum(["forward", "backward"]).optional(),
   })
   .strict();

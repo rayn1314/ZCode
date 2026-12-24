@@ -111,6 +111,8 @@ function waitTarget<R extends z.ZodType>(ref: R) {
       session: ref.optional(),
       sessionId: sessionIdSchema.optional(),
       commandId: identifierSchema,
+      // 回执里的展示用标题；允许模型把整个 operation 原样回放给 WaitSessions。
+      sessionTitle: z.string().optional(),
     })
     .refine((value) => value.session !== undefined || value.sessionId !== undefined, {
       message: "Provide session or sessionId",

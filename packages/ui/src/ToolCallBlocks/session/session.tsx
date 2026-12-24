@@ -73,7 +73,10 @@ export function SessionToolCallBlock(context: ToolCallBlockRenderContext) {
     sessionId(input.session);
   const fallbackTitle = t("unknownSession");
   const target =
-    text(summary.title) ?? text((summary as Record<string, unknown>).sessionTitle) ?? fallbackTitle;
+    text(summary.title) ??
+    text((summary as Record<string, unknown>).sessionTitle) ??
+    text(output.sessionTitle) ??
+    fallbackTitle;
   const sessions = rows(output.sessions);
   const operations = rows(output.operations);
   const inputOperations = rows(input.operations);
@@ -255,7 +258,12 @@ export function SessionToolCallBlock(context: ToolCallBlockRenderContext) {
   } else {
     add("empty", t("result"), paragraph(running ? t("waitingResult") : t("noResult")));
   }
-  if (!aborted && text(output.nextCursor)) add("more", t("result"), paragraph(t("more")));
+  if (!aborted && (text(output.previousCursor) || text(output.nextCursor)))
+    add(
+      "more",
+      t("result"),
+      paragraph(text(output.previousCursor) ? t("earlierMessages") : t("more")),
+    );
   return (
     <ToolLayout
       toolId={toolCall.toolId}

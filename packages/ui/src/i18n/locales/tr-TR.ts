@@ -7106,6 +7106,7 @@ const trTR: Record<string, string> = {
   "chat.toolCall.session.scope": "Arama kapsamı",
   "chat.toolCall.session.partial": "Arama tüm kapsamı içermiyor. Bazı kaynaklar taranmadı.",
   "chat.toolCall.session.more": "Daha fazla sonuç var",
+  "chat.toolCall.session.earlierMessages": "Daha eski mesajlar var",
   "chat.toolCall.session.noMessages": "Mesaj yok",
   "chat.toolCall.session.waitingResult": "Sonuç bekleniyor",
   "chat.toolCall.session.textResult": "Metin sonucu",

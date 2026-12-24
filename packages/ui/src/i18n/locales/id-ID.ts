@@ -7073,6 +7073,7 @@ const idID: Record<string, string> = {
   "chat.toolCall.session.partial":
     "Cakupan pencarian belum lengkap. Sebagian sumber tidak ditelusuri.",
   "chat.toolCall.session.more": "Masih ada hasil lainnya",
+  "chat.toolCall.session.earlierMessages": "Pesan yang lebih lama tersedia",
   "chat.toolCall.session.noMessages": "Tidak ada pesan",
   "chat.toolCall.session.waitingResult": "Menunggu hasil",
   "chat.toolCall.session.textResult": "Hasil teks",

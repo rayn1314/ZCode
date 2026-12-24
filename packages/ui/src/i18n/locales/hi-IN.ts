@@ -6849,6 +6849,7 @@ const hiIN: Record<string, string> = {
   "chat.toolCall.session.scope": "खोज का दायरा",
   "chat.toolCall.session.partial": "खोज अधूरी है। कुछ स्रोतों में खोज नहीं की गई।",
   "chat.toolCall.session.more": "और परिणाम उपलब्ध हैं",
+  "chat.toolCall.session.earlierMessages": "पुराने संदेश उपलब्ध हैं",
   "chat.toolCall.session.noMessages": "कोई संदेश नहीं है",
   "chat.toolCall.session.waitingResult": "परिणाम की प्रतीक्षा है",
   "chat.toolCall.session.textResult": "टेक्स्ट परिणाम",

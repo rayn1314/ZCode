@@ -7130,6 +7130,7 @@ const ptBR: Record<string, string> = {
   "chat.toolCall.session.partial":
     "A cobertura da pesquisa está incompleta; algumas fontes não foram pesquisadas",
   "chat.toolCall.session.more": "Há mais resultados disponíveis",
+  "chat.toolCall.session.earlierMessages": "Há mensagens mais antigas disponíveis",
   "chat.toolCall.session.noMessages": "Nenhuma mensagem",
   "chat.toolCall.session.waitingResult": "Aguardando resultado",
   "chat.toolCall.session.textResult": "Resultado em texto",

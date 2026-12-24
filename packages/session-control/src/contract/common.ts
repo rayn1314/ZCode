@@ -269,7 +269,7 @@ export const paginationShape = {
   cursor: identifierSchema
     .optional()
     .describe(
-      "The nextCursor from the previous page of this same call. Omit it for the first page.",
+      "The cursor from the previous page of this same call (nextCursor for lists, previousCursor for newest-first message reads). Omit it for the first page.",
     ),
   limit: z.number().int().min(1).max(200).optional(),
 };

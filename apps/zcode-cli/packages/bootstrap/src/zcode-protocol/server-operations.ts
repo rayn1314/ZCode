@@ -2287,13 +2287,14 @@ export async function readMessages(context: ZCodeProtocolAgentServerContext, raw
   // 只用 #sess 引用、从未打开过）没有活跃 record 就抛 sessionUnavailable，被 Host 压成
   // "App control failed"；同一引用的 summary 视图不需要 runtime，所以能读、正文读不了。
   // 规格 0.9：forward 在 record 缺失时从会话库冷读，与独立 CLI 的读取口径一致；
-  // backward（桌面分页历史）保持原行为，仍要求活跃 record。
-  const record =
-    params.direction === "forward"
-      ? context.sessions.get(params.sessionId)
-      : requireSession(context, params.sessionId);
+  // beforeMessageId 服务 ReadSession 的「默认最新 + 往更早翻页」，同样允许冷读。
+  // 其余 backward（桌面分页历史）保持原行为，仍要求活跃 record。
+  const readSessionWindow = params.direction === "forward" || params.beforeMessageId !== undefined;
+  const record = readSessionWindow
+    ? context.sessions.get(params.sessionId)
+    : requireSession(context, params.sessionId);
   const allMessages = record
-    ? await readForwardVisibleMessages(context, record, params.direction)
+    ? await readForwardVisibleMessages(context, record, readSessionWindow)
     : await readColdVisibleMessages(context, params.sessionId);
   const afterMessageIndex = params.afterMessageId
     ? allMessages.findIndex((message) => String(message.info.id) === params.afterMessageId)
@@ -2303,15 +2304,26 @@ export async function readMessages(context: ZCodeProtocolAgentServerContext, raw
     throw createCoreError(CoreErrorType.InvalidInput, "Message cursor is no longer available", {
       recoverable: true,
     });
+  const beforeMessageIndex = params.beforeMessageId
+    ? allMessages.findIndex((message) => String(message.info.id) === params.beforeMessageId)
+    : -1;
+  if (params.beforeMessageId && beforeMessageIndex < 0)
+    throw createCoreError(CoreErrorType.InvalidInput, "Message cursor is no longer available", {
+      recoverable: true,
+    });
   const candidates =
-    afterMessageIndex >= 0 ? allMessages.slice(afterMessageIndex + 1) : allMessages;
+    beforeMessageIndex >= 0
+      ? allMessages.slice(0, beforeMessageIndex)
+      : afterMessageIndex >= 0
+        ? allMessages.slice(afterMessageIndex + 1)
+        : allMessages;
   // schema 只保证 limit 是正整数，上界由这里钳制（默认值同样生效，见常量注释）。
   const limit = Math.min(
     params.limit ?? SESSION_MESSAGES_DEFAULT_LIMIT,
     SESSION_MESSAGES_MAX_LIMIT,
   );
   // App 从最早消息向后分页；若仍截尾，limit+1 探测会跳过首页及 cursor 后的消息。
-  // 只有显式 forward 改为取头部，其他消费者继续使用原来的最近历史窗口。
+  // 只有显式 forward 改为取头部，其他消费者（含 beforeMessageId 的最近窗口）取尾部。
   const messages =
     params.direction === "forward" ? candidates.slice(0, limit) : candidates.slice(-limit);
   return {
@@ -2339,14 +2351,12 @@ export async function readMessages(context: ZCodeProtocolAgentServerContext, raw
 async function readForwardVisibleMessages(
   context: ZCodeProtocolAgentServerContext,
   record: ZCodeProtocolSessionRecord,
-  direction: "forward" | "backward" | undefined,
+  visibleOnly: boolean,
 ): Promise<MessageWithParts[]> {
   const activeMessages = await readActiveSessionMessages(context, record);
-  // forward 只服务会话控制的 ReadSession。staging 起运行时提醒、环境信息与中断标记也以隐藏
-  // user 消息落库；不先过滤会把它们当成用户原话返回，并让分页 limit 与 cursor 落在隐藏消息上。
-  return direction === "forward"
-    ? activeMessages.filter(isTranscriptVisibleMessage)
-    : activeMessages;
+  // 会话控制的 ReadSession（forward 或 beforeMessageId）。staging 起运行时提醒、环境信息与中断
+  // 标记也以隐藏 user 消息落库；不先过滤会把它们当成用户原话返回，并让分页 limit 与 cursor 落在隐藏消息上。
+  return visibleOnly ? activeMessages.filter(isTranscriptVisibleMessage) : activeMessages;
 }
 
 /**

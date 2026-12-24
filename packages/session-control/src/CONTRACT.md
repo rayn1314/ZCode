@@ -18,5 +18,6 @@
 - wait 默认 30 秒，上限 300 秒。timeoutMs=0 只读取 initial，收齐全部快照后再判断 any/all，不等待后续变化；授权和快照获取仍有 30 秒获取上限。未满足条件返回 timed_out，失效返回 unknown，取消返回 cancelled，并携带已知 operation 状态。self-wait 和重复 operation 在访问端口前拒绝。
 - deadline、取消、open 失败或满足条件都会关闭已建立的 feed。迟到的 open 也关闭。feed.close 必须幂等且及时释放，并终止待取更新。取消只影响观察，不停止目标；已进入 owner 的 mutation 结果由原 receipt 对账。
 - read/send/create/fork 不导航；archive 不停止执行。navigation 缺席只使 open 返回 unavailable。模型、Provider、组织归属和真实 UI 执行仍由生产 owner 管理。
+- `ReadSession(view="messages")` 第一页返回最近 `limit` 条可见消息（按时间正序展示），用 `previousCursor` 往更早翻页；结果可带展示用 `sessionTitle`，读不到时省略，UI 回退「未知会话」+ hover ID。`summary` 视图与 `ListSessions` 的分页语义不变。
 
 `test` 使用包内 Node 配置与空 setupFiles，`typecheck` 独立执行。测试使用手动 deadline、deferred 和可控 feed，无真实进程、文件、网络或定时器。核心单测不证明跨进程 owner、RPC 原子授权或桌面/手机导航；这些由生产适配器集成与 E2E 验证。

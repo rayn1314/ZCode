@@ -98,7 +98,7 @@ const commonDefinitions = (kind: "cli" | "app"): Definition[] => [
     method: "readSession",
     hint: "read session status or message history",
     description:
-      "Read a session summary or bounded history without execution, navigation or marking it read.",
+      "Read a session summary or bounded message history without execution, navigation or marking it read. For view=messages, the first page returns the most recent messages; follow previousCursor to read older messages. sessionTitle carries the readable title for display.",
     input: kind === "cli" ? schemas.cliReadSessionInputSchema : schemas.appReadSessionInputSchema,
     output: schemas.readSessionResultSchema,
     readOnly: true,
