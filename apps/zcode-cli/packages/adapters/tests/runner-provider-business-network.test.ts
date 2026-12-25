@@ -18,6 +18,8 @@ const PROVIDER_BRACKET_RATE_LIMIT_REQUEST_ID = "20260608211523b786be6a48924736";
 const PROVIDER_BRACKET_RATE_LIMIT_MESSAGE = `[1302][Rate limit reached for requests][${PROVIDER_BRACKET_RATE_LIMIT_REQUEST_ID}]`;
 const PROVIDER_SOCKET_RESET_REQUEST_ID = "call_00_socket_reset";
 const PROVIDER_SOCKET_RESET_MESSAGE = "Cannot connect to API: socket hang up";
+const PROVIDER_EPIPE_REQUEST_ID = "call_00_write_epipe";
+const PROVIDER_EPIPE_MESSAGE = "Cannot connect to API: write EPIPE";
 
 describe("AiSdkModelAdapter provider business network retries", () => {
   it("retries HTTP 200 provider network business errors before succeeding", async () => {
@@ -772,6 +774,79 @@ describe("AiSdkModelAdapter provider business network retries", () => {
       type: "model_retry_scheduled",
     });
   });
+
+  // 回归：AI SDK 把 fetch 层 write EPIPE 包成无状态码、isRetryable=true 的 APICallError，
+  // 以 error chunk 进入流后曾被重建成 ProviderBusinessError(providerCode=EPIPE) 并判死整轮。
+  it("retries SSE write EPIPE error chunks without an HTTP status before visible output", async () => {
+    const events: ModelNetworkStatusEvent[] = [];
+    let attempts = 0;
+    const runtime: AiSdkModelRuntime = {
+      async generateText() {
+        throw new Error("not used");
+      },
+      streamText() {
+        attempts += 1;
+        if (attempts === 1) {
+          return {
+            fullStream: stream([
+              {
+                type: "error",
+                error: providerEpipeApiCallError(),
+              },
+            ]),
+          } as never;
+        }
+
+        return {
+          fullStream: stream([
+            { type: "text-delta", id: "1", text: "ok" },
+            {
+              type: "finish",
+              finishReason: "stop",
+              rawFinishReason: undefined,
+              totalUsage: usage(1, 1),
+            },
+          ]),
+        } as never;
+      },
+    };
+    const adapter = adapterWithRuntime(runtime);
+
+    const streamed: ModelStreamEvent[] = [];
+    for await (const event of executeAdapterStreamText(adapter, {
+      metadata: {
+        requestId: "model_req_sse_provider_write_epipe",
+        traceId: "trace_sse_provider_write_epipe",
+      },
+      providerId: "test" as never,
+      modelId: "model-a" as never,
+      messages: [{ role: "user", content: "Ping" }],
+      statusSink: captureEvents(events),
+    })) {
+      streamed.push(event);
+    }
+
+    expect(streamed[0]).toEqual({ id: "1", text: "ok", type: "text_delta" });
+    expect(attempts).toBe(2);
+    expect(events.map((event) => event.type)).toEqual([
+      "model_request_started",
+      "model_request_failed",
+      "model_retry_scheduled",
+      "model_request_started",
+      "model_request_completed",
+    ]);
+    expect(events[1]).toMatchObject({
+      message: PROVIDER_EPIPE_MESSAGE,
+      reason: "network_error",
+      retryable: true,
+      statusCode: undefined,
+    });
+    expect(events[2]).toMatchObject({
+      nextAttempt: 2,
+      reason: "network_error",
+      type: "model_retry_scheduled",
+    });
+  });
 });
 
 function adapterWithRuntime(runtime: AiSdkModelRuntime): AiSdkModelAdapter {
@@ -837,6 +912,16 @@ function providerSocketResetApiCallError() {
     id: PROVIDER_SOCKET_RESET_REQUEST_ID,
     isRetryable: true,
     message: PROVIDER_SOCKET_RESET_MESSAGE,
+    name: "AI_APICallError",
+  };
+}
+
+function providerEpipeApiCallError() {
+  return {
+    cause: { code: "EPIPE", errno: -32, syscall: "write" },
+    id: PROVIDER_EPIPE_REQUEST_ID,
+    isRetryable: true,
+    message: PROVIDER_EPIPE_MESSAGE,
     name: "AI_APICallError",
   };
 }

@@ -11,11 +11,14 @@ import {
   getErrorCode,
   getResponseHeaders,
   getStatusCode,
+  hasRetryableAiSdkMarker,
+  hasTransportNetworkFailure,
   isAbortFailure,
   isContextExceededFailure,
   isNetworkFailure,
   isProviderMarkedRetryable,
   isProxyFailure,
+  isRetryDisabledByHeaders,
   isTimeoutFailure,
   parseRetryAfterMs,
   unwrapRetryError,
@@ -93,6 +96,9 @@ export function classifyModelFailure(
   const code = getErrorCode(unwrapped);
   const headers = getResponseHeaders(unwrapped);
   const retryAfterMs = parseRetryAfterMs(headers);
+  // 修复原因：x-should-retry: false 过去只抑制 retry-after 等待提示；
+  // 新增的传输层 / 内层可重试兜底也必须尊重 provider 的显式拒绝。
+  const retryDisabledByHeader = isRetryDisabledByHeaders(headers);
 
   if (unwrapped instanceof RuntimeHeadersRefreshError && unwrapped.retryable) {
     return {
@@ -175,8 +181,7 @@ export function classifyModelFailure(
   // retry-after 必须在业务错误归一化时继续传下去。
   const providerBusinessFailure = classifyProviderBusinessFailure(
     findProviderBusinessError(unwrapped) ?? unwrapped,
-    statusCode,
-    retryAfterMs,
+    { statusCode, retryAfterMs, retryDisabledByHeader },
   );
   if (providerBusinessFailure) {
     return providerBusinessFailure;
@@ -186,8 +191,7 @@ export function classifyModelFailure(
   // 已解析的 error 对象；这里统一消费这两种 AI SDK 输出，不新增 provider 原始响应旁路。
   const aiSdkErrorFailure = classifyProviderBusinessFailure(
     readMappedAiSdkProviderBusinessError(unwrapped),
-    statusCode,
-    retryAfterMs,
+    { statusCode, retryAfterMs, retryDisabledByHeader },
   );
   if (aiSdkErrorFailure) {
     return aiSdkErrorFailure;
@@ -195,11 +199,11 @@ export function classifyModelFailure(
 
   // AI SDK 有时把 403 JSON（如 3007）包成 APICallError，不走 ProviderBusinessError；
   // 若在通用 403 鉴权分支之前不解析 responseBody，会误显示 “Provider authentication failed.”。
-  const apiCallBodyFailure = classifyProviderBusinessFailureFromApiCallBody(
-    unwrapped,
+  const apiCallBodyFailure = classifyProviderBusinessFailureFromApiCallBody(unwrapped, {
     statusCode,
     retryAfterMs,
-  );
+    retryDisabledByHeader,
+  });
   if (apiCallBodyFailure) {
     return apiCallBodyFailure;
   }
@@ -334,13 +338,14 @@ export function classifyModelFailure(
     };
   }
 
-  if (isNetworkFailure(code)) {
+  if (isNetworkFailure(code) || hasTransportNetworkFailure(unwrapped)) {
     return {
       code: ModelErrorCode.ModelRequestFailed,
       message: "Network connection failed for the provider request.",
       reason: ModelFailureReasonValue.NetworkError,
       retryReason: ModelRetryReasonValue.NetworkError,
-      retryable: true,
+      // 响应头显式 x-should-retry: false 时不再强判可重试；retry-after 已在解析时被抑制。
+      retryable: !retryDisabledByHeader,
       retryAfterMs,
       statusCode,
     };
@@ -362,7 +367,7 @@ export function classifyModelFailure(
     };
   }
 
-  const retryable = isProviderMarkedRetryable(unwrapped);
+  const retryable = isProviderMarkedRetryable(unwrapped) && !retryDisabledByHeader;
   return {
     code: ModelErrorCode.ModelRequestFailed,
     message: retryable
@@ -380,10 +385,16 @@ export function isRetryableFailure(failure: ClassifiedModelFailure): boolean {
   return failure.retryable && failure.reason !== ModelFailureReasonValue.Cancelled;
 }
 
+interface ProviderBusinessFailureContext {
+  statusCode?: number;
+  retryAfterMs?: number;
+  /** 响应头带 x-should-retry: false 时为 true。 */
+  retryDisabledByHeader: boolean;
+}
+
 function classifyProviderBusinessFailureFromApiCallBody(
   error: unknown,
-  statusCode?: number,
-  retryAfterMs?: number,
+  context: ProviderBusinessFailureContext,
 ): ClassifiedModelFailure | undefined {
   const body = getApiCallResponseBody(error);
   const detected = readProviderBusinessFailureFromBody(body);
@@ -391,6 +402,7 @@ function classifyProviderBusinessFailureFromApiCallBody(
     return undefined;
   }
 
+  const effectiveStatusCode = context.statusCode ?? detected.statusCode;
   return classifyProviderBusinessFailure(
     new ProviderBusinessError({
       providerCode: detected.providerCode,
@@ -399,23 +411,22 @@ function classifyProviderBusinessFailureFromApiCallBody(
       providerMessage: detected.providerMessage,
       providerRequestId: detected.providerRequestId,
       responseBodySummary: detected.responseBodySummary,
-      responseStatus: statusCode ?? detected.statusCode,
-      statusCode: statusCode ?? detected.statusCode,
+      responseStatus: effectiveStatusCode,
+      statusCode: effectiveStatusCode,
     }),
-    statusCode ?? detected.statusCode,
-    retryAfterMs,
+    { ...context, statusCode: effectiveStatusCode },
   );
 }
 
 function classifyProviderBusinessFailure(
   error: unknown,
-  statusCode?: number,
-  retryAfterMs?: number,
+  context: ProviderBusinessFailureContext,
 ): ClassifiedModelFailure | undefined {
   if (!isProviderBusinessError(error)) {
     return undefined;
   }
 
+  const { statusCode, retryAfterMs, retryDisabledByHeader } = context;
   const message = providerBusinessMessage(error);
   const providerCode = resolveProviderBusinessCode(error);
   const effectiveStatusCode = resolveProviderBusinessStatusCode(error, statusCode);
@@ -526,7 +537,24 @@ function classifyProviderBusinessFailure(
       message,
       reason: ModelFailureReasonValue.NetworkError,
       retryReason: ModelRetryReasonValue.NetworkError,
-      retryable: true,
+      // 显式 x-should-retry: false 时传输层兜底不再强判可重试；retry-after 已在解析时忽略。
+      retryable: !retryDisabledByHeader,
+      retryAfterMs,
+      statusCode: effectiveStatusCode,
+    };
+  }
+
+  // 修复原因：流式 error chunk 被重建成 ProviderBusinessError 后没有 isRetryable 字段，
+  // 会覆盖内层 AI_APICallError.isRetryable=true，让无状态码的传输层失败落进 unknown 终止兜底。
+  // 显式业务码映射与 400/401/403/404/429/5xx 等分支已在上面返回；这里只在没有 HTTP 失败状态码时
+  // 恢复内层 AI SDK 的可重试语义，统一归为 network_error 进入重试退避。
+  if (effectiveStatusCode === undefined && hasRetryableAiSdkMarker(error.responseBodySummary)) {
+    return {
+      code: ModelErrorCode.ModelRequestFailed,
+      message,
+      reason: ModelFailureReasonValue.NetworkError,
+      retryReason: ModelRetryReasonValue.NetworkError,
+      retryable: !retryDisabledByHeader,
       retryAfterMs,
       statusCode: effectiveStatusCode,
     };

@@ -1347,6 +1347,181 @@ describe("classifyModelFailure provider business codes", () => {
   });
 });
 
+describe("classifyModelFailure transport network failures", () => {
+  const epipeCause = () =>
+    Object.assign(new Error("write EPIPE"), { code: "EPIPE", errno: -32, syscall: "write" });
+
+  function apiCallError(input: {
+    cause?: unknown;
+    isRetryable?: boolean;
+    message?: string;
+    responseHeaders?: Record<string, string>;
+    statusCode?: number;
+  }): APICallError {
+    return new APICallError({
+      message: input.message ?? "Cannot connect to API: write EPIPE",
+      url: "https://provider.example.com/v1/chat/completions",
+      requestBodyValues: {},
+      cause: input.cause,
+      isRetryable: input.isRetryable,
+      responseHeaders: input.responseHeaders,
+      statusCode: input.statusCode,
+    });
+  }
+
+  function businessErrorFromStreamChunk(error: unknown): ProviderBusinessError | undefined {
+    return detectProviderBusinessFinishError({
+      providerId: "test",
+      providerKind: "openai-compatible",
+      source: { type: "error", error },
+    });
+  }
+
+  it("classifies a direct EPIPE error without HTTP status as a retryable network failure", () => {
+    const failure = classifyModelFailure(apiCallError({ cause: epipeCause(), isRetryable: true }));
+
+    expect(failure).toMatchObject({
+      code: "model_request_failed",
+      reason: "network_error",
+      retryReason: "network_error",
+      retryable: true,
+      statusCode: undefined,
+    });
+  });
+
+  it("classifies a provider-wrapped EPIPE rebuilt from an SSE error chunk as retryable", () => {
+    const businessError = businessErrorFromStreamChunk(
+      apiCallError({ cause: epipeCause(), isRetryable: true }),
+    );
+    expect(businessError).toMatchObject({
+      providerCode: "EPIPE",
+      providerMessage: "Cannot connect to API: write EPIPE",
+    });
+
+    expect(classifyModelFailure(businessError)).toMatchObject({
+      code: "model_request_failed",
+      message: "Cannot connect to API: write EPIPE",
+      reason: "network_error",
+      retryReason: "network_error",
+      retryable: true,
+      statusCode: undefined,
+    });
+  });
+
+  it.each(["ECONNRESET", "ECONNABORTED", "ENOTCONN"])(
+    "keeps socket error %s retryable through the SSE chunk wrapper",
+    (code) => {
+      const businessError = businessErrorFromStreamChunk(
+        apiCallError({
+          cause: Object.assign(new Error("socket failure"), { code }),
+          isRetryable: true,
+          message: `Cannot connect to API: ${code}`,
+        }),
+      );
+
+      expect(classifyModelFailure(businessError)).toMatchObject({
+        reason: "network_error",
+        retryReason: "network_error",
+        retryable: true,
+      });
+    },
+  );
+
+  it("classifies an AggregateError carrying socket failures as a retryable network failure", () => {
+    const error = new AggregateError(
+      [epipeCause(), Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" })],
+      "connect failed",
+    );
+
+    expect(classifyModelFailure(error)).toMatchObject({
+      reason: "network_error",
+      retryable: true,
+    });
+  });
+
+  it.each([400, 422])(
+    "keeps HTTP %s non-retryable even when the cause is a socket error",
+    (statusCode) => {
+      expect(
+        classifyModelFailure(apiCallError({ cause: epipeCause(), isRetryable: true, statusCode })),
+      ).toMatchObject({
+        code: "invalid_model_request",
+        reason: "invalid_request",
+        retryable: false,
+        statusCode,
+      });
+
+      expect(
+        classifyModelFailure(
+          new ProviderBusinessError({
+            providerCode: "EPIPE",
+            providerId: "test",
+            providerKind: "openai-compatible",
+            providerMessage: "Cannot connect to API: write EPIPE",
+            responseStatus: statusCode,
+            statusCode,
+          }),
+        ),
+      ).toMatchObject({
+        code: "invalid_model_request",
+        reason: "invalid_request",
+        retryable: false,
+        statusCode,
+      });
+    },
+  );
+
+  it("suppresses transport retry and retry-after when x-should-retry is false", () => {
+    const headers = { "retry-after": "30", "x-should-retry": "false" };
+
+    expect(
+      classifyModelFailure(
+        apiCallError({ cause: epipeCause(), isRetryable: true, responseHeaders: headers }),
+      ),
+    ).toMatchObject({
+      reason: "network_error",
+      retryAfterMs: undefined,
+      retryable: false,
+    });
+
+    expect(
+      classifyModelFailure(
+        new ProviderBusinessError({
+          providerCode: "EPIPE",
+          providerId: "test",
+          providerKind: "openai-compatible",
+          providerMessage: "Cannot connect to API: write EPIPE",
+          responseHeaders: headers,
+        }),
+      ),
+    ).toMatchObject({
+      reason: "network_error",
+      retryAfterMs: undefined,
+      retryable: false,
+    });
+  });
+
+  // 回归：包装层覆盖内层 isRetryable 时，无 HTTP 状态码的内层 AI_APICallError 仍应保持可重试。
+  it("preserves inner AI_APICallError.isRetryable when a ProviderBusinessError wrapper has no HTTP status", () => {
+    const businessError = businessErrorFromStreamChunk({
+      name: "AI_APICallError",
+      message: "Cannot connect to API: transient fetch failure",
+      isRetryable: true,
+      providerCode: "vendor_custom_code",
+    });
+
+    expect(businessError).toMatchObject({ providerCode: "vendor_custom_code" });
+    expect(classifyModelFailure(businessError)).toMatchObject({
+      code: "model_request_failed",
+      message: "Cannot connect to API: transient fetch failure",
+      reason: "network_error",
+      retryReason: "network_error",
+      retryable: true,
+      statusCode: undefined,
+    });
+  });
+});
+
 function providerBusinessError(input: {
   providerCode: string;
   providerMessage: string;

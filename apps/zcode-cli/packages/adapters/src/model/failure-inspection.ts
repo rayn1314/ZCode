@@ -260,18 +260,124 @@ export function isProxyFailure(code?: string): boolean {
   return code?.toUpperCase().includes("PROXY") ?? false;
 }
 
+// 无 HTTP 状态码的传输层错误码：连接建立失败、DNS 失败或 socket 读写中断。
+// 名单按语义归并在一处，供 isNetworkFailure（code 判定）与嵌套错误链扫描共用，
+// 避免每遇到一个新 errno（如 EPIPE）就单独补一次白名单。
+const NETWORK_FAILURE_CODES: ReadonlySet<string> = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ECONNABORTED",
+  "EPIPE",
+  "ENOTCONN",
+  "EAI_AGAIN",
+  "ENOTFOUND",
+  "EHOSTDOWN",
+  "EHOSTUNREACH",
+  "ENETDOWN",
+  "ENETRESET",
+  "ENETUNREACH",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CLOSED",
+  "UND_ERR_DESTROYED",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+// Node 系统错误若带 errno + syscall，说明失败发生在 socket 读写/连接系统调用上；
+// 即使 code 不在上面的名单里（新运行时、新平台 errno），仍按传输层错误处理。
+const SOCKET_SYSCALLS: ReadonlySet<string> = new Set([
+  "connect",
+  "write",
+  "read",
+  "send",
+  "recv",
+  "getaddrinfo",
+]);
+
+// 只沿错误链相关的字段向下扫描，避免把 APICallError.requestBodyValues 等大对象整图遍历。
+const NESTED_ERROR_RECORD_KEYS = [
+  "cause",
+  "errors",
+  "error",
+  "data",
+  "responseBodySummary",
+] as const;
+
 export function isNetworkFailure(code?: string): boolean {
   const normalized = code?.toUpperCase();
-  return (
-    normalized === "ECONNRESET" ||
-    normalized === "ECONNREFUSED" ||
-    normalized === "EAI_AGAIN" ||
-    normalized === "ENOTFOUND" ||
-    normalized === "ENETUNREACH" ||
-    normalized === "EHOSTUNREACH" ||
-    normalized === "UND_ERR_SOCKET" ||
-    normalized === "UND_ERR_CONNECT_TIMEOUT"
+  return normalized !== undefined && NETWORK_FAILURE_CODES.has(normalized);
+}
+
+/**
+ * 错误对象或其嵌套记录（ProviderBusinessError.responseBodySummary、cause 链、
+ * AggregateError.errors）中是否存在传输层网络失败证据：已知网络 errno code，
+ * 或系统 socket 调用失败（errno + socket syscall）。
+ *
+ * 修复原因：AI SDK 流式 error chunk 会被重建成 ProviderBusinessError，原始 SystemError
+ * 只保留在 responseBodySummary；只判定外层 providerCode 会把 EPIPE 等断连错误落入 unknown 终止兜底。
+ */
+export function hasTransportNetworkFailure(error: unknown): boolean {
+  return hasMatchingNestedErrorRecord(error, (record) => {
+    if (isNetworkFailure(stringProperty(record, "code"))) {
+      return true;
+    }
+    const syscall = stringProperty(record, "syscall");
+    return (
+      numberProperty(record, "errno") !== undefined &&
+      syscall !== undefined &&
+      SOCKET_SYSCALLS.has(syscall)
+    );
+  });
+}
+
+/**
+ * 内层 AI SDK 错误是否被明确标为可重试（AI_APICallError.isRetryable === true）。
+ * 修复原因：ProviderBusinessError 包装层没有 isRetryable 字段，会覆盖内层 AI SDK 的
+ * 可重试标记；无 HTTP 失败状态码时用它恢复传输层重试语义。
+ */
+export function hasRetryableAiSdkMarker(error: unknown): boolean {
+  return hasMatchingNestedErrorRecord(
+    error,
+    (record) =>
+      record.isRetryable === true &&
+      (APICallError.isInstance(record) || stringProperty(record, "name") === "AI_APICallError"),
   );
+}
+
+/** 响应头显式声明 x-should-retry: false 时，基于传输层 / 内层标记的重试兜底必须让位。 */
+export function isRetryDisabledByHeaders(headers?: Record<string, string>): boolean {
+  return headers !== undefined && isShouldRetryHeaderFalse(headers);
+}
+
+function hasMatchingNestedErrorRecord(
+  root: unknown,
+  predicate: (record: Record<string, unknown>) => boolean,
+): boolean {
+  const seen = new WeakSet<object>();
+  const queue: unknown[] = [root];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (current === null || typeof current !== "object" || seen.has(current)) {
+      continue;
+    }
+    seen.add(current);
+
+    if (Array.isArray(current)) {
+      queue.push(...current);
+      continue;
+    }
+
+    const record = current as Record<string, unknown>;
+    if (predicate(record)) {
+      return true;
+    }
+    for (const key of NESTED_ERROR_RECORD_KEYS) {
+      const nested = record[key];
+      if (nested !== null && typeof nested === "object") {
+        queue.push(nested);
+      }
+    }
+  }
+  return false;
 }
 
 export function isProviderMarkedRetryable(error: unknown): boolean {

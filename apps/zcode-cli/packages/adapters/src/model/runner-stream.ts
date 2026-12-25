@@ -1633,8 +1633,8 @@ function canRetryStreamFailure(input: {
     input.preserveProviderStreamBoundaries === true &&
     isCompactStaleStreamFailure(input.error, input.httpResponseStatus)
   ) {
-    // compact 请求允许重试 EPIPE/ConnectionClosed；它们不在通用
-    // model failure retryable 集合中，必须先于通用 gate 判定。
+    // compact 请求在首个 provider 事件前允许重试 stale 连接中断（EPIPE / ConnectionClosed 等；
+    // ConnectionClosed 尚未进入通用重试集合），必须先于通用 gate 判定。
     return true;
   }
 

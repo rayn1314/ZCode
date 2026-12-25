@@ -174,6 +174,7 @@ core recovery 的可观测性要求：
 - 普通 adapter retry 的 `model_request_started attempt>1` 不应清空 `apiRetry`；下一次模型进展或成功完成才清空，避免重试状态闪烁。
 - provider SSE `event: error` 中携带非零业务 code 时，应归一为 `ProviderBusinessError`，最终用户看到 provider message，而不是空输出或 `finishReason: other`。
 - provider business error 可映射为 `HTTP 5xx` 或明确表示 provider 网络失败时，在首个已提交输出前应走统一 retry budget；达到上限后再发布最终失败。
+- 无 HTTP 状态码的传输层错误（`EPIPE`、`ECONNRESET`、`ECONNABORTED`、`ENOTCONN` 等 socket 错误）在被重建成 `ProviderBusinessError` 后仍应归为 `network_error` 并可重试；内层 `AI_APICallError.isRetryable === true` 不得被包装覆盖；`statusCode: 400/422` 仍不可重试，`x-should-retry: false` 仍抑制重试。
 - iterator 在仅收到 `reasoning_delta` 后发生 `ECONNRESET` 或 idle timeout 时，adapter 应保留实时可见 reasoning 并把失败上抛；core 必须丢弃该 attempt 的未完成 reasoning tail，从前一个 provider-safe anchor 发起新 SSE 请求。恢复请求不得携带失败 reasoning，也不得把新输出追加到旧 assistant message id。
 - 没有任何 provider event，或只有尚未释放的 retry-safe prelude 时发生可重试失败，仍由 adapter 在同一个逻辑请求内重试，不额外消耗 core recovery budget。
 - iterator 在仅收到 `tool_input_delta`、尚未收到 `tool_call` 时发生 `ECONNRESET`，应丢弃该 attempt 的暂存 tool input 事件并重试。
