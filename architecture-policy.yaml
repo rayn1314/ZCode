@@ -3300,3 +3300,7 @@ exceptions:
     rule: unmanaged-new-file
     paths: [packages/desktop/src/main/desktopWindowTransform.ts]
     reason: v4.2.0 已合入的 Linux 窗口缩放/拖动状态跟踪器（commit 3f367f4680），位于既有的 desktopWindowChrome.ts 同目录并仅由其调用以在非拖动期间移除外壳 clip-path；原提交漏登架构例外，不新增模块边界，接管整个 desktop 主进程目录不在本次开源同步范围内。
+  - id: previous-runtime-background-bash-unmanaged-new-file
+    rule: unmanaged-new-file
+    paths: [apps/zcode-cli/packages/core/src/runtime/methods/previous-runtime-background-bash.ts]
+    reason: main 已合入的「上一代 runtime 中断的后台 Bash 恢复时补发提醒」提交引入的文件，本分支合并 main 时自动带入、未改动其模块边界；原提交漏登架构例外，接管整个 zcode-cli 未受管模块不在本次范围内。
