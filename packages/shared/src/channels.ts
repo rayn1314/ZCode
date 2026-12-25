@@ -137,6 +137,8 @@ export const ServiceChannels = {
   /** 受管 worktree 的设备级管理（设置页列表、占用空间、异步删除），由 worktree 所在设备的 Host 提供。 */
   ManagedWorktreeInventory: "managed-worktree-inventory",
   TaskGroups: "task-groups",
+  /** 跨会话统筹（组长/组员台账、知会与处置请求；人类管理 RPC） */
+  SessionCoordination: "session-coordination",
   RemoteProjects: "remote-projects",
   /** 手机远端 attachment 的窗口目录；原 project 继续属于工作区。 */
   WindowProject: "window-project",

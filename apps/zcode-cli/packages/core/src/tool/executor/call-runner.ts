@@ -613,6 +613,7 @@ async function executeToolCallImpl(
         webSearchBudget: deps.webSearchBudget,
         artifactStore: deps.artifactStore,
         sessionControl: deps.sessionControl,
+        coordination: deps.coordination,
         automationPort: deps.automationPort,
         offPeakPort: deps.offPeakPort,
         pluginDiscoveryPort: options?.pluginDiscoveryUi ? deps.pluginDiscoveryPort : undefined,

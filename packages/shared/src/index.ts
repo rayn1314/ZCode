@@ -381,6 +381,7 @@ export * from "./forceUpdate.js";
 export * from "./intranetProbe.js";
 export * from "./intranetDefaults.js";
 export * from "./hooks.js";
+export * from "./coordination/contract.js";
 export * from "./memory.js";
 export * from "./output-style.js";
 export * from "./openrouter-attribution.js";

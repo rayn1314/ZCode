@@ -1,5 +1,6 @@
 import type { ToolSearchExecutionContext } from "@zcode/contracts";
 import type { SessionControlBinding } from "../session-control/contract.js";
+import type { CoordinationClientPort } from "@zcode/shared";
 import type {
   AgentExecutionTelemetryPort,
   AgentTelemetryActorKind,
@@ -129,6 +130,7 @@ export interface ToolExecutorOptions {
   webSearchBudget?: WorkflowWebSearchBudgetPort;
   artifactStore?: ToolArtifactStorePort;
   sessionControl?: SessionControlBinding;
+  coordination?: CoordinationClientPort;
   automationPort?: AutomationPort;
   offPeakPort?: OffPeakPort;
   topicResourcePort?: TopicResourcePort;
@@ -307,6 +309,7 @@ export interface ToolExecutorDeps {
   webSearchBudget?: WorkflowWebSearchBudgetPort;
   artifactStore?: ToolArtifactStorePort;
   sessionControl?: SessionControlBinding;
+  coordination?: CoordinationClientPort;
   automationPort?: AutomationPort;
   offPeakPort?: OffPeakPort;
   topicResourcePort?: TopicResourcePort;

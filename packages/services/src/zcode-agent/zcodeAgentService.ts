@@ -5,7 +5,11 @@ import {
   v4SessionDeletionResultSchema,
   type V4SessionDeletionPreviewBatchItem,
 } from "@zcode/shared/zcode-protocol-v4";
-import { sessionLifecycleSnapshotSchema, type SessionLifecycleSnapshot } from "@zcode/shared";
+import {
+  sessionLifecycleSnapshotSchema,
+  type SessionLifecycleSnapshot,
+  type ZCodeProtocolRequest,
+} from "@zcode/shared";
 import { credentialCipherRequestSchema } from "@zcode/shared";
 import {
   executeCredentialCipherRequest,
@@ -30,6 +34,10 @@ import {
 import { resolveWorkspaceTelemetryDetail, type RendererTelemetryEventPayload } from "@zcode/shared";
 import { isAuxiliarySessionKind } from "@zcode/shared";
 import { createAppControlReverseRpc } from "#src/app-control/index.js";
+import {
+  createCoordinationReverseRpc,
+  type CoordinationReverseRpcService,
+} from "#src/session-coordination/reverseRpc.js";
 import type { AppControlService } from "#src/app-control/contract.js";
 import { SessionControlError } from "@zcode/session-control/contracts";
 import {
@@ -1264,6 +1272,8 @@ interface CreateZCodeAgentServiceBaseOptions extends Omit<
   browserControlExecutor?: BrowserAmbientContextExecutor;
   /** App 工具只在受信 Host 装配；handler 不接受模型自报权限。 */
   resolveAppControlService?: () => AppControlService | undefined;
+  /** 跨会话统筹反向 RPC 服务；按连接挂载，不看总开关（开关在 DB 事务内实时校验）。 */
+  resolveCoordinationService?: () => CoordinationReverseRpcService | undefined;
   appControlSourceServerId?: string;
   channelReplyExecutor?: (request: ChannelReplyHostRequest) => Promise<ChannelReplyResult>;
   topicResourceExecutor?: (
@@ -2702,6 +2712,67 @@ export function createZCodeAgentService(
       clientSessions.delete(client);
     };
     const appControlConnectionId = `app-control:${randomUUID()}`;
+    // app-control 与 session-coordination 共用同一份 CALLER 绑定：workspace 路由、
+    // connection generation 与持久 sessionList 复核必须一字不差。
+    const bindAppCaller = async ({
+      callerSessionId,
+      callId,
+      turnId,
+      trace,
+      signal,
+    }: {
+      callerSessionId: string;
+      callId: string;
+      turnId?: string;
+      trace?: ZCodeProtocolRequest["trace"];
+      signal: AbortSignal;
+    }) => {
+      // 共享 CLI 会承载多个 workspace，首次连接目录不再代表调用者。
+      // 只按 Host 已登记的 session→workspace 归属路由，随后仍用持久会话事实复核。
+      const callerWorkspace = routeClientMessage(client, { sessionId: callerSessionId });
+      if (!callerWorkspace)
+        throw new SessionControlError("forbidden", "App caller workspace is not owned by this CLI");
+      const callerWorkspaceKey = resolveWorkspaceKey(callerWorkspace);
+      const assertCurrent = () => {
+        const active = activeClientsByWorkspaceKey.get(callerWorkspaceKey);
+        if (active?.client !== client || client.isDisposed || signal.aborted)
+          throw new SessionControlError("forbidden", "App caller connection is no longer active");
+      };
+      assertCurrent();
+      const currentWorkspace = activeClientsByWorkspaceKey.get(callerWorkspaceKey)!.workspace;
+      // callerSessionId 来自 CLI 工具运行上下文，但仍须由同一个实际连接的持久事实核对。
+      // 不能信任模型参数或把未知 root 降级为当前路径中的任意会话。
+      const { sessions } = await client.request(
+        zcodeProtocolMethods.sessionList,
+        { workspace: buildWorkspaceRef(currentWorkspace), sessionIds: [callerSessionId] },
+        zcodeSessionListResultSchema,
+      );
+      const session = sessions.find((item) => item.sessionId === callerSessionId);
+      if (
+        !session ||
+        isAuxiliarySessionKind(session.sessionKind) ||
+        session.workspace.workspacePath !== currentWorkspace.workspacePath ||
+        resolveWorkspaceKey(session.workspace) !== resolveWorkspaceKey(currentWorkspace)
+      )
+        throw new SessionControlError(
+          "forbidden",
+          "App caller is not a bound product root session",
+        );
+      assertCurrent();
+      return {
+        workspacePath: currentWorkspace.workspacePath,
+        workspaceIdentity: currentWorkspace.workspaceIdentity,
+        remoteSessionId: currentWorkspace.remoteSessionId,
+        callerSessionId,
+        callId,
+        turnId,
+        trace,
+        signal,
+        assertCurrent,
+        sourceServerId: options?.appControlSourceServerId ?? "local",
+        connectionId: appControlConnectionId,
+      };
+    };
     const appControl = createAppControlReverseRpc({
       client,
       service: () => options?.resolveAppControlService?.(),
@@ -2709,56 +2780,14 @@ export function createZCodeAgentService(
         // 这条是唯一记录包装前原因的地方；debug 在生产构建里是 no-op，排查冷会话读取失败时
         // 完全看不到原因（2026-11-03 现场）。失败是可恢复的单次调用，用 warn 保留原因。
         logger.warn(undefined, "App control response failed", { error: String(error) }),
-      bind: async ({ callerSessionId, callId, turnId, trace, signal }) => {
-        // 共享 CLI 会承载多个 workspace，首次连接目录不再代表调用者。
-        // 只按 Host 已登记的 session→workspace 归属路由，随后仍用持久会话事实复核。
-        const callerWorkspace = routeClientMessage(client, { sessionId: callerSessionId });
-        if (!callerWorkspace)
-          throw new SessionControlError(
-            "forbidden",
-            "App caller workspace is not owned by this CLI",
-          );
-        const callerWorkspaceKey = resolveWorkspaceKey(callerWorkspace);
-        const assertCurrent = () => {
-          const active = activeClientsByWorkspaceKey.get(callerWorkspaceKey);
-          if (active?.client !== client || client.isDisposed || signal.aborted)
-            throw new SessionControlError("forbidden", "App caller connection is no longer active");
-        };
-        assertCurrent();
-        const currentWorkspace = activeClientsByWorkspaceKey.get(callerWorkspaceKey)!.workspace;
-        // callerSessionId 来自 CLI 工具运行上下文，但仍须由同一个实际连接的持久事实核对。
-        // 不能信任模型参数或把未知 root 降级为当前路径中的任意会话。
-        const { sessions } = await client.request(
-          zcodeProtocolMethods.sessionList,
-          { workspace: buildWorkspaceRef(currentWorkspace), sessionIds: [callerSessionId] },
-          zcodeSessionListResultSchema,
-        );
-        const session = sessions.find((item) => item.sessionId === callerSessionId);
-        if (
-          !session ||
-          isAuxiliarySessionKind(session.sessionKind) ||
-          session.workspace.workspacePath !== currentWorkspace.workspacePath ||
-          resolveWorkspaceKey(session.workspace) !== resolveWorkspaceKey(currentWorkspace)
-        )
-          throw new SessionControlError(
-            "forbidden",
-            "App caller is not a bound product root session",
-          );
-        assertCurrent();
-        return {
-          workspacePath: currentWorkspace.workspacePath,
-          workspaceIdentity: currentWorkspace.workspaceIdentity,
-          remoteSessionId: currentWorkspace.remoteSessionId,
-          callerSessionId,
-          callId,
-          turnId,
-          trace,
-          signal,
-          assertCurrent,
-          sourceServerId: options?.appControlSourceServerId ?? "local",
-          connectionId: appControlConnectionId,
-        };
-      },
+      bind: bindAppCaller,
+    });
+    const coordination = createCoordinationReverseRpc({
+      client,
+      service: () => options?.resolveCoordinationService?.(),
+      onResponseError: (error) =>
+        logger.warn(undefined, "Session coordination response failed", { error: String(error) }),
+      bind: bindAppCaller,
     });
     const disposables = [
       {
@@ -2768,6 +2797,7 @@ export function createZCodeAgentService(
         },
       },
       appControl,
+      coordination,
       client.onNotification((message) => {
         const routed = routeClientMessage(client, message.params);
         const data = message.params as {
@@ -3160,6 +3190,7 @@ export function createZCodeAgentService(
         // App 控制反向请求不带 sessionId/workspace 顶层字段；共享 CLI 的路由守卫会误拒它。
         // 它在 bind 中按调用者 session 单独路由，因此必须先于守卫处理。
         if (appControl.handle(request)) return;
+        if (coordination.handle(request)) return;
         const mcpStatusAuth =
           lane === "mcp-status" &&
           request.method === zcodeProtocolMethods.interactionRequestOfficialMcpAuthHeaders

@@ -1,0 +1,476 @@
+import { createHash } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import type { TaskIndexRepo } from "#src/session/taskIndexRepo.js";
+import {
+  resolveCoordinationPolicy,
+  type CoordinationPolicy,
+} from "#src/session-coordination/policy.js";
+
+export const EPISODE_WINDOW_MS = 10 * 60_000;
+export const DELIVERED_INBOX_READ_WINDOW_MS = 60 * 60_000;
+export const DEFERRED_MAX_MS = 2 * 60 * 60_000;
+export const REMINDER_RETRY_AFTER_ESCALATE_MS = 10 * 60_000;
+export const SEVERITY_RANK: Record<string, number> = { critical: 0, warn: 1, info: 2 };
+
+export type CoordinationSeverity = "info" | "warn" | "critical";
+export type CoordinationRequestTarget = "leader" | "human";
+export type CoordinationDeliveryStatus = "pending" | "sending" | "sent";
+
+export interface CoordinationGroupRow {
+  groupId: string;
+  title: string;
+  workspaceKey: string;
+  workspacePath: string;
+  workspaceIdentity: string | null;
+  enabled: boolean;
+  leaderSessionId: string | null;
+  policyJson: string;
+  policy: CoordinationPolicy;
+  execOwnerToken: string | null;
+  execHeartbeatAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CoordinationMemberRow {
+  groupId: string;
+  sessionId: string;
+  batchLabel: string | null;
+  branchName: string | null;
+  worktreePath: string | null;
+  ownedPaths: string[];
+  notifyOnComplete: boolean;
+  enabled: boolean;
+  lastPhase: string | null;
+  lastOutcome: string | null;
+  lastPendingSummaryJson: string | null;
+  lastEventSequence: number;
+  sendWindowStartAt: number | null;
+  sendWindowCount: number;
+  guideWindowCount: number;
+  lastCoordSentAt: number | null;
+  lastSeenAt: number | null;
+  updatedAt: number;
+}
+
+export interface CoordinationInboxRow {
+  inboxId: string;
+  groupId: string;
+  kind: string;
+  severity: CoordinationSeverity;
+  fingerprint: string | null;
+  occurrenceCount: number;
+  sessionId: string | null;
+  title: string;
+  bodyJson: string;
+  status: "unread" | "delivered" | "expired";
+  deliveredAt: number | null;
+  deliveredToSessionId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CoordinationRequestRow {
+  requestId: string;
+  groupId: string;
+  target: CoordinationRequestTarget;
+  kind: string;
+  category: string | null;
+  severity: CoordinationSeverity;
+  dedupeOpenKey: string | null;
+  fingerprint: string | null;
+  occurrenceCount: number;
+  sessionId: string | null;
+  title: string;
+  payloadJson: string;
+  status: "open" | "deferred" | "resolved" | "closed";
+  resolutionKind: string | null;
+  resolutionNote: string | null;
+  deferExpiresAt: number | null;
+  deliveryStatus: CoordinationDeliveryStatus;
+  batchKey: string | null;
+  commandId: string | null;
+  batchMessageText: string | null;
+  reminderCommandId: string | null;
+  reminderMessageText: string | null;
+  dispatchAttempts: number;
+  reminderCount: number;
+  firstDispatchedAt: number | null;
+  dispatchedAt: number | null;
+  lastTurnCompletedAt: number | null;
+  ackedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CoordinationRecipeRow {
+  recipeId: string;
+  kind: string;
+  workspaceKey: string;
+  displayName: string;
+  argvTemplateJson: string;
+  artifactStepsJson: string | null;
+  cwdTemplate: string;
+  paramSchemaJson: string;
+  timeoutMs: number;
+  envJson: string | null;
+  resultParser: string;
+  enabled: boolean;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CoordinationResourceRow {
+  resourceKey: string;
+  ownerToken: string | null;
+  workOrderId: string | null;
+  groupId: string;
+  fencingToken: number;
+  acquiredAt: number;
+  heartbeatAt: number;
+}
+
+export interface CoordinationWorkOrderRow {
+  workOrderId: string;
+  groupId: string;
+  kind: string;
+  title: string;
+  recipeId: string;
+  status: string;
+  idempotencyKey: string;
+  paramsJson: string;
+  filesByMemberJson: string | null;
+  resultJson: string | null;
+  rationale: string | null;
+  createdAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+}
+
+export interface CoordinationDecisionInput {
+  groupId: string;
+  actorKind: "leader" | "human_rpc" | "system";
+  actorSessionId?: string | null;
+  toolName: string;
+  args?: unknown;
+  rationale: string;
+  resultCode: string;
+  resultSummary: string;
+  createdAt?: number;
+}
+
+export function nowOf(now?: number): number {
+  return now ?? Date.now();
+}
+
+export function parseJson<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function sha256Hex(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+export function truncate(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+export function safeJson(value: unknown, maxBytes: number): string {
+  let raw: string;
+  try {
+    raw = JSON.stringify(value ?? {});
+  } catch {
+    raw = "{}";
+  }
+  if (Buffer.byteLength(raw, "utf8") <= maxBytes) return raw;
+  let cut = raw;
+  while (Buffer.byteLength(cut, "utf8") > maxBytes && cut.length > 2) {
+    cut = cut.slice(0, Math.max(0, Math.floor(cut.length * 0.8)));
+  }
+  return JSON.stringify({ truncated: true, preview: cut });
+}
+
+export function mapGroup(row: Record<string, unknown>): CoordinationGroupRow {
+  const policyJson = String(row.policy_json ?? "{}");
+  return {
+    groupId: String(row.group_id),
+    title: String(row.title ?? ""),
+    workspaceKey: String(row.workspace_key),
+    workspacePath: String(row.workspace_path),
+    workspaceIdentity: row.workspace_identity ? String(row.workspace_identity) : null,
+    enabled: Number(row.enabled ?? 0) === 1,
+    leaderSessionId: row.leader_session_id ? String(row.leader_session_id) : null,
+    policyJson,
+    policy: resolveCoordinationPolicy(policyJson),
+    execOwnerToken: row.exec_owner_token ? String(row.exec_owner_token) : null,
+    execHeartbeatAt: row.exec_heartbeat_at == null ? null : Number(row.exec_heartbeat_at),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function mapMember(row: Record<string, unknown>): CoordinationMemberRow {
+  return {
+    groupId: String(row.group_id),
+    sessionId: String(row.session_id),
+    batchLabel: row.batch_label ? String(row.batch_label) : null,
+    branchName: row.branch_name ? String(row.branch_name) : null,
+    worktreePath: row.worktree_path ? String(row.worktree_path) : null,
+    ownedPaths: parseJson<string[]>(row.owned_paths_json ? String(row.owned_paths_json) : null, []),
+    notifyOnComplete: Number(row.notify_on_complete ?? 1) === 1,
+    enabled: Number(row.enabled ?? 1) === 1,
+    lastPhase: row.last_phase ? String(row.last_phase) : null,
+    lastOutcome: row.last_outcome ? String(row.last_outcome) : null,
+    lastPendingSummaryJson: row.last_pending_summary_json
+      ? String(row.last_pending_summary_json)
+      : null,
+    lastEventSequence: Number(row.last_event_sequence ?? 0),
+    sendWindowStartAt: row.send_window_start_at == null ? null : Number(row.send_window_start_at),
+    sendWindowCount: Number(row.send_window_count ?? 0),
+    guideWindowCount: Number(row.guide_window_count ?? 0),
+    lastCoordSentAt: row.last_coord_sent_at == null ? null : Number(row.last_coord_sent_at),
+    lastSeenAt: row.last_seen_at == null ? null : Number(row.last_seen_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function mapInbox(row: Record<string, unknown>): CoordinationInboxRow {
+  return {
+    inboxId: String(row.inbox_id),
+    groupId: String(row.group_id),
+    kind: String(row.kind),
+    severity: String(row.severity) as CoordinationSeverity,
+    fingerprint: row.fingerprint ? String(row.fingerprint) : null,
+    occurrenceCount: Number(row.occurrence_count ?? 1),
+    sessionId: row.session_id ? String(row.session_id) : null,
+    title: String(row.title),
+    bodyJson: String(row.body_json ?? "{}"),
+    status: String(row.status) as CoordinationInboxRow["status"],
+    deliveredAt: row.delivered_at == null ? null : Number(row.delivered_at),
+    deliveredToSessionId: row.delivered_to_session_id ? String(row.delivered_to_session_id) : null,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function mapRequest(row: Record<string, unknown>): CoordinationRequestRow {
+  return {
+    requestId: String(row.request_id),
+    groupId: String(row.group_id),
+    target: String(row.target) as CoordinationRequestTarget,
+    kind: String(row.kind),
+    category: row.category ? String(row.category) : null,
+    severity: String(row.severity) as CoordinationSeverity,
+    dedupeOpenKey: row.dedupe_open_key ? String(row.dedupe_open_key) : null,
+    fingerprint: row.fingerprint ? String(row.fingerprint) : null,
+    occurrenceCount: Number(row.occurrence_count ?? 1),
+    sessionId: row.session_id ? String(row.session_id) : null,
+    title: String(row.title),
+    payloadJson: String(row.payload_json ?? "{}"),
+    status: String(row.status) as CoordinationRequestRow["status"],
+    resolutionKind: row.resolution_kind ? String(row.resolution_kind) : null,
+    resolutionNote: row.resolution_note ? String(row.resolution_note) : null,
+    deferExpiresAt: row.defer_expires_at == null ? null : Number(row.defer_expires_at),
+    deliveryStatus: String(row.delivery_status) as CoordinationDeliveryStatus,
+    batchKey: row.batch_key ? String(row.batch_key) : null,
+    commandId: row.command_id ? String(row.command_id) : null,
+    batchMessageText: row.batch_message_text ? String(row.batch_message_text) : null,
+    reminderCommandId: row.reminder_command_id ? String(row.reminder_command_id) : null,
+    reminderMessageText: row.reminder_message_text ? String(row.reminder_message_text) : null,
+    dispatchAttempts: Number(row.dispatch_attempts ?? 0),
+    reminderCount: Number(row.reminder_count ?? 0),
+    firstDispatchedAt: row.first_dispatched_at == null ? null : Number(row.first_dispatched_at),
+    dispatchedAt: row.dispatched_at == null ? null : Number(row.dispatched_at),
+    lastTurnCompletedAt:
+      row.last_turn_completed_at == null ? null : Number(row.last_turn_completed_at),
+    ackedAt: row.acked_at == null ? null : Number(row.acked_at),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function mapRecipe(row: Record<string, unknown>): CoordinationRecipeRow {
+  return {
+    recipeId: String(row.recipe_id),
+    kind: String(row.kind),
+    workspaceKey: String(row.workspace_key),
+    displayName: String(row.display_name),
+    argvTemplateJson: String(row.argv_template_json),
+    artifactStepsJson: row.artifact_steps_json ? String(row.artifact_steps_json) : null,
+    cwdTemplate: String(row.cwd_template),
+    paramSchemaJson: String(row.param_schema_json ?? "{}"),
+    timeoutMs: Number(row.timeout_ms),
+    envJson: row.env_json ? String(row.env_json) : null,
+    resultParser: String(row.result_parser ?? "exit_code"),
+    enabled: Number(row.enabled ?? 1) === 1,
+    createdBy: String(row.created_by ?? "human"),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function mapResource(row: Record<string, unknown>): CoordinationResourceRow {
+  return {
+    resourceKey: String(row.resource_key),
+    ownerToken: row.owner_token ? String(row.owner_token) : null,
+    workOrderId: row.work_order_id ? String(row.work_order_id) : null,
+    groupId: String(row.group_id),
+    fencingToken: Number(row.fencing_token ?? 0),
+    acquiredAt: Number(row.acquired_at),
+    heartbeatAt: Number(row.heartbeat_at),
+  };
+}
+
+export function mapWorkOrder(row: Record<string, unknown>): CoordinationWorkOrderRow {
+  return {
+    workOrderId: String(row.work_order_id),
+    groupId: String(row.group_id),
+    kind: String(row.kind),
+    title: String(row.title),
+    recipeId: String(row.recipe_id),
+    status: String(row.status),
+    idempotencyKey: String(row.idempotency_key),
+    paramsJson: String(row.params_json ?? "{}"),
+    filesByMemberJson: row.files_by_member_json ? String(row.files_by_member_json) : null,
+    resultJson: row.result_json ? String(row.result_json) : null,
+    rationale: row.rationale ? String(row.rationale) : null,
+    createdAt: Number(row.created_at),
+    startedAt: row.started_at == null ? null : Number(row.started_at),
+    finishedAt: row.finished_at == null ? null : Number(row.finished_at),
+  };
+}
+
+export function requestColumns(): string {
+  return `request_id, group_id, target, kind, category, severity, dedupe_open_key, fingerprint,
+    occurrence_count, session_id, title, payload_json, status, resolution_kind, resolution_note,
+    defer_expires_at, delivery_status, batch_key, command_id, batch_message_text,
+    reminder_command_id, reminder_message_text, dispatch_attempts, reminder_count,
+    first_dispatched_at, dispatched_at, last_turn_completed_at, acked_at, created_at, updated_at`;
+}
+
+export interface UpsertMemberInput {
+  sessionId: string;
+  batchLabel?: string | null;
+  branchName?: string | null;
+  worktreePath?: string | null;
+  ownedPaths?: string[] | null;
+  notifyOnComplete?: boolean;
+  enabled?: boolean;
+}
+
+export interface InsertInboxCardInput {
+  kind: string;
+  severity: CoordinationSeverity;
+  fingerprint?: string | null;
+  sessionId?: string | null;
+  title: string;
+  body: unknown;
+  now?: number;
+}
+
+export interface InsertLeaderRequestInput {
+  kind: string;
+  category?: string | null;
+  severity: CoordinationSeverity;
+  fingerprint: string;
+  dedupeOpenKey?: string | null;
+  sessionId?: string | null;
+  title: string;
+  payload: unknown;
+  now?: number;
+}
+
+export type InsertLeaderRequestResult =
+  | { status: "created" | "merged"; requestId: string; row: CoordinationRequestRow }
+  | { status: "downgraded_to_inbox"; inboxId: string };
+
+export interface InsertHumanRequestInput {
+  kind: string;
+  category?: string | null;
+  severity?: CoordinationSeverity;
+  dedupeOpenKey?: string | null;
+  fingerprint?: string | null;
+  sessionId?: string | null;
+  title: string;
+  payload: unknown;
+  now?: number;
+}
+
+export interface InsertHumanRequestResult {
+  requestId: string;
+  created: boolean;
+  merged: boolean;
+  row: CoordinationRequestRow;
+}
+
+export interface AckLeaderItem {
+  requestId: string;
+  outcome: "resolved" | "delegated" | "needs_human" | "deferred";
+  note: string;
+}
+
+export interface AckLeaderResult {
+  results: Array<{ requestId: string; status: string; outcome?: string }>;
+  createdHumanRequests: CoordinationRequestRow[];
+}
+
+export interface PreDeductMemberSendResult {
+  ok: boolean;
+  reason?: "cooldown" | "hourly" | "guide_hourly" | "disabled" | "not_found";
+  member?: CoordinationMemberRow;
+}
+
+export class CoordinationEntitiesBase {
+  constructor(private readonly taskIndexRepo: TaskIndexRepo) {}
+
+  async ensureReady(): Promise<void> {
+    await this.taskIndexRepo.ensureReady();
+  }
+
+  protected async db(): Promise<DatabaseSync> {
+    await this.taskIndexRepo.ensureReady();
+    return this.taskIndexRepo.getOrganizationDatabase();
+  }
+
+  protected transaction<T>(db: DatabaseSync, fn: () => T): T {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const value = fn();
+      db.exec("COMMIT");
+      return value;
+    } catch (error) {
+      try {
+        if (db.isTransaction) db.exec("ROLLBACK");
+      } catch {
+        // ignore rollback failure; original error is more important
+      }
+      throw error;
+    }
+  }
+}
+
+export function previousOccurrenceCount(
+  db: DatabaseSync,
+  groupId: string,
+  fingerprint: string,
+): number {
+  const row = db
+    .prepare(
+      `SELECT occurrence_count FROM coord_inbox WHERE group_id = ? AND fingerprint = ?
+       ORDER BY created_at DESC LIMIT 1`,
+    )
+    .get(groupId, fingerprint) as { occurrence_count: number } | undefined;
+  return Number(row?.occurrence_count ?? 0);
+}
+
+export function coordinationFingerprint(parts: Array<string | null | undefined>): string {
+  return sha256Hex(parts.map((part) => part ?? "").join("\u0000"));
+}
+
+export { sha256Hex as coordinationSha256Hex };

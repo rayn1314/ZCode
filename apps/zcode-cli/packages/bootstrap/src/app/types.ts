@@ -296,6 +296,7 @@ export interface ZCodeAppOptions {
   onWorkflowEvent?: (event: WorkflowEvent) => void | Promise<void>;
   /** 可信启动装配，不能从项目配置或模型输入填充。 */
   sessionControl?: SessionControlBinding;
+  coordination?: import("@zcode/shared").CoordinationClientPort;
   automationPort?: AutomationPort;
   offPeakPort?: OffPeakPort;
   topicResourcePort?: TopicResourcePort;

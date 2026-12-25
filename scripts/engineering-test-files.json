@@ -229,5 +229,10 @@
   "packages/shared/test/app-compaction-preferences.test.ts",
   "packages/ui/test/intentContinuationEditorModel.test.ts",
   "packages/ui/test/intentContinuationFanout.test.ts",
-  "packages/ui/test/alertDialogHost.test.tsx"
+  "packages/ui/test/alertDialogHost.test.tsx",
+  "packages/services/test/coordinationClassifier.test.ts",
+  "packages/services/test/coordinationRepo.test.ts",
+  "packages/services/test/coordinationDelivery.test.ts",
+  "packages/services/test/coordinationOwnership.test.ts",
+  "packages/services/test/coordinationReverseRpc.test.ts"
 ]

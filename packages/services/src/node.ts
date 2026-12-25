@@ -35,6 +35,21 @@ import { walkStorageRoot } from "./storage/adapters/fsWalker.js";
 export { createLegacySingleRootProjectService } from "#src/project/index.js";
 import { createAppControlService } from "#src/app-control/index.js";
 import {
+  CoordinationDeliveryEngine,
+  CoordinationRepo,
+  CoordinationToolService,
+  HumanEscalationNotifier,
+  ISessionCoordinationService,
+  createCoordinationBridgeHandlers,
+  createCoordinationWatcher,
+  createHumanCoordinationService,
+  createSessionCoordinationRuntime,
+  probeMemberWorktree,
+  type CoordinationReverseRpcService,
+  type CoordinationToolSummaryView,
+  type SessionCoordinationRuntime,
+} from "#src/session-coordination/index.js";
+import {
   createAppControlDiscoveryDirectory,
   type AppControlDiscoveryConnection,
 } from "#src/app-control/discovery-directory.js";
@@ -895,6 +910,7 @@ const providerProvisioningTriggerDisposers = new WeakMap<
 const taskAutoArchiveDisposers = new WeakMap<ServiceCollection, () => void>();
 // 定时任务调度运行时（云机）持有轮询与在途认领；释放必须先停循环再关库，所以是异步函数。
 const serverAutomationRuntimeDisposers = new WeakMap<ServiceCollection, () => Promise<void>>();
+const coordinationRuntimeDisposers = new WeakMap<ServiceCollection, () => Promise<void>>();
 // 全局执行偏好热更新监听不是 IPC 服务，随 services 释放时退订，避免旧 Host 的回调持有 agent service。
 const globalExecutionSettingsSyncDisposers = new WeakMap<ServiceCollection, () => void>();
 const globalExecutionSettingsSyncLog = createServiceLogger("global-execution-settings-sync");
@@ -1540,6 +1556,11 @@ export function createLocalServices(options: {
    * stdio 形态随连接存亡，必须由入口显式传 false，不能只靠 authority mode。
    */
   automationSchedulerEnabled?: boolean;
+  /**
+   * 跨会话统筹总开关：Host 启动期配置，默认 false。仅 `standalone-server` 且为 true 时
+   * 启动后台协调运行时；人类管理 RPC 与反向 RPC 桥始终常驻，供先建组/配组员/热开。
+   */
+  coordinationEnabled?: boolean;
   /** 可信 Server Core 注入，区分物理持库 Host 与历史 workspace canonical route。 */
   projectStorageHostId?: string;
   sourceServerWorkspaceService?: ISourceServerWorkspaceService;
@@ -1607,6 +1628,11 @@ export function createLocalServices(options: {
   };
   // 云机运行时复用 agent service 打开的 repo（同库只一个句柄），所有权仍在 agent service。
   const automationRuntimeRepoHolder: { current: AutomationRepo | null } = { current: null };
+  const coordinationEnabled =
+    options?.coordinationEnabled ??
+    (process.env.ZCODE_COORDINATION_ENABLED === "1" ||
+      process.env.ZCODE_COORDINATION_ENABLED === "true");
+  let coordinationReverseRpcService: CoordinationReverseRpcService | undefined;
   // host / remote server 以前直接沿用当前进程环境启动后续服务。
   // GUI 启动的 desktop、SSH/WSL/Docker 拉起的 remote server 往往拿不到用户 login shell 里的 PATH，
   // 导致 bun 这类只在 shell profile 里追加的命令在 ZCode Agent/终端里不可见。
@@ -2672,6 +2698,7 @@ export function createLocalServices(options: {
         operation,
       ),
     resolveAppControlService: () => appControlService,
+    resolveCoordinationService: () => coordinationReverseRpcService,
     appControlSourceServerId: options?.projectStorageHostId ?? "local",
     useSharedTaskRuntime: async (target) => {
       if (options?.projectStorageHostId && options.projectStorageHostId !== "local") return false;
@@ -3138,6 +3165,153 @@ export function createLocalServices(options: {
     service: appControlService,
     sourceServerId: options?.projectStorageHostId ?? "local",
   });
+  // ── 跨会话统筹：Repo/管理服务/反向 RPC 常驻；后台运行时只在总开关与 standalone 同时满足时启动。
+  const coordinationLogger = createServiceLogger("session-coordination");
+  const coordinationRepo = new CoordinationRepo(taskIndexRepo);
+  let coordinationRuntime: SessionCoordinationRuntime | undefined;
+  const coordinationHumanNotifier = new HumanEscalationNotifier({
+    repo: coordinationRepo,
+    setTaskUnread: async (input) => {
+      await zcodeTaskService.setTaskUnread({
+        taskId: input.taskId,
+        workspacePath: input.workspacePath,
+        ...(input.workspaceIdentity ? { workspaceIdentity: input.workspaceIdentity } : {}),
+        unread: input.unread,
+      });
+    },
+    logger: coordinationLogger,
+  });
+  const coordinationWatcher = createCoordinationWatcher({
+    agentService: zcodeAgentService,
+    onSummariesChanged: (input) => {
+      void coordinationRuntime
+        ?.handleSummaryChange(input.target, input.changes)
+        .catch((error) => coordinationLogger.warn(undefined, "统筹：处理摘要变更失败", error));
+    },
+    onRuntimeExited: (input) => {
+      void coordinationRuntime
+        ?.handleRuntimeExited({
+          workspaceKey: input.workspaceKey,
+          target: input.target,
+          exitCode: input.event.exitCode,
+          signal: input.event.signal,
+          recentCountIn10m: input.recentCountIn10m,
+        })
+        .catch((error) => coordinationLogger.warn(undefined, "统筹：处理 runtime 退出失败", error));
+    },
+    logger: coordinationLogger,
+  });
+  const toToolSummary = (
+    summary: import("@zcode/shared/zcode-protocol-v4").SessionSummary | undefined,
+  ): CoordinationToolSummaryView | undefined => {
+    if (!summary) return undefined;
+    return {
+      sessionId: summary.sessionId,
+      phase: summary.phase,
+      ...(summary.lastOutcome ? { lastOutcome: summary.lastOutcome } : {}),
+      lastActivityAt: summary.lastActivityAt,
+      ...(summary.lastAssistantPreview
+        ? { lastAssistantPreview: summary.lastAssistantPreview }
+        : {}),
+      ...(summary.pendingInteractionSummary
+        ? {
+            pendingInteractionSummary: {
+              permissionCount: summary.pendingInteractionSummary.permissionCount,
+              userInputCount: summary.pendingInteractionSummary.userInputCount,
+            },
+          }
+        : {}),
+    };
+  };
+  const coordinationDelivery = new CoordinationDeliveryEngine({
+    repo: coordinationRepo,
+    agent: zcodeAgentService,
+    tasks: zcodeTaskService,
+    human: coordinationHumanNotifier,
+    logger: coordinationLogger,
+    isSessionRunning: (group, sessionId) => {
+      const summary = coordinationWatcher.getSummary(
+        {
+          workspacePath: group.workspacePath,
+          ...(group.workspaceIdentity ? { workspaceIdentity: group.workspaceIdentity } : {}),
+        },
+        sessionId,
+      );
+      return summary ? summary.phase === "running" || summary.phase === "prewarming" : undefined;
+    },
+  });
+  const coordinationToolService = new CoordinationToolService({
+    repo: coordinationRepo,
+    delivery: coordinationDelivery,
+    human: coordinationHumanNotifier,
+    coordinationEnabled: () => coordinationEnabled,
+    getSummary: (_group, sessionId) => {
+      const summary = coordinationWatcher.getSummary(
+        {
+          workspacePath: _group.workspacePath,
+          ...(_group.workspaceIdentity ? { workspaceIdentity: _group.workspaceIdentity } : {}),
+        },
+        sessionId,
+      );
+      return toToolSummary(summary);
+    },
+    refreshSummary: async (group, sessionId) => {
+      try {
+        await zcodeAgentService.reconcileSessionsIndexV4?.({
+          workspacePath: group.workspacePath,
+          ...(group.workspaceIdentity ? { workspaceIdentity: group.workspaceIdentity } : {}),
+          sessionIds: [sessionId],
+        });
+      } catch (error) {
+        coordinationLogger.debug(undefined, "统筹：刷新 sessions-index 摘要失败", error);
+      }
+      return toToolSummary(
+        coordinationWatcher.getSummary(
+          {
+            workspacePath: group.workspacePath,
+            ...(group.workspaceIdentity ? { workspaceIdentity: group.workspaceIdentity } : {}),
+          },
+          sessionId,
+        ),
+      );
+    },
+    probeWorktree: (worktreePath) => probeMemberWorktree({ worktreePath }),
+    logger: coordinationLogger,
+  });
+  const coordinationBridgeHandlers = createCoordinationBridgeHandlers({
+    repo: coordinationRepo,
+    coordinationEnabled: () => coordinationEnabled,
+  });
+  coordinationReverseRpcService = {
+    repo: coordinationRepo,
+    toolService: coordinationToolService,
+    bridgeHandlers: coordinationBridgeHandlers,
+    coordinationEnabled: () => coordinationEnabled,
+  };
+  const coordinationHumanService = createHumanCoordinationService({
+    repo: coordinationRepo,
+    ownership: { taskIndexRepo, zcodeTaskService },
+    coordinationEnabled,
+    createTask: async (params) =>
+      (await zcodeTaskService.createTask({
+        workspacePath: params.workspacePath,
+        ...(params.workspaceIdentity ? { workspaceIdentity: params.workspaceIdentity } : {}),
+        ...(params.modelSelection ? { modelSelection: params.modelSelection } : {}),
+        ...(params.mode ? { mode: params.mode as never } : {}),
+        v4Create: true,
+      })) as unknown as { taskId?: string; sessionId?: string },
+    agent: zcodeAgentService,
+    logger: coordinationLogger,
+  });
+  coordinationRuntime = createSessionCoordinationRuntime({
+    repo: coordinationRepo,
+    watcher: coordinationWatcher,
+    delivery: coordinationDelivery,
+    human: coordinationHumanNotifier,
+    coordinationEnabled: () => coordinationEnabled,
+    onDynamicTaskTerminalOutcome: (taskId) => zcodeTaskService.onDynamicTaskTerminalOutcome(taskId),
+    logger: coordinationLogger,
+  });
   const botsRepo = new BotsRepo();
   const botLog = createServiceLogger("bots");
   const botRemoteWorkspaceService = options.resolveBotProjectConnection
@@ -3346,6 +3520,7 @@ export function createLocalServices(options: {
     .register(IZCodeSessionService, zcodeSessionService)
     .register(IProjectService, projectService)
     .register(ITaskGroupService, taskGroupService)
+    .register(ISessionCoordinationService, coordinationHumanService)
     .register(IRemoteProjectService, remoteProjectService)
     .register(ICuaPermissionService, cuaPermissionService)
     .register(ICuaPipSessionService, cuaPipSessionService)
@@ -3693,6 +3868,11 @@ export function createLocalServices(options: {
       );
     }
   }
+  // 跨会话统筹后台循环只在常驻云机 Host 且总开关开启时启动；stdio/桌面按连接存亡不点火。
+  if (coordinationEnabled && options?.serviceAuthorityMode === "standalone-server") {
+    coordinationRuntime.start();
+    coordinationRuntimeDisposers.set(services, () => coordinationRuntime.dispose());
+  }
   if (isDesktopAttachedRemote || options.providerProvisioningTargetEnabled === true) {
     services.register(
       IProviderProvisioningTargetService,
@@ -3822,6 +4002,11 @@ export function disposeServiceResources(services: ServiceCollection): void {
     serverAutomationRuntimeDisposers.delete(services);
     void disposeAutomationRuntime().catch(() => {});
   }
+  const disposeCoordinationRuntime = coordinationRuntimeDisposers.get(services);
+  if (disposeCoordinationRuntime) {
+    coordinationRuntimeDisposers.delete(services);
+    void disposeCoordinationRuntime().catch(() => {});
+  }
   // Bugfix: host process 退出前以前没有统一遍历本地服务做资源回收，
   // terminal/task wrapper 这类会拉起子进程的服务只能等宿主进程自己结束，时序上可能留下短暂残留。
   // 这里集中调用各服务的本地 disposeAll 钩子，把“退出 app = 回收所有托管资源”落成机械动作。
@@ -3870,6 +4055,11 @@ export async function disposeServiceResourcesAndWait(services: ServiceCollection
   if (disposeAutomationRuntime) {
     serverAutomationRuntimeDisposers.delete(services);
     await disposeAutomationRuntime().catch(() => {});
+  }
+  const disposeCoordinationRuntime = coordinationRuntimeDisposers.get(services);
+  if (disposeCoordinationRuntime) {
+    coordinationRuntimeDisposers.delete(services);
+    await disposeCoordinationRuntime().catch(() => {});
   }
   // app 关闭时 host 需要等 agent 进程树完成 graceful + force 清理。
   // 旧的同步 dispose 会在 host 退出时丢掉强杀 timer，导致 zcode-cli/app-server 变成孤儿进程。

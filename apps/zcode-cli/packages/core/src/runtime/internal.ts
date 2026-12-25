@@ -127,6 +127,8 @@ export interface AgentRuntimeInternal
   cachedTools: ModelToolContract[] | null;
   /** 首次装配选定的会话工具运行位置；分支刷新复用它，不能回落到另一种实现。 */
   sessionControlKind?: "cli" | "app";
+  /** 组长身份与允许目录的共享内存态（bridge.resolve 成功后原地更新）；模块可见性只读它。 */
+  coordinationLeaderStateCache?: import("@zcode/shared").LeaderStateCache;
   /** 工作流工具面是否已注册（launch.md「On demand: activation」）；非 onDemand 会话出生即 true。 */
   dynamicWorkflowToolsActivated: boolean;
   dynamicWorkflowActivationSource?: DynamicWorkflowActivationSource;

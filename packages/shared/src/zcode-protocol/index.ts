@@ -10,6 +10,7 @@ import {
 import { zcodeProtocolTraceSchema } from "./trace.js";
 export * from "../app-control/contract.js";
 import { appControlProtocol, appControlCancelMethod } from "../app-control/contract.js";
+import { coordinationProtocol } from "../coordination/contract.js";
 // Bot 反向回复的名字解析/待澄清结果与 App、CLI 使用同一严格 schema。
 export { channelReplyRequestSchema, channelReplyResultSchema } from "../channel-mention.js";
 export { zcodeProtocolTraceSchema, type ZCodeProtocolTrace } from "./trace.js";
@@ -4861,6 +4862,18 @@ export const zcodeProtocolMethods = {
   // browser-use 反向请求由 agent 发起，host 转给 main 中的 CDP executor。
   interactionBrowserList: "interaction/browserList",
   interactionBrowserExecute: "interaction/browserExecute",
+  // 组长协调 11 条反向 RPC（8 工具 action + 3 bridge action）。
+  sessionCoordGetOverview: coordinationProtocol.getOverview.method,
+  sessionCoordReadInbox: coordinationProtocol.readInbox.method,
+  sessionCoordReadMember: coordinationProtocol.readMember.method,
+  sessionCoordAckRequest: coordinationProtocol.ackRequest.method,
+  sessionCoordSendMember: coordinationProtocol.sendMember.method,
+  sessionCoordRetryMember: coordinationProtocol.retryMember.method,
+  sessionCoordUpdateMember: coordinationProtocol.updateMember.method,
+  sessionCoordEscalateHuman: coordinationProtocol.escalateHuman.method,
+  sessionCoordBridgeResolve: coordinationProtocol.bridgeResolve.method,
+  sessionCoordBridgeInboxDrain: coordinationProtocol.bridgeInboxDrain.method,
+  sessionCoordBridgeInboxRestore: coordinationProtocol.bridgeInboxRestore.method,
 } as const;
 
 export type ZCodeProtocolMethod = (typeof zcodeProtocolMethods)[keyof typeof zcodeProtocolMethods];

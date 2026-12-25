@@ -171,6 +171,10 @@ import {
 } from "./subagent-launch-spec.js";
 import { createProtocolAutomationPort } from "./automation-port.js";
 import { createAppSessionControlBinding } from "../session-control/index.js";
+import {
+  coordinationForRuntime,
+  createAppCoordinationBridge,
+} from "../session-coordination/index.js";
 import { createProtocolOffPeakPort } from "./offpeak-port.js";
 import { createProtocolTopicResourcePort } from "./topic-resource-port.js";
 import { createProtocolBrowserControlBroker } from "./browser-control-broker.js";
@@ -4375,6 +4379,19 @@ async function createRecord(
             sessionId,
             workspacePath: workspace.workspacePath,
             workspaceIdentity: workspace.workspaceIdentity,
+          }),
+        }
+      : {}),
+    // 组长协调桥：对所有符合条件的根会话无条件注入，身份由 Host 动态判定。
+    // 不依赖 appControlEnabled / spawn env，避免只开协调而未开 app control 的会话漏装护栏。
+    ...(coordinationForRuntime({ taskType })
+      ? {
+          coordination: createAppCoordinationBridge({
+            requestClient: context.requestClient.bind(context),
+            sessionId,
+            workspacePath: workspace.workspacePath,
+            workspaceIdentity: workspace.workspaceIdentity,
+            taskType,
           }),
         }
       : {}),

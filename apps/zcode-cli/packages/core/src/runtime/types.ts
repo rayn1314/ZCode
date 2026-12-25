@@ -1,6 +1,10 @@
 import type { ToolSearchExecutionContext, ToolSearchMode } from "@zcode/contracts";
 import type { SessionControlBinding } from "../tool/session-control/contract.js";
-import type { ExecutionState, RequestVerificationReason } from "@zcode/shared";
+import type {
+  CoordinationClientPort,
+  ExecutionState,
+  RequestVerificationReason,
+} from "@zcode/shared";
 import type { IntentContinuationPreferences } from "@zcode/shared";
 import type { GetAgentDefinitions, LoadAgentDefinitions } from "../subagent/definitions.js";
 import type { RuntimeInputPresentation, TurnExecutionModelFallbackReason } from "@zcode/contracts";
@@ -537,6 +541,7 @@ export interface AgentRuntimeDeps {
   runtimeTaskRegistry?: RuntimeTaskRegistry;
   artifactStore?: ToolArtifactStorePort;
   sessionControl?: SessionControlBinding;
+  coordination?: CoordinationClientPort;
   automationPort?: AutomationPort;
   offPeakPort?: OffPeakPort;
   topicResourcePort?: TopicResourcePort;

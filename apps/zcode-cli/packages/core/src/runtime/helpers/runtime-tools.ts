@@ -29,6 +29,10 @@ import { resolveEnabledProjectMemoryRoot } from "./project-memory.js";
 import { sessionHasLoadedSkill } from "../../agent/loaded-skills.js";
 import { sessionControlForRuntime } from "../../tool/session-control/contract.js";
 import {
+  createCoordinationLeaderGuardHooks,
+  createCoordinationLeaderInboxHooks,
+} from "../../hooks/session-coordination.js";
+import {
   createMcpServerWaitPort,
   describeUnavailableMcpTool,
   resolveUnregisteredMcpTool,
@@ -47,6 +51,7 @@ export function initializeRuntimeTooling(
   deps: AgentRuntimeDeps,
   sessionId: SessionId,
 ): { executor: ToolExecutor; hookRunner?: HookRunner } {
+  runtime.coordinationLeaderStateCache = deps.coordination?.stateCache;
   registerRuntimeBuiltInTools(runtime, deps);
   const hookRunner = createRuntimeHookRunner(runtime, deps, sessionId);
   return {
@@ -85,6 +90,7 @@ function registerRuntimeBuiltInTools(runtime: AgentRuntimeInternal, deps: AgentR
     includeEscalate: Boolean(deps.workflowEscalatePort),
     includeWorkflow: Boolean(deps.workflowPort),
     sessionControlKind: runtime.sessionControlKind,
+    includeCoordination: Boolean(deps.coordination),
     includeAutomation: Boolean(deps.automationPort) && runtime.config.taskType !== "subagent_child",
     // offPeakPort 只在 host 下发 offPeakToolEnabled 时注入（灰度/远程门在 host 端），
     // 端口存在即代表曝光允许；subagent 子会话与 automation 同规则不暴露。
@@ -136,6 +142,26 @@ function createRuntimeHookRunner(
           workspaceHookSnapshot: deps.workspaceHookSnapshot,
         })
       : undefined);
+
+  // 协调钩子必须对所有带 bridge 的会话注册（不仅 leader）：身份三态由 bridge.resolve 动态判定。
+  // 放在 sessionMailboxPort 早退之前，否则没有邮箱端口的会话会漏装护栏。
+  if (deps.coordination) {
+    hookRunner ??= createInMemoryHookRunner({
+      emitEvent: async (event) => {
+        if (isStaleBranchRuntimeTaskEvent(runtime, event)) return;
+        await runtime.appendEvent(event, getCurrentTraceContext() ?? runtime.rootTraceContext);
+      },
+      logger: runtime.logger,
+    });
+    for (const hook of [
+      ...createCoordinationLeaderInboxHooks(deps.coordination),
+      ...createCoordinationLeaderGuardHooks(deps.coordination),
+    ]) {
+      if ("register" in hookRunner && typeof hookRunner.register === "function") {
+        hookRunner.register(hook);
+      }
+    }
+  }
 
   if (!deps.sessionMailboxPort) {
     return hookRunner;
@@ -229,6 +255,7 @@ function createRuntimeToolExecutor(
       runtime.config.taskType,
       runtime.sessionId,
     ),
+    coordination: deps.coordination,
     automationPort: deps.automationPort,
     offPeakPort: deps.offPeakPort,
     topicResourcePort: deps.topicResourcePort,

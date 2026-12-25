@@ -25,6 +25,7 @@ import {
   adoptSourceServerWorkspaceSchema,
   SOURCE_SERVER_SCHEMA_CHECKSUM_INPUT,
 } from "#src/session/tasksDatabase/source-server-schema-v5.js";
+import { COORDINATION_SCHEMA_SQL } from "#src/session/tasksDatabase/coordination-schema-v12.js";
 
 // 冻结的建表/触发器 SQL：迁移一旦发布就不能再变，写法与 TASK_GROUP_ADMISSIONS_SQL 一致。
 // 逐条 prepare 执行（等价于整段 exec，但避免把多语句模板当成可拼接命令的形态）。
@@ -211,6 +212,23 @@ const definitions = [
         db.prepare("ALTER TABLE automations ADD COLUMN claim_heartbeat_at INTEGER").run();
       }
     },
+  },
+  {
+    // 跨会话统筹域九张 coord_* 表与索引；一次追加迁移建完，后续变更另起编号。
+    id: "0012_session_coordination",
+    touchedTables: [
+      "coord_groups",
+      "coord_members",
+      "coord_recipes",
+      "coord_inbox",
+      "coord_requests",
+      "coord_resources",
+      "coord_work_orders",
+      "coord_work_order_runs",
+      "coord_decisions",
+    ],
+    checksumInput: [COORDINATION_SCHEMA_SQL],
+    apply: (db: DatabaseSync) => db.exec(COORDINATION_SCHEMA_SQL),
   },
 ] as const;
 /**
