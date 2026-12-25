@@ -22,7 +22,11 @@ export interface HumanEscalationNotifierOptions {
     workspaceIdentity?: string;
     unread: boolean;
   }) => Promise<void> | void;
-  /** 可选 Bot 推送（P1 宿主未提供通用外发通道时留空）。 */
+  /**
+   * 可选 Bot 推送钩子，P1 预留未接线：宿主 IBotsService 目前只有 replyToChannel
+   * （被动回复渠道消息），没有主动发送自由文本的能力，coord_groups 也没有 Bot 会话目标列。
+   * P1 实际通知路径是 coord_requests 持久化 + setTaskUnread 红点；推送失败不回滚已落库行。
+   */
   notifyHuman?: (input: {
     group: CoordinationGroupRow;
     request: CoordinationRequestRow;
@@ -69,7 +73,9 @@ export class HumanEscalationNotifier {
 
   /**
    * 落库已由调用方完成；本方法只做「让人看见」：组长会话未读红点 + 可选 Bot 推送。
-   * 两者失败都只记 warn，因为升级单本身已经持久化，查询/关闭走人类管理 RPC。
+   * 宿主 IBotsService 目前没有主动发送自由文本的能力且 coord_groups 无 Bot 会话目标列，
+   * 故 notifyHuman 钩子在 P1 预留未接线，实际通知只靠 coord_requests 落库 + setTaskUnread 红点；
+   * 两者失败都只记 warn，不回滚已落库行，查询/关闭走人类管理 RPC。
    */
   async notify(group: CoordinationGroupRow, request: CoordinationRequestRow): Promise<void> {
     if (group.leaderSessionId) {

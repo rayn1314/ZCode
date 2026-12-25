@@ -234,5 +234,10 @@
   "packages/services/test/coordinationRepo.test.ts",
   "packages/services/test/coordinationDelivery.test.ts",
   "packages/services/test/coordinationOwnership.test.ts",
-  "packages/services/test/coordinationReverseRpc.test.ts"
+  "packages/services/test/coordinationReverseRpc.test.ts",
+  "packages/services/test/coordinationRecipes.test.ts",
+  "packages/services/src/session-coordination/contract.test.ts",
+  "packages/services/test/coordinationWatcher.test.ts",
+  "packages/services/test/coordinationIntegration.test.ts",
+  "packages/services/test/coordinationFailureMatrix.test.ts"
 ]

@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import {
+  coordinationUpsertRecipeInputSchema,
+  type CoordinationUpsertRecipeInput,
+} from "#src/session-coordination/contract.js";
 import { CoordinationError } from "#src/session-coordination/errors.js";
 import {
   SEVERITY_RANK,
@@ -274,28 +278,14 @@ export class CoordinationBatchesBase extends CoordinationRequestsBase {
   }
 
   // ── recipes（P1 仅 Repo 读写与参数校验，不暴露人类 RPC） ──
-  async upsertRecipe(input: {
-    recipeId: string;
-    kind: string;
-    workspaceKey: string;
-    displayName: string;
-    argvTemplate: unknown;
-    artifactSteps?: unknown;
-    cwdTemplate: string;
-    paramSchema: unknown;
-    timeoutMs: number;
-    env?: unknown;
-    resultParser?: string;
-    enabled?: boolean;
-    createdBy?: string;
-    now?: number;
-  }): Promise<CoordinationRecipeRow> {
+  async upsertRecipe(input: CoordinationUpsertRecipeInput): Promise<CoordinationRecipeRow> {
+    const data = coordinationUpsertRecipeInputSchema.parse(input);
     const db = await this.db();
-    const at = nowOf(input.now);
+    const at = nowOf(data.now);
     return this.transaction(db, () => {
       const existing = db
         .prepare(`SELECT * FROM coord_recipes WHERE recipe_id = ?`)
-        .get(input.recipeId) as Record<string, unknown> | undefined;
+        .get(data.recipeId) as Record<string, unknown> | undefined;
       if (existing) {
         db.prepare(
           `UPDATE coord_recipes SET kind = ?, workspace_key = ?, display_name = ?,
@@ -304,19 +294,19 @@ export class CoordinationBatchesBase extends CoordinationRequestsBase {
              enabled = ?, updated_at = ?
            WHERE recipe_id = ?`,
         ).run(
-          input.kind,
-          input.workspaceKey,
-          input.displayName,
-          JSON.stringify(input.argvTemplate),
-          input.artifactSteps === undefined ? null : JSON.stringify(input.artifactSteps),
-          input.cwdTemplate,
-          JSON.stringify(input.paramSchema ?? {}),
-          input.timeoutMs,
-          input.env === undefined ? null : JSON.stringify(input.env),
-          input.resultParser ?? "exit_code",
-          (input.enabled ?? true) ? 1 : 0,
+          data.kind,
+          data.workspaceKey,
+          data.displayName,
+          JSON.stringify(data.argvTemplate),
+          data.artifactSteps === undefined ? null : JSON.stringify(data.artifactSteps),
+          data.cwdTemplate,
+          JSON.stringify(data.paramSchema ?? {}),
+          data.timeoutMs,
+          data.env === undefined ? null : JSON.stringify(data.env),
+          data.resultParser ?? "exit_code",
+          (data.enabled ?? true) ? 1 : 0,
           at,
-          input.recipeId,
+          data.recipeId,
         );
       } else {
         db.prepare(
@@ -325,26 +315,26 @@ export class CoordinationBatchesBase extends CoordinationRequestsBase {
              env_json, result_parser, enabled, created_by, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
-          input.recipeId,
-          input.kind,
-          input.workspaceKey,
-          input.displayName,
-          JSON.stringify(input.argvTemplate),
-          input.artifactSteps === undefined ? null : JSON.stringify(input.artifactSteps),
-          input.cwdTemplate,
-          JSON.stringify(input.paramSchema ?? {}),
-          input.timeoutMs,
-          input.env === undefined ? null : JSON.stringify(input.env),
-          input.resultParser ?? "exit_code",
-          (input.enabled ?? true) ? 1 : 0,
-          input.createdBy ?? "human",
+          data.recipeId,
+          data.kind,
+          data.workspaceKey,
+          data.displayName,
+          JSON.stringify(data.argvTemplate),
+          data.artifactSteps === undefined ? null : JSON.stringify(data.artifactSteps),
+          data.cwdTemplate,
+          JSON.stringify(data.paramSchema ?? {}),
+          data.timeoutMs,
+          data.env === undefined ? null : JSON.stringify(data.env),
+          data.resultParser ?? "exit_code",
+          (data.enabled ?? true) ? 1 : 0,
+          data.createdBy ?? "human",
           at,
           at,
         );
       }
       const row = db
         .prepare(`SELECT * FROM coord_recipes WHERE recipe_id = ?`)
-        .get(input.recipeId) as Record<string, unknown>;
+        .get(data.recipeId) as Record<string, unknown>;
       return mapRecipe(row);
     });
   }

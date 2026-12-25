@@ -5,7 +5,7 @@
 不变量：
 
 - 知会绝不调用 sendText/prompt，只在组长自然活动或强制刷新时经 internal 钩子注入；处置请求只用 v4 `sendText` 的 `requestedDelivery: "queue"`，固定 `clientId: "session-coordination"`，`command_id` 与 `batch_message_text` 先落库后发，重发逐字节不变，只认 `accepted`/`duplicate`；`first_dispatched_at` 用 COALESCE 只写一次。
-- `target='human'` 行由人类升级通道独占：落库即 `delivery_status='sent'`、`first_dispatched_at=NULL`，绝不进入 DeliveryEngine 批次或提醒/升级查询。
+- `target='human'` 行由人类升级通道独占：落库即 `delivery_status='sent'`、`first_dispatched_at=NULL`，绝不进入 DeliveryEngine 批次或提醒/升级查询。宿主 `IBotsService` 目前没有主动发送自由文本的能力、`coord_groups` 也无 Bot 会话目标列，故 `notifyHuman` 钩子预留未接线；P1 实际通知路径是 `coord_requests` 持久化 + `setTaskUnread` 红点，推送/置未读失败不回滚已落库行。
 - 未回执提醒与升级只看持久化 `first_dispatched_at` 时钟，不看组长 `phase`；提醒只发一轮且按落库快照重试；`deferred` 2 小时硬到期回 `open` 恢复投递/提醒资格。
 - 所有后台主动写与对外发送必须先确认持有该组执行租约；同步工具与人类 RPC 用 `BEGIN IMMEDIATE` + 实时 leader/配额校验，不依赖组租约。
 - `/ws` 只暴露人类管理 RPC `ISessionCoordinationService`；反向协议 `coordinationProtocol` 只挂在 app-server stdio 的 `client.onRequest`，绝不在 `/ws` 注册。工具 action 与桥 action 都在 DB 实时校验全局开关、组启用与当前 `leader_session_id`。
