@@ -85,6 +85,7 @@ import { getWorkflowRunToolEntry } from "./get-workflow-run.js";
 import { resumeWorkflowRunToolEntry } from "./resume-workflow-run.js";
 // import { workflowToolEntry } from "./workflow.js";
 import { createToolRuleNameSet } from "../tool-visibility.js";
+import { coordinationTools, COORD_TOOL_NAMES } from "../coordination/index.js";
 
 // direct 分支保留 Glob/Grep 工具实现；embedded search 分支由 registerBuiltInTools
 // 统一隐藏 Glob/Grep，并通过 Bash find/grep 接管搜索。
@@ -93,6 +94,7 @@ export const builtInTools: ToolEntry[] = [
   searchPluginsToolEntry,
   suggestPluginInstallToolEntry,
   ...sessionControlTools,
+  ...coordinationTools,
   toolSearchToolEntry,
   deferredToolCallEntry,
   readToolEntry,
@@ -218,6 +220,8 @@ interface RegisterBuiltInToolsOptions {
   includeWorkflow?: boolean;
   /** 只由可信启动绑定指定：选择同名会话工具的变体；未指定时这些工具都不注册。 */
   sessionControlKind?: "cli" | "app";
+  /** 只有注入协调桥的非子代理根 runtime 才注册 Coord* 按钮。 */
+  includeCoordination?: boolean;
   includeAutomation?: boolean;
   /** Off-Peak 会话内创建工具面；由 host 的 offPeakToolEnabled flag（灰度/远程门）驱动。 */
   includeOffPeak?: boolean;
@@ -278,6 +282,9 @@ export function registerBuiltInTools(
       const selected = sessionControlEntries?.get(builtIn.metadata.name);
       if (!selected) continue;
       entry = selected;
+    }
+    if (COORD_TOOL_NAMES.has(entry.metadata.name) && options.includeCoordination !== true) {
+      continue;
     }
     if (
       options.embeddedSearchEnabled === true &&

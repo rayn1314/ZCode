@@ -1,0 +1,243 @@
+import { realpathSync } from "node:fs";
+import {
+  coordinationProtocol,
+  type CoordBridgeInboxDrainOutput,
+  type CoordBridgeInboxRestoreOutput,
+  type CoordBridgeResolveOutput,
+  type CoordinationBridgeClient,
+  type CoordinationClientPort,
+  type CoordinationControlMethods,
+  type CoordinationRootSessionRef,
+  type CoordinationTrustedContext,
+  type LeaderMemory,
+  type LeaderStateCache,
+} from "@zcode/shared";
+import type { ZCodeProtocolAgentServerContext } from "../zcode-protocol/server-types.js";
+
+export interface AppCoordinationBridgeOptions {
+  requestClient: ZCodeProtocolAgentServerContext["requestClient"];
+  sessionId: string;
+  workspacePath: string;
+  workspaceIdentity?: string;
+  sourceServerId?: string;
+  /** 仅用于诊断；根会话过滤由装配方决定，本桥不做 spawn env 门控。 */
+  taskType?: string;
+  runtimeScope?: "root" | "subagent";
+}
+
+const CONTROL_TIMEOUT_MS = 30_000;
+const BRIDGE_RESOLVE_TIMEOUT_MS = 3_000;
+const BRIDGE_DRAIN_TIMEOUT_MS = 3_000;
+const BRIDGE_RESTORE_TIMEOUT_MS = 1_500;
+const RESOLVE_CACHE_TTL_MS = 2_000;
+
+/** 根会话过滤：与 sessionControlForRuntime 同款条件；子代理永不注入协调桥。 */
+export function coordinationForRuntime(input: {
+  taskType?: string;
+  runtimeScope?: "root" | "subagent";
+}): boolean {
+  if (input.runtimeScope === "subagent") return false;
+  return (
+    input.taskType === undefined ||
+    input.taskType === "interactive" ||
+    input.taskType === "fork" ||
+    input.taskType === "workflow_parent"
+  );
+}
+
+export function createAppCoordinationBridge(
+  options: AppCoordinationBridgeOptions,
+): CoordinationClientPort {
+  const rootSession: CoordinationRootSessionRef = {
+    kind: "app",
+    workspacePath: options.workspacePath,
+    sessionId: options.sessionId,
+    ...(options.workspaceIdentity ? { workspaceIdentity: options.workspaceIdentity } : {}),
+    ...(options.sourceServerId ? { sourceServerId: options.sourceServerId } : {}),
+  };
+  const context = (): CoordinationTrustedContext => ({
+    callerId: options.sessionId,
+    rootSession,
+    allowedScopes: [{ ...rootSession, scope: "workspace" }],
+  });
+
+  const stateCache: LeaderStateCache = {
+    isLeader: false,
+    allowedRoots: [],
+    allowedRealRoots: [],
+    updatedAt: 0,
+  };
+  const leaderMemory: LeaderMemory = { kind: "unknown", allowedRealRoots: [] };
+  let cache: { value: CoordBridgeResolveOutput; expiresAt: number } | null = null;
+  let inFlight: Promise<CoordBridgeResolveOutput> | null = null;
+  let seqCounter = 0;
+  let lastAppliedSeq = 0;
+
+  function safeRealpath(value: string): string | undefined {
+    try {
+      return realpathSync(value);
+    } catch {
+      return undefined;
+    }
+  }
+
+  function applySuccess(next: CoordBridgeResolveOutput): void {
+    const allowedRealRoots =
+      next.enabled && next.isLeader
+        ? [
+            ...new Set(
+              (next.allowedRoots ?? [])
+                .map((root) => safeRealpath(root))
+                .filter((root): root is string => Boolean(root)),
+            ),
+          ]
+        : [];
+    cache = { value: next, expiresAt: Date.now() + RESOLVE_CACHE_TTL_MS };
+    Object.assign(stateCache, {
+      isLeader: next.enabled && next.isLeader,
+      allowedRoots: next.allowedRoots ?? [],
+      allowedRealRoots,
+      updatedAt: Date.now(),
+    });
+    leaderMemory.kind = next.enabled && next.isLeader ? "leader" : "nonLeader";
+    leaderMemory.allowedRealRoots = next.enabled && next.isLeader ? allowedRealRoots : [];
+  }
+
+  async function requestBridgeResolveOnce(): Promise<CoordBridgeResolveOutput> {
+    const endpoint = coordinationProtocol.bridgeResolve;
+    const params = endpoint.params.parse({
+      callerSessionId: options.sessionId,
+      callId: crypto.randomUUID(),
+      input: {},
+    });
+    const result = endpoint.result.parse(
+      await options.requestClient<unknown>(endpoint.method, params, endpoint.result, {
+        timeoutMs: BRIDGE_RESOLVE_TIMEOUT_MS,
+      }),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    return result.result;
+  }
+
+  async function resolve(forceRefresh = false): Promise<CoordBridgeResolveOutput> {
+    if (!forceRefresh) {
+      if (cache && Date.now() < cache.expiresAt) return cache.value;
+      if (inFlight) return inFlight;
+    }
+    const seq = ++seqCounter;
+    const work: Promise<CoordBridgeResolveOutput> = Promise.resolve()
+      .then(() => requestBridgeResolveOnce())
+      .then((next) => {
+        if (seq > lastAppliedSeq) {
+          lastAppliedSeq = seq;
+          applySuccess(next);
+        }
+        return next;
+      });
+    if (forceRefresh) return work;
+    const tracked: Promise<CoordBridgeResolveOutput> = work.then(
+      (value) => {
+        if (inFlight === tracked) inFlight = null;
+        return value;
+      },
+      (error) => {
+        if (inFlight === tracked) inFlight = null;
+        throw error;
+      },
+    );
+    inFlight = tracked;
+    return tracked;
+  }
+
+  async function request<T>(input: {
+    action: "bridgeInboxDrain" | "bridgeInboxRestore";
+    paramsInput: unknown;
+    timeoutMs: number;
+  }): Promise<T> {
+    const endpoint = coordinationProtocol[input.action];
+    const params = endpoint.params.parse({
+      callerSessionId: options.sessionId,
+      callId: crypto.randomUUID(),
+      input: input.paramsInput,
+    });
+    const result = endpoint.result.parse(
+      await options.requestClient<unknown>(endpoint.method, params, endpoint.result, {
+        timeoutMs: input.timeoutMs,
+      }),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    return result.result as T;
+  }
+
+  async function drainInbox(limit = 20): Promise<CoordBridgeInboxDrainOutput> {
+    return request<CoordBridgeInboxDrainOutput>({
+      action: "bridgeInboxDrain",
+      paramsInput: { limit },
+      timeoutMs: BRIDGE_DRAIN_TIMEOUT_MS,
+    });
+  }
+
+  async function restoreInbox(
+    groupId: string,
+    inboxIds: string[],
+  ): Promise<CoordBridgeInboxRestoreOutput> {
+    return request<CoordBridgeInboxRestoreOutput>({
+      action: "bridgeInboxRestore",
+      paramsInput: { groupId, inboxIds },
+      timeoutMs: BRIDGE_RESTORE_TIMEOUT_MS,
+    });
+  }
+
+  async function callTool<A extends keyof CoordinationControlMethods>(
+    action: A,
+    trusted: CoordinationTrustedContext,
+    input: Parameters<CoordinationControlMethods[A]>[1],
+  ): Promise<Awaited<ReturnType<CoordinationControlMethods[A]>>> {
+    if (
+      trusted.caller === "client" ||
+      trusted.rootSession.sessionId !== options.sessionId ||
+      trusted.rootSession.workspacePath !== options.workspacePath ||
+      trusted.rootSession.workspaceIdentity !== options.workspaceIdentity ||
+      trusted.rootSession.sourceServerId !== options.sourceServerId ||
+      !trusted.toolCallId
+    ) {
+      throw new Error("Coordination requires the bound root session and tool call.");
+    }
+    trusted.signal?.throwIfAborted();
+    const endpoint = coordinationProtocol[action];
+    const params = endpoint.params.parse({
+      callerSessionId: options.sessionId,
+      callId: trusted.toolCallId,
+      ...(trusted.turnId ? { turnId: trusted.turnId } : {}),
+      input,
+    });
+    const result = endpoint.result.parse(
+      await options.requestClient<unknown>(endpoint.method, params, endpoint.result, {
+        signal: trusted.signal,
+        timeoutMs: CONTROL_TIMEOUT_MS,
+      }),
+    );
+    if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
+    return result.result as Awaited<ReturnType<CoordinationControlMethods[A]>>;
+  }
+
+  const control: CoordinationControlMethods = {
+    getOverview: (trusted, input) => callTool("getOverview", trusted, input),
+    readInbox: (trusted, input) => callTool("readInbox", trusted, input),
+    readMember: (trusted, input) => callTool("readMember", trusted, input),
+    ackRequest: (trusted, input) => callTool("ackRequest", trusted, input),
+    sendMember: (trusted, input) => callTool("sendMember", trusted, input),
+    retryMember: (trusted, input) => callTool("retryMember", trusted, input),
+    updateMember: (trusted, input) => callTool("updateMember", trusted, input),
+    escalateHuman: (trusted, input) => callTool("escalateHuman", trusted, input),
+  };
+
+  const bridge: CoordinationBridgeClient = {
+    resolve,
+    drainInbox,
+    restoreInbox,
+    leaderMemory,
+  };
+
+  return { control, context, bridge, stateCache };
+}

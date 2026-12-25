@@ -1,4 +1,5 @@
 import { SEARCH_PLUGINS_TOOL_NAME, SUGGEST_PLUGIN_INSTALL_TOOL_NAME } from "@zcode/contracts";
+import { COORD_TOOL_NAMES } from "../../tool/coordination/index.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import {
   AUTOMATION_MUTATION_TOOL_NAMES,
@@ -10,14 +11,23 @@ import {
 } from "./turn-loop-state.js";
 
 export function getTurnTools(runtime: AgentRuntimeInternal, state: RegularTurnLoopState) {
-  const disallowed = buildTurnDisallowedTools(state);
+  const disallowed = buildTurnDisallowedTools(runtime, state);
   if (state.automationCreateLimitReached) return [];
   const tools = runtime.getTools(state.model);
   return disallowed ? tools.filter((tool) => !disallowed.has(tool.name)) : tools;
 }
 
-function buildTurnDisallowedTools(state: RegularTurnLoopState): Set<string> | null {
+function buildTurnDisallowedTools(
+  runtime: AgentRuntimeInternal,
+  state: RegularTurnLoopState,
+): Set<string> | null {
   const tools = new Set(state.toolDisallowlist ?? []);
+  // Coord* 只在已确认是组长的会话里曝光；bridge 未 resolve 或身份变更时按 fail-closed 隐藏。
+  if (runtime.coordinationLeaderStateCache?.isLeader !== true) {
+    for (const toolName of COORD_TOOL_NAMES) {
+      tools.add(toolName);
+    }
+  }
   // 同一 runtime 上可交替收到新端与旧端输入；端口存在只表示可执行，不代表本轮可以曝光卡片。
   if (!state.pluginDiscoveryUi) {
     tools.add(SEARCH_PLUGINS_TOOL_NAME);

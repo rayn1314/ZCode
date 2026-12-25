@@ -1,0 +1,131 @@
+import { z } from "zod";
+
+/** 组级防风暴参数默认值；组策略 JSON 只能收紧（不得放大）。 */
+export interface CoordinationPolicy {
+  dispatchCoalesceMs: number;
+  maxOpenLeaderRequests: number;
+  maxCriticalBacklogForHuman: number;
+  memberSendCooldownMs: number;
+  memberSendHourlyMax: number;
+  guideHourlyMax: number;
+  ackReminderAfterMs: number;
+  ackReminderCriticalAfterMs: number;
+  ackEscalateHumanAfterMs: number;
+  ackEscalateCriticalAfterMs: number;
+  permissionWaitMs: number;
+  userInputWaitMs: number;
+  modelRetryStallMs: number;
+  deferredMaxMs: number;
+  batchResendFailureEscalateMs: number;
+}
+
+export const DEFAULT_COORDINATION_POLICY: CoordinationPolicy = {
+  dispatchCoalesceMs: 20_000,
+  maxOpenLeaderRequests: 20,
+  maxCriticalBacklogForHuman: 10,
+  memberSendCooldownMs: 30_000,
+  memberSendHourlyMax: 12,
+  guideHourlyMax: 3,
+  ackReminderAfterMs: 10 * 60_000,
+  ackReminderCriticalAfterMs: 5 * 60_000,
+  ackEscalateHumanAfterMs: 20 * 60_000,
+  ackEscalateCriticalAfterMs: 10 * 60_000,
+  permissionWaitMs: 5 * 60_000,
+  userInputWaitMs: 10 * 60_000,
+  modelRetryStallMs: 5 * 60_000,
+  deferredMaxMs: 2 * 60 * 60_000,
+  batchResendFailureEscalateMs: 5 * 60_000,
+};
+
+const nonNegativeInt = z.number().int().nonnegative();
+
+export const coordinationPolicyOverridesSchema = z.strictObject({
+  dispatchCoalesceMs: z
+    .number()
+    .int()
+    .min(1_000)
+    .max(DEFAULT_COORDINATION_POLICY.dispatchCoalesceMs)
+    .optional(),
+  maxOpenLeaderRequests: z
+    .number()
+    .int()
+    .min(1)
+    .max(DEFAULT_COORDINATION_POLICY.maxOpenLeaderRequests)
+    .optional(),
+  maxCriticalBacklogForHuman: z
+    .number()
+    .int()
+    .min(1)
+    .max(DEFAULT_COORDINATION_POLICY.maxCriticalBacklogForHuman)
+    .optional(),
+  memberSendCooldownMs: z
+    .number()
+    .int()
+    .min(1_000)
+    .max(DEFAULT_COORDINATION_POLICY.memberSendCooldownMs)
+    .optional(),
+  memberSendHourlyMax: z
+    .number()
+    .int()
+    .min(1)
+    .max(DEFAULT_COORDINATION_POLICY.memberSendHourlyMax)
+    .optional(),
+  guideHourlyMax: z
+    .number()
+    .int()
+    .min(0)
+    .max(DEFAULT_COORDINATION_POLICY.guideHourlyMax)
+    .optional(),
+  ackReminderAfterMs: nonNegativeInt
+    .min(30_000)
+    .max(DEFAULT_COORDINATION_POLICY.ackReminderAfterMs)
+    .optional(),
+  ackReminderCriticalAfterMs: nonNegativeInt
+    .min(30_000)
+    .max(DEFAULT_COORDINATION_POLICY.ackReminderCriticalAfterMs)
+    .optional(),
+  ackEscalateHumanAfterMs: nonNegativeInt
+    .min(60_000)
+    .max(DEFAULT_COORDINATION_POLICY.ackEscalateHumanAfterMs)
+    .optional(),
+  ackEscalateCriticalAfterMs: nonNegativeInt
+    .min(60_000)
+    .max(DEFAULT_COORDINATION_POLICY.ackEscalateCriticalAfterMs)
+    .optional(),
+  permissionWaitMs: nonNegativeInt
+    .min(60_000)
+    .max(DEFAULT_COORDINATION_POLICY.permissionWaitMs)
+    .optional(),
+  userInputWaitMs: nonNegativeInt
+    .min(60_000)
+    .max(DEFAULT_COORDINATION_POLICY.userInputWaitMs)
+    .optional(),
+  modelRetryStallMs: nonNegativeInt
+    .min(60_000)
+    .max(DEFAULT_COORDINATION_POLICY.modelRetryStallMs)
+    .optional(),
+  deferredMaxMs: nonNegativeInt
+    .min(60_000)
+    .max(DEFAULT_COORDINATION_POLICY.deferredMaxMs)
+    .optional(),
+  batchResendFailureEscalateMs: nonNegativeInt
+    .min(60_000)
+    .max(DEFAULT_COORDINATION_POLICY.batchResendFailureEscalateMs)
+    .optional(),
+});
+export type CoordinationPolicyOverrides = z.infer<typeof coordinationPolicyOverridesSchema>;
+
+export function validateCoordinationPolicy(input: unknown): CoordinationPolicyOverrides {
+  return coordinationPolicyOverridesSchema.parse(input ?? {});
+}
+
+export function resolveCoordinationPolicy(raw: string | null | undefined): CoordinationPolicy {
+  if (!raw) return { ...DEFAULT_COORDINATION_POLICY };
+  try {
+    const parsed = coordinationPolicyOverridesSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) return { ...DEFAULT_COORDINATION_POLICY };
+    return { ...DEFAULT_COORDINATION_POLICY, ...parsed.data };
+  } catch {
+    return { ...DEFAULT_COORDINATION_POLICY };
+  }
+}

@@ -66,6 +66,7 @@ export class ToolExecutorImpl implements ToolExecutor {
       webSearchBudget: options.webSearchBudget,
       artifactStore: options.artifactStore,
       sessionControl: options.sessionControl,
+      coordination: options.coordination,
       automationPort: options.automationPort,
       offPeakPort: options.offPeakPort,
       topicResourcePort: options.topicResourcePort,

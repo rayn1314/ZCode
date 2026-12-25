@@ -230,6 +230,16 @@
   "packages/ui/test/intentContinuationEditorModel.test.ts",
   "packages/ui/test/intentContinuationFanout.test.ts",
   "packages/ui/test/alertDialogHost.test.tsx",
+  "packages/services/test/coordinationClassifier.test.ts",
+  "packages/services/test/coordinationRepo.test.ts",
+  "packages/services/test/coordinationDelivery.test.ts",
+  "packages/services/test/coordinationOwnership.test.ts",
+  "packages/services/test/coordinationReverseRpc.test.ts",
+  "packages/services/test/coordinationRecipes.test.ts",
+  "packages/services/src/session-coordination/contract.test.ts",
+  "packages/services/test/coordinationWatcher.test.ts",
+  "packages/services/test/coordinationIntegration.test.ts",
+  "packages/services/test/coordinationFailureMatrix.test.ts",
   "packages/shared/test/sessionSettledNotification.test.ts",
   "packages/ui/test/taskNotificationSettled.test.ts"
 ]

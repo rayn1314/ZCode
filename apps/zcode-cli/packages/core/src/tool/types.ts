@@ -7,6 +7,7 @@ import type {
 } from "@zcode/contracts";
 import type { SessionControlBinding } from "./session-control/contract.js";
 import type { McpToolUiDescriptor } from "@zcode/shared/mcp-apps";
+import type { CoordinationClientPort } from "@zcode/shared";
 // ============================================================
 // Tool Types - Core tool types for registry and executor
 // ============================================================
@@ -272,6 +273,8 @@ export interface ToolExecutionContext {
   artifactStore?: ToolArtifactStorePort;
   /** 仅可信根会话装配；子代理不继承此控制权。 */
   sessionControl?: SessionControlBinding;
+  /** 跨会话统筹无特权桥；所有非子代理根 runtime 常驻，身份由 Host DB 实时校验。 */
+  coordination?: CoordinationClientPort;
   automationPort?: AutomationPort;
   offPeakPort?: OffPeakPort;
   topicResourcePort?: TopicResourcePort;

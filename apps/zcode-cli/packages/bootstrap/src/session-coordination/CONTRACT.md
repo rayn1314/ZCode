@@ -1,0 +1,14 @@
+# CLI 协调桥启动装配（cli-coordination-bootstrap）
+
+在 CLI App 协议启动边界把可信 `requestClient` 与根会话绑定成 `CoordinationClientPort`，供 `cli-coordination-tools` 的 8 个 `Coord*` 工具与组长钩子使用。`coordinationForRuntime` 决定注入与否；`createAppCoordinationBridge` 把 8 个控制 action 与 3 个桥 action 映射到反向 RPC。
+
+单一真源与不变量：
+
+- 每个 action 的 `method` / `params` / `result` 唯一来自 `@zcode/shared` 的 `coordinationProtocol`，全部经 Zod parse 后使用；成功响应统一解包 `ok`，失败抛错，不伪造结果。
+- 绑定字段 `callerSessionId` 固定取启动 `sessionId`；工具调用的 `callId` 取 `trusted.toolCallId`，桥调用取 `crypto.randomUUID()`。`callTool` 强校验 `trusted.caller !== "client"`、`rootSession` 的 sessionId / workspacePath / `workspaceIdentity` / sourceServerId 与启动绑定一致且 `toolCallId` 存在，并透传 `AbortSignal`。
+- 子代理（`runtimeScope === "subagent"`）永不注入；`taskType` 仅 `undefined` / `interactive` / `fork` / `workflow_parent` 可注入。注入不依赖 `appControlEnabled` 或 spawn env，身份由 Host 动态判定。
+- `leaderMemory`（`unknown` / `leader` / `nonLeader`）与 `stateCache` 只由成功的 `bridgeResolve` 原地更新；`resolve` 有 2s 缓存、单飞与序号防乱序回写，失败不改写身份三态。超时按动作区分：resolve/drain 3s、restore 1.5s、control 30s。
+
+依赖方向：
+
+- 只允许依赖 `shared`、`coordination-protocol`、`zcode-cli`（`../zcode-protocol/server-types.js`）与 `cli-coordination-tools` 的契约；禁止导入 `packages/services`、Host DB 或 runtime 实现，不在 CLI 侧建队列、账本或决定授权。

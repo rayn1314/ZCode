@@ -1215,6 +1215,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       dynamicWorkflowSnippetPort,
       modelCatalogPort,
       sessionControl,
+      coordination: options.coordination,
       automationPort: options.automationPort,
       offPeakPort: options.offPeakPort,
       // 子代理派发端口（spec D1 / S1b-2）：core 的 Agent 工具经它走同一条构造入口创建子会话。
