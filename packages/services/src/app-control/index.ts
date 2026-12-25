@@ -196,21 +196,24 @@ export function createAppControlService(deps: AppControlServiceDependencies): Ap
         }
         const limit = input.limit ?? 50;
         // 旧 getTaskSnapshot 会 resume；正文只经 CLI 持久只读接口，不制造已读/导航事实。
+        // 第一页取最近 limit 条，沿 previousCursor 往更早翻；limit+1 探测是否还有更早消息。
         const messages = await readOwnerMessages(() =>
           deps.agent.readSessionMessages({
             workspacePath: task.workspacePath,
             workspaceIdentity: task.workspaceIdentity,
             sessionId: task.taskId,
-            afterMessageId: input.cursor,
+            beforeMessageId: input.cursor,
             limit: limit + 1,
-            direction: "forward",
+            direction: "backward",
           }),
         );
         getAppControlBinding(context);
-        const page = messages.slice(0, limit);
+        const page = messages.slice(-limit);
+        const previousCursor = messages.length > limit ? page[0]?.info.messageId : undefined;
         return {
           view: "messages",
           session: ref(task),
+          sessionTitle: task.title,
           messages: page.map((message) => ({
             id: message.info.messageId,
             role: message.info.role,
@@ -219,9 +222,7 @@ export function createAppControlService(deps: AppControlServiceDependencies): Ap
               .map((part) => part.text)
               .join("\n"),
           })),
-          ...(messages.length > limit && page.length
-            ? { nextCursor: page.at(-1)!.info.messageId }
-            : {}),
+          ...(previousCursor ? { previousCursor } : {}),
         };
       },
     },

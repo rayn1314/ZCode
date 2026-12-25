@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import {
+  clearLandedPendingModelSwitchHint,
+  clearPendingModelSwitchHint,
   isPendingModelSwitchLanded,
   recordPendingModelSwitchHint,
+  updatePendingModelSwitchHint,
+  type PendingModelSwitchHintMap,
   type PendingModelSwitchHintState,
 } from "@/v4/composer/pendingModelSwitchHint.js";
 
@@ -221,5 +225,109 @@ describe("isPendingModelSwitchLanded", () => {
       false,
     );
     expect(isPendingModelSwitchLanded(hint, [])).toBe(false);
+  });
+});
+
+describe("按会话索引的弱提示缓存", () => {
+  it("切到别的会话再切回来，原会话未落定的提示与撤回信息仍在", () => {
+    let hints: PendingModelSwitchHintMap = new Map();
+    hints = updatePendingModelSwitchHint(hints, "session-a", {
+      from: fromA,
+      fromThought: "high",
+      to: toB,
+      toLabel: "Provider B/model-b",
+      baselineRowId: 3,
+    });
+    // 切到 B（无提示）再切回 A
+    expect(hints.get("session-b") ?? null).toBeNull();
+    const hintA = hints.get("session-a");
+    expect(hintA).toEqual({
+      from: fromA,
+      fromThought: "high",
+      to: toB,
+      toLabel: "Provider B/model-b",
+      baselineRowId: 3,
+    });
+    expect(
+      isPendingModelSwitchLanded(hintA ?? null, [timelineMarkerRow(11, "provider-b", "model-b")]),
+    ).toBe(true);
+  });
+
+  it("两个会话的提示互相独立，互不覆盖", () => {
+    let hints: PendingModelSwitchHintMap = new Map();
+    hints = updatePendingModelSwitchHint(hints, "session-a", {
+      from: fromA,
+      to: toB,
+      toLabel: "Provider B/model-b",
+      baselineRowId: 3,
+    });
+    hints = updatePendingModelSwitchHint(hints, "session-b", {
+      from: toB,
+      to: { provider: "provider-c", model: "model-c" },
+      toLabel: "Provider C/model-c",
+      baselineRowId: 7,
+    });
+    expect(hints.get("session-a")?.to).toEqual(toB);
+    expect(hints.get("session-b")?.to).toEqual({ provider: "provider-c", model: "model-c" });
+  });
+
+  it("落定或撤回只清除对应会话的提示", () => {
+    let hints: PendingModelSwitchHintMap = new Map();
+    hints = updatePendingModelSwitchHint(hints, "session-a", {
+      from: fromA,
+      to: toB,
+      toLabel: "Provider B/model-b",
+      baselineRowId: 3,
+    });
+    hints = updatePendingModelSwitchHint(hints, "session-b", {
+      from: fromA,
+      to: toB,
+      toLabel: "Provider B/model-b",
+      baselineRowId: 5,
+    });
+    hints = clearLandedPendingModelSwitchHint(hints, "session-a", [
+      timelineMarkerRow(11, "provider-b", "model-b"),
+    ]);
+    expect(hints.get("session-a") ?? null).toBeNull();
+    expect(hints.get("session-b")?.baselineRowId).toBe(5);
+    hints = updatePendingModelSwitchHint(hints, "session-b", {
+      from: toB,
+      to: fromA,
+      toLabel: "Provider A/model-a",
+      baselineRowId: 6,
+    });
+    expect(hints.get("session-b") ?? null).toBeNull();
+  });
+
+  it("自动 fallback 清除指定会话提示，不影响其它会话", () => {
+    let hints: PendingModelSwitchHintMap = new Map();
+    hints = updatePendingModelSwitchHint(hints, "session-a", {
+      from: fromA,
+      to: toB,
+      toLabel: "Provider B/model-b",
+      baselineRowId: 3,
+    });
+    hints = updatePendingModelSwitchHint(hints, "session-b", {
+      from: fromA,
+      to: toB,
+      toLabel: "Provider B/model-b",
+      baselineRowId: 3,
+    });
+    hints = clearPendingModelSwitchHint(hints, "session-a");
+    expect(hints.get("session-a") ?? null).toBeNull();
+    expect(hints.get("session-b")?.to).toEqual(toB);
+  });
+
+  it("草稿态没有会话身份时不记录提示", () => {
+    let hints: PendingModelSwitchHintMap = new Map();
+    for (const id of [null, undefined, ""]) {
+      hints = updatePendingModelSwitchHint(hints, id, {
+        from: fromA,
+        to: toB,
+        toLabel: "Provider B/model-b",
+        baselineRowId: 0,
+      });
+    }
+    expect(hints.size).toBe(0);
   });
 });

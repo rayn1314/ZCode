@@ -13,6 +13,10 @@ import type { HookRunner, SessionId, ToolExecutor, TraceContext } from "../deps.
 import type { AgentRuntimeInternal } from "../internal.js";
 import type { AgentRuntimeDeps } from "../types.js";
 import { resolveRuntimeEmbeddedSearchEnabled } from "../methods/embedded-search-branch.js";
+import {
+  isSubagentBashNotificationsSealed,
+  recordShutdownBackgroundTaskNotice,
+} from "../methods/previous-runtime-background-bash.js";
 import { getSessionShellSelectionFromConfig } from "../methods/session-shell-environment.js";
 import { createRuntimeSessionModePort } from "../session-mode-port.js";
 import { shouldSuppressSealedSubagentBashNotification } from "../../runtime-task/notification-policy.js";
@@ -378,6 +382,18 @@ function shouldEnqueueRuntimeBackgroundTaskNotification(
       taskStatus: input.status,
       toolName: input.toolName,
     });
+    if (input.toolName === "Bash" && !isSubagentBashNotificationsSealed(runtime)) {
+      void recordShutdownBackgroundTaskNotice
+        .call(
+          runtime,
+          {
+            taskId: input.taskId,
+            status: input.status,
+          },
+          input.traceContext,
+        )
+        .catch(() => undefined);
+    }
     return false;
   }
   const registryTask = runtime.runtimeTaskRegistry.get(input.taskId);

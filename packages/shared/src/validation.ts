@@ -1757,6 +1757,11 @@ export const hostOffPeakRunResultResponseSchema = z.object({
 });
 
 // host → main：定时任务派发预检结果（ok 携带 selection；defer 携带生效时刻，spec D3）。
+// Bug 原因（2026-12-17 定时任务预检崩溃）：曾把 ok:true 与两种 ok:false 拆成三个分支放进同一个
+// z.discriminatedUnion("ok", …)，布尔判别键的 false 重复——Zod 首次解析该分支时构建判别表抛
+// `Duplicate discriminator value "false"`，异常从 safeParse 冒出、在 main 的 host message 监听里
+// 成为 uncaughtException 打崩主进程。修复：顶层按 ok 分两支（true / false 各唯一），false 分支
+// 再按 kind 二级判别（defer / transient / permanent 各唯一），三态约束与类型收窄均不变。
 export const hostAutomationPreflightResultResponseSchema = z.discriminatedUnion("ok", [
   z.object({
     type: z.literal("automation-preflight-result"),
@@ -1764,22 +1769,31 @@ export const hostAutomationPreflightResultResponseSchema = z.discriminatedUnion(
     ok: z.literal(true),
     selection: modelSelectionSchema,
   }),
-  z.object({
-    type: z.literal("automation-preflight-result"),
-    preflightId: nonEmptyStringSchema,
-    ok: z.literal(false),
-    kind: z.literal("defer"),
-    /** Unix 秒，与 AccountProviderState.effectiveAt 同单位。 */
-    effectiveAt: z.number(),
-    reason: z.string(),
-  }),
-  z.object({
-    type: z.literal("automation-preflight-result"),
-    preflightId: nonEmptyStringSchema,
-    ok: z.literal(false),
-    kind: z.enum(["transient", "permanent"]),
-    error: z.string(),
-  }),
+  z.discriminatedUnion("kind", [
+    z.object({
+      type: z.literal("automation-preflight-result"),
+      preflightId: nonEmptyStringSchema,
+      ok: z.literal(false),
+      kind: z.literal("defer"),
+      /** Unix 秒，与 AccountProviderState.effectiveAt 同单位。 */
+      effectiveAt: z.number(),
+      reason: z.string(),
+    }),
+    z.object({
+      type: z.literal("automation-preflight-result"),
+      preflightId: nonEmptyStringSchema,
+      ok: z.literal(false),
+      kind: z.literal("transient"),
+      error: z.string(),
+    }),
+    z.object({
+      type: z.literal("automation-preflight-result"),
+      preflightId: nonEmptyStringSchema,
+      ok: z.literal(false),
+      kind: z.literal("permanent"),
+      error: z.string(),
+    }),
+  ]),
 ]);
 
 // host → main：manual run 落库后的 scheduler 唤醒请求；业务数据仍由 scheduler 从 sqlite 读取。

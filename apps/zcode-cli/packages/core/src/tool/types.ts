@@ -135,6 +135,16 @@ export interface SubagentToolPartFacts extends SubagentIdentity {
   background?: true;
 }
 
+/**
+ * 后台 Bash 启动后写进 tool part 的结构化事实。结算写入 `part.metadata.backgroundTask`，
+ * 供上一代 runtime 对账直接读取，不解析模型可见的启动回执文本。
+ */
+export interface BackgroundTaskToolPartFacts {
+  taskId: string;
+  /** 后台输出文件的持久化路径；命令输出写到这里，恢复对账的提醒据此让模型读最后进展。 */
+  outputFile?: string;
+}
+
 export interface BackgroundTaskControlStopOptions {
   /** 谁在停：TaskStop 填 "model"，终态通知据此措辞。 */
   initiator?: "user" | "model";
@@ -294,6 +304,8 @@ export interface ToolExecutionContext {
   recordReadFileStateMetadata?: (metadata: PersistedReadFileStateMetadata) => void;
   /** 记录这次调用派生的子代理事实；执行器挂上最后一次记录（成功、失败结果都挂），结算写进 tool part。 */
   recordSubagent?: (facts: SubagentToolPartFacts) => void;
+  /** 记录这次调用的后台启动事实；结算写进 tool part 的 `metadata.backgroundTask`。 */
+  recordBackgroundTask?: (facts: BackgroundTaskToolPartFacts) => void;
   /** 记录 Skill resolved metadata；仅用于 telemetry，不改变模型可见结果。 */
   recordSkillTelemetryMetadata?: (metadata: SkillTelemetryMetadata) => void;
   /**
@@ -655,6 +667,8 @@ export interface ToolExecutionResult {
   readFileStateMetadata?: PersistedReadFileStateMetadata;
   /** Agent 调用派生的子代理事实（child session 就绪后才有）；成功与失败结果都带。 */
   subagent?: SubagentToolPartFacts;
+  /** 后台 Bash 启动事实；只在 `status === "backgrounded"` 的结果上出现。 */
+  backgroundTask?: BackgroundTaskToolPartFacts;
   serialization?: ToolResultSerialization;
   /** Executor 汇总后的内部性能事实；不进入模型可见 Tool Output。 */
   performance?: ToolExecutionTelemetry;

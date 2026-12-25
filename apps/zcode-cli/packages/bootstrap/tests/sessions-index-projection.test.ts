@@ -192,11 +192,13 @@ describe("SessionsIndexProjection 黄金测试（L1）", () => {
         activeWorks: [{ kind: "goalVerifier" as const, startedAt: 1 }],
       },
     };
-    expect(deriveSessionSummary(otherActiveWork, {
-      workspaceId: "ws-1",
-      createdAt: 1,
-      lastActivityAt: 2,
-    })).toMatchObject({ hasCompactWork: false });
+    expect(
+      deriveSessionSummary(otherActiveWork, {
+        workspaceId: "ws-1",
+        createdAt: 1,
+        lastActivityAt: 2,
+      }),
+    ).toMatchObject({ hasCompactWork: false });
   });
 
   it("old sessions-index summary without hasCompactWork remains valid and means false", () => {
@@ -218,18 +220,24 @@ describe("SessionsIndexProjection 黄金测试（L1）", () => {
     expect(parsed.sessions[0]).not.toHaveProperty("hasCompactWork");
     const index = new SessionsIndexProjection("ws-1", "epoch-1");
     index.seed(parsed.sessions[0]!);
-    expect(index.upsertFromConversation(projectionFor("s-old", []).getSnapshot(), {
-      createdAt: 1,
-      lastActivityAt: 2,
-    })).toEqual([]);
-    expect(sessionsIndexSnapshotSchema.parse({
-      ...parsed,
-      sessions: [{ ...oldSummary, hasCompactWork: true }],
-    }).sessions[0]).toMatchObject({ hasCompactWork: true });
-    expect(sessionsIndexSnapshotSchema.safeParse({
-      ...parsed,
-      sessions: [{ ...oldSummary, hasCompactWork: "true" }],
-    }).success).toBe(false);
+    expect(
+      index.upsertFromConversation(projectionFor("s-old", []).getSnapshot(), {
+        createdAt: 1,
+        lastActivityAt: 2,
+      }),
+    ).toEqual([]);
+    expect(
+      sessionsIndexSnapshotSchema.parse({
+        ...parsed,
+        sessions: [{ ...oldSummary, hasCompactWork: true }],
+      }).sessions[0],
+    ).toMatchObject({ hasCompactWork: true });
+    expect(
+      sessionsIndexSnapshotSchema.safeParse({
+        ...parsed,
+        sessions: [{ ...oldSummary, hasCompactWork: "true" }],
+      }).success,
+    ).toBe(false);
   });
 
   it("activeInputClientId：执行中透传启动输入的 clientId，执行结束后缺席，并参与判等", () => {
@@ -330,6 +338,210 @@ describe("SessionsIndexProjection 黄金测试（L1）", () => {
       lastActivityAt: 2,
     });
     expect(summary.hasBackgroundWork).toBe(true);
+  });
+
+  it("settled：终态且没有自动续跑/在跑工作时才为 true", () => {
+    const extra = { workspaceId: "ws-1", createdAt: 1, lastActivityAt: 2 };
+    const pushedTerminal = (
+      sessionId: string,
+      pushMore: (
+        push: (type: SessionEventTypeUnion, payload: unknown, turnId?: string) => void,
+      ) => void,
+    ) =>
+      buildEvents(sessionId, (push) => {
+        push(SessionEventType.SessionCreated, { mode: "default", contextWindow: 200_000 });
+        push(SessionEventType.TurnStarted, { turnNumber: 1, input: "hi" }, "t1");
+        push(
+          SessionEventType.TurnComplete,
+          { response: "done", tokenCount: 0, toolCallCount: 0, duration: 1, resultType: "success" },
+          "t1",
+        );
+        pushMore(push);
+      });
+    const settledSummary = (sessionId: string, snapshotEvents: SessionEvent[]) =>
+      deriveSessionSummary(projectionFor(sessionId, snapshotEvents).getSnapshot(), extra);
+    const queued =
+      (autoDrain: boolean) =>
+      (push: (type: SessionEventTypeUnion, payload: unknown, turnId?: string) => void) => {
+        push(SessionEventType.TurnSteerQueued, {
+          pendingInputId: "queue-1",
+          inputId: "source-1",
+          input: "queued",
+          inputPreview: "queued",
+          inputSize: 6,
+          targetTurnId: "t1",
+          queueLength: 1,
+          delivery: "queue",
+        });
+        push(SessionEventType.QueueAutoDrainChanged, { autoDrain });
+      };
+
+    expect(
+      settledSummary(
+        "s-settled",
+        pushedTerminal("s-settled", () => {}),
+      ).settled,
+    ).toBe(true);
+    const autoDrain = settledSummary("s-auto-drain", pushedTerminal("s-auto-drain", queued(true)));
+    expect(autoDrain.phase).toBe("completedSuccess");
+    expect(autoDrain.settled).toBe(false);
+    expect(settledSummary("s-held", pushedTerminal("s-held", queued(false))).settled).toBe(true);
+
+    const background = pushedTerminal("s-bg", (push) => {
+      push(SessionEventType.BackgroundTaskStarted, {
+        taskId: "bg-1",
+        taskKind: "bash",
+        command: "sleep 100",
+        status: "running",
+      });
+    });
+    expect(settledSummary("s-bg", background).settled).toBe(false);
+
+    const backgroundResultPending = pushedTerminal("s-bg-done", (push) => {
+      push(SessionEventType.BackgroundTaskStarted, {
+        taskId: "bg-1",
+        taskKind: "bash",
+        command: "sleep 100",
+        status: "running",
+      });
+      push(SessionEventType.BackgroundTaskCompleted, {
+        taskId: "bg-1",
+        taskKind: "bash",
+        status: "completed",
+      });
+    });
+    expect(settledSummary("s-bg-done", backgroundResultPending).settled).toBe(false);
+
+    const backgroundDelivered = pushedTerminal("s-bg-delivered", (push) => {
+      push(SessionEventType.BackgroundTaskStarted, {
+        taskId: "bg-1",
+        taskKind: "bash",
+        command: "sleep 100",
+        status: "running",
+      });
+      push(SessionEventType.BackgroundTaskCompleted, {
+        taskId: "bg-1",
+        taskKind: "bash",
+        status: "completed",
+      });
+      push(
+        SessionEventType.TurnStarted,
+        {
+          turnNumber: 2,
+          input:
+            "<task-notification><task-id>bg-1</task-id><tool-use-id>call-1</tool-use-id><status>completed</status></task-notification>",
+          inputSource: "background_task",
+          inputVisibility: "model-only",
+        },
+        "t2",
+      );
+      push(
+        SessionEventType.TurnComplete,
+        { response: "done", tokenCount: 0, toolCallCount: 0, duration: 1, resultType: "success" },
+        "t2",
+      );
+    });
+    expect(settledSummary("s-bg-delivered", backgroundDelivered).settled).toBe(true);
+
+    const midTurnDelivered = buildEvents("s-bg-mid", (push) => {
+      push(SessionEventType.SessionCreated, { mode: "default", contextWindow: 200_000 });
+      push(SessionEventType.TurnStarted, { turnNumber: 1, input: "hi" }, "t1");
+      push(SessionEventType.BackgroundTaskStarted, {
+        taskId: "bg-1",
+        taskKind: "bash",
+        status: "running",
+      });
+      push(SessionEventType.BackgroundTaskCompleted, {
+        taskId: "bg-1",
+        taskKind: "bash",
+        status: "completed",
+      });
+      push(SessionEventType.BackgroundTaskNotificationDelivered, { taskIds: ["bg-1"] });
+      push(
+        SessionEventType.TurnComplete,
+        { response: "done", tokenCount: 0, toolCallCount: 0, duration: 1, resultType: "success" },
+        "t1",
+      );
+    });
+    expect(settledSummary("s-bg-mid", midTurnDelivered).settled).toBe(true);
+
+    const baseSnapshot = projectionFor(
+      "s-base",
+      pushedTerminal("s-base", () => {}),
+    ).getSnapshot();
+    const withGoalActive = deriveSessionSummary(
+      {
+        ...baseSnapshot,
+        goal: {
+          targetId: "goal-1",
+          objective: "done",
+          summaryTitle: null,
+          timeUsedSeconds: 0,
+          activeRunStartedAtMs: null,
+          status: "active",
+          iteration: 1,
+          verifications: [],
+          iterations: [],
+        },
+      },
+      extra,
+    );
+    expect(withGoalActive.settled).toBe(false);
+    const withPendingCommand = deriveSessionSummary(
+      {
+        ...baseSnapshot,
+        pendingCommands: [
+          { commandId: "cmd-1", clientId: "client-1", type: "sendText", state: "accepted", at: 1 },
+        ],
+      },
+      extra,
+    );
+    expect(withPendingCommand.settled).toBe(false);
+    const withPendingInteraction = deriveSessionSummary(
+      { ...baseSnapshot, pendingInteractions: [{ kind: "permission" } as never] },
+      extra,
+    );
+    expect(withPendingInteraction.settled).toBe(false);
+  });
+
+  it("settled：终态未停稳转停稳通过 upsert delta 广播", () => {
+    const events = (sessionId: string, pushQueue: boolean) =>
+      buildEvents(sessionId, (push) => {
+        push(SessionEventType.SessionCreated, { mode: "default", contextWindow: 200_000 });
+        push(SessionEventType.TurnStarted, { turnNumber: 1, input: "hi" }, "t1");
+        if (pushQueue) {
+          push(SessionEventType.TurnSteerQueued, {
+            pendingInputId: "queue-1",
+            inputId: "source-1",
+            input: "queued",
+            inputPreview: "queued",
+            inputSize: 6,
+            targetTurnId: "t1",
+            queueLength: 1,
+            delivery: "queue",
+          });
+          push(SessionEventType.QueueAutoDrainChanged, { autoDrain: true });
+        }
+        push(
+          SessionEventType.TurnComplete,
+          { response: "done", tokenCount: 0, toolCallCount: 0, duration: 1, resultType: "success" },
+          "t1",
+        );
+      });
+    const settledSnapshot = projectionFor("s-delta", events("s-delta", false)).getSnapshot();
+    const unsettledSnapshot = projectionFor("s-delta", events("s-delta", true)).getSnapshot();
+    const index = new SessionsIndexProjection("ws-1", "epoch-1");
+    const extra = { createdAt: 1, lastActivityAt: 2 };
+
+    const first = index.upsertFromConversation(settledSnapshot, extra);
+    expect(first[0]).toMatchObject({ session: { settled: true } });
+    const unsettled = index.upsertFromConversation(unsettledSnapshot, extra);
+    expect(unsettled).toHaveLength(1);
+    expect(unsettled[0]).toMatchObject({ session: { settled: false } });
+    const settledAgain = index.upsertFromConversation(settledSnapshot, extra);
+    expect(settledAgain).toHaveLength(1);
+    expect(settledAgain[0]).toMatchObject({ session: { settled: true } });
+    expect(index.upsertFromConversation(settledSnapshot, extra)).toEqual([]);
   });
 
   it("workflowActivity：从 workflowRuns + workflow 后台工作派生；活动时间不变时只改 node 的事件判等，phase 翻转必产帧", () => {

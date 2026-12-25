@@ -7,7 +7,12 @@ import type {
   TraceContext,
 } from "../deps.js";
 import type { AgentRuntimeInternal } from "../internal.js";
+import { backgroundTaskOutputMetadata } from "../../tool/executor/background-task-output.js";
 import { stopDynamicWorkflowBackgroundTask } from "./background-stop-dynamic-workflow.js";
+import {
+  isSubagentBashNotificationsSealed,
+  recordShutdownBackgroundTaskNotice,
+} from "./previous-runtime-background-bash.js";
 import type {
   RuntimeBackgroundStopInitiator,
   RuntimeBackgroundStopOptions,
@@ -101,13 +106,18 @@ export async function stopBackgroundTask(
     if (task.executionId !== options.expectedExecutionId || isTerminalRuntimeTask(task)) {
       return { ok: false, reason: "background_task_not_running", taskId, status: task.status };
     }
-    return stopLocalAgentBackgroundTask.call(this, {
-      currentStatus: task.status,
-      existing: undefined,
-      registryTask: task,
-      taskId,
-      taskType: "local_agent",
-    }, options.initiator, options.expectedExecutionId);
+    return stopLocalAgentBackgroundTask.call(
+      this,
+      {
+        currentStatus: task.status,
+        existing: undefined,
+        registryTask: task,
+        taskId,
+        taskType: "local_agent",
+      },
+      options.initiator,
+      options.expectedExecutionId,
+    );
   }
   const target = await resolveBackgroundStopTarget.call(this, taskId);
   if (!target) {
@@ -317,6 +327,21 @@ async function stopLocalBashBackgroundTask(
 
   const status: BackgroundTaskInfoStatus =
     snapshot.status === "running" ? "cancelled" : snapshot.status;
+  if (this.shuttingDown && !isSubagentBashNotificationsSealed(this)) {
+    const exitCode = snapshot.result?.exitCode;
+    const outputFile = backgroundTaskOutputMetadata(snapshot).outputFile;
+    await recordShutdownBackgroundTaskNotice.call(
+      this,
+      {
+        taskId: target.taskId,
+        status,
+        ...(exitCode !== undefined ? { exitCode } : {}),
+        ...(outputFile ? { outputFile } : {}),
+        ...(snapshot.completedAt ? { completedAt: snapshot.completedAt.getTime() } : {}),
+      },
+      traceContext,
+    );
+  }
   if (!target.registryTask) {
     await this.appendEvent(
       this.createEvent(

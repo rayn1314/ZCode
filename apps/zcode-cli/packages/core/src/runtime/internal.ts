@@ -223,8 +223,8 @@ export interface AgentRuntimeInternal
   sessionMessageChainReader: SessionMessageChainReader;
   sessionPersisted: boolean;
   needsPlanModeExitReminder: boolean;
-  /** 恢复时对账出的「上一代 runtime 退出时被中断的后台 Agent」提醒，下一轮请求前落盘后清空。 */
-  pendingPreviousRuntimeAgentNotice?: string;
+  /** 恢复时对账出的「上一代 runtime 退出/停机时被中断的后台 Agent 与 Bash」提醒，下一轮请求前落盘后清空。 */
+  pendingPreviousRuntimeNotice?: string;
   /** resume 时从父 transcript 建的 agentId → 子代理输出文件；冷恢复后 SendMessage 按它找 metadata.json。 */
   transcriptAgentOutputFiles: Map<string, string>;
   latestConversationMessageId?: MessageId;

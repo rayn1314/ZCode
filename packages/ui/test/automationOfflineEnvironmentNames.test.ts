@@ -48,6 +48,61 @@ describe("resolveOfflineAutomationEnvironments", () => {
 
     expect(offline[0]?.label).toBe("remote:a");
   });
+
+  it("「当前项目」视图只报当前项目所在环境，无关离线设备不打扰用户", () => {
+    const environments = [
+      endpoint({ key: "local", kind: "local", label: "本机", online: true }),
+      endpoint({ key: "remote:server:wsl", label: "rayn自建版", online: false }),
+    ];
+
+    expect(resolveOfflineAutomationEnvironments(environments, {}, { scope: "current" })).toEqual(
+      [],
+    );
+    expect(
+      resolveOfflineAutomationEnvironments(
+        environments,
+        {},
+        {
+          scope: "current",
+          workspacePath: "E:\\ZCode",
+        },
+      ),
+    ).toEqual([]);
+  });
+
+  it("「当前项目」视图站在离线远端项目上时，仍报它所在的环境", () => {
+    const offline = resolveOfflineAutomationEnvironments(
+      [
+        endpoint({ key: "local", kind: "local", label: "本机", online: true }),
+        endpoint({ key: "remote:server:wsl", label: "rayn自建版", online: false }),
+        endpoint({ key: "remote:server:ecs", label: "火山引擎ECS", online: false }),
+      ],
+      {},
+      {
+        scope: "current",
+        workspacePath: "/root/workspace",
+        workspaceIdentity: "remote:server:ecs:/root/workspace",
+      },
+    );
+
+    expect(offline).toEqual([{ key: "remote:server:ecs", label: "火山引擎ECS" }]);
+  });
+
+  it("「全部项目」视图保留所有离线环境", () => {
+    const offline = resolveOfflineAutomationEnvironments(
+      [
+        endpoint({ key: "remote:server:wsl", label: "rayn自建版", online: false }),
+        endpoint({ key: "remote:server:ecs", label: "火山引擎ECS", online: false }),
+      ],
+      {},
+      { scope: "all" },
+    );
+
+    expect(offline.map((environment) => environment.key)).toEqual([
+      "remote:server:wsl",
+      "remote:server:ecs",
+    ]);
+  });
 });
 
 describe("formatOfflineAutomationEnvironmentNames", () => {

@@ -59,12 +59,15 @@ B→C 的链式切换中，原模型 A 更是完全不可见。
 | 自动 fallback（`origin: registryFallback`）到其它模型         | 提示消失（会话选型已被 runtime 改写，旧提示失效）                                                                                                      |
 | 切换失败（ACK 拒绝 / 抛错）                                   | 不记录提示；提示维持旧值（若有）；沿用既有失败 toast                                                                                                   |
 | 点击撤回                                                      | 切回 from；成功后提示消失；失败保留提示并沿用 `switchFailed` toast                                                                                     |
-| 会话身份切换                                                  | 提示按会话重置，不跨会话复用                                                                                                                           |
+| 会话身份切换                                                  | 提示按会话隔离保存，切到别的会话不显示、切回原会话恢复；不跨会话复用                                                                                   |
 
 ## 所有权与不变式
 
-- 状态所有权在 `SessionPane`（渲染端本地状态，不入 store、不跨 tab 持久化）。
+- 状态所有权在 `SessionPane`（渲染端本地状态，按 `sessionId` 索引缓存，不入 store、不跨 tab 持久化）。
   `ConversationComposer` 只渲染 `{ toLabel }` 与回调，不自行推导 from/to。
+- 按会话索引的原因：runtime 的 `pendingModelChangeTimeline` 属于会话内存态，只在下一轮落定或撤回时清除，
+  切对话不会清；UI 镜像若在会话身份变化时直接清空，切回来会丢失提示与撤回入口，造成「提示消失但切换仍会落定」的错觉。
+  缓存以 `SessionPane` 实例为界，实例销毁（跨 tab / 重启）即归零，与 runtime 内存态同生命周期。
 - 事实源仍是 runtime 的 `pendingModelChangeTimeline` 与落库的 `modelChange` 行；
   UI 状态只服务「切换后、落定前」这段窗口的展示，不参与权威判断。
 - 「原模型」在 ACK 前同步快照（`snapshot.config.modelSelection` → `draftConfigRef` →

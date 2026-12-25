@@ -35,8 +35,11 @@ export const readSessionResultSchema = z.discriminatedUnion("view", [
   z.strictObject({
     view: z.literal("messages"),
     session: sessionRefSchema,
+    // 展示用标题；读不到就省略，UI 回退「未知会话」+ hover ID，不塞裸 ID 冒充标题。
+    sessionTitle: z.string().optional(),
     messages: z.array(messageSchema),
-    nextCursor: identifierSchema.optional(),
+    // 第一页是最近一批消息，沿 previousCursor 往更早的历史翻。
+    previousCursor: identifierSchema.optional(),
   }),
 ]);
 export type ReadSessionResult<R extends SessionRef = SessionRef> =
@@ -44,8 +47,9 @@ export type ReadSessionResult<R extends SessionRef = SessionRef> =
   | {
       view: "messages";
       session: R;
+      sessionTitle?: string;
       messages: z.infer<typeof messageSchema>[];
-      nextCursor?: string;
+      previousCursor?: string;
     };
 export const admissionSchema = z.enum(["accepted", "rejected", "unknown"]);
 export const deliverySchema = z.enum(["start_now", "queued", "none", "unknown"]);

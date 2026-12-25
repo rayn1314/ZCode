@@ -2,6 +2,7 @@ import {
   createMessageId,
   createSessionId,
   HookEventName,
+  SessionEventType,
   STREAM_RECOVERY_DISCARDED_ERROR_NAME,
   traceContextToLogContext,
 } from "../deps.js";
@@ -154,6 +155,18 @@ export async function persistBackgroundTaskNotificationCommand(
   command: TaskNotificationRuntimeCommand,
 ): Promise<MessageId> {
   const persisted = await persistBackgroundTaskNotificationBatch.call(this, [command], true);
+  if (command.taskId) {
+    // active-loop 不新开 TurnStarted；显式告知投影结果已注入当前轮上下文，
+    // 否则 resultPending 永远停在未投递，会话终态永远不算停稳。
+    await this.appendEvent(
+      this.createEvent(
+        SessionEventType.BackgroundTaskNotificationDelivered,
+        { taskIds: [command.taskId] },
+        command.traceContext,
+      ),
+      command.traceContext,
+    );
+  }
   return persisted.messageId;
 }
 
@@ -491,9 +504,10 @@ const BACKGROUND_LAUNCH_ACK_PREFIX = "Async agent launched successfully.";
 // 只认 `<task-notification>` 块里的 task-id：无进展提醒（`<background-agent-stall>`）也带同一个
 // task-id，但它不是终态通知，不能让崩溃前收到过提醒的 Agent 被当成「已通知」。取整个块（到结束标签或
 // 下一个块之前），同时读 task-id 与 status。
-const TASK_NOTIFICATION_BLOCK_PATTERN = /<task-notification>(?:(?!<\/?task-notification>)[\s\S])*/g;
-const TASK_ID_PATTERN = /<task-id>([^<]+)<\/task-id>/;
-const TASK_STATUS_PATTERN = /<status>([^<]+)<\/status>/;
+export const TASK_NOTIFICATION_BLOCK_PATTERN =
+  /<task-notification>(?:(?!<\/?task-notification>)[\s\S])*/g;
+export const TASK_ID_PATTERN = /<task-id>([^<]+)<\/task-id>/;
+export const TASK_STATUS_PATTERN = /<status>([^<]+)<\/status>/;
 
 interface PreviousRuntimeBackgroundLaunch {
   agentId: string;

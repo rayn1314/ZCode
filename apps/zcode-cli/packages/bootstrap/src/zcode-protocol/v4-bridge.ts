@@ -785,7 +785,9 @@ export function createConversationV4Gateway(
   // Highspeed 执行材料含临时凭据：只按 session/sourceCommandId 驻留内存，绝不进入
   // TurnSteerQueued、snapshot 或 transcript。CLI 重启后缺失时队列提升自动走原模型。
   const queuedTurnExecutions = new Map<string, Map<string, V4QueuedTurnExecution>>();
-  const autoDrainV4QueueIfReady = async (record: ZCodeProtocolSessionRecord): Promise<void> => {
+  const evaluateAutoDrainV4QueueIfReady = async (
+    record: ZCodeProtocolSessionRecord,
+  ): Promise<void> => {
     const head = context.v4Gateway?.getQueueHead(record.app.sessionId);
     if (!head) {
       // 外层恢复 FIFO 已消费到空；guide 仍只由 core tool-batch 边界行内消费。
@@ -865,6 +867,32 @@ export function createConversationV4Gateway(
         sessionId: record.app.sessionId,
       });
     }
+  };
+  const autoDrainInFlight = new Map<string, Promise<void>>();
+  const autoDrainQueued = new Set<string>();
+  // 所有触发点都走这把单飞锁：评估进行中到达的新触发合并成一次后续重评，避免两个
+  // sendQueuedNow 并发时后到者撞 reservation 错误并把队列误暂停。
+  const autoDrainV4QueueIfReady = (record: ZCodeProtocolSessionRecord): Promise<void> => {
+    const sessionId = record.app.sessionId;
+    if (context.sessions.get(sessionId) !== record) return Promise.resolve();
+    const inFlight = autoDrainInFlight.get(sessionId);
+    if (inFlight) {
+      autoDrainQueued.add(sessionId);
+      return inFlight;
+    }
+    const run = (async () => {
+      try {
+        do {
+          autoDrainQueued.delete(sessionId);
+          if (context.sessions.get(sessionId) !== record) return;
+          await evaluateAutoDrainV4QueueIfReady(record);
+        } while (autoDrainQueued.has(sessionId));
+      } finally {
+        autoDrainInFlight.delete(sessionId);
+      }
+    })();
+    autoDrainInFlight.set(sessionId, run);
+    return run;
   };
   const scheduleAutoDrainRetry = (record: ZCodeProtocolSessionRecord): void => {
     const sessionId = record.app.sessionId;
@@ -1948,6 +1976,20 @@ export function createConversationV4Gateway(
         .then(() => autoDrainV4QueueIfReady(record))
         .catch((error: unknown) => {
           context.logger?.warn("v4 auto-drain reevaluation after target completion failed", {
+            error: error instanceof Error ? error.message : String(error),
+            sessionId,
+          });
+        });
+    },
+    onTurnTerminal: (sessionId) => {
+      const record = context.sessions.get(sessionId);
+      if (!record) return;
+      // 后台任务通知轮、goal 续跑轮等由 core runtime command queue 执行，不经过
+      // prompt-turn 的 afterLegacyStateMutation；任何轮次终态都补一次自动续跑评估。
+      void Promise.resolve()
+        .then(() => autoDrainV4QueueIfReady(record))
+        .catch((error: unknown) => {
+          context.logger?.warn("v4 auto-drain reevaluation after turn terminal failed", {
             error: error instanceof Error ? error.message : String(error),
             sessionId,
           });

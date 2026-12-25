@@ -8,8 +8,10 @@ import {
   appSessionRefSchema,
   cliCreateSessionInputSchema,
   cliSessionRefSchema,
+  cliWaitSessionsInputSchema,
   createSessionResultSchema,
   operationSnapshotSchema,
+  readSessionResultSchema,
   sendToSessionResultSchema,
   workspacePathSchema,
 } from "#session-control/contract";
@@ -172,5 +174,32 @@ describe("session-control public wire contracts", () => {
         delivery: "none",
       }).success,
     ).toBe(false);
+  });
+  it("carries the display title and newest-first cursor on message reads, and accepts replayed operation titles", () => {
+    const session = { kind: "cli", workspacePath: "/workspace", sessionId: "sess_session" };
+    const messages = {
+      view: "messages",
+      session,
+      sessionTitle: "Latest window title",
+      messages: [{ id: "msg_1", role: "user", text: "hello" }],
+      previousCursor: "before:3",
+    };
+    expect(readSessionResultSchema.safeParse(messages).success).toBe(true);
+    expect(readSessionResultSchema.safeParse({ ...messages, nextCursor: "offset:3" }).success).toBe(
+      false,
+    );
+    expect(
+      cliWaitSessionsInputSchema.safeParse({
+        mode: "all",
+        operations: [
+          { session, sessionId: session.sessionId, commandId: "cmd", sessionTitle: "T" },
+        ],
+      }).success,
+    ).toBe(true);
+    const toolInput = cliWaitSessionsInputSchema.tool.parse({
+      mode: "all",
+      operations: [{ sessionId: session.sessionId, commandId: "cmd", sessionTitle: "T" }],
+    });
+    expect(toolInput.operations[0]).not.toHaveProperty("sessionTitle");
   });
 });

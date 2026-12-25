@@ -311,6 +311,84 @@ describe("CLI session control runtime", () => {
     expect(read.view === "messages" && read.messages.filter((m) => m.role === "user")).toHaveLength(1);
   });
 
+  it("reads the newest message window by default, carries the session title and pages backwards", async () => {
+    const f = await fixture(async () => answer);
+    const created = await f.manager.control.createSession(f.ctx, {
+      prompt: "first prompt",
+      requestId: "newest-window",
+    });
+    await f.manager.control.waitSessions(f.ctx, { operations: [created.operation!], mode: "all" });
+    const sessionId = created.session!.sessionId as SessionId;
+    expect(
+      await f.manager.control.renameSession(f.ctx, {
+        session: created.session!,
+        title: "Latest window title",
+        requestId: "newest-window-title",
+      }),
+    ).toMatchObject({ status: "applied" });
+    const stored = (await f.store.messages({ sessionID: sessionId })).find(
+      (message) => message.info.role === "user",
+    )!;
+    for (const [index, text] of ["older-two", "older-one", "latest-one"].entries()) {
+      const id = createMessageId() as MessageId;
+      await f.store.saveMessage({
+        ...stored.info,
+        id,
+        time: { created: Date.now() + index + 1 },
+      } as never);
+      await f.store.savePart({
+        id: createPartId(),
+        sessionID: sessionId,
+        messageID: id,
+        type: "text",
+        text,
+      } as never);
+    }
+    const first = await f.manager.control.readSession(f.ctx, {
+      sessionId,
+      view: "messages",
+      limit: 2,
+    });
+    expect(first).toMatchObject({
+      view: "messages",
+      sessionTitle: "Latest window title",
+      messages: [{ text: "older-one" }, { text: "latest-one" }],
+      previousCursor: "before:3",
+    });
+    if (first.view !== "messages") throw new Error("Expected messages");
+    const second = await f.manager.control.readSession(f.ctx, {
+      sessionId,
+      view: "messages",
+      limit: 2,
+      cursor: first.previousCursor,
+    });
+    expect(second).toMatchObject({
+      view: "messages",
+      sessionTitle: "Latest window title",
+      messages: [{ text: "done" }, { text: "older-two" }],
+      previousCursor: "before:1",
+    });
+    if (second.view !== "messages") throw new Error("Expected messages");
+    const third = await f.manager.control.readSession(f.ctx, {
+      sessionId,
+      view: "messages",
+      limit: 2,
+      cursor: second.previousCursor,
+    });
+    expect(third).toMatchObject({
+      view: "messages",
+      messages: [{ text: "first prompt" }],
+    });
+    expect(third.view === "messages" && third.previousCursor).toBeUndefined();
+    await expect(
+      f.manager.control.readSession(f.ctx, {
+        sessionId,
+        view: "messages",
+        cursor: "offset:0",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+  });
+
   it("guards interrupt by execution and saves the interrupted turn before shutdown closes roots", async () => {
     const started = deferred<void>();
     const f = await fixture(async (request) => {

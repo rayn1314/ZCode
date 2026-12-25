@@ -74,11 +74,11 @@ function scopeKey(scope: CliScope): string {
 function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
-function pageOffset(cursor?: string): number {
-  if (cursor === undefined) return 0;
-  if (!/^offset:(0|[1-9][0-9]*)$/.test(cursor))
+function pageOffset(cursor: string | undefined, prefix: "offset:" | "before:"): number | undefined {
+  if (cursor === undefined) return undefined;
+  if (!cursor.startsWith(prefix) || !/^(0|[1-9][0-9]*)$/.test(cursor.slice(prefix.length)))
     throw new SessionControlError("invalid_input", "Invalid page cursor");
-  const offset = Number(cursor.slice("offset:".length));
+  const offset = Number(cursor.slice(prefix.length));
   if (!Number.isSafeInteger(offset))
     throw new SessionControlError("invalid_input", "Invalid page cursor");
   return offset;
@@ -88,10 +88,23 @@ function page<T>(
   cursor?: string,
   limit = DEFAULT_PAGE_SIZE,
 ): { items: T[]; nextCursor?: string } {
-  const offset = pageOffset(cursor);
+  const offset = pageOffset(cursor, "offset:") ?? 0;
   return {
     items: items.slice(offset, offset + limit),
     ...(offset + limit < items.length ? { nextCursor: `offset:${offset + limit}` } : {}),
+  };
+}
+// ReadSession 的第一页从尾部取最近一批；游标是下一页的 exclusive 上界，确保翻页不重不漏。
+function pageLatest<T>(
+  items: T[],
+  cursor?: string,
+  limit = DEFAULT_PAGE_SIZE,
+): { items: T[]; previousCursor?: string } {
+  const end = pageOffset(cursor, "before:") ?? items.length;
+  const start = Math.max(0, end - limit);
+  return {
+    items: items.slice(start, end),
+    ...(start > 0 ? { previousCursor: `before:${start}` } : {}),
   };
 }
 
@@ -518,10 +531,13 @@ export function createCliSessionControlRuntime(
         if (input.view === "summary")
           return { view: "summary", summary: root ? await summary(root) : storedSummary(stored!) };
         const visible = stored ? await readVisibleMessages(stored) : [];
-        const paged = page(visible, input.cursor, input.limit);
+        const paged = pageLatest(visible, input.cursor, input.limit);
         return {
           view: "messages",
           session: input.session,
+          sessionTitle:
+            (await resolveSessionTitle(options, input.session.sessionId)) ??
+            (root ? "New session" : undefined),
           messages: paged.items.map((message) => ({
             id: String(message.info.id),
             role: message.info.role,
@@ -530,7 +546,7 @@ export function createCliSessionControlRuntime(
               .map((part) => part.text)
               .join("\n"),
           })),
-          ...(paged.nextCursor ? { nextCursor: paged.nextCursor } : {}),
+          ...(paged.previousCursor ? { previousCursor: paged.previousCursor } : {}),
         };
       },
     },

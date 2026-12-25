@@ -7215,6 +7215,7 @@ const zhCN: Record<string, string> = {
   "chat.toolCall.session.scope": "搜索范围",
   "chat.toolCall.session.partial": "搜索范围不完整，部分来源未搜索",
   "chat.toolCall.session.more": "还有更多结果",
+  "chat.toolCall.session.earlierMessages": "还有更早消息",
   "chat.toolCall.session.noMessages": "暂无消息",
   "chat.toolCall.session.waitingResult": "等待结果",
   "chat.toolCall.session.textResult": "文本结果",

@@ -681,7 +681,8 @@ modules:
     roots:
       - packages/shared/src/web-remote-relay
     managed: true
-    requires: []
+    requires:
+      - shared
     publicEntrypoints:
       - packages/shared/src/web-remote-relay/index.ts
       - packages/shared/src/web-remote-relay/contract.ts

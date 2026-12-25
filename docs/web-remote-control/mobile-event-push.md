@@ -41,15 +41,15 @@ Main 是通知上报的唯一 owner；Host 仍是业务事件生产者。登录�
 
 Host/services 观察 CLI/runtime 权威投影，独立于手机订阅与 Renderer 展示。Main 负责连接和上报，Go server 负责识别标准事件、校验及路由，不解析远控 RPC 分片或回答文本。
 
-| kind           | 触发规则                                                   | 排除项                                             |
-| -------------- | ---------------------------------------------------------- | -------------------------------------------------- |
-| question       | 新增普通 userInput 待处理交互，具有稳定 interaction_id     | 计划确认、文本问句、自动解决                       |
-| approval       | 新增真正等待用户处理的 permission 交互                     | 自动放行、自动拒绝、普通工具调用                   |
-| plan           | 新增计划确认；依据 ExitPlanMode / plan_approval 结构化标记 | 普通规划文本、todo 更新                            |
-| task_completed | 当前会话执行进入 completedSuccess                          | completedInterrupted、单次模型结束、子任务单独完成 |
-| task_failed    | 当前会话执行进入 error                                     | 中间工具错误、自动重试、用户主动中断               |
+| kind           | 触发规则                                                                              | 排除项                                                       |
+| -------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| question       | 新增普通 userInput 待处理交互，具有稳定 interaction_id                                | 计划确认、文本问句、自动解决                                 |
+| approval       | 新增真正等待用户处理的 permission 交互                                                | 自动放行、自动拒绝、普通工具调用                             |
+| plan           | 新增计划确认；依据 ExitPlanMode / plan_approval 结构化标记                            | 普通规划文本、todo 更新                                      |
+| task_completed | 当前会话执行进入 completedSuccess 且 `settled=true`（无自动续跑的队列/goal/后台工作） | completedInterrupted、单次模型结束、子任务单独完成、中间轮次 |
+| task_failed    | 当前会话执行进入 error 且 `settled=true`                                              | 中间工具错误、自动重试、用户主动中断、中间轮次               |
 
-完成/失败沿用一次用户输入执行结束后的会话终态，不要求长期目标整体结束。终态依据会话投影，不直接照搬桌面本地通知对 completedInterrupted 的显示行为。
+完成/失败沿用一次用户输入执行结束后的会话终态，不要求长期目标整体结束；但会话仍有自动续跑来源（自动提升的队列、active/verifying/notSatisfied goal、running 或结果尚未投递的后台工作、子代理、workflow、compact、pending 命令或交互）时 `settled=false`，不生成事件，等真正停稳后再发一次。终态依据会话投影与 `SessionSummary.settled` 共享判据，不直接照搬桌面本地通知对 completedInterrupted 的显示行为。
 
 ZBot 派发的执行不推送，五类事件都跳过，见 [§3.3](#33-zbot-派发的执行不推送)。
 

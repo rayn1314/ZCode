@@ -321,6 +321,12 @@ function toBackgroundedBashOutput(
   const changesDirectory =
     sessionCwd !== undefined &&
     analysisContainsDirectoryChange(analyzeBashCommand(input.command).commands);
+  const outputFile =
+    task.outputPath ?? task.stdoutPersistedOutputPath ?? task.stderrPersistedOutputPath;
+  context.recordBackgroundTask?.({
+    taskId: task.taskId,
+    ...(outputFile ? { outputFile } : {}),
+  });
   return attachToolExecutionTelemetry(
     {
       stdout: "",

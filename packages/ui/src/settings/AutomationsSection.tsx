@@ -643,9 +643,15 @@ export function AutomationsSection({
   );
   // 离线环境：端点已判定不可用，或最近一次读取把它标成失败。只给一行提示，不弹框、不伪造空列表。
   // 提示里点名到设备——只报数量的话，用户没法判断是哪个环境，也没法去处理它。
+  // 作用域必须跟列表一致：站在本机项目里提示「别的设备未连接」会被读成当前项目掉线。
   const offlineEnvironments = useMemo(
-    () => resolveOfflineAutomationEnvironments(environments, environmentStatus),
-    [environments, environmentStatus],
+    () =>
+      resolveOfflineAutomationEnvironments(environments, environmentStatus, {
+        scope: effectiveListScope,
+        workspacePath,
+        workspaceIdentity,
+      }),
+    [effectiveListScope, environmentStatus, environments, workspaceIdentity, workspacePath],
   );
   const offlineEnvironmentNames = useMemo(
     () => formatOfflineAutomationEnvironmentNames(offlineEnvironments, locale),

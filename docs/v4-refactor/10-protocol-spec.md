@@ -830,8 +830,9 @@ interface BackgroundWorkSummary {
   kind: "bash" | "subagent";
   title: string; // 命令行摘要或 subagent 描述
   status: "running" | "resultPending" | "failed" | "cancelled";
-  // resultPending = 已完成、结果在 continuation inbox 等待前台空闲（product-protocol backgroundResultContinuation）
-  // 结果投递后条目消失（结果本体成为 origin=backgroundResult 的 userInput row）
+  // resultPending = 已完成、结果等待投递给前台，条目作为活动历史保留；
+  // resultDelivered=true 表示通知已注入模型上下文
+  resultDelivered?: boolean;
   startedAt: Timestamp;
   endedAt?: Timestamp;
   anchorRowId: number | null; // 发起它的 toolCall/subagent row

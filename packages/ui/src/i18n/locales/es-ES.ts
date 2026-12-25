@@ -7190,6 +7190,7 @@ const esES: Record<string, string> = {
   "chat.toolCall.session.partial":
     "La búsqueda está incompleta. Algunas fuentes quedaron sin consultar.",
   "chat.toolCall.session.more": "Hay más resultados disponibles",
+  "chat.toolCall.session.earlierMessages": "Hay mensajes más antiguos disponibles",
   "chat.toolCall.session.noMessages": "No hay mensajes",
   "chat.toolCall.session.waitingResult": "Esperando el resultado",
   "chat.toolCall.session.textResult": "Resultado en texto",

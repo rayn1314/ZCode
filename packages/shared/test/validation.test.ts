@@ -109,6 +109,41 @@ describe("hostResponseMessageSchema", () => {
     expect(parsed.success).toBe(true);
   });
 
+  it("auto preflight result 三态均能通过 host 响应校验（含两个 ok:false 分支）", () => {
+    // 回归：ok:true 与两种 ok:false 共用布尔判别键，曾因 discriminatedUnion 重复值在 safeParse 内抛错。
+    const base = { type: HostResponseTypes.AutomationPreflightResult, preflightId: "preflight-1" };
+    const approved = hostResponseMessageSchema.safeParse({
+      ...base,
+      ok: true,
+      selection: { providerId: "new-provider-8", modelId: "u2-flash" },
+    });
+    expect(approved.success).toBe(true);
+
+    const deferred = hostResponseMessageSchema.safeParse({
+      ...base,
+      ok: false,
+      kind: "defer",
+      effectiveAt: 1797465900,
+      reason: "start-plan-effective-later",
+    });
+    expect(deferred.success).toBe(true);
+
+    for (const kind of ["transient", "permanent"] as const) {
+      const failed = hostResponseMessageSchema.safeParse({
+        ...base,
+        ok: false,
+        kind,
+        error: "not available",
+      });
+      expect(failed.success).toBe(true);
+    }
+
+    expect(
+      hostResponseMessageSchema.safeParse({ ...base, ok: false, kind: "defer", error: "missing" })
+        .success,
+    ).toBe(false);
+  });
+
   it("accepts agent process lifecycle payload", () => {
     const spawned = hostResponseMessageSchema.safeParse({
       type: HostResponseTypes.AgentProcessSpawned,

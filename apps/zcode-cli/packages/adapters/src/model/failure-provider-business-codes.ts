@@ -6,7 +6,11 @@ import {
   type ModelFailureReason,
   type ModelRetryReason,
 } from "@zcode/contracts";
-import { isNetworkFailure, isTimeoutFailure } from "./failure-inspection.js";
+import {
+  hasTransportNetworkFailure,
+  isNetworkFailure,
+  isTimeoutFailure,
+} from "./failure-inspection.js";
 import type { ProviderBusinessError } from "./model-execution.js";
 
 interface ProviderBusinessCodeMapping {
@@ -383,8 +387,9 @@ export function isRetryableProviderBusinessNetworkFailure(
   providerCode: string | undefined,
 ): boolean {
   if (providerCode) {
-    // AI SDK 的 SSE error chunk 会把底层 ECONNRESET 包进 ProviderBusinessError.providerCode。
-    // 这本质仍是传输层断连，必须沿用网络错误重试语义，而不是落成 unknown。
+    // AI SDK 的 SSE error chunk 会把底层 ECONNRESET / EPIPE 等系统 socket 错误
+    // 包进 ProviderBusinessError.providerCode。这本质仍是传输层断连，必须沿用
+    // 网络错误重试语义，而不是落成 unknown。
     if (isNetworkFailure(providerCode)) {
       return true;
     }
@@ -396,6 +401,12 @@ export function isRetryableProviderBusinessNetworkFailure(
     if (normalizedCode === "network_error" || normalizedCode === "network_error_retryable") {
       return true;
     }
+  }
+
+  // 包装层也可能没把系统错误码放到 providerCode（例如原始 APICallError / SystemError
+  // 整体落在 responseBodySummary）；嵌套错误链里仍有传输层证据时同样按网络失败处理。
+  if (hasTransportNetworkFailure(error.responseBodySummary)) {
+    return true;
   }
 
   return isProviderBusinessInternalNetworkFailure(error);

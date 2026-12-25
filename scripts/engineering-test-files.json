@@ -239,5 +239,7 @@
   "packages/services/src/session-coordination/contract.test.ts",
   "packages/services/test/coordinationWatcher.test.ts",
   "packages/services/test/coordinationIntegration.test.ts",
-  "packages/services/test/coordinationFailureMatrix.test.ts"
+  "packages/services/test/coordinationFailureMatrix.test.ts",
+  "packages/shared/test/sessionSettledNotification.test.ts",
+  "packages/ui/test/taskNotificationSettled.test.ts"
 ]

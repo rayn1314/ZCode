@@ -7725,6 +7725,7 @@ const enUS: Record<string, string> = {
   "chat.toolCall.session.scope": "Search scope",
   "chat.toolCall.session.partial": "Search coverage is incomplete; some sources were not searched",
   "chat.toolCall.session.more": "More results available",
+  "chat.toolCall.session.earlierMessages": "Earlier messages available",
   "chat.toolCall.session.noMessages": "No messages",
   "chat.toolCall.session.waitingResult": "Waiting for result",
   "chat.toolCall.session.textResult": "Text result",

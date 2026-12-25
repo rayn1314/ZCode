@@ -5,9 +5,9 @@
       "rule": "max-file-lines",
       "file": "apps/zcode-cli/packages/bootstrap/src/cli-session-control/module.ts",
       "module": "cli-session-control-runtime",
-      "detail": "827",
-      "message": "文件 827 行，超过上限 800 行",
-      "fingerprint": "be12a00ca6c4e487",
+      "detail": "843",
+      "message": "文件 843 行，超过上限 800 行",
+      "fingerprint": "ac4143e3c45c43d0",
       "global": false
     }
   ]

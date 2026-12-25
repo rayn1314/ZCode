@@ -188,9 +188,10 @@ import { resolveDraftModelMigrationNoticeText } from "@/v4/composer/draftModelMi
 import type { ModelSelectionSource } from "@/v4/composer/V4ComposerToolbar.js";
 import { formatModelChangeLabel } from "@/v4/composer/modelTriggerDisplay.js";
 import {
-  isPendingModelSwitchLanded,
-  recordPendingModelSwitchHint,
-  type PendingModelSwitchHintState,
+  clearLandedPendingModelSwitchHint,
+  clearPendingModelSwitchHint,
+  updatePendingModelSwitchHint,
+  type PendingModelSwitchHintMap,
 } from "@/v4/composer/pendingModelSwitchHint.js";
 import { resolveAppFollowupMode } from "@/v4/composer/followupModeSettings.js";
 import {
@@ -3911,8 +3912,12 @@ export function SessionPane({
   // pendingModelChangeTimeline（switchModelConfig 时记录、下一轮 turn 开头才落
   // modelChange 分隔条）。用户切换后到新消息真正发出前，工具栏只显示新选型，
   // 看不出会话原来用的模型；这里保留原模型并提供一键撤回。
-  const [pendingModelSwitchHint, setPendingModelSwitchHint] =
-    useState<PendingModelSwitchHintState | null>(null);
+  const [pendingModelSwitchHints, setPendingModelSwitchHints] = useState<PendingModelSwitchHintMap>(
+    () => new Map(),
+  );
+  const pendingModelSwitchHint = sessionId
+    ? (pendingModelSwitchHints.get(sessionId) ?? null)
+    : null;
   const [pendingModelSwitchUndoInFlight, setPendingModelSwitchUndoInFlight] = useState(false);
   const pendingModelSwitchHintRef = useRef(pendingModelSwitchHint);
   pendingModelSwitchHintRef.current = pendingModelSwitchHint;
@@ -3946,8 +3951,8 @@ export function SessionPane({
         params.toSelection.modelId,
         intl,
       );
-      setPendingModelSwitchHint((current) =>
-        recordPendingModelSwitchHint(current, {
+      setPendingModelSwitchHints((current) =>
+        updatePendingModelSwitchHint(current, sessionId, {
           from,
           fromThought: fromSelection?.options?.reasoningLevel,
           to: { provider: params.toSelection.providerId, model: params.toSelection.modelId },
@@ -3956,12 +3961,12 @@ export function SessionPane({
         }),
       );
     },
-    [intl, modelSelectionView],
+    [intl, modelSelectionView, sessionId],
   );
 
-  // 会话身份变化后提示不跨会话复用（SessionPane 实例会被不同 sessionId 复用）。
+  // 临时状态按会话重置，不跨会话复用；弱提示缓存按 sessionId 索引，
+  // 切走再切回原会话时仍需展示尚未落定的提示与撤回入口。
   useEffect(() => {
-    setPendingModelSwitchHint(null);
     setPendingModelSwitchUndoInFlight(false);
     // 临时窗口覆盖同样不跨会话；runtime 侧的覆盖随模型身份失效，这里只是镜像。
     setContextWindowOverride(null);
@@ -3970,13 +3975,13 @@ export function SessionPane({
 
   // 切换落定的渲染端证据 = runtime 已把 modelChange 分隔条写进新轮
   // （core turn.ts 开头 persistPendingModelChangeTimeline 校验「意图=事实」后落行）。
-  // 基线之后出现匹配目标身份的分隔条即清除提示。
+  // 基线之后出现匹配目标身份的分隔条即清除对应会话的提示。
   useEffect(() => {
-    if (!pendingModelSwitchHint) return;
-    if (isPendingModelSwitchLanded(pendingModelSwitchHint, snapshot?.rows.window)) {
-      setPendingModelSwitchHint(null);
-    }
-  }, [pendingModelSwitchHint, snapshot?.rows.window]);
+    if (!pendingModelSwitchHint || !sessionId) return;
+    setPendingModelSwitchHints((current) =>
+      clearLandedPendingModelSwitchHint(current, sessionId, snapshot?.rows.window),
+    );
+  }, [pendingModelSwitchHint, sessionId, snapshot?.rows.window]);
 
   const handleOnlineModelTransition = useCallback(
     (
@@ -3989,12 +3994,12 @@ export function SessionPane({
       // snapshot 差异驱动，recovery/历史投影可能静默改写下一草稿。现在两者都只
       // 消费 store 已按 deliveryKind 去重后的同一 realtime online 事件。
       // 自动 fallback 已改写会话选型：以 runtime 事实为准，旧的手动切换提示失效。
-      setPendingModelSwitchHint((current) => {
-        if (!current) return current;
+      setPendingModelSwitchHints((current) => {
+        const hint = current.get(subscribedSessionId);
+        if (!hint) return current;
         const sameTarget =
-          transition.to.provider === current.to.provider &&
-          transition.to.model === current.to.model;
-        return sameTarget ? current : null;
+          transition.to.provider === hint.to.provider && transition.to.model === hint.to.model;
+        return sameTarget ? current : clearPendingModelSwitchHint(current, subscribedSessionId);
       });
       // runtime 在模型身份变化时清空临时窗口覆盖；镜像随同一事实消失。
       if (

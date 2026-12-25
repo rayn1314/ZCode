@@ -81,3 +81,43 @@ export function isPendingModelSwitchLanded(
     );
   });
 }
+
+/**
+ * 按会话身份索引的弱提示缓存：切到别的对话再切回来时保留未落定的提示与撤回入口，
+ * 同时保证 A 会话的提示不会串到 B 会话。生命周期与宿主 SessionPane 实例一致。
+ */
+export type PendingModelSwitchHintMap = ReadonlyMap<string, PendingModelSwitchHintState>;
+
+export function updatePendingModelSwitchHint(
+  current: PendingModelSwitchHintMap,
+  sessionId: string | null | undefined,
+  input: Parameters<typeof recordPendingModelSwitchHint>[1],
+): PendingModelSwitchHintMap {
+  if (!sessionId) return current;
+  const nextHint = recordPendingModelSwitchHint(current.get(sessionId) ?? null, input);
+  const next = new Map(current);
+  if (nextHint) next.set(sessionId, nextHint);
+  else next.delete(sessionId);
+  return next;
+}
+
+export function clearPendingModelSwitchHint(
+  current: PendingModelSwitchHintMap,
+  sessionId: string | null | undefined,
+): PendingModelSwitchHintMap {
+  if (!sessionId || !current.has(sessionId)) return current;
+  const next = new Map(current);
+  next.delete(sessionId);
+  return next;
+}
+
+export function clearLandedPendingModelSwitchHint(
+  current: PendingModelSwitchHintMap,
+  sessionId: string | null | undefined,
+  window: readonly ConversationRow[] | undefined,
+): PendingModelSwitchHintMap {
+  if (!sessionId) return current;
+  return isPendingModelSwitchLanded(current.get(sessionId) ?? null, window)
+    ? clearPendingModelSwitchHint(current, sessionId)
+    : current;
+}

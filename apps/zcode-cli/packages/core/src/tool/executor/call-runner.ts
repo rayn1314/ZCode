@@ -539,6 +539,7 @@ async function executeToolCallImpl(
           };
     let readFileStateMetadata: ToolExecutionResult["readFileStateMetadata"];
     let subagent: ToolExecutionResult["subagent"];
+    let backgroundTask: ToolExecutionResult["backgroundTask"];
     let skillTelemetryMetadata: SkillTelemetryMetadata | undefined;
     let failureStage: "handler" | "serialize" | "post_hook" = "handler";
 
@@ -643,6 +644,9 @@ async function executeToolCallImpl(
         getDynamicWorkflowToolSurfaceDeferral: deps.getDynamicWorkflowToolSurfaceDeferral,
         recordSubagent: (facts) => {
           subagent = facts;
+        },
+        recordBackgroundTask: (facts) => {
+          backgroundTask = facts;
         },
         bashShellSelection,
         setWorkingDirectory: deps.setWorkingDirectory,
@@ -808,6 +812,7 @@ async function executeToolCallImpl(
           ...(hookAdditionalContexts.length > 0 ? { hookAdditionalContexts } : {}),
           ...(readFileStateMetadata ? { readFileStateMetadata } : {}),
           ...(subagent ? { subagent } : {}),
+          ...(backgroundTask ? { backgroundTask } : {}),
           performance: perf,
           serialization,
           durationMs,
@@ -892,6 +897,7 @@ async function executeToolCallImpl(
       // 修复原因：同步子代理在 child session 就绪之后失败时，父 transcript 里原来没有结构化身份，
       // 冷加载只能从模型可见文本里找 agentId 行；失败结果也带上身份，结算写进 tool part。
       if (subagent) result = { ...result, subagent };
+      if (backgroundTask) result = { ...result, backgroundTask };
 
       // Skill 已解析成功后，serialize/post_hook 仍可能失败；错误事件也要保留
       // resolved metadata，否则失败的 Skill agent_step 无法归因到具体 skill。

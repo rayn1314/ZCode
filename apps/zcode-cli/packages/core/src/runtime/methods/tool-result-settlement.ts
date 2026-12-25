@@ -205,6 +205,8 @@ export async function settleToolResults(
               // 启动回执前缀），冷加载、子会话目录与崩溃对账只能用正则从文本里找，error 状态的 part
               // 还找不到；这里写成结构化字段（agentId / childSessionId / background / outputFile），读的一侧直接用。
               ...result.subagent,
+              // 后台 Bash 的启动事实同样结构化：恢复对账不再解析启动回执文本（旧 part 仍回退解析）。
+              ...(result.backgroundTask ? { backgroundTask: result.backgroundTask } : {}),
             },
             state: result.success
               ? {

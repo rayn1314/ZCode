@@ -320,16 +320,16 @@ async function collectInputAttachments(
     tools,
     state.turnTraceContext,
   );
-  // 上一代 runtime 退出时中断的后台 Agent：恢复时只记下，随下一轮落盘送达（不为它单独开轮）。
-  const previousRuntimeAgentNotice = runtime.pendingPreviousRuntimeAgentNotice;
-  if (previousRuntimeAgentNotice) {
+  // 上一代 runtime 退出/停机时中断的后台 Agent 与 Bash：恢复时只记下，随下一轮落盘送达（不为它单独开轮）。
+  const previousRuntimeNotice = runtime.pendingPreviousRuntimeNotice;
+  if (previousRuntimeNotice) {
     await persistAnnouncements(
       runtime,
       state.turnRequestState,
-      [systemReminderAttachmentEntry("task_status", previousRuntimeAgentNotice)],
+      [systemReminderAttachmentEntry("task_status", previousRuntimeNotice)],
       state.turnTraceContext,
     );
-    runtime.pendingPreviousRuntimeAgentNotice = undefined;
+    runtime.pendingPreviousRuntimeNotice = undefined;
   }
   // 退出提醒由历史推导（最近的 plan 提醒之后没有退出提醒），内存标记只是额外触发。
   // 修复原因：只看内存标记时，冷恢复后标记丢失，计划模式的退出提醒不会发出。
