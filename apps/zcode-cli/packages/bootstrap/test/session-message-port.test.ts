@@ -246,7 +246,7 @@ test("throwing v4 delivery is stored", async () => {
 
 // ── 防环链（spec D7）：cap 的唯一裁决点在发送侧端口 ──
 
-test("hop=6 放行，链透传给 v4 投递并出现在注入文本里", async () => {
+test("hop=上限放行，链透传给 v4 投递并出现在注入文本里", async () => {
   const { host, state } = createHost({ active: new Set(["sess_target"]) });
   const chain = { hop: SESSION_MESSAGE_MAX_HOP, originMessageId: "msg_root" };
   const result = await new BootstrapSessionMessagePort(host).deliver(
@@ -256,20 +256,21 @@ test("hop=6 放行，链透传给 v4 投递并出现在注入文本里", async (
   assert.equal(result.status, "steered");
   assert.deepEqual(state.sends[0]?.sessionMessageChain, chain);
   // 模型自己也要看得到链深（spec 行为 7）。
-  assert.match(state.sends[0]!.text, /hop="6"/);
+  assert.match(state.sends[0]!.text, new RegExp(`hop="${SESSION_MESSAGE_MAX_HOP}"`));
   assert.match(state.sends[0]!.text, /origin="msg_root"/);
 });
 
-test("hop=7 是拒绝：不落盘、不冷恢复、不投递", async () => {
+test("hop=上限+1 是拒绝：不落盘、不冷恢复、不投递", async () => {
   const { host, state } = createHost({ resident: new Set(), resumeResult: false });
+  const overHop = SESSION_MESSAGE_MAX_HOP + 1;
   await assert.rejects(
     () =>
       new BootstrapSessionMessagePort(host).deliver(
-        createRequest({ sessionMessageChain: { hop: 7, originMessageId: "msg_root" } }),
+        createRequest({ sessionMessageChain: { hop: overHop, originMessageId: "msg_root" } }),
       ),
     (error: unknown) => {
       assert.ok(error instanceof SessionMessageChainExceededError);
-      assert.equal(error.hop, 7);
+      assert.equal(error.hop, overHop);
       assert.equal(error.originMessageId, "msg_root");
       assert.equal(error.toSessionId, "sess_target");
       assert.match(error.message, new RegExp(`max ${SESSION_MESSAGE_MAX_HOP}`));

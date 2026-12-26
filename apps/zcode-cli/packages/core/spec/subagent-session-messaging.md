@@ -95,7 +95,8 @@ ZCode 已有子代理能力，但协作体验与 Codex 差距集中在四点：
 - **入站链的唯一持有者**是 core 的会话 runtime（`AgentRuntime` 一个私有字段）。设置点：mailbox drain（结构化信封）与 v4 intent admission（携带链时）。清除点是**精确**的而非超时，且**只有人类输入才清链**（**2026-10-09 审计修订，原为"任何无链的命令面输入都清链"**）：一次来自命令面的输入（`ExecuteTurnOptions.intent` 在场）若不带链，只有当提交端**不是**会话消息机器（`intent.clientId !== "session-message-port"`，覆盖同进程直投、Host 实时投递与回执）时才视为"人重新开的输入"、链深归零；会话消息来源的无链输入（回执、旧客户端无链信封）**不清链**——否则 A↔B 循环里插一条回执就把 hop 计数归零、cap 失效。同理，mailbox 整批无链也不再清链（来信永远不是人类插话）。修订原因与裁决函数见 `session-message-audit-fixes.md` 修复 4。core 内部派生的轮次（后台结果、子代理通知、hook 续跑）不带 intent，因此不会误清。mid-turn 的 `steerTurn` 只"带链则设置"，不清除——那一轮的开链/清链已由该轮 admission 决定。
 - **发送侧读的是实时值，不是轮次快照**：链在本回合中途也可能被注入（guide），所以工具上下文拿到的是 reader 端口而非快照值。
 - **子代理继承父会话的当前链**（spawn 时快照进子 runtime），否则"父会话收信 → 派子代理回信"会绕过计数。
-- **cap 只在发送侧裁决**：`BootstrapSessionMessagePort.deliver` 是发送方进程里唯一的写侧入口（三档都经过它），`hop > SESSION_MESSAGE_MAX_HOP(=6)` 时**拒绝投递**并返回明确失败：不落盘、不唤醒、不改动目标。接收侧只如实记录与传播，不静默丢弃。
+- **cap 只在发送侧裁决**：`BootstrapSessionMessagePort.deliver` 是发送方进程里唯一的写侧入口（三档都经过它），`hop > SESSION_MESSAGE_MAX_HOP(=12)` 时**拒绝投递**并返回明确失败：不落盘、不唤醒、不改动目标。接收侧只如实记录与传播，不静默丢弃。
+- **7 跳起附深度提醒（不拒绝）**：`SendMessage` 的 `sess_*` 分支在投递成功后，若出站链 `hop >= SESSION_MESSAGE_CHAIN_REMINDER_HOP(=7)`，在工具结果里附一句只陈述链深与硬上限的提醒（`formatSessionMessageChainReminder`）。它不假定用户意图、不要求收尾——深链可能仍是正常协调；真正的拒绝仍在 `MAX_HOP` 之上。
 - 拒绝文案面向模型可执行，点明链首与深度，并要求"停止回信、把结论汇报给用户"。用户再说一句话即重置链深。
 
 **为什么不在投递层记账 / 不用超时**：投递层看不到"目标会话这一轮是人触发的还是消息触发的"，只能靠时间窗口猜；core 看得到全部输入，这是唯一能精确判定链是否还在的位置。**为什么 cap 不在接收侧**：接收侧丢弃等于静默吞消息；拒绝必须发生在发送方拿得到结果的地方，才能把原因交回模型。
@@ -206,7 +207,7 @@ ZCode 已有子代理能力，但协作体验与 Codex 差距集中在四点：
 - 链字段：`SessionMessageDeliveryRequest.sessionMessageChain?`、mailbox `SessionMailboxEnvelope.chain?`、v4 `sendText` payload / `QueueItem.sessionMessageChain?`、`TurnInputIntentMetadata.sessionMessageChain?`；注入文本 `<session-message>` 同时输出 `hop` 与 `origin` 属性，让模型自己也能看到链深。
 - 发送：`SendMessage` 的 `sess_*` 分支从 `SessionMessageChainReader.current()` 取本会话入站链算 `hop/origin`（无链则 `hop=1`）。
 - 记录：mailbox drain 与 v4 admission 两条通路都调 `AgentRuntime.noteInboundSessionMessageChain(chain)`；命令面输入不带链时清除。
-- 裁决：`hop > SESSION_MESSAGE_MAX_HOP` 在 `BootstrapSessionMessagePort.deliver` 直接拒绝，返回 `failed` + 明确文案；跨进程 request/notification/main 路由原样透传 `chain`。
+- 裁决：`hop > SESSION_MESSAGE_MAX_HOP` 在 `BootstrapSessionMessagePort.deliver` 直接拒绝，返回 `failed` + 明确文案；跨进程 request/notification/main 路由原样透传 `chain`。`hop >= SESSION_MESSAGE_CHAIN_REMINDER_HOP` 的投递成功结果附带深度提醒（发送侧工具结果）。
 - 传播：目标侧 Host 注入 v4 `sendText` 时带上 `sessionMessageChain`（live）或写进 mailbox `chain`（stored），保证链在跨进程后仍然连续。
 
 ### 8. 历史子代理恢复（阶段 6）
@@ -299,7 +300,7 @@ ZCode 已有子代理能力，但协作体验与 Codex 差距集中在四点：
 
 **A. 已落地（本轮做完，仅需知悉）**
 
-1. **跨会话消息防环**（阶段 5）—— 链随消息携带、core runtime 记录、发送侧端口按 `SESSION_MESSAGE_MAX_HOP=6` 拒绝。剩下的只是一个口径问题：cap 值是否合适（当前 6 跳，人类输入重置），要调只改 `contracts` 的一个常量。
+1. **跨会话消息防环**（阶段 5）—— 链随消息携带、core runtime 记录、发送侧端口按 `SESSION_MESSAGE_MAX_HOP` 拒绝、`hop >= SESSION_MESSAGE_CHAIN_REMINDER_HOP` 起附深度提醒。阈值已由 6 抬到 12（7 跳起提醒、13 跳拒绝，人类输入重置），要再调只改 `contracts` 的两个常量。
 2. **`ListAgents` 跨重启**（阶段 6）—— `SubagentRosterPort` 读父会话持久化的 `runtime/subagent_lifecycle` session entry，与进程内注册表合并。~~已知边界：`history` 条目只能按 `childSessionId` 寻址（`agent_*` 依赖内存注册表，重启即失效）~~ **该边界已由 D9 消除**：`agent_*` 现为持久句柄，history 行同样可寻址。entry 只在子代理事件到达父 runtime 的事件汇时写入，被 stale-branch 丢弃的 stop 会让历史行报 `lost`（保守结果，不是 running）。
 
 **B. 需要你拍板（产品取舍，不是技术债）**

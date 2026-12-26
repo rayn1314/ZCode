@@ -5,8 +5,10 @@ drain；投递只有一条写路径（v4 命令面），不在 core 或本层另
 
 不变量：
 
-- **拒绝不是降级**：链深超过上限（`SESSION_MESSAGE_MAX_HOP`）与「目标在 store 里不存在」都直接抛错，
+- **拒绝不是降级**：链深超过上限（`SESSION_MESSAGE_MAX_HOP`，当前 12）与「目标在 store 里不存在」都直接抛错，
   不写 mailbox、不唤醒（不存在的会话没有 drainer，落 mailbox 就是死信）。
+- **提醒不等于拒绝**：链深达到 `SESSION_MESSAGE_CHAIN_REMINDER_HOP`（当前 7）起，投递成功的结果附一句只陈述
+  链深与硬上限的深度提醒（`formatSessionMessageChainReminder`）；只有超过 `MAX_HOP` 才拒绝。
 - v4 幂等键只由消息稳定身份 `messageId` 派生（`sessionMessageV4CommandId` = `session-message:<id>`）；
   `requestId` 只服务跨进程路由与结果关联。同一条消息的 CLI 直投与 Host 转投必须共用这一个键。
 - 投递档恒为 `guide`（不按发送时刻的活动回合切换）：`startNow` 会抢占并 abort 目标刚起的轮，

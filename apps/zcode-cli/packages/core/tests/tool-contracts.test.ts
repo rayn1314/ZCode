@@ -41,7 +41,8 @@ const DIRECT_BRANCH_EXPECTED_PROVIDER_TOOL_ORDER = [
   "Glob",
   "Grep",
   "Read",
-  // SendMessage、ToolSearch 在排序名单内，和名单内其他工具一起按名字排序。
+  // SendImage、SendMessage、ToolSearch 在排序名单内，和名单内其他工具一起按名字排序。
+  "SendImage",
   "SendMessage",
   "Skill",
   "TaskOutput",
@@ -112,7 +113,7 @@ const SOURCE_DERIVED_READ_SHORT_DESCRIPTION = [
 ].join("\n");
 
 // 本 fork 的 SendMessage 描述已按新收件人契约增强（`to` 前缀分流 `agent_*`/`sess_*`、
-// 跨会话投递三态 steered/woken/stored、双向链 6 跳上限），与上游只面向本地子代理的短描述不同。
+// 跨会话投递三态 steered/woken/stored、双向链 12 跳上限且 7 跳起附深度提醒），与上游只面向本地子代理的短描述不同。
 const SOURCE_DERIVED_SEND_MESSAGE_DESCRIPTION = [
   "# SendMessage",
   "",
@@ -127,7 +128,7 @@ const SOURCE_DERIVED_SEND_MESSAGE_DESCRIPTION = [
   "- `sess_*`: any session by its ID (for a subagent, `sess_subagent_<uuid>`). Cross-session delivery reports how it landed: `steered` (injected into the target's running turn), `woken` (opened a new turn for an idle or cold session), or `stored` (target unreachable; kept in its mailbox for the next drain). A session ID that does not exist is a hard failure — nothing is delivered or stored; verify the ID instead of assuming `stored`. You cannot send to your own session ID.",
   "- Any other value is rejected. Address sessions by their `sess_*` ID, not by title.",
   "",
-  "Replies between two sessions are chain-limited: a message that would exceed 6 hops in one back-and-forth chain is rejected instead of delivered. If that happens, stop replying, summarize what you learned, and report to the user; a new human message resets the chain.",
+  "Replies between two sessions are chain-limited: from hop 7 onward each delivered message carries a depth notice, and a message that would exceed 12 hops in one back-and-forth chain is rejected instead of delivered. If that happens, stop replying, summarize what you learned, and report to the user; a new human message resets the chain.",
   "",
   "## Resuming a finished agent",
   "",

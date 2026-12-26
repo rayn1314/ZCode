@@ -6,6 +6,7 @@ import {
   createCoreError,
   SessionMessageChainExceededError,
   SessionMessageUndeliverableError,
+  formatSessionMessageChainReminder,
   type SendMessageInput,
   type SendMessageOutput,
   type SessionMessageChain,
@@ -59,7 +60,7 @@ const SEND_MESSAGE_PROVIDER_DESCRIPTION = [
   "- `sess_*`: any session by its ID (for a subagent, `sess_subagent_<uuid>`). Cross-session delivery reports how it landed: `steered` (injected into the target's running turn), `woken` (opened a new turn for an idle or cold session), or `stored` (target unreachable; kept in its mailbox for the next drain). A session ID that does not exist is a hard failure — nothing is delivered or stored; verify the ID instead of assuming `stored`. You cannot send to your own session ID.",
   "- Any other value is rejected. Address sessions by their `sess_*` ID, not by title.",
   "",
-  "Replies between two sessions are chain-limited: a message that would exceed 6 hops in one back-and-forth chain is rejected instead of delivered. If that happens, stop replying, summarize what you learned, and report to the user; a new human message resets the chain.",
+  "Replies between two sessions are chain-limited: from hop 7 onward each delivered message carries a depth notice, and a message that would exceed 12 hops in one back-and-forth chain is rejected instead of delivered. If that happens, stop replying, summarize what you learned, and report to the user; a new human message resets the chain.",
   "",
   "## Resuming a finished agent",
   "",
@@ -209,11 +210,18 @@ async function sendToSession(
     throw error;
   }
 
+  // 深链提醒（spec D7 修订）：投递成功且出站链达到提醒阈值时，把一句只陈述链深与硬上限的
+  // 提醒附在工具结果上；不要求收尾、不假定用户意图——深链可能仍是正常协调。
+  const reminder = request.sessionMessageChain
+    ? formatSessionMessageChainReminder(request.sessionMessageChain)
+    : undefined;
   return {
     status: "success",
     messageId: result.messageId,
     delivery: result.status,
-    message: formatSessionDeliveryMessage(result),
+    message: reminder
+      ? `${formatSessionDeliveryMessage(result)} ${reminder}`
+      : formatSessionDeliveryMessage(result),
   } satisfies SendMessageOutput;
 }
 

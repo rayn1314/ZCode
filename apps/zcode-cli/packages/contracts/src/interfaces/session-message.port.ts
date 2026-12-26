@@ -15,7 +15,27 @@ import type { SessionMessageChain } from "@zcode/shared/zcode-protocol-v4";
 export type { SessionMessageChain };
 
 /** 链深上限：链首为 1，超过即拒绝；人类输入会重置链深（spec D7）。 */
-export const SESSION_MESSAGE_MAX_HOP = 6;
+export const SESSION_MESSAGE_MAX_HOP = 12;
+
+/**
+ * 链深提醒阈值（spec D7 修订）：达到该跳数起，投递成功的 SendMessage 结果附带一条深度提醒，
+ * 超过 `SESSION_MESSAGE_MAX_HOP` 才真正拒绝。提醒只陈述当前链深与硬上限，不假定用户意图
+ * （深链可能仍是正常协调），也不要求收尾。
+ */
+export const SESSION_MESSAGE_CHAIN_REMINDER_HOP = 7;
+
+/**
+ * 链深提醒文案：hop 达到 `SESSION_MESSAGE_CHAIN_REMINDER_HOP` 时返回一句提醒，否则返回 undefined。
+ * 与 `SessionMessageChainExceededError` 同属契约层单一措辞来源，发送侧工具结果直接引用。
+ */
+export function formatSessionMessageChainReminder(chain: SessionMessageChain): string | undefined {
+  if (chain.hop < SESSION_MESSAGE_CHAIN_REMINDER_HOP) return undefined;
+  return (
+    `Chain depth notice: this message is hop ${chain.hop} of the cross-session message chain that ` +
+    `started with message ${chain.originMessageId}. The chain is rejected beyond hop ${SESSION_MESSAGE_MAX_HOP}; ` +
+    "a new human message resets it."
+  );
+}
 
 /**
  * 链深超限：发送侧端口在投递前的唯一裁决结果（spec D7）。

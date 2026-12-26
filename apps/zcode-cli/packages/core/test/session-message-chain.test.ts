@@ -57,7 +57,11 @@ function captureRequest(): {
     sessionMessagePort: {
       deliver: async (request: SessionMessageDeliveryRequest) => {
         delivered.push(request);
-        return { toSessionId: request.toSessionId, messageId: request.messageId, status: state.status };
+        return {
+          toSessionId: request.toSessionId,
+          messageId: request.messageId,
+          status: state.status,
+        };
       },
     },
   };
@@ -107,7 +111,9 @@ test("reader 缺席：按无链处理，不崩", async () => {
 
 test("端口抛链深超限：失败且文案点明链首与深度，绝不是 success", async () => {
   const context = createContext({
-    sessionMessageChainReader: { current: () => ({ hop: 6, originMessageId: "msg_root" }) },
+    sessionMessageChainReader: {
+      current: () => ({ hop: SESSION_MESSAGE_MAX_HOP, originMessageId: "msg_root" }),
+    },
     sessionMessagePort: {
       deliver: async (request: SessionMessageDeliveryRequest) =>
         Promise.reject(
@@ -127,10 +133,48 @@ test("端口抛链深超限：失败且文案点明链首与深度，绝不是 s
   assert.equal((output as ToolHandlerFailure).result, false);
   assert.equal((output as ToolHandlerFailure).errorCode, 4);
   assert.match((output as ToolHandlerFailure).message, /session_message_chain_exceeded/);
-  assert.match((output as ToolHandlerFailure).message, /hop 7/);
+  assert.match(
+    (output as ToolHandlerFailure).message,
+    new RegExp(`hop ${SESSION_MESSAGE_MAX_HOP + 1}`),
+  );
   assert.match((output as ToolHandlerFailure).message, /msg_root/);
-  assert.match((output as ToolHandlerFailure).message, new RegExp(`max ${SESSION_MESSAGE_MAX_HOP}`));
+  assert.match(
+    (output as ToolHandlerFailure).message,
+    new RegExp(`max ${SESSION_MESSAGE_MAX_HOP}`),
+  );
   assert.equal("status" in output, false);
+});
+
+test("出站链达到提醒阈值：成功结果附深度提醒，链首/深度如实", async () => {
+  const captured = captureRequest();
+  const output = (await sendMessageToolEntry.handler(
+    input("sess_target"),
+    createContext({
+      ...captured.context,
+      sessionMessageChainReader: { current: () => ({ hop: 6, originMessageId: "msg_root" }) },
+    }),
+  )) as SendMessageOutput;
+
+  assert.equal(output.status, "success");
+  // hop 6 入站 → 本次出站 hop 7，进入提醒区间。
+  assert.match(output.message, /Chain depth notice/);
+  assert.match(output.message, /hop 7/);
+  assert.match(output.message, /msg_root/);
+  assert.match(output.message, new RegExp(`beyond hop ${SESSION_MESSAGE_MAX_HOP}`));
+});
+
+test("出站链未到提醒阈值（hop 6）：成功结果不带提醒", async () => {
+  const captured = captureRequest();
+  const output = (await sendMessageToolEntry.handler(
+    input("sess_target"),
+    createContext({
+      ...captured.context,
+      sessionMessageChainReader: { current: () => ({ hop: 5, originMessageId: "msg_root" }) },
+    }),
+  )) as SendMessageOutput;
+
+  assert.equal(output.status, "success");
+  assert.doesNotMatch(output.message, /Chain depth notice/);
 });
 
 test("端口的其它异常照旧上抛，不被当成业务失败吞掉", async () => {
