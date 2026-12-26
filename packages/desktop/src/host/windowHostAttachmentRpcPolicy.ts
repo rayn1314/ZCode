@@ -75,6 +75,8 @@ const WEB_REMOTE_REPLAYABLE_ALLOWED_CHANNELS = new Set<string>([
   ServiceChannels.Feedback,
   ServiceChannels.PromptAttachmentTransfer,
   ServiceChannels.OffPeakTask,
+  // 思考翻译：手机与桌面共用同一份显示层翻译能力，Host 侧统一出站。
+  ServiceChannels.ReasoningTranslation,
 ]);
 
 const WEB_REMOTE_REPLAYABLE_EXPOSURE_POLICY: ServiceExposurePolicy = {

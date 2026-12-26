@@ -9133,6 +9133,30 @@ const jaJP: Record<string, string> = {
   "remoteSync.providers.error.sessionUnavailable": "リモート接続は利用できなくなりました",
   "remoteSync.providers.error.hostExecutionFailed": "このデバイスで同期を実行できませんでした",
   "remoteSync.providers.error.unknown": "不明なエラー",
+  "settings.reasoningTranslation": "思考の翻訳",
+  "settings.reasoningTranslationDescription":
+    "メッセージストリームで思考内容を目標言語に翻訳して表示します。原文はいつでも切り替えられます。思考内容は {provider} 翻訳サービスに送信されます。",
+  "settings.reasoningTranslationTargetLanguage": "目標言語",
+  "settings.reasoningTranslationAdvanced": "翻訳オプション",
+  "settings.reasoningTranslationTargetAuto": "表示言語に従う",
+  "settings.reasoningTranslationProvider": "翻訳サービス",
+  "settings.reasoningTranslationProviderDescription":
+    "翻訳に使うサービス。認証情報が必要なサービスはここで設定できます。",
+  "settings.reasoningTranslationProviderNeedsConfig": "設定が必要",
+  "settings.reasoningTranslationProviderReady": "設定済み",
+  "settings.reasoningTranslationProviderProxyHint":
+    "中国本土ではこのサービスに通常プロキシが必要です。",
+  "settings.reasoningTranslationProviderFieldsHint":
+    "認証情報はローカルの資格情報ストアに保存され、設定ファイルには書き込まれず、読み戻されることもありません。",
+  "settings.reasoningTranslationConfigClear": "クリア",
+  "settings.reasoningTranslationConfigSaveError": "翻訳サービスの認証情報を保存できませんでした",
+  "settings.reasoningTranslationSaveError": "翻訳設定を保存できませんでした",
+  "chat.reasoning.translationProgress": "翻訳中 {done}/{total}",
+  "chat.reasoning.translationFailed": "翻訳に失敗しました",
+  "chat.reasoning.translationProviderNotConfigured": "翻訳サービスが未設定です",
+  "chat.reasoning.translationRetry": "再試行",
+  "chat.reasoning.translationOriginal": "原文",
+  "chat.reasoning.translationView": "訳文",
 };
 
 export default jaJP;

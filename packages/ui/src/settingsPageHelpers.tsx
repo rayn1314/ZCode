@@ -51,6 +51,7 @@ import { logger } from "@/logger.js";
 import { ProactiveSuggestionsSetting } from "@/settings/ProactiveSuggestionsSetting.js";
 import { PluginAutoRecommendationSetting } from "@/settings/PluginAutoRecommendationSetting.js";
 import { IntentContinuationSetting } from "@/settings/IntentContinuationSetting.js";
+import { ReasoningTranslationSetting } from "@/settings/ReasoningTranslationSetting.js";
 import { DynamicWorkflowModeSetting } from "@/settings/DynamicWorkflowModeSetting.js";
 import { normalizeInterfaceMode, type InterfaceMode } from "@/lib/interfaceMode.js";
 import {
@@ -1227,6 +1228,8 @@ export function AgentBehaviorSectionContent({
             />
           }
         />
+        {/* 思考翻译是纯显示层设置：读写走本机权威，译文不进会话存储与模型上下文。 */}
+        {hasServices ? <ReasoningTranslationSetting /> : null}
       </SettingsGroupCard>
     </div>
   );

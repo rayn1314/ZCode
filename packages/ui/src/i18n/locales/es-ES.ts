@@ -9560,6 +9560,31 @@ const esES: Record<string, string> = {
   "voiceInput.error.audio_limit_exceeded":
     "La grabación alcanzó la duración máxima. Se conservó el texto reconocido.",
   "voiceInput.error.failed": "Error en el reconocimiento de voz. Inténtalo de nuevo.",
+  "settings.reasoningTranslation": "Traducir el razonamiento",
+  "settings.reasoningTranslationDescription":
+    "Muestra el razonamiento traducido al idioma de destino en el flujo de mensajes. El original sigue disponible. El razonamiento se envía al servicio de traducción {provider}.",
+  "settings.reasoningTranslationTargetLanguage": "Idioma de destino",
+  "settings.reasoningTranslationAdvanced": "Opciones de traducción",
+  "settings.reasoningTranslationTargetAuto": "Seguir el idioma de la interfaz",
+  "settings.reasoningTranslationProvider": "Servicio de traducción",
+  "settings.reasoningTranslationProviderDescription":
+    "Servicio usado para traducir. Los servicios que necesitan credenciales se configuran aquí.",
+  "settings.reasoningTranslationProviderNeedsConfig": "Requiere configuración",
+  "settings.reasoningTranslationProviderReady": "Configurado",
+  "settings.reasoningTranslationProviderProxyHint":
+    "Este servicio suele requerir un proxy en China continental.",
+  "settings.reasoningTranslationProviderFieldsHint":
+    "Las credenciales se guardan en el almacén local de credenciales, no en los archivos de configuración, y nunca se leen de vuelta.",
+  "settings.reasoningTranslationConfigClear": "Borrar",
+  "settings.reasoningTranslationConfigSaveError":
+    "No se pudieron guardar las credenciales de traducción",
+  "settings.reasoningTranslationSaveError": "No se pudo guardar la configuración de traducción",
+  "chat.reasoning.translationProgress": "Traduciendo {done}/{total}",
+  "chat.reasoning.translationFailed": "Error de traducción",
+  "chat.reasoning.translationProviderNotConfigured": "Servicio de traducción sin configurar",
+  "chat.reasoning.translationRetry": "Reintentar",
+  "chat.reasoning.translationOriginal": "Original",
+  "chat.reasoning.translationView": "Traducción",
 };
 
 export default esES;

@@ -8911,6 +8911,30 @@ const koKR: Record<string, string> = {
   "remoteSync.providers.error.sessionUnavailable": "원격 연결을 더 이상 사용할 수 없습니다",
   "remoteSync.providers.error.hostExecutionFailed": "이 기기에서 동기화를 실행할 수 없습니다",
   "remoteSync.providers.error.unknown": "알 수 없는 오류",
+  "settings.reasoningTranslation": "사고 번역",
+  "settings.reasoningTranslationDescription":
+    "메시지 스트림에서 사고 내용을 대상 언어로 번역해 표시합니다. 원문은 언제든지 전환할 수 있습니다. 사고 내용은 {provider} 번역 서비스로 전송됩니다.",
+  "settings.reasoningTranslationTargetLanguage": "대상 언어",
+  "settings.reasoningTranslationAdvanced": "번역 옵션",
+  "settings.reasoningTranslationTargetAuto": "인터페이스 언어 따르기",
+  "settings.reasoningTranslationProvider": "번역 서비스",
+  "settings.reasoningTranslationProviderDescription":
+    "번역에 사용할 서비스입니다. 자격 증명이 필요한 서비스는 여기에서 설정할 수 있습니다.",
+  "settings.reasoningTranslationProviderNeedsConfig": "설정 필요",
+  "settings.reasoningTranslationProviderReady": "설정됨",
+  "settings.reasoningTranslationProviderProxyHint":
+    "중국 본토에서는 이 서비스에 보통 프록시가 필요합니다.",
+  "settings.reasoningTranslationProviderFieldsHint":
+    "자격 증명은 로컬 자격 증명 저장소에 보관되며 설정 파일에 기록되지 않고 다시 읽히지도 않습니다.",
+  "settings.reasoningTranslationConfigClear": "지우기",
+  "settings.reasoningTranslationConfigSaveError": "번역 서비스 자격 증명을 저장하지 못했습니다",
+  "settings.reasoningTranslationSaveError": "번역 설정을 저장하지 못했습니다",
+  "chat.reasoning.translationProgress": "번역 중 {done}/{total}",
+  "chat.reasoning.translationFailed": "번역 실패",
+  "chat.reasoning.translationProviderNotConfigured": "번역 서비스가 설정되지 않았습니다",
+  "chat.reasoning.translationRetry": "다시 시도",
+  "chat.reasoning.translationOriginal": "원문",
+  "chat.reasoning.translationView": "번역문",
 };
 
 export default koKR;

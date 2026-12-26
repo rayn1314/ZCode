@@ -172,6 +172,8 @@ export const ServiceChannels = {
   ExtensionGrants: "extension-grants",
   /** 本地 usage 统计服务 */
   UsageStats: "usage-stats",
+  /** 思考内容显示层翻译：Host 侧统一出站，renderer 不直连第三方（packages/ui/spec/reasoning-translation.md） */
+  ReasoningTranslation: "reasoning-translation",
   /** 用量账本：多数据根只读聚合（官方+自建数据根、WSL 桥接） */
   UsageLedger: "usage-ledger",
   /** Coding Plan 订阅购买服务 */

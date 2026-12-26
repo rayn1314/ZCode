@@ -9430,6 +9430,30 @@ const idID: Record<string, string> = {
   "voiceInput.error.audio_limit_exceeded":
     "Rekaman telah mencapai durasi maksimum. Teks yang sudah dikenali tetap disimpan.",
   "voiceInput.error.failed": "Pengenalan ucapan gagal. Coba lagi.",
+  "settings.reasoningTranslation": "Terjemahkan pemikiran",
+  "settings.reasoningTranslationDescription":
+    "Menampilkan pemikiran yang diterjemahkan ke bahasa target di aliran pesan. Teks asli tetap tersedia. Pemikiran dikirim ke layanan terjemahan {provider}.",
+  "settings.reasoningTranslationTargetLanguage": "Bahasa target",
+  "settings.reasoningTranslationAdvanced": "Opsi terjemahan",
+  "settings.reasoningTranslationTargetAuto": "Ikuti bahasa antarmuka",
+  "settings.reasoningTranslationProvider": "Layanan terjemahan",
+  "settings.reasoningTranslationProviderDescription":
+    "Layanan yang dipakai untuk menerjemahkan. Layanan yang butuh kredensial diatur di sini.",
+  "settings.reasoningTranslationProviderNeedsConfig": "Perlu disiapkan",
+  "settings.reasoningTranslationProviderReady": "Sudah diatur",
+  "settings.reasoningTranslationProviderProxyHint":
+    "Layanan ini biasanya memerlukan proxy di Tiongkok daratan.",
+  "settings.reasoningTranslationProviderFieldsHint":
+    "Kredensial disimpan di penyimpanan kredensial lokal, bukan di berkas pengaturan, dan tidak pernah dibaca kembali.",
+  "settings.reasoningTranslationConfigClear": "Hapus",
+  "settings.reasoningTranslationConfigSaveError": "Gagal menyimpan kredensial layanan terjemahan",
+  "settings.reasoningTranslationSaveError": "Gagal menyimpan pengaturan terjemahan",
+  "chat.reasoning.translationProgress": "Menerjemahkan {done}/{total}",
+  "chat.reasoning.translationFailed": "Terjemahan gagal",
+  "chat.reasoning.translationProviderNotConfigured": "Layanan terjemahan belum diatur",
+  "chat.reasoning.translationRetry": "Coba lagi",
+  "chat.reasoning.translationOriginal": "Asli",
+  "chat.reasoning.translationView": "Terjemahan",
 };
 
 export default idID;

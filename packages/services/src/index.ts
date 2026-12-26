@@ -342,6 +342,13 @@ export {
 } from "./extensions/index.js";
 export { IVoiceInputService } from "./voice-input/index.js";
 export type { VoiceInputErrorCode, VoiceInputEvent } from "./voice-input/index.js";
+export { IReasoningTranslationService } from "./reasoning-translation/index.js";
+export type {
+  ReasoningTranslationCapabilities,
+  ReasoningTranslationErrorCode,
+  ReasoningTranslationProviderState,
+  ReasoningTranslationResult,
+} from "./reasoning-translation/index.js";
 export { IMcpSyncService } from "./mcp-sync/mcpSync.js";
 export { IPluginSyncService } from "./plugin-sync/pluginSync.js";
 export {

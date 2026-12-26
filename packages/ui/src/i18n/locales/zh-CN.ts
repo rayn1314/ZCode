@@ -9753,6 +9753,29 @@ const zhCN: Record<string, string> = {
   "voiceInput.error.audio_limit_exceeded": "已达到单次录音时长上限，已保留识别到的文字。",
   "voiceInput.error.failed": "语音识别失败，请重试。",
   ...requestSecurityMessagesZhCN,
+  "settings.reasoningTranslation": "翻译思考过程",
+  "settings.reasoningTranslationDescription":
+    "在消息流里把思考内容翻译成目标语言显示，原文随时可以切回。思考内容会发送到 {provider} 翻译服务。",
+  "settings.reasoningTranslationTargetLanguage": "目标语言",
+  "settings.reasoningTranslationAdvanced": "翻译选项",
+  "settings.reasoningTranslationTargetAuto": "跟随界面语言",
+  "settings.reasoningTranslationProvider": "翻译服务",
+  "settings.reasoningTranslationProviderDescription":
+    "选择翻译使用的服务。免 Key 的服务可直接用，需要凭据的服务在下方便可填写。",
+  "settings.reasoningTranslationProviderNeedsConfig": "需配置",
+  "settings.reasoningTranslationProviderReady": "已配置",
+  "settings.reasoningTranslationProviderProxyHint": "在中国大陆访问该服务通常需要代理。",
+  "settings.reasoningTranslationProviderFieldsHint":
+    "凭据保存在本机凭据库，不写入设置文件；界面只写入，不会读回明文。",
+  "settings.reasoningTranslationConfigClear": "清除",
+  "settings.reasoningTranslationConfigSaveError": "保存翻译服务凭据失败",
+  "settings.reasoningTranslationSaveError": "保存翻译设置失败",
+  "chat.reasoning.translationProgress": "翻译中 {done}/{total}",
+  "chat.reasoning.translationFailed": "翻译失败",
+  "chat.reasoning.translationProviderNotConfigured": "翻译服务未配置",
+  "chat.reasoning.translationRetry": "重试",
+  "chat.reasoning.translationOriginal": "原文",
+  "chat.reasoning.translationView": "译文",
 };
 
 export default zhCN;

@@ -9098,6 +9098,31 @@ const ruRU: Record<string, string> = {
   "remoteSync.providers.error.hostExecutionFailed":
     "Синхронизацию не удалось выполнить на этом устройстве",
   "remoteSync.providers.error.unknown": "Неизвестная ошибка",
+  "settings.reasoningTranslation": "Перевод рассуждений",
+  "settings.reasoningTranslationDescription":
+    "Показывает рассуждения, переведённые на целевой язык, в потоке сообщений. Оригинал остаётся доступным. Текст рассуждений отправляется в сервис перевода {provider}.",
+  "settings.reasoningTranslationTargetLanguage": "Целевой язык",
+  "settings.reasoningTranslationAdvanced": "Параметры перевода",
+  "settings.reasoningTranslationTargetAuto": "Как язык интерфейса",
+  "settings.reasoningTranslationProvider": "Сервис перевода",
+  "settings.reasoningTranslationProviderDescription":
+    "Сервис, используемый для перевода. Сервисы, требующие ключей, настраиваются прямо здесь.",
+  "settings.reasoningTranslationProviderNeedsConfig": "Требуется настройка",
+  "settings.reasoningTranslationProviderReady": "Настроено",
+  "settings.reasoningTranslationProviderProxyHint":
+    "В материковом Китае для этого сервиса обычно нужен прокси.",
+  "settings.reasoningTranslationProviderFieldsHint":
+    "Ключи хранятся в локальном хранилище учётных данных, а не в файлах настроек, и никогда не читаются обратно.",
+  "settings.reasoningTranslationConfigClear": "Очистить",
+  "settings.reasoningTranslationConfigSaveError":
+    "Не удалось сохранить учётные данные сервиса перевода",
+  "settings.reasoningTranslationSaveError": "Не удалось сохранить настройки перевода",
+  "chat.reasoning.translationProgress": "Перевод {done}/{total}",
+  "chat.reasoning.translationFailed": "Не удалось перевести",
+  "chat.reasoning.translationProviderNotConfigured": "Сервис перевода не настроен",
+  "chat.reasoning.translationRetry": "Повторить",
+  "chat.reasoning.translationOriginal": "Оригинал",
+  "chat.reasoning.translationView": "Перевод",
 };
 
 export default ruRU;

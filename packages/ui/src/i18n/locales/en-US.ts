@@ -10360,6 +10360,30 @@ const enUS: Record<string, string> = {
     "The recording reached the maximum length. The recognized text was kept.",
   "voiceInput.error.failed": "Speech recognition failed. Try again.",
   ...requestSecurityMessagesEnUS,
+  "settings.reasoningTranslation": "Translate reasoning",
+  "settings.reasoningTranslationDescription":
+    "Show reasoning translated into the target language in the message stream. The original stays available. Reasoning is sent to the {provider} translation service.",
+  "settings.reasoningTranslationTargetLanguage": "Target language",
+  "settings.reasoningTranslationAdvanced": "Translation options",
+  "settings.reasoningTranslationTargetAuto": "Follow interface language",
+  "settings.reasoningTranslationProvider": "Translation service",
+  "settings.reasoningTranslationProviderDescription":
+    "Service used for translation. Services that need credentials can be set up right here.",
+  "settings.reasoningTranslationProviderNeedsConfig": "Setup required",
+  "settings.reasoningTranslationProviderReady": "Configured",
+  "settings.reasoningTranslationProviderProxyHint":
+    "This service usually requires a proxy in mainland China.",
+  "settings.reasoningTranslationProviderFieldsHint":
+    "Credentials are stored in the local credential store, not in settings files, and are never read back.",
+  "settings.reasoningTranslationConfigClear": "Clear",
+  "settings.reasoningTranslationConfigSaveError": "Failed to save translation credentials",
+  "settings.reasoningTranslationSaveError": "Failed to save translation settings",
+  "chat.reasoning.translationProgress": "Translating {done}/{total}",
+  "chat.reasoning.translationFailed": "Translation failed",
+  "chat.reasoning.translationProviderNotConfigured": "Translation service not configured",
+  "chat.reasoning.translationRetry": "Retry",
+  "chat.reasoning.translationOriginal": "Original",
+  "chat.reasoning.translationView": "Translation",
 };
 
 export default enUS;

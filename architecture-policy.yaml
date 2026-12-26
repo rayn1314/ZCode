@@ -1356,6 +1356,29 @@ modules:
     layers:
       adapters: .
     owner: desktop
+  # reasoning-translation：思考内容显示层翻译 + 行内原文/译文切换（packages/ui/spec/reasoning-translation.md）
+  - id: reasoning-translation
+    roots:
+      - packages/shared/src/reasoningTranslation.ts
+      - packages/services/src/reasoning-translation
+      - packages/services/test/reasoningTranslationService.test.ts
+      - packages/ui/src/v4/reasoningTranslation
+      - packages/ui/src/settings/ReasoningTranslationSetting.tsx
+      - packages/ui/test/reasoningTranslationPlan.test.ts
+      - packages/ui/test/reasoningTranslationHook.test.tsx
+    managed: true
+    requires:
+      - services
+      - shared
+      - ui
+    publicEntrypoints:
+      - packages/services/src/reasoning-translation/index.ts
+      - packages/services/src/reasoning-translation/contract.ts
+      - packages/services/src/reasoning-translation/node.ts
+      - packages/ui/src/v4/reasoningTranslation/ReasoningTranslatedBody.tsx
+    layers:
+      app: .
+    owner: ui
   # provider-provisioning-status：数据同步页模型提供商读取 / 重试 Main 协调器的 Provisioning lane（R3 §8.3.6）
   - id: provider-provisioning-status
     roots:

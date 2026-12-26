@@ -129,6 +129,8 @@ import { IMarketingTouchService } from "#src/marketing-touch/marketingTouch.js";
 import { createMarketingTouchService } from "#src/marketing-touch/marketingTouchService.js";
 import { IVoiceInputService } from "#src/voice-input/contract.js";
 import { createVoiceInputService } from "#src/voice-input/voiceInputService.js";
+import { IReasoningTranslationService } from "#src/reasoning-translation/contract.js";
+import { createReasoningTranslationService } from "#src/reasoning-translation/reasoningTranslationService.js";
 import { createMarketingAssetRegistry } from "#src/marketing-touch/marketingAssetRegistry.js";
 import type { IChannel } from "@zcode/rpc";
 import {
@@ -3481,6 +3483,17 @@ export function createLocalServices(options: {
     )
     .register(IFileService, fileService)
     .register(IMediaPreviewService, mediaPreviewService)
+    .register(
+      // 思考翻译只走 Host 出站：renderer 不直连第三方端点，代理与自定义 CA 由这里统一生效。
+      // 需 Key 的服务（DeepL / Azure / 国内三家 / 自建实例）凭据存本机 credentialService，
+      // 不进 setting.json；renderer 只能写和清除，读不回明文。
+      IReasoningTranslationService,
+      createReasoningTranslationService({
+        fetch: hostApiNetworkTransport.fetch,
+        logger: createServiceLogger("reasoning-translation"),
+        credentials: credentialService,
+      }),
+    )
     .register(
       ICloudContentService,
       createCloudContentService({

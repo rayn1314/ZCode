@@ -55,6 +55,19 @@ export const localePreferenceSchema = z.enum(["system", ...SUPPORTED_LOCALES]);
 export const REPLY_LANGUAGE_MAX_LENGTH = 256;
 export const replyLanguageSchema = z.string().trim().min(1).max(REPLY_LANGUAGE_MAX_LENGTH);
 const zcodeInteractionBehaviorSchema = z.enum(["queue", "guide"]);
+// 思考翻译的目标语言：`auto` 跟随界面语言，其余为 BCP-47 tag。长度上限只为挡住脏数据，
+// 具体支持范围由所选端点决定（packages/ui/spec/reasoning-translation.md）。
+const reasoningTranslationTargetLanguageSchema = z.string().trim().min(1).max(35);
+const reasoningTranslationProviderSchema = z.enum([
+  "microsoft",
+  "google",
+  "deepl",
+  "azure",
+  "libretranslate",
+  "baidu",
+  "tencent",
+  "aliyun",
+]);
 // launch.md「The user's choice」：读文件时未知取值（降级后读到新版本写的值）按「跟随」处理，
 // 不能让一个偏好字段把整份设置读坏。
 const dynamicWorkflowModeSettingSchema = z.enum(DYNAMIC_WORKFLOW_MODES).optional().catch(undefined);
@@ -584,6 +597,10 @@ const appSettingsObjectSchema = z.object({
   desktopChromiumHardwareAccelerationEnabled: z.boolean().default(true),
   messageStreamShowReasoning: z.boolean().default(true),
   messageStreamShowReasoningMigrationInitialized: z.boolean().default(true),
+  // 思考翻译是纯显示层功能，新功能默认关闭即最终默认值，不需要一次性迁移标记。
+  reasoningTranslationEnabled: z.boolean().default(false),
+  reasoningTranslationTargetLanguage: reasoningTranslationTargetLanguageSchema.default("auto"),
+  reasoningTranslationProvider: reasoningTranslationProviderSchema.default("microsoft"),
   messageStreamShowTodos: z.boolean().default(false),
   zcodeInteractionBehavior: zcodeInteractionBehaviorSchema.default("queue"),
   askUserQuestionAutoResolutionEnabled: z.boolean().default(true),
@@ -702,6 +719,9 @@ export const appSettingsPatchSchema = z.object({
   desktopChromiumHardwareAccelerationEnabled: z.boolean().optional(),
   messageStreamShowReasoning: z.boolean().optional(),
   messageStreamShowReasoningMigrationInitialized: z.boolean().optional(),
+  reasoningTranslationEnabled: z.boolean().optional(),
+  reasoningTranslationTargetLanguage: reasoningTranslationTargetLanguageSchema.optional(),
+  reasoningTranslationProvider: reasoningTranslationProviderSchema.optional(),
   messageStreamShowTodos: z.boolean().optional(),
   zcodeInteractionBehavior: zcodeInteractionBehaviorSchema.optional(),
   askUserQuestionAutoResolutionEnabled: z.boolean().optional(),

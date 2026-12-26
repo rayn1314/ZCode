@@ -276,6 +276,20 @@ export interface ResourceUsageSnapshot {
   processes: ResourceUsageProcess[];
 }
 
+/**
+ * 思考翻译可选服务。清单与字段定义在 `reasoningTranslation.ts`（Host 与设置页共用），
+ * 这里只留联合类型，避免协议文件依赖服务元数据。
+ */
+export type ReasoningTranslationProviderId =
+  | "microsoft"
+  | "google"
+  | "deepl"
+  | "azure"
+  | "libretranslate"
+  | "baidu"
+  | "tencent"
+  | "aliyun";
+
 export interface AppSettings {
   /** 当前 App/Host 不再显示提交前体验套餐推荐；不改变任何入口的模型选择。 */
   startPlanRecommendationDismissed?: boolean;
@@ -354,6 +368,16 @@ export interface AppSettings {
   desktopChromiumHardwareAccelerationEnabled?: boolean;
   /** 是否在消息流中展示模型思考过程 */
   messageStreamShowReasoning?: boolean;
+  /**
+   * 是否把消息流里的模型思考内容机器翻译成目标语言显示（display-only）。
+   * 只影响 renderer 渲染：原文、会话存储、模型上下文与会话分享都不含译文。
+   * 规格：packages/ui/spec/reasoning-translation.md。
+   */
+  reasoningTranslationEnabled?: boolean;
+  /** 思考翻译的目标语言 BCP-47 tag；`auto` 表示跟随界面语言。只在开关打开时生效。 */
+  reasoningTranslationTargetLanguage?: string;
+  /** 思考翻译使用的服务；缺省按 microsoft。 */
+  reasoningTranslationProvider?: ReasoningTranslationProviderId;
   // TODO(settings-schema-version): 能证明所有受支持升级路径都已执行本次迁移后，改用统一 settings schema version，并一起删除此 marker、迁移函数和持久化判断。
   /** 显示模型思考过程的默认值是否已执行过一次性迁移；只用于设置迁移，不参与消息渲染判断。 */
   messageStreamShowReasoningMigrationInitialized?: boolean;

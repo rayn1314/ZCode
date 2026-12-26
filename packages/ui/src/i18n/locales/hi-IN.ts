@@ -9091,6 +9091,30 @@ const hiIN: Record<string, string> = {
   "voiceInput.error.audio_limit_exceeded":
     "रिकॉर्डिंग अपनी अधिकतम अवधि तक पहुँच गई। अब तक पहचाना गया टेक्स्ट सुरक्षित है।",
   "voiceInput.error.failed": "स्पीच रिकग्निशन विफल रहा। फिर कोशिश करें।",
+  "settings.reasoningTranslation": "सोच का अनुवाद करें",
+  "settings.reasoningTranslationDescription":
+    "संदेश स्ट्रीम में सोच को लक्ष्य भाषा में अनुवादित करके दिखाएँ। मूल पाठ हमेशा उपलब्ध रहता है। सोच की सामग्री {provider} अनुवाद सेवा को भेजी जाती है।",
+  "settings.reasoningTranslationTargetLanguage": "लक्ष्य भाषा",
+  "settings.reasoningTranslationAdvanced": "अनुवाद विकल्प",
+  "settings.reasoningTranslationTargetAuto": "इंटरफ़ेस भाषा के अनुसार",
+  "settings.reasoningTranslationProvider": "अनुवाद सेवा",
+  "settings.reasoningTranslationProviderDescription":
+    "अनुवाद के लिए उपयोग होने वाली सेवा। जिन सेवाओं के लिए क्रेडेंशियल चाहिए, उन्हें यहीं सेट करें।",
+  "settings.reasoningTranslationProviderNeedsConfig": "सेटअप आवश्यक",
+  "settings.reasoningTranslationProviderReady": "सेट हो गया",
+  "settings.reasoningTranslationProviderProxyHint":
+    "मुख्य भूमि चीन में इस सेवा के लिए आमतौर पर प्रॉक्सी आवश्यक है।",
+  "settings.reasoningTranslationProviderFieldsHint":
+    "क्रेडेंशियल स्थानीय क्रेडेंशियल स्टोर में रहते हैं, सेटिंग्स फ़ाइलों में नहीं, और कभी वापस नहीं पढ़े जाते।",
+  "settings.reasoningTranslationConfigClear": "साफ़ करें",
+  "settings.reasoningTranslationConfigSaveError": "अनुवाद सेवा क्रेडेंशियल सहेजे नहीं जा सके",
+  "settings.reasoningTranslationSaveError": "अनुवाद सेटिंग्स सहेजी नहीं जा सकीं",
+  "chat.reasoning.translationProgress": "अनुवाद हो रहा है {done}/{total}",
+  "chat.reasoning.translationFailed": "अनुवाद विफल",
+  "chat.reasoning.translationProviderNotConfigured": "अनुवाद सेवा कॉन्फ़िगर नहीं है",
+  "chat.reasoning.translationRetry": "पुन: प्रयास करें",
+  "chat.reasoning.translationOriginal": "मूल",
+  "chat.reasoning.translationView": "अनुवाद",
 };
 
 export default hiIN;

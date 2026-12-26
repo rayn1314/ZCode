@@ -9449,6 +9449,30 @@ const trTR: Record<string, string> = {
   "voiceInput.error.audio_limit_exceeded":
     "Kayıt süresi üst sınırına ulaşıldı. Tanınan metin korundu.",
   "voiceInput.error.failed": "Konuşma tanıma başarısız oldu. Tekrar deneyin.",
+  "settings.reasoningTranslation": "Düşünceyi çevir",
+  "settings.reasoningTranslationDescription":
+    "Düşünce içeriğini mesaj akışında hedef dile çevirerek gösterir. Orijinal metne her zaman dönülebilir. Düşünce içeriği {provider} çeviri hizmetine gönderilir.",
+  "settings.reasoningTranslationTargetLanguage": "Hedef dil",
+  "settings.reasoningTranslationAdvanced": "Çeviri seçenekleri",
+  "settings.reasoningTranslationTargetAuto": "Arayüz dilini izle",
+  "settings.reasoningTranslationProvider": "Çeviri hizmeti",
+  "settings.reasoningTranslationProviderDescription":
+    "Çeviride kullanılacak hizmet. Kimlik bilgisi gerektiren hizmetler burada ayarlanır.",
+  "settings.reasoningTranslationProviderNeedsConfig": "Kurulum gerekli",
+  "settings.reasoningTranslationProviderReady": "Yapılandırıldı",
+  "settings.reasoningTranslationProviderProxyHint":
+    "Bu hizmet için Çin anakarasında genellikle proxy gerekir.",
+  "settings.reasoningTranslationProviderFieldsHint":
+    "Kimlik bilgileri yerel kimlik deposunda tutulur, ayar dosyalarına yazılmaz ve geri okunmaz.",
+  "settings.reasoningTranslationConfigClear": "Temizle",
+  "settings.reasoningTranslationConfigSaveError": "Çeviri hizmeti kimlik bilgileri kaydedilemedi",
+  "settings.reasoningTranslationSaveError": "Çeviri ayarları kaydedilemedi",
+  "chat.reasoning.translationProgress": "Çevriliyor {done}/{total}",
+  "chat.reasoning.translationFailed": "Çeviri başarısız",
+  "chat.reasoning.translationProviderNotConfigured": "Çeviri hizmeti yapılandırılmadı",
+  "chat.reasoning.translationRetry": "Yeniden dene",
+  "chat.reasoning.translationOriginal": "Orijinal",
+  "chat.reasoning.translationView": "Çeviri",
 };
 
 export default trTR;

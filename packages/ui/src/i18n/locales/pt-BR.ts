@@ -9495,6 +9495,30 @@ const ptBR: Record<string, string> = {
   "voiceInput.error.audio_limit_exceeded":
     "A gravação atingiu a duração máxima. O texto reconhecido foi mantido.",
   "voiceInput.error.failed": "Falha no reconhecimento de fala. Tente novamente.",
+  "settings.reasoningTranslation": "Traduzir o raciocínio",
+  "settings.reasoningTranslationDescription":
+    "Mostra o raciocínio traduzido para o idioma de destino no fluxo de mensagens. O original continua disponível. O raciocínio é enviado ao serviço de tradução {provider}.",
+  "settings.reasoningTranslationTargetLanguage": "Idioma de destino",
+  "settings.reasoningTranslationAdvanced": "Opções de tradução",
+  "settings.reasoningTranslationTargetAuto": "Seguir o idioma da interface",
+  "settings.reasoningTranslationProvider": "Serviço de tradução",
+  "settings.reasoningTranslationProviderDescription":
+    "Serviço usado para traduzir. Serviços que exigem credenciais são configurados aqui.",
+  "settings.reasoningTranslationProviderNeedsConfig": "Requer configuração",
+  "settings.reasoningTranslationProviderReady": "Configurado",
+  "settings.reasoningTranslationProviderProxyHint":
+    "Este serviço costuma exigir proxy na China continental.",
+  "settings.reasoningTranslationProviderFieldsHint":
+    "As credenciais ficam no armazenamento local de credenciais, não nos arquivos de configuração, e nunca são lidas de volta.",
+  "settings.reasoningTranslationConfigClear": "Limpar",
+  "settings.reasoningTranslationConfigSaveError": "Falha ao salvar as credenciais de tradução",
+  "settings.reasoningTranslationSaveError": "Falha ao salvar as configurações de tradução",
+  "chat.reasoning.translationProgress": "Traduzindo {done}/{total}",
+  "chat.reasoning.translationFailed": "Falha na tradução",
+  "chat.reasoning.translationProviderNotConfigured": "Serviço de tradução não configurado",
+  "chat.reasoning.translationRetry": "Tentar novamente",
+  "chat.reasoning.translationOriginal": "Original",
+  "chat.reasoning.translationView": "Tradução",
 };
 
 export default ptBR;

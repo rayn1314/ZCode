@@ -35,6 +35,23 @@ export type {
 } from "./protocol.js";
 export type { WorkspacePurpose } from "./workspacePurpose.js";
 export { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./protocol.js";
+export type { ReasoningTranslationProviderId } from "./protocol.js";
+export {
+  DEFAULT_REASONING_TRANSLATION_PROVIDER,
+  getReasoningTranslationProviderSpec,
+  isChineseLanguageTag,
+  reasoningTranslationConfigFieldsOf,
+  REASONING_TRANSLATION_AUTO_LANGUAGE,
+  REASONING_TRANSLATION_PROVIDER_IDS,
+  REASONING_TRANSLATION_PROVIDERS,
+  resolveReasoningTranslationLanguageTag,
+  toTranslationLanguageTag,
+} from "./reasoningTranslation.js";
+export type {
+  ReasoningTranslationConfigField,
+  ReasoningTranslationConfigFieldKey,
+  ReasoningTranslationProviderSpec,
+} from "./reasoningTranslation.js";
 export {
   hasLegacyIncompatiblePersistedLocale,
   isLocale,

@@ -81,11 +81,9 @@ import {
 } from "@/ChatMediaAttachmentPreviewDialog.js";
 import type { PdfViewerRangeSource } from "@/components/ui/pdf-viewer.js";
 import { MessageAction, MessageActions } from "@/components/ai-elements/message.js";
-import {
-  Reasoning,
-  ReasoningContent,
-  ReasoningTrigger,
-} from "@/components/ai-elements/reasoning.js";
+import { Reasoning, ReasoningTrigger } from "@/components/ai-elements/reasoning.js";
+import { ReasoningTranslatedBody } from "@/v4/reasoningTranslation/ReasoningTranslatedBody.js";
+import type { ReasoningTranslationConfig } from "@/v4/reasoningTranslation/useReasoningTranslation.js";
 import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible.js";
@@ -1872,9 +1870,14 @@ const AssistantTextRowView = memo(function AssistantTextRowView({
 const ReasoningRowView = memo(function ReasoningRowView({
   row,
   contentVariant,
+  translation,
+  sessionKey,
 }: {
   row: ReasoningRow;
   contentVariant?: "default" | "nested";
+  translation?: ReasoningTranslationConfig;
+  /** 译文缓存的会话分桶键；同一会话内重复出现的原文可复用。 */
+  sessionKey: string;
 }) {
   const streaming = row.state === "streaming";
   // 外观对齐旧 ThoughtBlock（旧版 chatMessageParts）：ai-elements Reasoning
@@ -1897,7 +1900,13 @@ const ReasoningRowView = memo(function ReasoningRowView({
         {/* Bug 原因：附件重构合并时误丢了 streamingText 接线，导致摘要组件仍在但永远收到空文本。 */}
         <ReasoningTrigger streamingText={row.text} />
         <div data-conversation-selectable="true">
-          <ReasoningContent variant={contentVariant}>{row.text}</ReasoningContent>
+          <ReasoningTranslatedBody
+            text={row.text}
+            streaming={streaming}
+            sessionKey={sessionKey}
+            config={translation}
+            contentVariant={contentVariant}
+          />
         </div>
       </Reasoning>
     </RowShell>
@@ -2750,7 +2759,12 @@ function ConversationRowViewImpl({
       // 关闭“显示思考过程”只隐藏每轮后续 reasoning；首条 reasoning
       // 是该轮最小必要思考提示，必须由 turn 全序派生的 rowId 保留下来。
       return isConversationReasoningRowVisible(row.rowId, context) ? (
-        <ReasoningRowView row={row} contentVariant={reasoningContentVariant} />
+        <ReasoningRowView
+          row={row}
+          contentVariant={reasoningContentVariant}
+          translation={context.reasoningTranslation}
+          sessionKey={context.sessionId ?? context.workspacePath}
+        />
       ) : null;
     case "turnHeader":
       return <TurnHeaderRowView row={row} />;
