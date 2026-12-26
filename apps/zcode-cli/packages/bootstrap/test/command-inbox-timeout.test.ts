@@ -69,6 +69,7 @@ interface HarnessOptions {
   lookupTranscriptCommand?: V4GatewayHost["lookupTranscriptCommand"];
   admitCommandInput?: V4GatewayHost["admitCommandInput"];
   cancelCommandInput?: V4GatewayHost["cancelCommandInput"];
+  releaseCommandForegroundLeases?: V4GatewayHost["releaseCommandForegroundLeases"];
 }
 
 function createHarness(options: HarnessOptions = {}) {
@@ -82,6 +83,7 @@ function createHarness(options: HarnessOptions = {}) {
     lookupTranscriptCommand: options.lookupTranscriptCommand,
     admitCommandInput: options.admitCommandInput,
     cancelCommandInput: options.cancelCommandInput,
+    releaseCommandForegroundLeases: options.releaseCommandForegroundLeases,
     onError: (scope, error) => {
       errors.push({ scope, error });
     },
@@ -282,4 +284,53 @@ test("超时后迟到的 admission：只回收它自己的 pin 与 durable input
   assert.equal(settled.status, "failed");
   assert.equal(settled.reasonCode, "fault.command.executeTimeout");
   harness.dispose();
+});
+
+test("execute 超时回收 command-scoped 前台提升租约（仅 session 命令，且回收失败不覆盖超时 ACK）", async () => {
+  const released: Array<{ sessionId: string; commandId: string }> = [];
+  const harness = createHarness({
+    releaseCommandForegroundLeases: (sessionId, commandId) => {
+      released.push({ sessionId, commandId });
+    },
+  });
+  harness.setExecute((envelope) =>
+    envelope.commandId === "cmd_lease_hang"
+      ? never<CommandResult | undefined>()
+      : Promise.resolve(undefined),
+  );
+
+  const ack = await withTimeout(
+    harness.gateway.handleCommand(stopEnvelope(SESSION, "cmd_lease_hang")),
+    "租约回收不得阻塞超时 ACK",
+  );
+  assert.equal(ack.status, "failed");
+  assert.equal(ack.reasonCode, "fault.command.executeTimeout");
+  assert.deepEqual(released, [{ sessionId: SESSION, commandId: "cmd_lease_hang" }]);
+
+  // createSession 没有 sessionId：不触发租约回收（无会话级租约可回收）。
+  const createAck = await withTimeout(
+    harness.gateway.handleCommand(createSessionEnvelope("cmd_create_no_lease")),
+    "createSession 超时必须照常收口",
+  );
+  assert.equal(createAck.status, "accepted");
+  assert.equal(released.length, 1);
+  harness.dispose();
+
+  const failingHarness = createHarness({
+    releaseCommandForegroundLeases: () => {
+      throw new Error("lease release failed");
+    },
+  });
+  failingHarness.setExecute(() => never<CommandResult | undefined>());
+  const failedAck = await withTimeout(
+    failingHarness.gateway.handleCommand(stopEnvelope(SESSION, "cmd_lease_error")),
+    "租约回收抛错不得阻塞超时 ACK",
+  );
+  assert.equal(failedAck.status, "failed");
+  assert.equal(failedAck.reasonCode, "fault.command.executeTimeout");
+  assert.ok(
+    failingHarness.errors.some((entry) => entry.scope === "v4.command.execute.timeout.lease"),
+    "租约回收异常必须单独记录日志",
+  );
+  failingHarness.dispose();
 });

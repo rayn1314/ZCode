@@ -21,7 +21,10 @@ import {
   startManualCompact,
   V4GoalCompactRejectedError,
 } from "./goal-compact.js";
-import { resolveSessionFallbackModelSelection } from "../input-admission.js";
+import {
+  queuePromotionForegroundLeaseId,
+  resolveSessionFallbackModelSelection,
+} from "../input-admission.js";
 import { preemptActiveTurnAndWait } from "./session-flow.js";
 import { V4CommandNoopError } from "../../v4-gateway.js";
 import { commandExecutionContextOf } from "../executor.js";
@@ -310,7 +313,7 @@ async function sendQueuedNow(
   const record = requireRecord(host, envelope.sessionId);
   const reservationId = envelope.commandId;
   const autoDrainPromotion = commandExecutionContextOf(envelope)?.autoDrainPromotion === true;
-  const foregroundPromotionLeaseId = `queue-promotion:${reservationId}`;
+  const foregroundPromotionLeaseId = queuePromotionForegroundLeaseId(reservationId);
   const traceOptions = { traceContext: record.traceContext };
   let queueItemReserved = false;
   let startAdmitted = false;

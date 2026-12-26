@@ -15,6 +15,7 @@ import {
   hasPromptInput,
   resolveOrdinaryQueueModelSelection,
   resolveSubmittedExecutionState,
+  sendNowForegroundPromotionLeaseId,
   V4InputAdmissionRejectedError,
 } from "../input-admission.js";
 import { inputIntentMetadata } from "../input-intent.js";
@@ -185,7 +186,9 @@ async function sendText(
     // 原子准入，避免跨层 busy 快照在 await 期间失效后用普通模型直接启动。
     return await queueHighspeedTurn();
   }
-  const foregroundPromotionLeaseId = forceStartNow ? `send-now:${envelope.commandId}` : undefined;
+  const foregroundPromotionLeaseId = forceStartNow
+    ? sendNowForegroundPromotionLeaseId(envelope.commandId)
+    : undefined;
   let foregroundPromotionLeaseAcquired = false;
   const releaseForegroundPromotionLease = () => {
     if (!foregroundPromotionLeaseAcquired || !foregroundPromotionLeaseId) return;

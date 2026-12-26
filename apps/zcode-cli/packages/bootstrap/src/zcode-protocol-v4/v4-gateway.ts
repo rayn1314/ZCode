@@ -392,6 +392,11 @@ export interface V4GatewayHost {
     envelope: CommandEnvelope,
     admission?: { admissionSeq: number; admittedAt: number; queueItemId: string },
   ): Promise<CommandResult | undefined>;
+  /**
+   * 命令 execute 超时收口：handler 可能仍挂在后台、finally 不会执行；回收该 commandId
+   * 派生的前台提升租约（edit / send-now / queue-promotion），避免会话被永久判忙。幂等。
+   */
+  releaseCommandForegroundLeases?(sessionId: string, commandId: string): void;
   /** 输入命令执行前先落 durable admission；返回同一份完整 intent 供 inbox pin。 */
   admitCommandInput?(
     envelope: CommandEnvelope,
@@ -3232,6 +3237,18 @@ export class ConversationV4Gateway {
           // 文案直说两件事：超时了、准入 gate 已被释放（会话不会再被这条命令锁住）。
           message: `命令执行超时（${error.timeoutMs}ms），会话准入已释放`,
         };
+        // 超时不取消已挂起的 handler（无法强杀），它的 finally 不会执行：必须在这里回收
+        // 该 commandId 派生的前台提升租约，否则会话被 hasActiveOrQueuedTurnWork 永久判忙。
+        if (outcome.envelope.sessionId !== null) {
+          try {
+            this.host.releaseCommandForegroundLeases?.(
+              outcome.envelope.sessionId,
+              outcome.envelope.commandId,
+            );
+          } catch (releaseError) {
+            reportError("v4.command.execute.timeout.lease", releaseError);
+          }
+        }
         // 取消链路可能与原命令同样挂起，detached 触发；失败已在 cancelDurableInput 内上报。
         // admission 迟到落定时由它自己完成取消与解 pin（IIFE 内的 pin 先于本 handler
         // 注册，顺序有保证）；admission 已落定时同一 handler 立即执行、幂等无害。

@@ -212,3 +212,28 @@ export function resolveOrdinaryQueueModelSelection(
   }
   return selection;
 }
+
+/**
+ * 前台提升租约 ID 的唯一构造点：各 handler 与命令超时回收共用，避免前缀字符串漂移。
+ * 三个前缀分别对应 editUserQuery、sendText(startNow)、sendQueuedNow 手动提升。
+ */
+export function editForegroundPromotionLeaseId(commandId: string): string {
+  return `edit:${commandId}`;
+}
+
+export function sendNowForegroundPromotionLeaseId(commandId: string): string {
+  return `send-now:${commandId}`;
+}
+
+export function queuePromotionForegroundLeaseId(reservationId: string): string {
+  return `queue-promotion:${reservationId}`;
+}
+
+/** 命令超时可回收的全部 command-scoped 前台提升租约 ID。 */
+export function commandForegroundPromotionLeaseIds(commandId: string): readonly string[] {
+  return [
+    editForegroundPromotionLeaseId(commandId),
+    sendNowForegroundPromotionLeaseId(commandId),
+    queuePromotionForegroundLeaseId(commandId),
+  ];
+}

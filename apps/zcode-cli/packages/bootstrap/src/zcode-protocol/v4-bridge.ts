@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { resolve } from "node:path";
 import { resolveStoredWorkspaceDirectories, workspaceRefWithCwd } from "./workspace.js";
 import { SessionLifecycleError } from "../session-lifecycle/index.js";
@@ -36,6 +37,7 @@ import {
   type SessionSummary,
 } from "@zcode/shared/zcode-protocol-v4";
 import { V4CommandExecutor } from "../zcode-protocol-v4/commands/executor.js";
+import { commandForegroundPromotionLeaseIds } from "../zcode-protocol-v4/commands/input-admission.js";
 import { resolveEditedInput } from "../zcode-protocol-v4/commands/input-intent.js";
 import {
   V4QueueItemEditLockedError,
@@ -868,8 +870,17 @@ export function createConversationV4Gateway(
       });
     }
   };
-  const autoDrainInFlight = new Map<string, Promise<void>>();
+  interface AutoDrainInFlight {
+    promise?: Promise<void>;
+  }
+  const autoDrainInFlight = new Map<string, AutoDrainInFlight>();
   const autoDrainQueued = new Set<string>();
+  // 挂死根因：compact/goal 队首由自动续跑提升时，handler 末尾会 await afterLegacyStateMutation
+  // → autoDrainV4QueueIfReady；若单飞只按 sessionId 合并，该调用会拿回自己这次评估的
+  // in-flight promise 并 await 自己，evaluate 永不返回、entry 永不删除，会话此后所有
+  // mutation 边界全部挂死。用 AsyncLocalStorage 记住「本次 run 派生」的异步上下文：
+  // 重入调用只登记后续重评并立即 resolve，交给外层 do/while 收口。
+  const autoDrainRunScope = new AsyncLocalStorage<AutoDrainInFlight>();
   // 所有触发点都走这把单飞锁：评估进行中到达的新触发合并成一次后续重评，避免两个
   // sendQueuedNow 并发时后到者撞 reservation 错误并把队列误暂停。
   const autoDrainV4QueueIfReady = (record: ZCodeProtocolSessionRecord): Promise<void> => {
@@ -878,9 +889,13 @@ export function createConversationV4Gateway(
     const inFlight = autoDrainInFlight.get(sessionId);
     if (inFlight) {
       autoDrainQueued.add(sessionId);
-      return inFlight;
+      // 重入（本次评估派生的 handler 在提升中又走到 mutation 边界）：不能等待自己。
+      if (autoDrainRunScope.getStore() === inFlight) return Promise.resolve();
+      return inFlight.promise ?? Promise.resolve();
     }
-    const run = (async () => {
+    const entry: AutoDrainInFlight = {};
+    autoDrainInFlight.set(sessionId, entry);
+    const run = autoDrainRunScope.run(entry, async () => {
       try {
         do {
           autoDrainQueued.delete(sessionId);
@@ -888,10 +903,10 @@ export function createConversationV4Gateway(
           await evaluateAutoDrainV4QueueIfReady(record);
         } while (autoDrainQueued.has(sessionId));
       } finally {
-        autoDrainInFlight.delete(sessionId);
+        if (autoDrainInFlight.get(sessionId) === entry) autoDrainInFlight.delete(sessionId);
       }
-    })();
-    autoDrainInFlight.set(sessionId, run);
+    });
+    entry.promise = run;
     return run;
   };
   const scheduleAutoDrainRetry = (record: ZCodeProtocolSessionRecord): void => {
@@ -2181,6 +2196,15 @@ export function createConversationV4Gateway(
       nativeExecutor.supports(envelope.type)
         ? nativeExecutor.execute(envelope, admission)
         : Promise.reject(new V4CommandNotImplementedError(envelope.type)),
+    releaseCommandForegroundLeases: (sessionId, commandId) => {
+      const record = context.sessions.get(sessionId);
+      if (!record) return;
+      // 超时命令的 handler 仍可能挂在后台，finally 不会执行；按 commandId 派生的三个
+      // 租约 ID 回收 Core 前台提升租约（ID 构造点与 handler 共用，见 input-admission）。
+      for (const leaseId of commandForegroundPromotionLeaseIds(commandId)) {
+        record.app.runtime.releaseForegroundPromotionLease(leaseId);
+      }
+    },
     admitCommandInput: async (envelope, admission) => {
       // 角色策略对**每个**命令先裁决（覆盖准入期全部命令，不止对话输入类）；
       // 拒绝以细分 reasonCode 上行，由 gateway 提取。

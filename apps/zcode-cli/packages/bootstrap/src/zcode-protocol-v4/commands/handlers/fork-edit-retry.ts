@@ -17,7 +17,7 @@ import {
 } from "@zcode/contracts";
 import { mapAttachmentRefsToTurnAttachments } from "../attachment-refs.js";
 import { commandAdmissionOf } from "../executor.js";
-import { V4InputAdmissionRejectedError } from "../input-admission.js";
+import { V4InputAdmissionRejectedError, editForegroundPromotionLeaseId } from "../input-admission.js";
 import { requireRecord } from "../record-access.js";
 import type { V4CommandCoreHost, V4SessionRecordView } from "../types.js";
 import {
@@ -138,7 +138,7 @@ async function editUserQuery(
   const replacement = await prepareEditReplacement(host, record, envelope, editTarget);
   // CommandInbox serializes external commands; Core's lease also excludes internal auto-drain
   // between Stop, branch cut and replacement admission.
-  const leaseId = `edit:${envelope.commandId}`;
+  const leaseId = editForegroundPromotionLeaseId(envelope.commandId);
   const lease = record.app.runtime.acquireForegroundPromotionLease?.({
     leaseId,
     mode: "after-current",

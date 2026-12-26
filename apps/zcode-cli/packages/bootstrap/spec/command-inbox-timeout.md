@@ -42,11 +42,16 @@
 
 deadline 与 query 定时器都 `unref()`：超时只在运行期保护 gate，不应阻止进程退出。清表收敛在 `settleOnce` 第一行（settle 是唯一收口点，所有返回路径都经过它），保证正常终态不会在之后触发 reject。
 
+### D5 · 超时回收命令持有的前台提升租约
+
+超时只释放 gate 与 durable input，不中止已挂起的 handler；handler 的 `finally` 在挂起期间不会执行，它按 commandId 申请的 Core `foregroundPromotionLease`（`edit:<commandId>` / `send-now:<commandId>` / `queue-promotion:<commandId>`）会永久泄漏，使会话被 `hasActiveOrQueuedTurnWork()` 判忙、后续 `sendQueuedNow` 报租约冲突。超时分支在 `settleOnce` 之前调用宿主钩子 `releaseCommandForegroundLeases(sessionId, commandId)`，由 bootstrap 按这三个 ID 调既有 `releaseForegroundPromotionLease` 回收；租约 ID 唯一构造点在 `commands/input-admission.ts`。详见 `queue-auto-drain-reentrant-deadlock.md`。
+
 ## 行为
 
 - execute 路径启动后 `commandExecuteTimeoutMs` 内未 settle：
   - 调用方（`handleCommand` 的 RPC）收到 `ACK status="failed"`、`reasonCode="fault.command.executeTimeout"`、`message="命令执行超时（60000ms），会话准入已释放"`；
   - `settleOnce → outcome.settle` 释放 session/@global FIFO gate，`inflight` 条目删除、终态进 settled LRU；
+  - 回收该 commandId 派生的前台提升租约（D5），会话不再被挂起的 handler 判忙；
   - `onError("v4.command.execute.timeout", error)` 打 error 日志；
   - 迟到的 execute 完成/失败不改写终态（见不变式）。
 - `commands/query` 单 key 在 `conversationQueryTimeoutMs` 内未拿到 lookup 结果：
