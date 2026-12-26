@@ -49,6 +49,7 @@ import type {
   IExtensionViewsService,
 } from "./extensions/index.js";
 import type { IVoiceInputService } from "./voice-input/index.js";
+import type { IReasoningTranslationService } from "./reasoning-translation/contract.js";
 import type { IMcpSyncService } from "./mcp-sync/mcpSync.js";
 import type { IPluginSyncService } from "./plugin-sync/pluginSync.js";
 import type { IPluginsService } from "./plugins/plugins.js";
@@ -125,6 +126,8 @@ export interface IServiceAccessor {
   readonly extensionGrantsService?: IExtensionGrantsService;
   /** 语音输入；只在桌面 base 连接存在 */
   readonly voiceInputService?: IVoiceInputService;
+  /** 思考内容显示层翻译；可用性以 getCapabilities() 为准（规格 packages/ui/spec/reasoning-translation.md）。 */
+  readonly reasoningTranslationService?: IReasoningTranslationService;
   readonly usageStatsService: IUsageStatsService;
   /** 用量账本：仅桌面本地 host 提供；远端 workspace 无此服务，UI 需降级。 */
   readonly usageLedgerService?: IUsageLedgerService;

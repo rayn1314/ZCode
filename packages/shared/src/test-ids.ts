@@ -672,6 +672,10 @@ export const TID_CHAT_CONTEXT_WINDOW_PERSIST = "chat-context-window-persist";
 export const TID_CHAT_REASONING_TRIGGER = "chat-reasoning-trigger";
 /** 思考块折叠内容容器 */
 export const TID_CHAT_REASONING_CONTENT = "chat-reasoning-content";
+/** 思考块译文工具栏（原文 / 译文切换、进度与重试） */
+export const TID_CHAT_REASONING_TRANSLATION_TOOLBAR = "chat-reasoning-translation-toolbar";
+/** 思考块工具栏里的单个动作（`<id>-<action>`，action = original / translation / retry） */
+export const TID_CHAT_REASONING_TRANSLATION_ACTION = "chat-reasoning-translation-action";
 
 // Workspace
 /** 主内容区 header */

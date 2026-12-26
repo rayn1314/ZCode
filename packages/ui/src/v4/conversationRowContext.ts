@@ -15,6 +15,7 @@ import type { Theme } from "@/useTheme.js";
 import type { ModelSelectionView } from "@zcode/services";
 import type { ZCodeWorkflowsForRunCandidate } from "@zcode/shared";
 import type { ConversationAttachmentReadParams, ConversationTransport } from "@/v4/transport.js";
+import type { ReasoningTranslationConfig } from "@/v4/reasoningTranslation/useReasoningTranslation.js";
 import type {
   OpenPlanDetailSideTabRequest,
   OpenWorkflowActorSessionSideTabRequest,
@@ -79,6 +80,11 @@ export interface ConversationRowRenderContext {
   onForkCompactionNode?: (summaryMessageId: string) => void;
   /** 常规设置：是否在对话消息流中渲染 reasoning / thought 行。 */
   messageStreamShowReasoning?: boolean;
+  /**
+   * 思考过程显示层翻译的生效配置；缺省即关闭。
+   * 目标语言与 provider 在这里解析好，行渲染不再各自读设置（规格 packages/ui/spec/reasoning-translation.md）。
+   */
+  reasoningTranslation?: ReasoningTranslationConfig;
   /** 当前 assistant 轮次的第一条 reasoning row；关闭完整思考时仍需展示。 */
   messageStreamFirstReasoningRowId?: number;
   /** 常规设置：是否在对话消息流中渲染 Todo 工具卡片。 */

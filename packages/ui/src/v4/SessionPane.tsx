@@ -38,6 +38,7 @@ import {
   BUILTIN_MODEL_PROVIDER_IDS,
   buildCustomSupplierKey,
   isRemoteWorkspaceIdentity,
+  resolveReasoningTranslationLanguageTag,
   ZCODE_AGENT_PROVIDER,
 } from "@zcode/shared";
 import { TID_CHAT_EMPTY, TID_V4_SESSION_PANE, testId } from "@zcode/shared/test-ids";
@@ -78,6 +79,7 @@ import {
   sanitizeConversationShareWarnings,
 } from "@/lib/conversationShareError.js";
 import { localizeConversationShareUrl } from "@zcode/shared";
+import type { ReasoningTranslationConfig } from "@/v4/reasoningTranslation/useReasoningTranslation.js";
 import { resolveConversationSharePublishTtlMs } from "@/conversation-share-interaction/ConversationShareExpiryPicker.js";
 import type {
   ConversationShareAllowedArtifact,
@@ -2313,6 +2315,23 @@ export function SessionPane({
   const appFollowupMode = resolveAppFollowupMode(sharedSettings);
   const messageStreamShowReasoning = sharedSettings?.messageStreamShowReasoning ?? true;
   const messageStreamShowTodos = sharedSettings?.messageStreamShowTodos ?? false;
+  // 思考翻译的目标语言在宿主解析一次：行渲染不各自读设置，也不各自解析 auto。
+  const reasoningTranslation = useMemo<ReasoningTranslationConfig | undefined>(() => {
+    if (sharedSettings?.reasoningTranslationEnabled !== true) return undefined;
+    return {
+      enabled: true,
+      targetLanguage: resolveReasoningTranslationLanguageTag(
+        sharedSettings.reasoningTranslationTargetLanguage,
+        sharedSettings.locale,
+      ),
+      provider: sharedSettings.reasoningTranslationProvider ?? "microsoft",
+    };
+  }, [
+    sharedSettings?.reasoningTranslationEnabled,
+    sharedSettings?.reasoningTranslationTargetLanguage,
+    sharedSettings?.reasoningTranslationProvider,
+    sharedSettings?.locale,
+  ]);
   const snapshotSessionId = snapshot?.sessionId ?? null;
   const snapshotFollowupMode = snapshot?.config.followupMode ?? null;
   const snapshotRevision = snapshot?.revision ?? null;
@@ -3540,6 +3559,7 @@ export function SessionPane({
       onForkCompactionNode: forkCompactionNodeBridge,
       messageStreamShowReasoning,
       messageStreamShowTodos,
+      reasoningTranslation,
       onNavigateToRow: handleNavigateToRow,
       onOpenBrowserUrl,
       onOpenAutomationsMain,
@@ -3627,6 +3647,7 @@ export function SessionPane({
       forkCompactionNodeBridge,
       messageStreamShowReasoning,
       messageStreamShowTodos,
+      reasoningTranslation,
       handleNavigateToRow,
       onOpenBrowserUrl,
       onOpenAutomationsMain,

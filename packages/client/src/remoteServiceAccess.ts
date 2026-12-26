@@ -64,6 +64,7 @@ import {
   ISettingsSyncService,
   IFeedbackService,
   IPromptAttachmentTransferService,
+  IReasoningTranslationService,
   IWindowControllerService,
   IWindowProjectService,
   IWindowRemoteProjectService,
@@ -120,6 +121,8 @@ export class RemoteServiceAccess implements IServiceAccessor {
   readonly extensionViewsService?: IExtensionViewsService;
   readonly extensionGrantsService?: IExtensionGrantsService;
   readonly voiceInputService?: IVoiceInputService;
+  /** 思考翻译：所有 node Host 都注册；具体可用性由 getCapabilities() 决定（远端/旧 Host 可能不可用）。 */
+  readonly reasoningTranslationService?: IReasoningTranslationService;
   readonly usageStatsService: IUsageStatsService;
   // 代理是惰性的：字段存在不代表远端已注册该 channel，调用前不能据此判断能力。
   // 远端账本访问走 source-settings attachment 的只读 facade，不要经 workspace accessor 透传。
@@ -320,6 +323,10 @@ export class RemoteServiceAccess implements IServiceAccessor {
       : undefined;
     this.usageStatsService = ProxyChannel.toService<IUsageStatsService>(
       channelClient.getChannel(IUsageStatsService.channelName),
+    );
+    // 思考翻译的请求边界在 Host：这里只做通道代理，renderer 不直连第三方端点。
+    this.reasoningTranslationService = ProxyChannel.toService<IReasoningTranslationService>(
+      channelClient.getChannel(IReasoningTranslationService.channelName),
     );
     this.usageLedgerService = ProxyChannel.toService<IUsageLedgerService>(
       channelClient.getChannel(IUsageLedgerService.channelName),
