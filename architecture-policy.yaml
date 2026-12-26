@@ -3327,3 +3327,10 @@ exceptions:
     rule: unmanaged-new-file
     paths: [apps/zcode-cli/packages/core/src/runtime/methods/previous-runtime-background-bash.ts]
     reason: main 已合入的「上一代 runtime 中断的后台 Bash 恢复时补发提醒」提交引入的文件，本分支合并 main 时自动带入、未改动其模块边界；原提交漏登架构例外，接管整个 zcode-cli 未受管模块不在本次范围内。
+  - id: send-image-new-files
+    rule: unmanaged-new-file
+    paths:
+      - apps/zcode-cli/packages/contracts/src/tools/send-image.ts
+      - apps/zcode-cli/packages/core/src/tool/handlers/send-image.ts
+      - packages/ui/src/ToolCallBlocks/renderers/send-image.tsx
+    reason: SendImage 工具（apps/zcode-cli/docs/design/v2/tool/21-send-image.md）新增的契约、handler 与工具卡 renderer 三个文件，分别落在既有工具目录与共享卡片渲染目录；不新增 owner、协议或模块边界，接管整个 zcode-cli 与 ui 未受管模块不在本次范围内。

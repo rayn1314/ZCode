@@ -79,7 +79,10 @@ import {
   buildConversationShareConfirmRequest,
   sha256ConversationShareJson,
 } from "./conversationShareIntegrity.js";
-import { materializeConversationShareInlineImages } from "./conversationShareInlineImages.js";
+import {
+  materializeConversationShareInlineImages,
+  type ConversationShareSentImageBytes,
+} from "./conversationShareInlineImages.js";
 import {
   buildConversationSharePublicProjection,
   collectLegacyToolPresentationWarnings,
@@ -344,6 +347,9 @@ type ConversationShareAgentService = ShareWorkflowReader &
     | "conversationFileChangesV4"
     | "conversationAttachmentReadV4"
     | "conversationAttachmentStatV4"
+    // SendImage 的 session artifact 图片走通用 attachment/read 读取（授权在 CLI 侧按
+    // assistantText / toolCall display 的权威投影校验）。
+    | "attachmentReadV4"
   >;
 
 /** Symbol method 不可由 string-command ProxyChannel 调用，仅供 Desktop Host attachment 装配。 */
@@ -607,6 +613,108 @@ function collectShareStructureIssues(
     if (hasUnsupportedArtifactReference(row)) add(row, "artifact_protocol_not_ready");
   }
   return issues;
+}
+
+/**
+ * 读取 SendImage 工具行引用的 session artifact 字节。
+ * 授权在 CLI 侧（attachment/read 的 toolCall display 分支）；这里只做分块拼装与上限检查。
+ */
+async function readSentImageArtifactBytes(options: {
+  agentService: ConversationShareAgentService;
+  input: Pick<
+    PublishTextConversationInput | ConversationSharePreflightInput,
+    "workspacePath" | "workspaceIdentity" | "remoteSessionId" | "sessionId"
+  >;
+  ref: string;
+  maxBytes: number;
+}): Promise<{ bytes: Uint8Array; mediaType: string }> {
+  const chunks: Uint8Array[] = [];
+  let offset = 0;
+  let totalBytes: number | undefined;
+  let mediaType = "image/*";
+  while (true) {
+    const result = await options.agentService.attachmentReadV4({
+      workspacePath: options.input.workspacePath,
+      ...(options.input.workspaceIdentity
+        ? { workspaceIdentity: options.input.workspaceIdentity }
+        : {}),
+      ...(options.input.remoteSessionId ? { remoteSessionId: options.input.remoteSessionId } : {}),
+      sessionId: options.input.sessionId,
+      ref: options.ref,
+      offset,
+      limit: Math.min(PROTOCOL_V4_LIMITS.attachmentChunkMaxBytes, options.maxBytes),
+    });
+    const bytes = new Uint8Array(Buffer.from(result.dataBase64, "base64"));
+    totalBytes ??= result.totalBytes;
+    mediaType = result.mediaType || mediaType;
+    if (totalBytes > options.maxBytes || (bytes.byteLength === 0 && result.nextOffset !== null)) {
+      throw new ConversationShareServiceError(
+        "limit_exceeded",
+        "Sent image artifact exceeds the byte limit",
+      );
+    }
+    chunks.push(bytes);
+    offset += bytes.byteLength;
+    if (result.nextOffset === null) break;
+    if (result.nextOffset !== offset || result.nextOffset > totalBytes) {
+      throw new ConversationShareServiceError(
+        "invalid_conversation",
+        "Sent image artifact returned invalid read progress",
+      );
+    }
+  }
+  const output = new Uint8Array(offset);
+  let cursor = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, cursor);
+    cursor += chunk.byteLength;
+  }
+  if (totalBytes !== output.byteLength || output.byteLength === 0) {
+    throw new ConversationShareServiceError(
+      "invalid_conversation",
+      "Sent image artifact is empty or changed before sharing",
+    );
+  }
+  return { bytes: output, mediaType };
+}
+
+/**
+ * 预读选中轮次中 SendImage 工具行引用的 session artifact 字节。
+ * 单张图片不可读不阻断整次分享（21-send-image.md D8）：记入 failuresByRef 由物化阶段降级为 warning。
+ */
+async function collectSentImageBytes(options: {
+  agentService: ConversationShareAgentService;
+  input: Pick<
+    PublishTextConversationInput | ConversationSharePreflightInput,
+    "workspacePath" | "workspaceIdentity" | "remoteSessionId" | "sessionId"
+  >;
+  rows: readonly WireConversationRow[];
+  maxBytes: number;
+}): Promise<ConversationShareSentImageBytes> {
+  const refs = new Set<string>();
+  for (const row of options.rows) {
+    if (row.kind === "toolCall" && row.display?.kind === "sent_image") {
+      refs.add(row.display.ref);
+    }
+  }
+  const bytesByRef = new Map<string, { bytes: Uint8Array; mediaType: string }>();
+  const failuresByRef = new Map<string, "artifact_read_failed" | "content_unavailable">();
+  for (const ref of refs) {
+    try {
+      bytesByRef.set(
+        ref,
+        await readSentImageArtifactBytes({
+          agentService: options.agentService,
+          input: options.input,
+          ref,
+          maxBytes: options.maxBytes,
+        }),
+      );
+    } catch {
+      failuresByRef.set(ref, "artifact_read_failed");
+    }
+  }
+  return { bytesByRef, failuresByRef };
 }
 
 function allowedFormatLabels(capabilities: ConversationShareCapabilities): string[] {
@@ -1141,10 +1249,20 @@ export class ConversationShareService implements IConversationShareService {
       };
     }
 
+    const shareRows = removeIndependentArtifactRows(
+      sanitizeUnsupportedShareStructures(selected.rows),
+    );
+    const sentImageBytes = await collectSentImageBytes({
+      agentService,
+      input,
+      rows: shareRows,
+      maxBytes: capabilities.max_artifact_bytes,
+    });
     const inlineImages = materializeConversationShareInlineImages(
-      removeIndependentArtifactRows(sanitizeUnsupportedShareStructures(selected.rows)),
+      shareRows,
       capabilities,
       turnOrdinalByProductTurn(conversation.rows),
+      sentImageBytes,
     );
     const artifactSanitized = sanitizeUnsupportedShareArtifacts(
       inlineImages.rows,
@@ -2515,10 +2633,20 @@ export class ConversationShareService implements IConversationShareService {
     const selected = selectRows(conversation.rows, input.selection);
     // 无法公开承载的已定稿结构先降级：删字段或丢整行，换成非阻断提示，
     // 后续所有投影与产物发现都基于这份 sanitized rows。
+    const shareRows = removeIndependentArtifactRows(
+      sanitizeUnsupportedShareStructures(selected.rows),
+    );
+    const sentImageBytes = await collectSentImageBytes({
+      agentService,
+      input,
+      rows: shareRows,
+      maxBytes: capabilities.max_artifact_bytes,
+    });
     const inlineImages = materializeConversationShareInlineImages(
-      removeIndependentArtifactRows(sanitizeUnsupportedShareStructures(selected.rows)),
+      shareRows,
       capabilities,
       turnOrdinalByProductTurn(conversation.rows),
+      sentImageBytes,
     );
     const artifactSanitized = sanitizeUnsupportedShareArtifacts(
       inlineImages.rows,

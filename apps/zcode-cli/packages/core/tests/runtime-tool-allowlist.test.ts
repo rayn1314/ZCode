@@ -11,6 +11,7 @@ import {
   RESPOND_TO_COORDINATOR_TOOL_NAME,
   RESUME_WORKFLOW_RUN_TOOL_NAME,
   SAVE_WORKFLOW_TOOL_NAME,
+  SEND_IMAGE_TOOL_NAME,
   TASK_OUTPUT_TOOL_NAME,
   TASK_STOP_TOOL_NAME,
 } from "@zcode/contracts";
@@ -104,6 +105,7 @@ describe("resolveRuntimeDisallowedTools", () => {
       FILL_WORKFLOW_HOLE_TOOL_NAME,
       LIST_WORKFLOW_RUNS_TOOL_NAME,
       GET_WORKFLOW_RUN_TOOL_NAME,
+      SEND_IMAGE_TOOL_NAME,
     ]);
   });
 
@@ -122,6 +124,7 @@ describe("resolveRuntimeDisallowedTools", () => {
       FILL_WORKFLOW_HOLE_TOOL_NAME,
       LIST_WORKFLOW_RUNS_TOOL_NAME,
       GET_WORKFLOW_RUN_TOOL_NAME,
+      SEND_IMAGE_TOOL_NAME,
     ]);
   });
 
@@ -139,6 +142,7 @@ describe("resolveRuntimeDisallowedTools", () => {
       FILL_WORKFLOW_HOLE_TOOL_NAME,
       LIST_WORKFLOW_RUNS_TOOL_NAME,
       GET_WORKFLOW_RUN_TOOL_NAME,
+      SEND_IMAGE_TOOL_NAME,
     ]);
   });
 
@@ -158,6 +162,7 @@ describe("resolveRuntimeDisallowedTools", () => {
         ...taskOutput,
         LIST_WORKFLOW_RUNS_TOOL_NAME,
         GET_WORKFLOW_RUN_TOOL_NAME,
+        SEND_IMAGE_TOOL_NAME,
       ]);
     },
   );
@@ -167,6 +172,8 @@ describe("resolveRuntimeDisallowedTools", () => {
     registerBuiltInTools(main, { disallowedTools: resolveRuntimeDisallowedTools(config({})) });
     expect(main.has(LIST_WORKFLOW_RUNS_TOOL_NAME)).toBe(true);
     expect(main.has(GET_WORKFLOW_RUN_TOOL_NAME)).toBe(true);
+    // SendImage 只在主会话工具面注册，子代理 / workflow actor 不可见。
+    expect(main.has(SEND_IMAGE_TOOL_NAME)).toBe(true);
 
     const child = createToolRegistry();
     registerBuiltInTools(child, {
@@ -174,6 +181,7 @@ describe("resolveRuntimeDisallowedTools", () => {
     });
     expect(child.has(LIST_WORKFLOW_RUNS_TOOL_NAME)).toBe(false);
     expect(child.has(GET_WORKFLOW_RUN_TOOL_NAME)).toBe(false);
+    expect(child.has(SEND_IMAGE_TOOL_NAME)).toBe(false);
     // ListSavedWorkflows 读的是定义清单，不经 run 端口，子 runtime 照常保留。
     expect(child.has(LIST_SAVED_WORKFLOWS_TOOL_NAME)).toBe(true);
   });

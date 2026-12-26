@@ -1,5 +1,10 @@
 import { z } from "zod";
 import { PersistedToolSearchContentSchema } from "./tool-search.js";
+import {
+  SEND_IMAGE_MIME_TYPE_PATTERN,
+  SENT_IMAGE_DISPLAY_MAX_ALT_CHARS,
+  SENT_IMAGE_DISPLAY_MAX_REF_CHARS,
+} from "./send-image.js";
 import { OFFICIAL_MCP_TOOL_ERROR_CODES } from "@zcode/shared";
 import {
   MCP_APPS_RESOURCE_URI_MAX_CHARS,
@@ -205,6 +210,22 @@ export const nodeReplImageToolResultDisplayPayloadSchema = z
   .strict();
 
 /**
+ * SendImage 工具卡载荷：只带 session artifact 引用与元数据，不内嵌 base64。
+ * 与 `@zcode/shared` v3 / v4 的 sent_image schema 严格镜像（两侧都是 strict，
+ * 少一个字段会让整块 display 被剥掉，见 21-send-image.md D6）。
+ */
+export const sentImageToolResultDisplayPayloadSchema = z
+  .object({
+    kind: z.literal("sent_image"),
+    ref: z.string().min(1).max(SENT_IMAGE_DISPLAY_MAX_REF_CHARS),
+    alt: z.string().max(SENT_IMAGE_DISPLAY_MAX_ALT_CHARS).optional(),
+    mimeType: z.string().regex(SEND_IMAGE_MIME_TYPE_PATTERN),
+    width: z.number().int().positive().optional(),
+    height: z.number().int().positive().optional(),
+  })
+  .strict();
+
+/**
  * 插件 UI 元数据。
  * 按 `@zcode/shared/mcp-apps` 的同一常量手写一份（历史原因：contracts 曾使用 zod 3，不能复用 shared 的
  * zod 4 schema 对象；两边现在是同一个 zod 4，改为直接复用留作后续）；字段集合与 `mcpToolDisplayUiSchema`
@@ -358,6 +379,7 @@ export const toolResultDisplayPayloadSchema = z.discriminatedUnion("kind", [
   respondToCoordinatorToolResultDisplayPayloadSchema,
   cuaToolResultDisplayPayloadSchema,
   nodeReplImageToolResultDisplayPayloadSchema,
+  sentImageToolResultDisplayPayloadSchema,
   mcpToolResultDisplayPayloadSchema,
   createWorkflowToolResultDisplayPayloadSchema,
   getWorkflowRunToolResultDisplayPayloadSchema,
@@ -390,6 +412,9 @@ export type CuaTargetAppDisplay = z.infer<typeof cuaTargetAppDisplaySchema>;
 export type CuaRequestAccessStatusDisplay = z.infer<typeof cuaRequestAccessStatusDisplaySchema>;
 export type NodeReplImageToolResultDisplayPayload = z.infer<
   typeof nodeReplImageToolResultDisplayPayloadSchema
+>;
+export type SentImageToolResultDisplayPayload = z.infer<
+  typeof sentImageToolResultDisplayPayloadSchema
 >;
 export type McpToolResultDisplayPayload = z.infer<typeof mcpToolResultDisplayPayloadSchema>;
 export type CreateWorkflowToolResultDisplayPayload = z.infer<

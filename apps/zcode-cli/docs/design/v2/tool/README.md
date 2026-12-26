@@ -24,6 +24,7 @@
 14. [EnterPlanMode / ExitPlanMode](16-plan-mode.md)
 15. [ToolSearch](19-tool-search.md)
 16. [node_repl 调用账本：结果里的可信事实](20-node-repl-call-ledger.md)
+17. [SendImage](21-send-image.md)
 
 ## 公共 tool 形态
 
@@ -195,6 +196,7 @@ L3 已经补齐两个运行时闭环：
 | ExitPlanMode | `ExitPlanMode` | 主智能体 | 提交计划、请求用户同意并退出 plan mode | 否 | 否 | 100000 chars |
 | TodoRead | `TodoRead` | 主智能体 | session todo 状态读取 | 是 | 是 | 100000 chars |
 | TodoWrite | `TodoWrite` | 主智能体 | session todo 状态替换 | 是，session-only | 否 | 100000 chars |
+| SendImage | `SendImage` | 主智能体 | 读取图片文件并写 session artifact，消息流内展示 | 否（只读工作区、只写 session artifact） | 是 | 小结果，图片走 artifact |
 
 ## ZCode 的实现取向
 

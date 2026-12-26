@@ -59,6 +59,8 @@ function ToolCallBlockComponent({
   animateDiffCountOnMount = false,
   agentSummaryAction,
   authoritativeAgentType,
+  sessionId,
+  readAttachment,
 }: {
   toolCallNode: TaskChatToolCallTreeNode;
   depth?: number;
@@ -99,6 +101,9 @@ function ToolCallBlockComponent({
   animateDiffCountOnMount?: boolean;
   agentSummaryAction?: ToolCallBlockRenderContext["agentSummaryAction"];
   authoritativeAgentType?: ToolCallBlockRenderContext["authoritativeAgentType"];
+  /** 当前会话 id 与附件读取入口；SendImage 工具卡据此按 artifact ref 读取图片。 */
+  sessionId?: ToolCallBlockRenderContext["sessionId"];
+  readAttachment?: ToolCallBlockRenderContext["readAttachment"];
 }) {
   const presentationCapabilities = useToolPresentationHostCapabilities(workspacePath);
   const inheritedPluginUi = PluginUi.usePluginUiToolBinding(toolCallNode.toolCall.toolId);
@@ -177,6 +182,8 @@ function ToolCallBlockComponent({
               showTodoToolCalls={showTodoToolCalls}
               disableSummaryContentAnimation={disableSummaryContentAnimation}
               animateDiffCountOnMount={animateDiffCountOnMount}
+              sessionId={sessionId}
+              readAttachment={readAttachment}
             />
           ))}
         </div>
@@ -196,6 +203,8 @@ function ToolCallBlockComponent({
       codePreviewSettings,
       toolPreviewCodeViewer,
       workspacePath,
+      readAttachment,
+      sessionId,
     ],
   );
 
@@ -239,6 +248,8 @@ function ToolCallBlockComponent({
       workflowRun,
       workflowDraft,
       onLoadFullToolCallFields,
+      sessionId,
+      readAttachment,
     }),
     [
       isOfficeMode,
@@ -264,6 +275,8 @@ function ToolCallBlockComponent({
       onOpenWorkflowArtifact,
       onOpenFileLink,
       rawFileSummaries,
+      readAttachment,
+      sessionId,
       showIcon,
       showTodoToolCalls,
       sourceLabel,

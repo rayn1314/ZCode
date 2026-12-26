@@ -230,6 +230,17 @@ export interface ToolCallBlockRenderContext {
   viewerSource: CodeViewerSource | null;
   rawFileSummaries: RawToolCallFileSummary[];
   isRunning: boolean;
+  /**
+   * 当前会话 id 与附件读取入口：SendImage 工具卡按 artifact ref 读图并展示缩略图。
+   * 公开分享页 / 只读分享不提供，此时卡片降级为不可预览占位。
+   */
+  sessionId?: string | null;
+  readAttachment?: (params: {
+    sessionId: string;
+    ref: string;
+    mediaType?: string;
+    signal?: AbortSignal;
+  }) => Promise<{ bytes: Uint8Array; mediaType: string } | { url: string; mediaType: string }>;
   /** 权限预览尚未执行，不展示任何输出或空输出占位。 */
   isPermissionPreview?: boolean;
   statusLabel: string;

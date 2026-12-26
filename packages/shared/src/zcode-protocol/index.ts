@@ -228,6 +228,18 @@ export const zcodeNodeReplImageToolResultDisplaySchema = z
   })
   .strict();
 
+// SendImage 工具卡 display：只引用 session artifact，不携带图片字节；与 v4 和 contracts 严格镜像。
+export const zcodeSentImageToolResultDisplaySchema = z
+  .object({
+    kind: z.literal("sent_image"),
+    ref: z.string().min(1).max(512),
+    alt: z.string().max(200).optional(),
+    mimeType: z.string().regex(/^image\/[a-z0-9.+-]+$/iu),
+    width: z.number().int().positive().optional(),
+    height: z.number().int().positive().optional(),
+  })
+  .strict();
+
 // 同理：CreateWorkflow 的类型检查诊断也是 display 通道，必须在协议边界限长，
 // 避免大量诊断把 continuous/replayable 消息扩成无界载荷。
 // causalityGraph 在工具输出边界已限长，这里镜像同一组上界（与 v4 rows 保持一致）。
@@ -414,6 +426,7 @@ const zcodeToolResultObjectSchema = jsonObjectSchema.superRefine((result, contex
   const kind = (display as Record<string, unknown>).kind;
   const schemaByKind: Record<string, z.ZodTypeAny> = {
     node_repl_images: zcodeNodeReplImageToolResultDisplaySchema,
+    sent_image: zcodeSentImageToolResultDisplaySchema,
     create_workflow: zcodeCreateWorkflowToolResultDisplaySchema,
     bash_output: bashOutputDisplaySchema,
   };

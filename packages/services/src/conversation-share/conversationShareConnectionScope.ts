@@ -14,6 +14,7 @@ type ConversationShareAgentService = Pick<
   | "conversationFileChangesV4"
   | "conversationAttachmentReadV4"
   | "conversationAttachmentStatV4"
+  | "attachmentReadV4"
 >;
 
 type ConnectionScopableConversationShareService = IConversationShareService & {
@@ -85,6 +86,8 @@ export function scopeConversationShareServiceForAttachment(
             agentService.conversationAttachmentStatV4(
               withTrustedZCodeAgentV4Connection(params, downstream),
             ),
+          attachmentReadV4: (params) =>
+            agentService.attachmentReadV4(withTrustedZCodeAgentV4Connection(params, downstream)),
         };
         return service[conversationShareConnectionScopeFactory](scopedAgent);
       };

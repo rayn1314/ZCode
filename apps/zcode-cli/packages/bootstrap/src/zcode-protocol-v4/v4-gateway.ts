@@ -2893,6 +2893,24 @@ export class ConversationV4Gateway {
         }
       }
       if (
+        row.kind === "toolCall" &&
+        row.display?.kind === "sent_image" &&
+        row.display.ref === ref &&
+        artifactRefBelongsToSession(ref, sessionId)
+      ) {
+        // SendImage 工具卡与 assistant Markdown 同权：只有当前 session 的权威投影里
+        // 出现 display.ref === ref，且 URI authority 精确匹配当前 sessionId 才放行。
+        // 跨 session 或未出现在投影里的 ref 继续拒绝，renderer 不能自报任意 artifact。
+        return {
+          attachment: {
+            ref,
+            fileName: "sent-image",
+            mime: "image/*",
+            bytes: 0,
+          },
+        };
+      }
+      if (
         row.kind === "assistantText" &&
         artifactRefBelongsToSession(ref, sessionId) &&
         extractMarkdownArtifactImageRefs(row.text).includes(ref)

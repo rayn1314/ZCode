@@ -55,6 +55,7 @@ import {
 import {
   isOfficePreviewPayload,
   isRemoteWorkspaceIdentity,
+  isTextLikeMimeType,
   isTextLikePreviewPayload,
 } from "@zcode/shared";
 import {
@@ -1597,7 +1598,35 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
             uri: ref,
             trace: traceContext,
           });
-          return decodePromptAttachmentDataUrl(artifact.content, mediaType, input.maxBytes);
+          // 修复原因：SendImage 等工具把图片以裸字节（binary artifact）写入 session artifact，
+          // 没有 data URL 文本外壳；原实现只按 data URL 解码，必然报 previewArtifactInvalid。
+          // 文本类 artifact 仍走原解码路径（行为与错误码不变），非文本类回退二进制读回。
+          if (isTextLikeMimeType(artifact.contentType)) {
+            return decodePromptAttachmentDataUrl(artifact.content, mediaType, input.maxBytes);
+          }
+          if (!artifactStore.readToolResultBinaryArtifact) {
+            throw new Error("fault.attachment.previewArtifactInvalid");
+          }
+          const binary = await artifactStore.readToolResultBinaryArtifact({
+            uri: ref,
+            trace: traceContext,
+          });
+          const resultMime =
+            binary.contentType.split(";", 1)[0]?.trim().toLowerCase() || mediaType;
+          // 回退读取同样走媒体类型白名单与 maxBytes 上限，避免把任意二进制 artifact 当预览资源返回。
+          if (
+            !resultMime.startsWith("image/") &&
+            !resultMime.startsWith("video/") &&
+            resultMime !== "application/pdf" &&
+            !isTextLikePreviewPayload(resultMime, mediaType) &&
+            !isOfficePreviewPayload(resultMime, mediaType)
+          ) {
+            throw new Error("fault.attachment.previewNotMedia");
+          }
+          if (binary.bytes.byteLength > input.maxBytes) {
+            throw new Error("fault.attachment.previewTooLarge");
+          }
+          return { bytes: binary.bytes, mediaType: resultMime };
         }
         const read = await fileSystemPort.readBinaryFile({
           path: ref,

@@ -63,6 +63,7 @@ import {
 } from "./plan-mode.js";
 import { askUserQuestionToolEntry } from "./ask-user-question.js";
 import { sendMessageToolEntry } from "./send-message.js";
+import { sendImageToolEntry } from "./send-image.js";
 import { listAgentsToolEntry } from "./list-agents.js";
 import { respondToCoordinatorToolEntry } from "./respond-to-coordinator.js";
 import { createSubmitResultToolEntry, submitResultToolEntry } from "./submit-result.js";
@@ -119,6 +120,7 @@ export const builtInTools: ToolEntry[] = [
   exitPlanModeToolEntry,
   askUserQuestionToolEntry,
   sendMessageToolEntry,
+  sendImageToolEntry,
   // 子代理协作面：列出本会话派出的子代理。注册门与 Agent 同款（includeAgent），
   // 所以子代理运行时（subagents.enabled=false，无 subagentPort）拿不到它。
   listAgentsToolEntry,

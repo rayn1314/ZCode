@@ -1,4 +1,5 @@
 import {
+  sentImageDisplaySchema,
   toolCallEvalWorkflowSnippetDisplaySchema,
   toolCallGetWorkflowRunDisplaySchema,
   toolCallListAgentsDisplaySchema,
@@ -13,6 +14,7 @@ import {
   type ToolCallListWorkflowRunsDisplay,
   type ToolCallResumeWorkflowRunDisplay,
   type ToolCallSavedWorkflowListDisplay,
+  type ToolCallSentImageDisplay,
 } from "@zcode/shared/zcode-protocol-v4";
 
 export interface LocalAgentMessageToolResultDisplay {
@@ -75,6 +77,7 @@ export type ToolResultDisplay =
   | TaskOutputToolResultDisplay
   | RespondToCoordinatorToolResultDisplay
   | CuaToolResultDisplay
+  | ToolCallSentImageDisplay
   | ToolCallGetWorkflowRunDisplay
   | ToolCallListWorkflowRunsDisplay
   | ToolCallEvalWorkflowSnippetDisplay
@@ -213,6 +216,12 @@ function parseDisplay(value: unknown): ToolResultDisplay | undefined {
       kind: "respond_to_coordinator",
       status: value.status,
     };
+  }
+
+  if (value.kind === "sent_image") {
+    // 与协议侧 shared v4 strict schema 同源，避免 UI 侧手写字段校验漂移。
+    const parsed = sentImageDisplaySchema.safeParse(value);
+    return parsed.success ? parsed.data : undefined;
   }
 
   if (value.kind === "cua") {

@@ -9,6 +9,8 @@ import {
   ZCODE_MCP_NODE_REPL_CUA_APP_META_KEY,
   SEND_MESSAGE_TOOL_NAME,
   SendMessageOutputSchema,
+  SEND_IMAGE_TOOL_NAME,
+  SendImageOutputSchema,
   TASK_OUTPUT_DISPLAY_MAX_OUTPUT_CHARS,
   TASK_OUTPUT_DISPLAY_MAX_STATUS_CHARS,
   TASK_OUTPUT_TOOL_NAME,
@@ -206,6 +208,20 @@ export function createToolResultDisplay(
   if (options?.mcp) {
     // 结果级构造：官方 MCP 的不可用标识只能从本次结果里读，因此把 output 一起传进去。
     return createMcpToolDisplay(options.mcp, output);
+  }
+
+  if (toolName === SEND_IMAGE_TOOL_NAME) {
+    const parsed = SendImageOutputSchema.safeParse(output);
+    if (!parsed.success) return undefined;
+    // display 只带 session artifact 引用与元数据，不内嵌图片字节；字节的唯一 owner 是 artifact store。
+    return {
+      kind: "sent_image",
+      ref: parsed.data.artifactUri,
+      ...(parsed.data.alt !== undefined ? { alt: parsed.data.alt } : {}),
+      mimeType: parsed.data.mimeType,
+      ...(parsed.data.width !== undefined ? { width: parsed.data.width } : {}),
+      ...(parsed.data.height !== undefined ? { height: parsed.data.height } : {}),
+    };
   }
 
   if (toolName === SEND_MESSAGE_TOOL_NAME) {

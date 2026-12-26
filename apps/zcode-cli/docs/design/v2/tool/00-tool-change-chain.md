@@ -48,6 +48,16 @@ Agent 卡片的“执行失败”hover 仍只显示原文；只影响新产生�
   `PostToolUseFailure:<ToolName> hook additional context:`。tool_result 字节、`is_error`、`ToolCallResult` 事件和 UI 不变
   （hooks.md「失败的定义」）。
 
+## SendImage：AI 向消息流发送图片（2026-12-24）
+
+新增内置工具 `SendImage`（非 deferred，主会话工具面）：输入工作区 / 运行时图片路径与可选 `alt`，经 `FileSystemPort` 读取、magic bytes 校验、`ImageProcessorPort` 压到长边 ≤2000px 后，由 `writeToolResultBinaryArtifact` 落 session artifact（`zcode-artifact://<sessionId>/<artifactId>`）；返回固定 Markdown 片段供模型放进最终回复，工具卡走新 display kind `sent_image`（只带 `ref`，不内嵌 base64）。
+
+- 链路：contracts（工具 schema + `sent_image` display）→ core handler / registry / provider-visible-order / result-display → shared v3+v4 display schema 镜像 → bootstrap `readPromptAttachment` 支持 binary artifact 回退、`v4-gateway` `resolveReadableMediaAttachment` 增加 `toolCall display.ref === ref` 且本 session 的授权分支 → UI `SendImageToolCallBlock` → conversation-share 物化 / 降级。
+- 权限与副作用：`sideEffectScope: "session"`、`readOnly: false`、`needsApproval: false`、`allowedInPlanMode: true`；路径匹配复用 Read 语义；不修改工作区文件。
+- 模型可见文本、tools 段与系统提示：新增一个工具，tools 段缓存升级后失效一次；不改系统提示词。
+- 回归：core `send-image-tool.test.ts`（契约、alt 清洗、magic bytes / 超限 / 压缩失败 / 缺端口、`sent_image` display）、`tool-contracts.test.ts` 与 `runtime-tool-allowlist.test.ts`（provider 排序名单、子 runtime 不注册）。
+- 规则与验收场景见 [21-send-image.md](21-send-image.md)。
+
 ## 前台 Memory 写入移除路径豁免（2026-12-01）
 
 只改前台工具权限判定链路，工具 schema、描述、事件类型/字段、持久化与 UI/V4 投影不变。

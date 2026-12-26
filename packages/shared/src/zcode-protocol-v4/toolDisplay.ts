@@ -18,6 +18,21 @@ import {
   toolCallResumeWorkflowRunDisplaySchema,
 } from "./workflow-observation-display.js";
 
+// SendImage 工具卡 display：只引用 session artifact，不携带图片字节。
+// 两侧（contracts / v3 / v4）都是 strict，字段集合必须逐项同步（21-send-image.md D6）。
+export const sentImageDisplaySchema = z
+  .object({
+    kind: z.literal("sent_image"),
+    ref: z.string().min(1).max(512),
+    alt: z.string().max(200).optional(),
+    mimeType: z.string().regex(/^image\/[a-z0-9.+-]+$/iu),
+    width: z.number().int().positive().optional(),
+    height: z.number().int().positive().optional(),
+  })
+  .strict();
+
+export type ToolCallSentImageDisplay = z.infer<typeof sentImageDisplaySchema>;
+
 // toolCall 终态 output 的结构化展示模型（port 自 feat；CUA 工具靠 kind:"cua" 分支把
 // errorCode/suggestedAction/media(screenshot) 等结构化内容带到 renderer）。consume-main 之前
 // 缺这个 union + toolOutputSchema.display 字段——协议层 zod 校验会把 agent 下发的 display 整个
@@ -144,6 +159,9 @@ export const toolResultDisplaySchema = z.discriminatedUnion("kind", [
     // 插件 UI 元数据；与 CLI contracts 的 mcpToolResultDisplayPayloadSchema 同源复用，见 mcp-apps/schemas.ts。
     ui: mcpToolDisplayUiSchema.optional(),
   }),
+  // SendImage 工具卡：只带 session artifact 引用与元数据，不内嵌 base64；
+  // 与 CLI contracts 的 sentImageToolResultDisplayPayloadSchema 严格镜像。
+  sentImageDisplaySchema,
   // buildToolOutput 把 CLI 侧 ToolResultDisplayPayload 原样塞进 toolOutput.display，
   // 而这条 union 是 strict 的——create_workflow 不在成员里，CreateWorkflow 的 display 会被整段
   // 拒掉/剥掉，工具卡退化成纯文本。两侧成员表必须同步（同 contracts 的
@@ -289,6 +307,7 @@ const toolCallMcpDisplaySchema = z
 
 export const toolCallDisplaySchema = z.discriminatedUnion("kind", [
   toolCallNodeReplImageDisplaySchema,
+  sentImageDisplaySchema,
   toolCallTaskOutputDisplaySchema,
   toolCallRespondToCoordinatorDisplaySchema,
   toolCallMcpDisplaySchema,

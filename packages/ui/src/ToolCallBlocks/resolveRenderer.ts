@@ -43,6 +43,7 @@ import { RespondToCoordinatorToolCallBlock } from "@/ToolCallBlocks/renderers/re
 import { WebFetchToolCallBlock } from "@/ToolCallBlocks/renderers/web-fetch.js";
 import { SearchToolCallBlock, ToolSearchToolCallBlock } from "@/ToolCallBlocks/renderers/search.js";
 import { SendMessageToolCallBlock } from "@/ToolCallBlocks/renderers/send-message.js";
+import { SendImageToolCallBlock } from "@/ToolCallBlocks/renderers/send-image.js";
 import { SkillToolCallBlock } from "@/ToolCallBlocks/renderers/skill.js";
 import { SubmitResultToolCallBlock } from "@/ToolCallBlocks/renderers/submit-result.js";
 import { SwitchModeToolCallBlock } from "@/ToolCallBlocks/renderers/switch-mode.js";
@@ -66,6 +67,9 @@ export function resolveToolCallRenderer(context: ToolCallBlockRenderContext) {
   // 按工具名精确匹配，不依赖 tool identity / isSessionToolName：ListAgents 还没进 identity 表，
   // 且并行改动可能调整该表；按名认领能确保它永远不走兜底 JSON 卡。
   if (toolName === "ListAgents") return ListAgentsToolCallBlock;
+  // SendImage 按名精确分流：identity 表里没有它（会掉进 raw JSON 兜底卡），且工具卡需要
+  // 按 sent_image display 的 artifact ref 读图并展示缩略图 / 预览。
+  if (toolName === "SendImage") return SendImageToolCallBlock;
   if (isSessionToolName(toolName)) return SessionToolCallBlock;
   // 参数生成和中途停止尚未经过执行归一化，必须让 Local 名称也复用同一卡片与文案。
   if (toolName === "ToolSearch" || toolName === "LocalToolSearch") {

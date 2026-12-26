@@ -19,6 +19,7 @@ const SORTED_PROVIDER_TOOL_NAMES = new Set([
   "NotebookEdit",
   "Read",
   "ScheduleWakeup",
+  "SendImage",
   "SendMessage",
   "Skill",
   "TaskCreate",

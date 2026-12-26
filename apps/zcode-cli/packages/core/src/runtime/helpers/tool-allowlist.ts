@@ -8,6 +8,7 @@ import {
   RESPOND_TO_COORDINATOR_TOOL_NAME,
   RESUME_WORKFLOW_RUN_TOOL_NAME,
   SAVE_WORKFLOW_TOOL_NAME,
+  SEND_IMAGE_TOOL_NAME,
   TASK_OUTPUT_TOOL_NAME,
   type SessionTaskType,
 } from "@zcode/contracts";
@@ -103,12 +104,15 @@ export function sessionTaskTypeHasTaskOutput(taskType: SessionTaskType | undefin
  * （`workflow-facade.ts` 与 `script-workflow-child-runtime.ts`），两份名单必然漂移。
  */
 export function resolveRuntimeDisallowedTools(config: AgentRuntimeConfig): readonly string[] {
+  const isChildRuntimeTaskType =
+    config.taskType !== undefined && CHILD_TASK_TYPES_WITHOUT_RUN_PORT.has(config.taskType);
   const structural = [
     ...(config.taskType === "workflow_child" ? WORKFLOW_CHILD_DISALLOWED_TOOLS : []),
     ...(sessionTaskTypeHasTaskOutput(config.taskType) ? [] : [TASK_OUTPUT_TOOL_NAME]),
-    ...(config.taskType !== undefined && CHILD_TASK_TYPES_WITHOUT_RUN_PORT.has(config.taskType)
-      ? RUN_INTROSPECTION_TOOLS
-      : []),
+    // SendImage 只属于主会话：子代理 / workflow actor 把图片发进消息流会绕过父会话的呈现
+    // 节奏，且它们的 transcript 只在子会话里，工具卡对用户不可见。按 taskType 结构性禁用，
+    // 与 run 内省工具同源，两个注册入口共用同一规则。
+    ...(isChildRuntimeTaskType ? [...RUN_INTROSPECTION_TOOLS, SEND_IMAGE_TOOL_NAME] : []),
   ];
   const disallowed = new Set(config.toolDisallowlist ?? []);
   for (const toolName of structural) disallowed.add(toolName);
