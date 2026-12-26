@@ -58,14 +58,15 @@ CLI 主线程 collectInputAttachments（轮首 / 完整工具批次后 / 纯文�
 | 旧版 desktop-attached stdio 远端                                           | `{ language: null }`     | 同上                                                                                                   |
 
 依赖注入：只有 Desktop Host 给 `createLocalServices` 注入 `resolveReplyLanguage`，`zcodeAgentService` 用它应答。
-没有注入的 Host 一律回答 `null`，不读 `setting.json`。
+没有注入的 Host 一律回答 `null`，不读 `setting.json`。思考语言同理：Desktop Host 注入
+`resolveReasoningThinkInReplyLanguage` 时才回答 `reasoningLanguage`，其余 Host 省略该字段。
 
 ## 协议
 
 `session/readReplyLanguage`（`packages/shared/src/zcode-protocol/index.ts`）：
 
 - Params：`{ sessionId }`，`.strict()`。`sessionId` 只用于 trace 与日志。
-- Result：`{ language: string | null }`，`.strict()`。字符串去掉首尾空格后非空，最多 256 个字符。`null` 表示没有设置。
+- Result：`{ language: string | null; reasoningLanguage?: string | null }`，`.strict()`。字符串去掉首尾空格后非空，最多 256 个字符。`null` 表示没有设置；`reasoningLanguage` 见下一节，旧 Host 可以整段省略。
 - 超时：`ZCODE_REPLY_LANGUAGE_REQUEST_TIMEOUT_MS = 2_000`。
 - Host 在 workspace 路由守卫之前处理它：值是 Host 级的，不按 workspace 路由；放在守卫之后，服务多个 workspace 的 CLI 会被误拒。
 
@@ -92,6 +93,26 @@ Maintain full orthographic correctness for <Language>, including all required di
 - 标题不向 Host 读取，只看历史，所以依赖调度时机：协议路径的 `shouldRefreshBeforeModelRequest()` 恒为 `true`，首轮的会话标题推迟到首轮结束后生成，这时首轮公告已在历史里。`/goal` 首轮的标题不推迟，会与首次收集同时进行，可能按原规则生成。
 - TUI 与 headless 没有 Host，不注入拉取端口，不发公告；TUI 的 `/language`（`/locale` 的别名）不变。
 
+## 思考语言（`reasoning_language`）
+
+设置 › 行为与工具 › 让模型用回复语言思考（默认关，规格 [reasoning-translation.md](../../packages/ui/spec/reasoning-translation.md) §6）。
+
+- 同一个反向请求顺带返回：Host 用回复语言与开关合成 `reasoningLanguage`——开关开且回复语言非空时等于 `language`，否则为 `null`；没有注入开关的 Host（远端、Web）省略该字段。
+- 独立来源与独立正文，不复用 `language` 的 body：那条正文会被标题反解，塞进思考指令会破坏反解与清除判定。
+
+```text
+# Reasoning language
+Think in <Language> as well, so the user can follow your thinking.
+Keep code identifiers and technical terms in their original form.
+```
+
+- 转义规则与 `language` 相同；只对 `main_turn`，与 `language` 同一次收集、排在它之后。
+- 与历史中最近一条 `reasoning_language` 公告不同才追加；`null` 且最近一条是思考语言时追加一次清除公告 `The reasoning language preference was cleared. Think in whatever language is most effective.`。
+- 字段缺席（旧 Host、远端、Web）＝"未读到"：既不发公告也不发清除公告，避免把"不支持"误判成"已关闭"。
+- 不参与标题反解，compaction 不重述这一条（保留段丢了的话，下一次收集按历史重新公告）。
+- 开关的实时值由 Main 持有并推送给各窗口 Host（`init-local` / `reply-language-changed`）：renderer 只写自己窗口 Host 的 `setting.json`，不推的话其他窗口读不到新值。
+- 模型是否照做不可控：部分 provider 忽略，不暴露思考的模型无效果，正常会多占少量 prompt token。
+
 ## 失败与兼容
 
 - 拉取失败（超时、取消、断连、`-32601`、结果校验失败）只跳过本次公告，不影响本轮执行；下一次收集重新拉取。不缓存失败结果。
@@ -106,6 +127,6 @@ Maintain full orthographic correctness for <Language>, including all required di
 
 ## 验证
 
-- CLI：`apps/zcode-cli/packages/core/tests/runtime-context-announcements.test.ts`（首次公告、不重复、工具批次后重读、失败跳过、`null` 清除、subagent 不读、顺序、转义、反解往返、compaction 重述与清除不重述、标题规则）；`apps/zcode-cli/packages/bootstrap/tests/reply-language-reader.test.ts`（请求参数与超时、`null` 映射、错误原样抛给 core）。
+- CLI：`apps/zcode-cli/packages/core/tests/runtime-context-announcements.test.ts`（首次公告、不重复、工具批次后重读、失败跳过、`null` 清除、subagent 不读、顺序、转义、反解往返、compaction 重述与清除不重述、标题规则；思考语言：公告/清除/字段缺席/转义且不影响标题/compaction 不重述）；`apps/zcode-cli/packages/bootstrap/tests/reply-language-reader.test.ts`（请求参数与超时、`null` 映射、思考语言原样映射、错误原样抛给 core）。
 - E2E：`packages/desktop/test/e2e/conversation-session/context/conversation-session-reply-language.test.ts`（RL01–RL09，non-MCS 与 MCS 两种投影各一遍），设置入口见 `packages/desktop/test/e2e/settings/agent/settings-agent-behavior-reply-language.test.ts`（SAB04）；两者已转正。RL 在 `conversation-session/**` 下，随 CI 的 conversation-session 清单运行；SAB04 不在 CI 清单里；两者都没有做 Docker 准入。已转正的 `settings/agent/settings-agent-behavior.test.ts`（SAB01/SAB03）同步覆盖这一行的分类清单与布局。
 - Web 远控：浏览器验收，确认显示本机提示（深浅主题）。

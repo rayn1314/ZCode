@@ -9467,6 +9467,11 @@ const trTR: Record<string, string> = {
   "settings.reasoningTranslationConfigClear": "Temizle",
   "settings.reasoningTranslationConfigSaveError": "Çeviri hizmeti kimlik bilgileri kaydedilemedi",
   "settings.reasoningTranslationSaveError": "Çeviri ayarları kaydedilemedi",
+  "settings.reasoningThinkInReplyLanguage": "Yanıt dilinde düşün",
+  "settings.reasoningThinkInReplyLanguageDescription":
+    "Modelden de yanıt dilinizde düşünmesini ister; böylece akıl yürütmesini izleyebilirsiniz. Uyup uymaması modele bağlıdır (bazı sağlayıcılar yok sayar) ve biraz daha fazla bağlam kullanır.",
+  "settings.reasoningThinkInReplyLanguageNotice":
+    "Bir sonraki istekten itibaren geçerli olur. Önce yukarıda yanıt dili belirleyin.",
   "chat.reasoning.translationProgress": "Çevriliyor {done}/{total}",
   "chat.reasoning.translationFailed": "Çeviri başarısız",
   "chat.reasoning.translationProviderNotConfigured": "Çeviri hizmeti yapılandırılmadı",

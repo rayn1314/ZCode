@@ -1202,6 +1202,11 @@ interface CreateZCodeAgentServiceBaseOptions extends Omit<
    * 只有 Desktop Host 注入（值由 Main 持有并推送）；未注入的 Host（远端、Web）回答 null。
    */
   resolveReplyLanguage?: () => string | null;
+  /**
+   * 「让模型用回复语言思考」开关（同步、只读内存），与回复语言一起应答同一个反向请求。
+   * 只有 Desktop Host 注入；未注入的 Host 不回答 reasoningLanguage，CLI 跳过思考语言公告。
+   */
+  resolveReasoningThinkInReplyLanguage?: () => boolean;
   sessionRuntimePreferencesAuthority?: "local" | "external";
   prepareProjectExecution?: (
     projectId: string,
@@ -3182,8 +3187,17 @@ export function createZCodeAgentService(
             return;
           }
           // 注入的值已在 Host 收消息时按 replyLanguageSchema 校验，这里不再重复。
+          const language = options?.resolveReplyLanguage?.() ?? null;
+          const thinkInReplyLanguage = options?.resolveReasoningThinkInReplyLanguage;
           void client
-            .respond(request.id, { language: options?.resolveReplyLanguage?.() ?? null })
+            .respond(request.id, {
+              language,
+              // 开关关或回复语言为空都回答 null（CLI 追加一次清除公告）；没有注入的 Host 省略该字段，
+              // CLI 当作"未读到"跳过，不会把"不支持"误判成"已关闭"。
+              ...(thinkInReplyLanguage
+                ? { reasoningLanguage: thinkInReplyLanguage() ? language : null }
+                : {}),
+            })
             .catch(() => {});
           return;
         }

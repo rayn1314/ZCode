@@ -10378,6 +10378,11 @@ const enUS: Record<string, string> = {
   "settings.reasoningTranslationConfigClear": "Clear",
   "settings.reasoningTranslationConfigSaveError": "Failed to save translation credentials",
   "settings.reasoningTranslationSaveError": "Failed to save translation settings",
+  "settings.reasoningThinkInReplyLanguage": "Think in the reply language",
+  "settings.reasoningThinkInReplyLanguageDescription":
+    "Ask the model to also think in your reply language so you can follow its reasoning. Whether it complies depends on the model, some providers ignore it, and it uses a little more context.",
+  "settings.reasoningThinkInReplyLanguageNotice":
+    "Takes effect from the next request. Set a reply language above first.",
   "chat.reasoning.translationProgress": "Translating {done}/{total}",
   "chat.reasoning.translationFailed": "Translation failed",
   "chat.reasoning.translationProviderNotConfigured": "Translation service not configured",

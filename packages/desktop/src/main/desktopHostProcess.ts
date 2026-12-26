@@ -107,6 +107,8 @@ export interface HostInitMessage {
   remoteAssets?: RemoteAssetDirs;
   /** Main 持有的 Agent 回复语言（null 为未设置）；后续变化由 reply-language-changed 推送。 */
   replyLanguage: string | null;
+  /** Main 持有的「让模型用回复语言思考」开关；后续变化同 reply-language-changed 推送。 */
+  reasoningThinkInReplyLanguage: boolean;
   /** Main 解析后的 ZCode Built-in Provider Config 路径；Host/Services 不感知 Electron 安装布局。 */
   zcodeBuiltinProviderConfigFilePath: string;
   /** 构建固定目标，不包含安装状态；本机 Host 用共享纯函数解析记录地址。 */

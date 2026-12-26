@@ -1498,6 +1498,22 @@ export function SettingsPage({
     },
     [updateSharedSettings],
   );
+  // 对照选项只改下一轮请求的上下文；写进本机设置后由 Main 推给各窗口 Host，CLI 下次收集时读到。
+  const handleReasoningThinkInReplyLanguageChange = useCallback(
+    async (enabled: boolean) => {
+      await runSettingsActionAsync({
+        featureId: "settings.conversation",
+        action: "toggle_reasoning_think_in_reply_language",
+        trigger: "switch",
+        operation: () => updateSharedSettings({ reasoningThinkInReplyLanguage: enabled }),
+        completed: {
+          resultSource: "shared_settings",
+          stateAfter: enabled ? "enabled" : "disabled",
+        },
+      });
+    },
+    [updateSharedSettings],
+  );
   const handleZCodeInteractionBehaviorChange = useCallback(
     async (behavior: ZCodeInteractionBehavior) => {
       await runSettingsActionAsync({
@@ -2053,6 +2069,12 @@ export function SettingsPage({
                               }
                               webRemoteReadOnly={isWebRemoteControl}
                               replyLanguage={sharedSettings?.replyLanguage}
+                              reasoningThinkInReplyLanguage={
+                                sharedSettings?.reasoningThinkInReplyLanguage
+                              }
+                              onReasoningThinkInReplyLanguageChange={
+                                handleReasoningThinkInReplyLanguageChange
+                              }
                             />
                           ) : activeSection === "dataSync" ? (
                             isDesktop ? (

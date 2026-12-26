@@ -27,10 +27,13 @@ import {
   buildDateChangeReminderBody,
   buildLanguageReminderBody,
   buildOutputStyleInstructionsBody,
+  buildReasoningLanguageReminderBody,
   LANGUAGE_CLEARED_REMINDER,
   languageOfReminderBody,
   OUTPUT_STYLE_RESET_REMINDER,
+  REASONING_LANGUAGE_CLEARED_REMINDER,
 } from "../helpers/runtime-reminders.js";
+import type { ReplyLanguageSettings } from "../types.js";
 import { querySourceForTask } from "./turn-model-step-usage.js";
 import { commitTurnRequestEntries } from "./turn-output-token-continuation.js";
 import type { TurnRequestState } from "./turn-loop-state.js";
@@ -138,15 +141,15 @@ function announcesEnvironment(contextResult: ContextBuildResult | undefined): bo
 }
 
 /**
- * 回复语言只对主线程宣告，每次收集都向 Host 读当前设置（不推送、不缓存）。
- * null 是没有设置；undefined 是不读或读取失败，只跳过本次公告，不影响本轮。
+ * 回复语言与思考语言只对主线程宣告，每次收集都向 Host 读当前设置（不推送、不缓存）。
+ * 没有设置时 Host 回答 null；undefined 是不读，只跳过本次公告，不影响本轮。
  * 返回的 promise 不会 reject（docs/i18n/agent-reply-language.md）。
  */
 async function readCurrentReplyLanguage(
   runtime: AgentRuntimeInternal,
   traceContext: TraceContext,
   signal?: AbortSignal,
-): Promise<string | null | undefined> {
+): Promise<ReplyLanguageSettings | undefined> {
   const read = runtime.readReplyLanguage;
   if (!read || querySourceForTask(runtime.config.taskType) !== "main_turn") return undefined;
   try {
@@ -176,8 +179,8 @@ export function buildRuntimeContextAnnouncements(
     environment: EnvironmentSnapshot | undefined;
     model: Model;
     outputStyle: OutputStylePromptConfig | undefined;
-    /** Host 的回复语言设置；null 是没有设置；缺省（不读、读取失败、context 组成预演）时不改变。 */
-    replyLanguage?: string | null;
+    /** Host 的回复语言设置；缺省（不读、读取失败、context 组成预演）时不改变任何公告。 */
+    replyLanguage?: ReplyLanguageSettings;
   },
 ): RuntimeAttachmentEntry[] {
   if (!announcesEnvironment(input.contextResult)) return [];
@@ -208,14 +211,30 @@ export function buildRuntimeContextAnnouncements(
     }
     // 回复语言同理：与最近一次宣告不同时再宣告；没有设置（null）时，若最近一次宣告的是
     // 某个语言，宣告一次清除。读取失败是暂时的，不当作清除，否则下次读到同一语言会再公告一次。
+    const reply = input.replyLanguage;
     const previousLanguage = last.get("language")?.content;
-    const language = input.replyLanguage
-      ? buildLanguageReminderBody(input.replyLanguage)
-      : input.replyLanguage === null && previousLanguage !== undefined
-        ? LANGUAGE_CLEARED_REMINDER
-        : undefined;
+    const language = !reply
+      ? undefined
+      : reply.language
+        ? buildLanguageReminderBody(reply.language)
+        : previousLanguage !== undefined
+          ? LANGUAGE_CLEARED_REMINDER
+          : undefined;
     if (language !== undefined && language !== previousLanguage) {
       attachments.push(systemReminderAttachmentEntry("language", language));
+    }
+    // 思考语言（packages/ui/spec/reasoning-translation.md §6）是独立来源：正文不参与标题反解，
+    // 清除判定也只看自己的历史。undefined 是 Host 没回答（旧 Host、远端、Web），跳过；
+    // null 是开关关或回复语言为空，最近一条是思考语言时宣告一次清除。compaction 不重述这一条。
+    const previousReasoningLanguage = last.get("reasoning_language")?.content;
+    const reasoningTarget = reply?.reasoningLanguage;
+    const reasoningLanguage = reasoningTarget
+      ? buildReasoningLanguageReminderBody(reasoningTarget)
+      : reasoningTarget === null && previousReasoningLanguage !== undefined
+        ? REASONING_LANGUAGE_CLEARED_REMINDER
+        : undefined;
+    if (reasoningLanguage !== undefined && reasoningLanguage !== previousReasoningLanguage) {
+      attachments.push(systemReminderAttachmentEntry("reasoning_language", reasoningLanguage));
     }
   }
   return attachments;

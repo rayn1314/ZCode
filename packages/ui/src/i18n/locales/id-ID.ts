@@ -9448,6 +9448,11 @@ const idID: Record<string, string> = {
   "settings.reasoningTranslationConfigClear": "Hapus",
   "settings.reasoningTranslationConfigSaveError": "Gagal menyimpan kredensial layanan terjemahan",
   "settings.reasoningTranslationSaveError": "Gagal menyimpan pengaturan terjemahan",
+  "settings.reasoningThinkInReplyLanguage": "Berpikir dalam bahasa balasan",
+  "settings.reasoningThinkInReplyLanguageDescription":
+    "Meminta model ikut berpikir dalam bahasa balasan Anda agar alur pemikirannya mudah diikuti. Kepatuhan tergantung model (sebagian penyedia mengabaikannya), dan konteks sedikit lebih banyak terpakai.",
+  "settings.reasoningThinkInReplyLanguageNotice":
+    "Berlaku mulai permintaan berikutnya. Atur dulu bahasa balasan di atas.",
   "chat.reasoning.translationProgress": "Menerjemahkan {done}/{total}",
   "chat.reasoning.translationFailed": "Terjemahan gagal",
   "chat.reasoning.translationProviderNotConfigured": "Layanan terjemahan belum diatur",

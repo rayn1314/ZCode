@@ -8929,6 +8929,11 @@ const koKR: Record<string, string> = {
   "settings.reasoningTranslationConfigClear": "지우기",
   "settings.reasoningTranslationConfigSaveError": "번역 서비스 자격 증명을 저장하지 못했습니다",
   "settings.reasoningTranslationSaveError": "번역 설정을 저장하지 못했습니다",
+  "settings.reasoningThinkInReplyLanguage": "답변 언어로 사고하기",
+  "settings.reasoningThinkInReplyLanguageDescription":
+    "모델이 같은 답변 언어로 사고하도록 컨텍스트에서 요청합니다. 사고 과정을 바로 읽을 수 있습니다. 따를지는 모델에 따라 다르며 일부 제공자는 무시하고, 컨텍스트를 조금 더 사용합니다.",
+  "settings.reasoningThinkInReplyLanguageNotice":
+    "다음 요청부터 적용됩니다. 먼저 위에서 답변 언어를 설정하세요.",
   "chat.reasoning.translationProgress": "번역 중 {done}/{total}",
   "chat.reasoning.translationFailed": "번역 실패",
   "chat.reasoning.translationProviderNotConfigured": "번역 서비스가 설정되지 않았습니다",

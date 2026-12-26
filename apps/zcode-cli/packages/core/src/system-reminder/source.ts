@@ -22,6 +22,7 @@ export const SYSTEM_REMINDER_PERSISTED_SOURCES = [
   "model",
   "output_style_instructions",
   "language",
+  "reasoning_language",
   "date",
   "skills_listing",
   "gen_ui_state",
@@ -119,6 +120,9 @@ const SYSTEM_REMINDER_DESCRIPTORS: Record<SystemReminderSource, DescriptorShape>
   ),
   // 回复语言：Host 的回复语言设置变化时宣告一次；compaction 后按最近一次重述（docs/i18n/agent-reply-language.md）。
   language: descriptor("current_turn", "resume_history", true, "sr.language"),
+  // 思考语言（「让模型用回复语言思考」）：与 language 同一次读取、同一次公告，但独立来源——
+  // 正文不参与标题反解，compaction 也不重述这一条（packages/ui/spec/reasoning-translation.md §6）。
+  reasoning_language: descriptor("current_turn", "resume_history", true, "sr.reasoning_language"),
   date: descriptor("current_turn", "resume_history", true, "sr.date"),
   agent_listing_delta: descriptor("current_turn", "resume_history", true, "sr.agent_listing_delta"),
   incoming_message: descriptor("mid_turn_event", "mid_turn_event", true, "sr.incoming_message"),

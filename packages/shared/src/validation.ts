@@ -745,6 +745,8 @@ export const hostInitLocalMessageSchema = z.object({
   locale: localeSchema.optional(),
   /** spawn 时刻 Main 持有的 Agent 回复语言（null 为未设置）；后续变化由 reply-language-changed 推送。 */
   replyLanguage: replyLanguageSchema.nullable().optional(),
+  /** spawn 时刻 Main 持有的「让模型用回复语言思考」开关；后续变化同 reply-language-changed 推送。 */
+  reasoningThinkInReplyLanguage: z.boolean().optional(),
   zcodeBuiltinProviderConfigFilePath: nonEmptyStringSchema,
   runtimeProcessEnvPatch: z
     .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string())
@@ -1176,10 +1178,16 @@ export const hostApplicationLocaleChangedMessageSchema = z
   })
   .strict();
 
+/**
+ * main → host：回复语言相关设置的实时值。
+ * 两个字段总是一起推送：回复语言与「让模型用回复语言思考」开关是同一份公告的输入，
+ * Host 应答 `session/readReplyLanguage` 时用它们合成 `reasoningLanguage`。
+ */
 export const hostReplyLanguageChangedMessageSchema = z
   .object({
     type: z.literal("reply-language-changed"),
     replyLanguage: replyLanguageSchema.nullable(),
+    reasoningThinkInReplyLanguage: z.boolean(),
   })
   .strict();
 

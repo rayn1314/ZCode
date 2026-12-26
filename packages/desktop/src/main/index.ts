@@ -427,6 +427,12 @@ let applicationLocaleResolved = bootstrapApplicationLocale !== undefined;
  * 启动时在 spawn 任何 Host 之前从 setting.json 读初值。
  */
 let currentReplyLanguage: string | null = null;
+/**
+ * 「让模型用回复语言思考」的实时值（packages/ui/spec/reasoning-translation.md §6）。
+ * 与回复语言是同一份公告的两个输入，走同一条通道：renderer 只写自己窗口 Host 的 setting.json，
+ * Main 负责推给所有窗口的 Host，否则其他窗口永远读到旧值。启动时同样先从 setting.json 读初值。
+ */
+let currentReasoningThinkInReplyLanguage = false;
 function resolveKnownApplicationLocale(): Locale | undefined {
   return applicationLocaleResolved ? currentApplicationLocale : undefined;
 }
@@ -1507,6 +1513,13 @@ function syncImmediateAppSettings(patch: ReturnType<typeof appSettingsPatchSchem
       }
     }
   }
+
+  if (typeof patch.reasoningThinkInReplyLanguage === "boolean") {
+    // 开关由 renderer host 写入 setting.json，Main 只负责把实时值推给所有窗口的 Host；
+    // 不推的话只有发起保存的那个窗口的 Host 能读到，其他窗口的会话继续按旧开关思考。
+    currentReasoningThinkInReplyLanguage = patch.reasoningThinkInReplyLanguage;
+    broadcastReplyLanguageSettings();
+  }
 }
 
 async function getAutoUpdatePreferences() {
@@ -1514,6 +1527,21 @@ async function getAutoUpdatePreferences() {
   return {
     autoDownloadAndInstallUpdates: settings.autoDownloadAndInstallUpdates ?? false,
   };
+}
+
+/**
+ * 把回复语言相关设置的实时值推给所有窗口的 Host。
+ * 两个字段是同一份公告的输入（回复语言 + 思考语言开关），所以总是一起推送：
+ * Host 收到后直接改内存，CLI 在下一次收集输入附件时反向读取。
+ */
+function broadcastReplyLanguageSettings() {
+  for (const child of windowHostProcessMap.values()) {
+    child.postMessage({
+      type: HostMessageTypes.ReplyLanguageChanged,
+      replyLanguage: currentReplyLanguage,
+      reasoningThinkInReplyLanguage: currentReasoningThinkInReplyLanguage,
+    });
+  }
 }
 
 /**
@@ -1525,9 +1553,7 @@ async function applyReplyLanguage(raw: string) {
   // 进程内调用不经 RPC，undefined 不会被吞掉：合并后该字段为空，setting.json 里删除。
   await mainSettingService.update({ replyLanguage: language ?? undefined });
   currentReplyLanguage = language;
-  for (const child of windowHostProcessMap.values()) {
-    child.postMessage({ type: HostMessageTypes.ReplyLanguageChanged, replyLanguage: language });
-  }
+  broadcastReplyLanguageSettings();
   for (const win of getApplicationWindowsExcludingCuaIndicator()) {
     if (!win.isDestroyed()) {
       win.webContents.send(PlatformChannels.SettingsChanged);
@@ -2506,6 +2532,7 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
     initialWindowSize: currentDesktopWindowSize,
     currentApplicationLocale: () => currentApplicationLocale,
     currentReplyLanguage: () => currentReplyLanguage,
+    currentReasoningThinkInReplyLanguage: () => currentReasoningThinkInReplyLanguage,
     resolveBrowserViewOwner: (webContentsId) =>
       browserGuestManager.getTabOwnerByWebContentsId(webContentsId) ?? undefined,
     persistWindowSize: async (state) => {
@@ -2687,6 +2714,7 @@ app.whenReady().then(async () => {
       applicationLocaleResolved = true;
     }
     currentReplyLanguage = bootstrapSettings.replyLanguage ?? null;
+    currentReasoningThinkInReplyLanguage = bootstrapSettings.reasoningThinkInReplyLanguage === true;
     // Linux 默认值归位迁移（spec：docs/desktop/linux-close-to-tray.md）：shared 迁移无平台
     // 概念、曾把存量 Linux 用户归为 true，但 Linux 此前无设置入口，存量 true 非用户显式
     // 选择；首次启动强制归位为默认关并落标记，之后尊重用户选择。

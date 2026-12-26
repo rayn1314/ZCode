@@ -9770,6 +9770,10 @@ const zhCN: Record<string, string> = {
   "settings.reasoningTranslationConfigClear": "清除",
   "settings.reasoningTranslationConfigSaveError": "保存翻译服务凭据失败",
   "settings.reasoningTranslationSaveError": "保存翻译设置失败",
+  "settings.reasoningThinkInReplyLanguage": "让模型用回复语言思考",
+  "settings.reasoningThinkInReplyLanguageDescription":
+    "在上下文里请模型也用回复语言思考，方便你直接读思考过程。是否照做取决于模型，部分服务商会忽略，并会多占少量上下文。",
+  "settings.reasoningThinkInReplyLanguageNotice": "下一轮请求开始生效；需要先在上面设置回复语言。",
   "chat.reasoning.translationProgress": "翻译中 {done}/{total}",
   "chat.reasoning.translationFailed": "翻译失败",
   "chat.reasoning.translationProviderNotConfigured": "翻译服务未配置",

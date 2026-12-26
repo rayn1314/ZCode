@@ -601,6 +601,8 @@ const appSettingsObjectSchema = z.object({
   reasoningTranslationEnabled: z.boolean().default(false),
   reasoningTranslationTargetLanguage: reasoningTranslationTargetLanguageSchema.default("auto"),
   reasoningTranslationProvider: reasoningTranslationProviderSchema.default("microsoft"),
+  // 对照选项同样默认关闭：只是请求模型换语言的公告，不是渲染开关，不需要迁移标记。
+  reasoningThinkInReplyLanguage: z.boolean().default(false),
   messageStreamShowTodos: z.boolean().default(false),
   zcodeInteractionBehavior: zcodeInteractionBehaviorSchema.default("queue"),
   askUserQuestionAutoResolutionEnabled: z.boolean().default(true),
@@ -722,6 +724,7 @@ export const appSettingsPatchSchema = z.object({
   reasoningTranslationEnabled: z.boolean().optional(),
   reasoningTranslationTargetLanguage: reasoningTranslationTargetLanguageSchema.optional(),
   reasoningTranslationProvider: reasoningTranslationProviderSchema.optional(),
+  reasoningThinkInReplyLanguage: z.boolean().optional(),
   messageStreamShowTodos: z.boolean().optional(),
   zcodeInteractionBehavior: zcodeInteractionBehaviorSchema.optional(),
   askUserQuestionAutoResolutionEnabled: z.boolean().optional(),

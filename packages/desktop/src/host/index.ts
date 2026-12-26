@@ -1702,6 +1702,11 @@ function resolveHostClientLanguage(): Locale | undefined {
  * 值由 Main 持有；这里只认 InitLocal 初值与 reply-language-changed，不读 setting.json。
  */
 let replyLanguage: string | null = null;
+/**
+ * 「让模型用回复语言思考」开关（packages/ui/spec/reasoning-translation.md §6）。
+ * 与回复语言同一条通道：InitLocal 初值 + reply-language-changed，只存内存，读取时不做 IO。
+ */
+let reasoningThinkInReplyLanguage = false;
 let activeHostApiNetworkTransport: HostApiNetworkTransport | null = null;
 let sourceServerDirectory: SourceServerDirectory | null = null;
 let sourceServerConnectionManager: SourceServerConnectionManager | null = null;
@@ -3296,9 +3301,11 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
   }
   if (msg.type === HostMessageTypes.InitLocal) {
     replyLanguage = msg.replyLanguage ?? null;
+    reasoningThinkInReplyLanguage = msg.reasoningThinkInReplyLanguage === true;
   }
   if (msg.type === HostMessageTypes.ReplyLanguageChanged) {
     replyLanguage = msg.replyLanguage;
+    reasoningThinkInReplyLanguage = msg.reasoningThinkInReplyLanguage;
     return;
   }
   if (msg.type === HostMessageTypes.ApplicationLocaleChanged) {
@@ -4512,6 +4519,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
               hostApiNetworkTransport,
               resolveClientLanguage: resolveHostClientLanguage,
               resolveReplyLanguage: () => replyLanguage,
+              resolveReasoningThinkInReplyLanguage: () => reasoningThinkInReplyLanguage,
               authorizeLocalMediaPreviewPath,
               // launch.md「The user's choice」：本机用户选择变化后，推给本窗口所有在线的远程 Host。
               forwardDynamicWorkflowUserMode: (mode) => {

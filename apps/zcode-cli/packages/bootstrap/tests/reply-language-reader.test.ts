@@ -30,10 +30,17 @@ async function readerWith(requestClient: ReturnType<typeof vi.fn>) {
 }
 
 it("reads the Host reply language with a dedicated bounded request", async () => {
-  const requestClient = vi.fn(async () => ({ language: "Português (Brasil)" }));
+  const requestClient = vi.fn(async () => ({
+    language: "Português (Brasil)",
+    reasoningLanguage: "Português (Brasil)",
+  }));
   const read = await readerWith(requestClient);
   const controller = new AbortController();
-  await expect(read({ ...input, signal: controller.signal })).resolves.toBe("Português (Brasil)");
+  // 回复语言与思考语言在同一次应答里返回，调用方拿到的就是原样映射。
+  await expect(read({ ...input, signal: controller.signal })).resolves.toEqual({
+    language: "Português (Brasil)",
+    reasoningLanguage: "Português (Brasil)",
+  });
   expect(requestClient).toHaveBeenCalledWith(
     zcodeProtocolMethods.sessionReadReplyLanguage,
     { sessionId: "session" },
@@ -47,7 +54,15 @@ it("reads the Host reply language with a dedicated bounded request", async () =>
 
 it("passes an unset reply language through as null", async () => {
   const read = await readerWith(vi.fn(async () => ({ language: null })));
-  await expect(read(input)).resolves.toBeNull();
+  // 旧 Host 不回答 reasoningLanguage：字段保持 undefined，由 core 当作"未读到"跳过。
+  await expect(read(input)).resolves.toEqual({ language: null, reasoningLanguage: undefined });
+});
+
+it("passes a closed reasoning language through as null", async () => {
+  const read = await readerWith(
+    vi.fn(async () => ({ language: "日本語", reasoningLanguage: null })),
+  );
+  await expect(read(input)).resolves.toEqual({ language: "日本語", reasoningLanguage: null });
 });
 
 it("leaves request failures to the runtime, which skips the announcement", async () => {

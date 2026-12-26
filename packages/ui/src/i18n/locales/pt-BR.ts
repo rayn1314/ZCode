@@ -9513,6 +9513,11 @@ const ptBR: Record<string, string> = {
   "settings.reasoningTranslationConfigClear": "Limpar",
   "settings.reasoningTranslationConfigSaveError": "Falha ao salvar as credenciais de tradução",
   "settings.reasoningTranslationSaveError": "Falha ao salvar as configurações de tradução",
+  "settings.reasoningThinkInReplyLanguage": "Pensar no idioma da resposta",
+  "settings.reasoningThinkInReplyLanguageDescription":
+    "Pede ao modelo que também pense no seu idioma de resposta para você acompanhar o raciocínio. Se ele obedece depende do modelo (alguns provedores ignoram) e consome um pouco mais de contexto.",
+  "settings.reasoningThinkInReplyLanguageNotice":
+    "Passa a valer na próxima solicitação. Defina antes um idioma de resposta acima.",
   "chat.reasoning.translationProgress": "Traduzindo {done}/{total}",
   "chat.reasoning.translationFailed": "Falha na tradução",
   "chat.reasoning.translationProviderNotConfigured": "Serviço de tradução não configurado",

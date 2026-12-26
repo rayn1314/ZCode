@@ -107,9 +107,7 @@ export async function createWorkspaceZCodeApp(
     ...(context.sessionMailboxPort ? { sessionMailboxPort: context.sessionMailboxPort } : {}),
     ...(context.sessionMessagePort ? { sessionMessagePort: context.sessionMessagePort } : {}),
     // 历史子代理只读端口（spec D8）：同一装配入口注入，因此是进程级同一实例。
-    ...(context.subagentRosterPort
-      ? { subagentRosterPort: context.subagentRosterPort }
-      : {}),
+    ...(context.subagentRosterPort ? { subagentRosterPort: context.subagentRosterPort } : {}),
     readReplyLanguage,
     runtimeConfig: {
       ...options.runtimeConfig,
@@ -156,6 +154,7 @@ export function resolveSessionModelContextWindow(
 /**
  * 回复语言的独立反向请求（docs/i18n/agent-reply-language.md）：Host 从内存同步应答，
  * 单独的方法与短超时让这次读取的耗时可控，不受其他反向请求排队影响。
+ * 回复语言与思考语言在同一次应答里返回，避免每轮多一次反向请求。
  * 只做传输：失败原样抛出，由 core 统一跳过本次公告。
  */
 function createReplyLanguageReader(
@@ -172,6 +171,7 @@ function createReplyLanguageReader(
         timeoutMs: ZCODE_REPLY_LANGUAGE_REQUEST_TIMEOUT_MS,
       },
     );
-    return result.language;
+    // 字段缺席表示 Host 不支持（旧版本），原样透传 undefined，由 core 当作"未读到"跳过。
+    return { language: result.language, reasoningLanguage: result.reasoningLanguage };
   };
 }

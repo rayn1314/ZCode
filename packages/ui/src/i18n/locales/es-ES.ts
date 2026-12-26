@@ -9579,6 +9579,11 @@ const esES: Record<string, string> = {
   "settings.reasoningTranslationConfigSaveError":
     "No se pudieron guardar las credenciales de traducción",
   "settings.reasoningTranslationSaveError": "No se pudo guardar la configuración de traducción",
+  "settings.reasoningThinkInReplyLanguage": "Pensar en el idioma de respuesta",
+  "settings.reasoningThinkInReplyLanguageDescription":
+    "Pide al modelo que también piense en tu idioma de respuesta para que puedas seguir su razonamiento. Que lo cumpla depende del modelo (algunos proveedores lo ignoran) y consume algo más de contexto.",
+  "settings.reasoningThinkInReplyLanguageNotice":
+    "Se aplica desde la siguiente solicitud. Primero define un idioma de respuesta arriba.",
   "chat.reasoning.translationProgress": "Traduciendo {done}/{total}",
   "chat.reasoning.translationFailed": "Error de traducción",
   "chat.reasoning.translationProviderNotConfigured": "Servicio de traducción sin configurar",

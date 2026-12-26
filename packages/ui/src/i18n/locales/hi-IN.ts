@@ -9109,6 +9109,10 @@ const hiIN: Record<string, string> = {
   "settings.reasoningTranslationConfigClear": "साफ़ करें",
   "settings.reasoningTranslationConfigSaveError": "अनुवाद सेवा क्रेडेंशियल सहेजे नहीं जा सके",
   "settings.reasoningTranslationSaveError": "अनुवाद सेटिंग्स सहेजी नहीं जा सकीं",
+  "settings.reasoningThinkInReplyLanguage": "उत्तर भाषा में सोचें",
+  "settings.reasoningThinkInReplyLanguageDescription":
+    "मॉडल से उत्तर भाषा में भी सोचने को कहता है, ताकि आप उसकी सोच पढ़ सकें। पालन करना मॉडल पर निर्भर है (कुछ प्रदाता इसे अनदेखा करते हैं), और थोड़ा अधिक संदर्भ खर्च होता है।",
+  "settings.reasoningThinkInReplyLanguageNotice": "अगले अनुरोध से लागू होगा। पहले ऊपर उत्तर भाषा सेट करें।",
   "chat.reasoning.translationProgress": "अनुवाद हो रहा है {done}/{total}",
   "chat.reasoning.translationFailed": "अनुवाद विफल",
   "chat.reasoning.translationProviderNotConfigured": "अनुवाद सेवा कॉन्फ़िगर नहीं है",

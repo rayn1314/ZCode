@@ -970,8 +970,10 @@ export function AgentBehaviorSectionContent({
   onAskUserQuestionAutoResolutionEnabledChange = async () => {},
   onPermissionRequestAutoDenyEnabledChange = async () => {},
   onModelIoFullRetentionEnabledChange = async () => {},
+  onReasoningThinkInReplyLanguageChange = async () => {},
   webRemoteReadOnly = false,
   replyLanguage,
+  reasoningThinkInReplyLanguage = false,
 }: {
   toolSearchMode?: AppToolSearchMode;
   onToolSearchModeChange: (mode: AppToolSearchMode) => Promise<void>;
@@ -997,8 +999,12 @@ export function AgentBehaviorSectionContent({
   webRemoteReadOnly?: boolean;
   /** 本机设置快照里的 Agent 回复语言；写入走 Main（见 ReplyLanguageSetting）。 */
   replyLanguage?: string;
+  /** 让模型用回复语言思考（对照选项）；写入同样走本机设置，由 Main 推给各窗口 Host。 */
+  reasoningThinkInReplyLanguage?: boolean;
+  onReasoningThinkInReplyLanguageChange?: (enabled: boolean) => Promise<void>;
 }) {
   const { intl } = useZCodeIntl();
+  const platform = usePlatform();
   const hasServices = Boolean(useOptionalServices());
 
   // 手机不是执行环境，写这里的执行策略会让「副本」变成第二个权威；与压缩分区一致只读。
@@ -1230,6 +1236,38 @@ export function AgentBehaviorSectionContent({
         />
         {/* 思考翻译是纯显示层设置：读写走本机权威，译文不进会话存储与模型上下文。 */}
         {hasServices ? <ReasoningTranslationSetting /> : null}
+        {/* 对照选项：只改下一轮请求的上下文，不产生任何可见变化，所以行内说明生效时机与不确定性。 */}
+        {hasServices ? (
+          <SettingsRow
+            searchId="settings.reasoningThinkInReplyLanguage"
+            label={intl.formatMessage({ id: "settings.reasoningThinkInReplyLanguage" })}
+            description={intl.formatMessage({
+              id: "settings.reasoningThinkInReplyLanguageDescription",
+            })}
+            detail={
+              <p className="text-ui-sm leading-5 text-foreground-subtle">
+                {intl.formatMessage({ id: "settings.reasoningThinkInReplyLanguageNotice" })}
+              </p>
+            }
+            control={
+              // 与回复语言同一判据：开关值由 Main 推给各窗口 Host，没有这个平台能力的客户端
+              // （Web 远控连的不是本机 Desktop）写了也不会生效，所以只显示本机提示。
+              platform.setReplyLanguage ? (
+                <Switch
+                  aria-label={intl.formatMessage({ id: "settings.reasoningThinkInReplyLanguage" })}
+                  checked={reasoningThinkInReplyLanguage}
+                  onCheckedChange={(checked) => {
+                    void onReasoningThinkInReplyLanguageChange(checked);
+                  }}
+                />
+              ) : (
+                <p className="text-ui-sm leading-5 text-foreground-subtle">
+                  {intl.formatMessage({ id: "settings.replyLanguageLocalOnly" })}
+                </p>
+              )
+            }
+          />
+        ) : null}
       </SettingsGroupCard>
     </div>
   );

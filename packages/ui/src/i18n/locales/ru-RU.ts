@@ -9117,6 +9117,11 @@ const ruRU: Record<string, string> = {
   "settings.reasoningTranslationConfigSaveError":
     "Не удалось сохранить учётные данные сервиса перевода",
   "settings.reasoningTranslationSaveError": "Не удалось сохранить настройки перевода",
+  "settings.reasoningThinkInReplyLanguage": "Думать на языке ответа",
+  "settings.reasoningThinkInReplyLanguageDescription":
+    "Просит модель думать на том же языке, что и ответ, чтобы вы могли следить за рассуждениями. Соблюдение зависит от модели (некоторые провайдеры игнорируют), и расходуется немного больше контекста.",
+  "settings.reasoningThinkInReplyLanguageNotice":
+    "Действует со следующего запроса. Сначала задайте язык ответа выше.",
   "chat.reasoning.translationProgress": "Перевод {done}/{total}",
   "chat.reasoning.translationFailed": "Не удалось перевести",
   "chat.reasoning.translationProviderNotConfigured": "Сервис перевода не настроен",

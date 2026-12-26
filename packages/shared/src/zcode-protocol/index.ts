@@ -2207,7 +2207,14 @@ export const zcodeSessionReadReplyLanguageParamsSchema = z
   .object({ sessionId: nonEmptyString })
   .strict();
 export const zcodeSessionReadReplyLanguageResultSchema = z
-  .object({ language: replyLanguageSchema.nullable() })
+  .object({
+    language: replyLanguageSchema.nullable(),
+    /**
+     * 思考语言（packages/ui/spec/reasoning-translation.md §6）：开关开且回复语言非空时等于 language，
+     * 否则为 null。旧 Host 不回答这个字段，CLI 当作"未读到"跳过，不发清除公告。
+     */
+    reasoningLanguage: replyLanguageSchema.nullable().optional(),
+  })
   .strict();
 
 export const ZCODE_SESSION_RUNTIME_PREFERENCES_REQUEST_TIMEOUT_MS = 15_000;

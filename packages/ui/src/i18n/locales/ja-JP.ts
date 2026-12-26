@@ -9151,6 +9151,11 @@ const jaJP: Record<string, string> = {
   "settings.reasoningTranslationConfigClear": "クリア",
   "settings.reasoningTranslationConfigSaveError": "翻訳サービスの認証情報を保存できませんでした",
   "settings.reasoningTranslationSaveError": "翻訳設定を保存できませんでした",
+  "settings.reasoningThinkInReplyLanguage": "返信言語で思考させる",
+  "settings.reasoningThinkInReplyLanguageDescription":
+    "コンテキストでモデルにも返信言語で思考するよう依頼します。思考の流れをそのまま読めるようになります。従うかどうかはモデル次第で、無視するプロバイダーもあり、コンテキストを少し多く使います。",
+  "settings.reasoningThinkInReplyLanguageNotice":
+    "次のリクエストから有効になります。先に上の返信言語を設定してください。",
   "chat.reasoning.translationProgress": "翻訳中 {done}/{total}",
   "chat.reasoning.translationFailed": "翻訳に失敗しました",
   "chat.reasoning.translationProviderNotConfigured": "翻訳サービスが未設定です",

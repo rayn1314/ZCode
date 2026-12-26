@@ -426,6 +426,16 @@ export interface MemoryRuntimeConfig {
 
 export type McpStartupPolicy = "blocking" | "background";
 
+/**
+ * 一次反向读取拿到的回复语言相关设置（Host 内存，无 IO）。
+ * `reasoningLanguage` 由 Host 按「让模型用回复语言思考」开关合成：开关关或语言为空时是 null；
+ * 旧 Host 没有这个字段，表示"未读到"——跳过思考语言公告，不当作关闭（不会误发清除公告）。
+ */
+export interface ReplyLanguageSettings {
+  language: string | null;
+  reasoningLanguage?: string | null;
+}
+
 export interface AgentRuntimeDeps {
   /** 只读目录入口；必须同步读取内存，不在请求收集阶段进行 I/O。 */
   getAgentDefinitions?: GetAgentDefinitions;
@@ -453,12 +463,15 @@ export interface AgentRuntimeDeps {
   resolveEffectiveModelSelection?: EffectiveModelSelectionResolver;
   modelIoDir?: string;
   providerRuntimeHeadersPort?: ProviderRuntimeHeadersPort;
-  /** 回复语言来源：Host 的回复语言设置，只给主线程注入；没有设置时为 null（runtime 发清除公告），读取失败时 reject（runtime 跳过本次公告）。见 docs/i18n/agent-reply-language.md。 */
+  /**
+   * 回复语言来源：Host 的回复语言设置与思考语言，只给主线程注入；没有设置时为 null（runtime 发清除公告），
+   * 读取失败时 reject（runtime 跳过本次公告）。见 docs/i18n/agent-reply-language.md。
+   */
   readReplyLanguage?: (input: {
     sessionId: SessionId;
     signal?: AbortSignal;
     traceContext: TraceContext;
-  }) => Promise<string | null>;
+  }) => Promise<ReplyLanguageSettings>;
   permissionService?: PermissionService;
   permissionBroker?: PermissionBrokerPort;
   toolScheduler?: ToolScheduler;

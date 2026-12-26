@@ -379,6 +379,29 @@ export function buildRuntimeOutputStyleReminderBody(
 export const LANGUAGE_CLEARED_REMINDER =
   "The language preference was cleared. Match the user's language.";
 
+/**
+ * 关闭「让模型用回复语言思考」（或清空回复语言）时的清除公告。
+ * 与 language 的清除分成两条：模型需要知道的是"不必再用那个语言思考"，而不是"回复语言没了"。
+ */
+export const REASONING_LANGUAGE_CLEARED_REMINDER =
+  "The reasoning language preference was cleared. Think in whatever language is most effective.";
+
+const REASONING_LANGUAGE_REMINDER_HEAD = "# Reasoning language";
+
+/**
+ * 思考语言公告正文（packages/ui/spec/reasoning-translation.md §6）。
+ * 与 language 公告分开：这条不参与标题反解与 compaction 重述，转义规则与 language 共用。
+ * 用量上限只有"是否可以照做"的请求，模型可能忽略，所以措辞不承诺一定生效。
+ */
+export function buildReasoningLanguageReminderBody(language: string): string {
+  const escaped = escapeLanguage(language);
+  return [
+    REASONING_LANGUAGE_REMINDER_HEAD,
+    `Think in ${escaped} as well, so the user can follow your thinking.`,
+    "Keep code identifiers and technical terms in their original form.",
+  ].join("\n");
+}
+
 const LANGUAGE_REMINDER_HEAD = "# Language\nAlways respond in ";
 
 /**

@@ -1480,6 +1480,8 @@ export function createLocalServices(options: {
   resolveClientLanguage?: () => string | undefined;
   /** Desktop Host 注入 Main 推送的 Agent 回复语言（null 为未设置）；远端与 Web 不注入，CLI 读到 null。 */
   resolveReplyLanguage?: () => string | null;
+  /** Desktop Host 注入 Main 推送的「让模型用回复语言思考」开关；远端与 Web 不注入，CLI 跳过思考语言公告。 */
+  resolveReasoningThinkInReplyLanguage?: () => boolean;
   /** Desktop Host 请求 Main 登记 Agent 已授权的精确本地视频路径。 */
   authorizeLocalMediaPreviewPath?: (path: string) => Promise<string>;
   /**
@@ -2937,6 +2939,8 @@ export function createLocalServices(options: {
       : {}),
     // 只有 Desktop Host 注入回复语言；远端与 Web 不注入，CLI 读到 null 后按对话语言回复。
     resolveReplyLanguage: options?.resolveReplyLanguage,
+    // 思考语言开关同理：不注入时 CLI 读到"缺失"，既不公告也不清除。
+    resolveReasoningThinkInReplyLanguage: options?.resolveReasoningThinkInReplyLanguage,
     ...(isDesktopAttachedRemote
       ? { sessionRuntimePreferencesAuthority: "external" as const }
       : {

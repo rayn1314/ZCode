@@ -378,6 +378,11 @@ export interface AppSettings {
   reasoningTranslationTargetLanguage?: string;
   /** 思考翻译使用的服务；缺省按 microsoft。 */
   reasoningTranslationProvider?: ReasoningTranslationProviderId;
+  /**
+   * 是否在上下文里要求模型用回复语言思考（对照选项，规格见 packages/ui/spec/reasoning-translation.md §6）。
+   * 只在 Desktop 本机经 Main 推送给各窗口 Host，再随回复语言一起被 CLI 反向读取；值是"已请求"而非"已生效"。
+   */
+  reasoningThinkInReplyLanguage?: boolean;
   // TODO(settings-schema-version): 能证明所有受支持升级路径都已执行本次迁移后，改用统一 settings schema version，并一起删除此 marker、迁移函数和持久化判断。
   /** 显示模型思考过程的默认值是否已执行过一次性迁移；只用于设置迁移，不参与消息渲染判断。 */
   messageStreamShowReasoningMigrationInitialized?: boolean;

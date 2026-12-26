@@ -206,6 +206,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     visibility: "all",
   },
   {
+    id: "settings.reasoningThinkInReplyLanguage",
+    section: "agentBehavior",
+    description: "settings.reasoningThinkInReplyLanguageDescription",
+    visibility: "all",
+  },
+  {
     id: "settings.themeMode",
     section: "appearance",
     description: "settings.themeModeDescription",
