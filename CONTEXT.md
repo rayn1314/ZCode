@@ -71,6 +71,10 @@ _Avoid_: 把它当成 hook / Stop 事件（`Stop` 是模型输出纯文本时的
 workspace 主视图「任务」= 统一面板（`AutomationsSection`），是任务定义的**管理入口 + 执行状态投影**：automation 卡片按形态（定时/目标/模板）聚合展示，挂会话目标的任务在卡片上显示执行状态徽标；升级前遗留的 `session_target`（无 automation 定义）在「目标」筛选下作为独立行展示（打开详情/清除），不搬数据。所有写入发 `session/goal` 命令族给唯一的写者（session store），面板只做投影与派生显示。当 `status === "active"` 且已过 `endAtMs` 时，按 `deadlineGraceUsed` 显示派生的「已到截止时间 · 收尾中 / 待结算」徽标，**该徽标永不写库、不参与续跑判定**。`"goals"` 主视图保留为遗留目标详情承载界面，不再从侧栏直达。数据源是 automation 列表 + workspace 级只读查询 `session/goalList`。
 _Avoid_: 把它当成独立任务系统（面板按「一任务一卡片 + 一目标一会话」呈现，不触碰存储形状）；在面板里直接写状态而不是发命令
 
+**圆桌工作台（Roundtable）**
+
+[跨会话统筹蓝图](packages/services/spec/session-coordination-roundtable.md)中的工作区入口。一个圆桌对应一个协调组，统筹是组长会话，正式成员是可分别接管的独立根会话。圆桌负责协调这些会话的工作，原会话保留各自的消息和运行状态。当前后台能力见 [P1 契约](packages/services/src/session-coordination/CONTRACT.md)。
+
 **Subagent Session（子代理会话）**:
 子代理的会话记录，与正式会话同构（同一 AgentRuntime、同一 sessionStore、同一 `sess_*` 体系、同一条会话构造路径），以 `taskType = "subagent_child"` 与指向父会话的 `parentSessionId` 区分身份。它是可输入、可续聊、可被单独唤醒的**附属**会话：输入与正式会话走同一条准入（`packages/shared/src/zcode-protocol-v4/input-role-policy.ts`），只有**受限模式**（冷恢复时读不到 launch spec、工具面身份未还原）的会话恒拒对话输入类命令；**用户配置的工具级 hook 与 hook 信任照常生效，与正式会话同形**（hook 是用户对 Agent 施加的规则，不是会话能力，故不随会话角色收窄）；删除父会话时递归删除，中止父会话运行轮时沿树级联，关闭标签页与空闲回收不级联；它**不进入任务索引**，永不作为左栏顶层行出现，也不得再派生子代理。规则见 `apps/zcode-cli/packages/core/spec/subagent-session-as-first-class.md`。
 _Avoid_: 把子代理当一次性执行体，或当与父会话平级的独立会话；把目标态当作现状；把"子会话"与 fork / 选段侧聊混为一谈（树边只认 `parentSessionId` + `taskType === "subagent_child"`）；把用户级规则（hook / 信任）当成子会话能力面去收窄
