@@ -3,6 +3,9 @@
   "endOfLine": "lf",
   "ignorePatterns": [
     ".gitlab/**/*.yml",
+    // .trae/ 是编辑器生成的会话附件目录（未纳入版本控制），里面的 JSON 由工具写出，
+    // 不参与仓库格式约定；不排除会让 fmt:check 在本机永久失败。
+    ".trae/**",
     "apps/zcode-cli/tests/gb2312.js",
     "docs/electron/docs/fiddles/**/*.html",
     "packages/zcode-cua/**",
