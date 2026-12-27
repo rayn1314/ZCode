@@ -506,12 +506,12 @@ function ConversationQueuePanelImpl({
         >
           <span className="min-w-0 flex-1">
             {intl.formatMessage({
+              // 轮次失败已不再暂停队列；旧远端产物下发的 pauseReason="error" 统一走通用文案，
+              // 避免向用户复述一个本端已不存在的机制（spec: queue-no-pause-on-turn-error.md）。
               id:
                 queue.pauseReason === "stopped"
                   ? "chat.queue.paused.stopped"
-                  : queue.pauseReason === "error"
-                    ? "chat.queue.paused.error"
-                    : "chat.queue.paused.generic",
+                  : "chat.queue.paused.generic",
             })}
           </span>
           {onResume ? (

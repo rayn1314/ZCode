@@ -248,7 +248,9 @@ export const queueStateSchema = z.object({
   items: z.array(queueItemSchema),
   // stop 后 = false（暂停队列）；setAutoDrain 恢复。
   autoDrain: z.boolean(),
-  // additive：旧快照缺省时 UI 使用通用暂停文案；Stop/TurnError 可显示原因文案。
+  // additive：旧快照缺省时 UI 使用通用暂停文案；"stopped" 可显示原因文案。
+  // "error" 仅作兼容值保留：轮次失败已不再暂停队列（spec: queue-no-pause-on-turn-error.md），
+  // 新 CLI 不再写入它，但旧远端产物仍可能下发，schema 必须继续接受，UI 按通用文案渲染。
   pauseReason: z.enum(["stopped", "manual", "error"]).optional(),
 });
 export type QueueState = z.infer<typeof queueStateSchema>;

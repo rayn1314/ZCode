@@ -49,17 +49,17 @@ Review 状态：
 
 ## N. 模型/API 请求故障
 
-| ID  | 前置状态                  | 故障注入                             | 需要确认的产品预期                                                                                                           | 建议验证                                              | Review          |
-| --- | ------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | --------------- |
-| N01 | `running`，queue 任意     | 主模型请求返回 401/403               | 是否进入 `error`，是否提示重新配置 API Key，queue 是否保留                                                                   | UI error + network status + session snapshot          | decision-needed |
-| N02 | `draft` 或 `completed`    | provider 未配置 / API Key 缺失       | 是阻止发送还是进入设置引导；用户输入是否保留                                                                                 | UI disabled/error + 无模型请求                        | decision-needed |
-| N03 | `running`，queue 任意     | 主模型请求返回 429                   | 是否自动重试；重试期间能否继续入队；最终失败后 queue 如何处理                                                                | network retry timeline + queue snapshot               | decision-needed |
-| N04 | `running`，queue 任意     | 主模型请求返回 502/503               | 是否自动重试；失败是否可 retry/edit/fork                                                                                     | network status + UI runtime + action buttons          | decision-needed |
-| N05 | `running`，queue 任意     | 主模型请求返回 500 JSON error        | 进入 `error`；已接收的 queue 原样保留并暂停自动消费（`autoDrain=false`）；用户点击“继续”后按 FIFO 恢复，不因本轮错误静默清空 | UI error + network body + snapshot + recovery request | accepted        |
-| N06 | `prewarming`              | DNS/connection refused，未拿到响应头 | 是否保留 user message；是否可继续发消息；queue 如何处理                                                                      | network error + UI phase + files                      | decision-needed |
-| N07 | `prewarming` 或 `running` | 请求超时，长时间无响应头             | 超时阈值、是否允许 stop、是否自动失败                                                                                        | timer-controlled fixture + stop action                | decision-needed |
-| N08 | `running`                 | 200 但响应不是合法模型 JSON/SSE      | 按模型错误处理还是协议错误；是否可 retry                                                                                     | malformed fixture + UI error                          | decision-needed |
-| N09 | 主轮成功                  | title/sidecar 请求失败               | 是否完全不影响主会话；日志是否 warn 即可                                                                                     | 主消息 completed + title 请求失败记录                 | decision-needed |
+| ID  | 前置状态                  | 故障注入                             | 需要确认的产品预期                                                                                                                | 建议验证                                                   | Review          |
+| --- | ------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | --------------- |
+| N01 | `running`，queue 任意     | 主模型请求返回 401/403               | 是否进入 `error`，是否提示重新配置 API Key，queue 是否保留                                                                        | UI error + network status + session snapshot               | decision-needed |
+| N02 | `draft` 或 `completed`    | provider 未配置 / API Key 缺失       | 是阻止发送还是进入设置引导；用户输入是否保留                                                                                      | UI disabled/error + 无模型请求                             | decision-needed |
+| N03 | `running`，queue 任意     | 主模型请求返回 429                   | 是否自动重试；重试期间能否继续入队；最终失败后 queue 如何处理                                                                     | network retry timeline + queue snapshot                    | decision-needed |
+| N04 | `running`，queue 任意     | 主模型请求返回 502/503               | 是否自动重试；失败是否可 retry/edit/fork                                                                                          | network status + UI runtime + action buttons               | decision-needed |
+| N05 | `running`，queue 任意     | 主模型请求返回 500 JSON error        | 进入 `error`；已接收的 queue 原样保留，且不暂停自动消费（`autoDrain` 保持原值）；错误落定后按 FIFO 自动续跑，不因本轮错误静默清空 | UI error + network body + snapshot + auto-continue request | accepted        |
+| N06 | `prewarming`              | DNS/connection refused，未拿到响应头 | 是否保留 user message；是否可继续发消息；queue 如何处理                                                                           | network error + UI phase + files                           | decision-needed |
+| N07 | `prewarming` 或 `running` | 请求超时，长时间无响应头             | 超时阈值、是否允许 stop、是否自动失败                                                                                             | timer-controlled fixture + stop action                     | decision-needed |
+| N08 | `running`                 | 200 但响应不是合法模型 JSON/SSE      | 按模型错误处理还是协议错误；是否可 retry                                                                                          | malformed fixture + UI error                               | decision-needed |
+| N09 | 主轮成功                  | title/sidecar 请求失败               | 是否完全不影响主会话；日志是否 warn 即可                                                                                          | 主消息 completed + title 请求失败记录                      | decision-needed |
 
 ## S. SSE 流式故障
 
@@ -155,7 +155,7 @@ Review 状态：
 | decision-needed             |   36 |
 | infra                       |    4 |
 
-`C01-C03` 是 `F09/G11/G12` 的环境故障视角别名，不额外增加 A-J 主路径的 case 总数。`C01-C03` 已于 2026-07-05 随源 case 裁决转 accepted。N05 的 queue 口径是所有普通主 turn 终态 `TurnError` 的共同恢复不变量：错误只结束当前 turn，不撤销已经 accepted 的后续输入；错误投影把队列置为暂停态，避免错误后的自动 drain 越过用户确认。429/503 的重试次数、SSE 中途断流的部分文本展示等仍由各自 fault row 单独裁决。
+`C01-C03` 是 `F09/G11/G12` 的环境故障视角别名，不额外增加 A-J 主路径的 case 总数。`C01-C03` 已于 2026-07-05 随源 case 裁决转 accepted。N05 的 queue 口径是所有普通主 turn 终态 `TurnError` 的共同恢复不变量：错误只结束当前 turn，不撤销已经 accepted 的后续输入；错误不改变队列授权位，队列按原 `autoDrain` 值由轮次终态自动续跑按 FIFO 消费（spec: `apps/zcode-cli/packages/bootstrap/spec/queue-no-pause-on-turn-error.md`）。429/503 的重试次数、SSE 中途断流的部分文本展示等仍由各自 fault row 单独裁决。
 
 合并去重后，当前不同产品决策缺口是：新增外部故障 36 条。
 

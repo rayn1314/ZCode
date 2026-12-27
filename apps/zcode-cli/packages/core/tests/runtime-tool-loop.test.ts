@@ -8944,7 +8944,7 @@ describe("AgentRuntime tool loop", () => {
     expect((await runtime.getProjection()).pendingSteerInputs).toHaveLength(1);
   });
 
-  it("preserves active steered input when the turn fails and pauses runtime queue drain", async () => {
+  it("preserves active steered input when the turn fails and leaves runtime queue drain on", async () => {
     const sessionId = createSessionId("runtime-turn-error-preserves-queue");
     const eventStore = createTestSessionEventStore();
     let runtime: AgentRuntime;
@@ -8978,7 +8978,8 @@ describe("AgentRuntime tool loop", () => {
     expect((await runtime.getProjection()).pendingSteerInputs).toMatchObject([
       { input: "保留这条错误后的输入" },
     ]);
-    expect((runtime as any).queueAutoDrain).toBe(false);
+    // 错误不暂停队列（spec: queue-no-pause-on-turn-error.md），runtime drain 门保持开启。
+    expect((runtime as any).queueAutoDrain).toBe(true);
   });
 
   it("keeps system-reminder-looking steered input as real user content", async () => {
@@ -9585,7 +9586,7 @@ describe("AgentRuntime tool loop", () => {
     expect(drainedTexts).toEqual([["guide a"]]);
     expect(sessionStore.promotedSessionInputIds).toEqual([queuedIds[0]]);
     expect(modelCallCount).toBe(1);
-    // B 与之后的 C 仍在队列里（error-paused），等待用户继续。
+    // B 与之后的 C 仍在队列里：失败的是 B 的落库，B 本身还没进历史，不能被下一轮重复带入。
     expect((await runtime.getProjection()).pendingSteerInputs.map((item) => item.input)).toEqual([
       "guide b",
       "guide c",

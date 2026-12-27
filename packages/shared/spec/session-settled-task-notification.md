@@ -50,7 +50,7 @@
 | 回合结束但 autoDrain 队列还有消息                        | 不发；队列跑完、最后一个回合停稳后发一次          |
 | 回合结束但后台 Bash/子代理/workflow 仍在跑或结果尚未投递 | 不发；全部收口且停稳后发一次                      |
 | goal 处于 active/verifying/notSatisfied                  | 不发；goal 暂停/验证失败/完成且会话停稳后按终态发 |
-| 队列被 Stop/错误暂停（autoDrain=false 且有项）           | 队列不会自动续跑，按当前终态停稳判断              |
+| 队列被 Stop 暂停（autoDrain=false 且有项）               | 队列不会自动续跑，按当前终态停稳判断              |
 | compact 进行中、有 pendingCommands、有待处理交互         | 不发完成通知                                      |
 | 旧 CLI 不下发 settled                                    | 用摘要现有字段回退；缺字段视为无该阻碍            |
 | 冷恢复/重连快照、hydration 补齐                          | 只建基线，不补发历史通知                          |

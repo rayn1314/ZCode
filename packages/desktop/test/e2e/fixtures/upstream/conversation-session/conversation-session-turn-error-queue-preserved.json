@@ -54,12 +54,12 @@
     },
     {
       "id": "turn-error-queue-preserved-followup",
-      "description": "NQ：错误后的队首输入显式继续消费成功。",
+      "description": "NQ：错误后的队首输入由自动续跑消费成功。",
       "metadata": {
         "kind": "main",
         "timingPolicy": "fast-text",
         "source": "synthetic",
-        "syntheticReason": "恢复路径需要固定 assistant 哨兵，证明 queue 未丢失且只在显式继续后发送。"
+        "syntheticReason": "恢复路径需要固定 assistant 哨兵，证明 queue 未丢失且错误不阻塞自动消费。"
       },
       "maxMatches": 1,
       "match": {

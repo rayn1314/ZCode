@@ -239,7 +239,7 @@ describe("v4 queue auto-drain 覆盖任意轮次终态", () => {
     expect(harness.setQueueAutoDrain).not.toHaveBeenCalled();
   });
 
-  it("A2：轮次失败进入 error-paused 后不自动提升队列", async () => {
+  it("A2：轮次失败后不暂停队列，空闲时自动提升队首", async () => {
     const harness = await setupHarness();
 
     harness.emitEvent(
@@ -253,9 +253,13 @@ describe("v4 queue auto-drain 覆盖任意轮次终态", () => {
       "turn-error",
     );
 
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(harness.reserveQueueItem).not.toHaveBeenCalled();
-    expect(harness.sendInput).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(harness.reserveQueueItem).toHaveBeenCalledOnce();
+      expect(harness.markQueueItemPromoting).toHaveBeenCalledOnce();
+      expect(harness.sendInput).toHaveBeenCalledOnce();
+      expect(harness.removeQueueItem).toHaveBeenCalledOnce();
+    });
+    expect(harness.reserveQueueItem.mock.calls[0]?.[0]).toBe("queue-terminal");
     expect(harness.setQueueAutoDrain).not.toHaveBeenCalled();
   });
 

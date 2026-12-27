@@ -315,7 +315,7 @@ draft promotion、running queue 和暂停队列裁决之前，因此 runtime pha
 
 没有独立的 `paused` session phase。用户停止生成后，当前轮进入 `completed(interrupted)`；如果 queue 里还有消息，queue 保留且 `autoDrain=false`。UI 把这个组合称为“暂停队列”，并在队列项上方显示恢复提示条；产品文案不再暴露内部术语 `held queue`。
 
-普通主 turn 进入 `error` 时同样只结束当前 turn，不撤销已经 accepted 的后续输入：queue 原样保留并切换为 `autoDrain=false`，暂停提示原因标记为错误；用户可以点击“继续”恢复队首 FIFO。错误路径禁止发出 `TurnSteerDiscarded(reason=turn_failed)`，也禁止在错误终态触发自动 drain。该恢复不变量同时适用于桌面 `desktop-continuous` 和手机 `web-remote-replayable` 的共享 CLI admission，后者仍必须遵守 replayable 的 snapshot/gap 边界。
+普通主 turn 进入 `error` 时同样只结束当前 turn，不撤销已经 accepted 的后续输入：queue 原样保留且 `autoDrain` 保持原值，错误不改变队列授权位；轮次终态后由自动续跑按 FIFO 消费队首。错误路径禁止发出 `TurnSteerDiscarded(reason=turn_failed)` 来“清理”队列。该恢复不变量同时适用于桌面 `desktop-continuous` 和手机 `web-remote-replayable` 的共享 CLI admission，后者仍必须遵守 replayable 的 snapshot/gap 边界。
 
 暂停队列的确认与恢复时序：
 

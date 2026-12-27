@@ -3362,18 +3362,9 @@ export class ProductProjection {
       this.currentTurnStartedModelOnly = false;
       return deltas;
     }
-    // TurnError 结束的是当前 turn，
-    // 不是已经 accepted 的 future input。旧 reducer 没有 terminal queue patch，core 为了
-    // 防止 error 后悬挂只能先发 TurnSteerDiscarded，造成用户消息丢失；现在把现有 queue
-    // 原样转成 error-paused，等待显式 setAutoDrain(true) 恢复 FIFO。
-    const heldQueue =
-      this.snapshot.queue.items.length > 0
-        ? {
-            ...this.snapshot.queue,
-            autoDrain: false,
-            pauseReason: "error" as const,
-          }
-        : undefined;
+    // TurnError 结束的是当前 turn，不是已经 accepted 的 future input。
+    // 错误不改变队列授权位：queue 原样保留、autoDrain 保持原值，由轮次终态的自动续跑
+    // 按 FIFO 消费队首（spec: queue-no-pause-on-turn-error.md）。
     return [
       ...this.closeStreamingRows("interrupted"),
       ...this.closeOpenToolRows(event, "error"),
@@ -3416,7 +3407,6 @@ export class ProductProjection {
             apiRetry: null,
           },
           undefined,
-          heldQueue,
         ),
       },
     ];

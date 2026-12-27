@@ -2108,7 +2108,7 @@ case 语义见 catalog `OP` 组（`docs/off-peak-task/spec.md` 为产品真源�
 新增的 `W01-W06` 与 `Y01/Y02` 分别保留 `MT`、`PMC` 的历史自动化语料，但两者当前都在 pending，不作为现行 formal 证据。`APC01-APC09` 已由 `APC` pending replay 覆盖 desktop local 代表组合并在本地全套转绿；因尚待人工 review/promotion 且 failed/non-latest、Edit、reverted/error、Office/PDF cold resume 与虚拟行重挂仍由 focused tests 或后续窗口 case 补齐，所以统一记为 partial，不计 formal gate。新增的 `TN01-TN04` 是 Conversation Query Navigator UI 派生展示 case，已由正式 `TN` 覆盖；`TN05-TN06` 由 focused UI/runtime 证据守住 realUser 与同 turn steer row 边界。
 这些扩展不计入 A-J 主路径统计。这里的“covered”可包含旧栈历史自动化；只有主目录 V4-compatible spec 才能作为当前 formal gate 证据。新增产品语义时必须先进入 catalog，再回写本矩阵。
 
-外部环境故障已单独进入 [conversation-session-environment-fault-catalog.md](./conversation-session-environment-fault-catalog.md)。这些 case 不计入 A-J 主路径的 182 条 accepted case；其中 36 条是新增产品 fault，另有 3 条是 `F09/G11/G12` 的环境视角别名（已随源 case 于 2026-07-05 裁决转 accepted/missing）。N05 已确认错误终态保留并暂停 queue，pending E2E 仍待人工 review；合并去重后，当前不同产品决策缺口是 36 条。
+外部环境故障已单独进入 [conversation-session-environment-fault-catalog.md](./conversation-session-environment-fault-catalog.md)。这些 case 不计入 A-J 主路径的 182 条 accepted case；其中 36 条是新增产品 fault，另有 3 条是 `F09/G11/G12` 的环境视角别名（已随源 case 于 2026-07-05 裁决转 accepted/missing）。N05 已确认错误终态保留 queue 且不暂停自动消费，pending E2E 仍待人工 review；合并去重后，当前不同产品决策缺口是 36 条。
 
 Fault case 的自动化覆盖单独维护在 [conversation-session-fault-e2e-coverage-matrix.md](./conversation-session-fault-e2e-coverage-matrix.md)。主路径矩阵只统计 A-J/K，避免 `D01` 这类主路径 edit case 与 fault catalog 的 `D01` 存储故障 case 混在同一张表里。
 

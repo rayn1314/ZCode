@@ -1137,15 +1137,9 @@ export async function executeTurnCommand(
           }
         }
         // 普通 TurnError 只结束当前 turn，不撤销已经 accepted 的 future input。
-        // V4 TurnError 投影将队列切成 error-paused，runtime 同步关闭行内 drain，
-        // 保留排队输入，等待用户显式继续。
-        if (activeTurn && coreError.type !== CoreErrorType.TurnCancelled) {
-          const pendingInputs = (await this.rebuildProjection()).pendingSteerInputs;
-          if (pendingInputs.length > 0) {
-            this.queueAutoDrain = false;
-            this.queueExternalDrainActive = false;
-          }
-        } else if (
+        // 错误不改变队列授权位：V4 投影同样保持 queue.autoDrain 原值，runtime 的 drain 门
+        // 因此无需翻转（spec: queue-no-pause-on-turn-error.md）。
+        if (
           activeTurn &&
           coreError.type === CoreErrorType.TurnCancelled &&
           !preserveQueueAutoDrainOnCancel &&

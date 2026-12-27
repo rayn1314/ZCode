@@ -1,20 +1,20 @@
-// N05 / NQ：普通主 turn 报错时，已 accepted 的 future queue 不得被清空。
-// 证据层：上游 replay 500 + delay、V4 queue DOM 投影、task runtimeStatus、恢复请求。
+// N05 / NQ：普通主 turn 报错时，已 accepted 的 future queue 不得被清空，也不得暂停自动消费。
+// 证据层：上游 replay 500 + delay、V4 queue DOM 投影、task runtimeStatus、自动续跑请求。
+// spec: apps/zcode-cli/packages/bootstrap/spec/queue-no-pause-on-turn-error.md
 import { clearAppData } from "#e2e/helpers/desktop-app";
 import {
   waitForUpstreamNetworkCapture,
   waitForUpstreamNetworkRequestStarted,
 } from "#e2e/helpers/upstream-capture";
 import {
-  clickV4PausedQueueResume,
   getV4ConversationState,
   getV4QueueAutoDrain,
   getV4QueueItems,
+  hasV4PausedQueueBanner,
   prepareV4ConversationE2E,
   sendV4Prompt,
   waitForV4AssistantMessageContaining,
   waitForV4ConversationState,
-  waitForV4PausedQueueBanner,
   waitForV4QueueCount,
 } from "#e2e/helpers/v4-conversation";
 
@@ -28,7 +28,7 @@ describe("NQ：turn error 保留 future queue", () => {
     await clearAppData();
   });
 
-  it("主轮 500 失败后保留 queue，暂停自动消费并可继续 FIFO", async function () {
+  it("主轮 500 失败后保留 queue，不暂停自动消费并按 FIFO 继续", async function () {
     this.timeout(120000);
     await prepareV4ConversationE2E();
 
@@ -39,28 +39,36 @@ describe("NQ：turn error 保留 future queue", () => {
     await sendV4Prompt(`${QUEUED_MARKER}: 错误后按队首恢复。`);
     await waitForV4QueueCount(1);
 
-    // runtimeStatus 在 renderer 侧会把 terminal error 收口为 idle；500 抓包是错误事实，
-    // queueCount + paused banner 是本 case 的 UI 恢复契约。
+    // runtimeStatus 在 renderer 侧会把 terminal error 收口为 idle；500 抓包是错误事实。
     const failedRequest = await waitForUpstreamNetworkCapture(SOURCE_MARKER);
     expect(failedRequest.statusCode).toBe(500);
-    await waitForV4ConversationState(
-      (snapshot) => snapshot.state !== "streaming" && snapshot.queueCount === 1,
-      "turn error 后没有收口或 queue 被清空",
-      30000,
-    );
-    expect((await getV4QueueItems())[0]?.text).toContain(QUEUED_MARKER);
-    expect(await getV4QueueAutoDrain()).toBe(false);
-    await waitForV4PausedQueueBanner();
 
-    // 错误终态不能自动发送；只有显式继续才允许消费队首。
-    await clickV4PausedQueueResume();
+    // 错误落地的瞬间队列项就可能被自动提升，暂停态不是稳定可观测状态；
+    // 因此从错误可见起持续采样，任何一次 autoDrain=false 或暂停提示条都算违反契约。
+    const pausedObservations: string[] = [];
+    await browser.waitUntil(
+      async () => {
+        const banner = await hasV4PausedQueueBanner();
+        const autoDrain = await getV4QueueAutoDrain();
+        if (banner || autoDrain === false) {
+          pausedObservations.push(`banner=${banner} autoDrain=${String(autoDrain)}`);
+        }
+        return (await getV4ConversationState()).queueCount === 0;
+      },
+      {
+        timeout: 60000,
+        timeoutMsg: "turn error 后 queue 没有按 FIFO 自动消费到空",
+      },
+    );
+
+    // 不点「继续」：错误终态由自动续跑提升队首，下一轮请求带的就是这条排队消息。
     await waitForV4AssistantMessageContaining(RECOVERED_REPLY, 60000);
-    await waitForV4QueueCount(0, 30000);
+    expect(pausedObservations).toEqual([]);
+    expect((await getV4QueueItems())[0]?.text).toBeUndefined();
     await waitForV4ConversationState(
       (snapshot) => snapshot.queueCount === 0 && snapshot.runtimeStatus !== "streaming",
-      "继续后 queue 没有按 FIFO 消费到空",
+      "错误后 queue 没有按 FIFO 消费到空",
       30000,
     );
-    expect(await getV4ConversationState()).not.toMatchObject({ queueCount: 1 });
   });
 });

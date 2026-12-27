@@ -3975,7 +3975,7 @@ describe("ProductProjection 黄金测试（L1）", () => {
     });
   });
 
-  it("错误：TurnError 保留 future queue 并暂停自动消费", () => {
+  it("错误：TurnError 保留 future queue 且不暂停自动消费", () => {
     const turnId = "turn-error-queue";
     const log = new EventLog();
     log.push(SessionEventType.SessionCreated, { mode: "default", contextWindow: 1000 });
@@ -4004,10 +4004,10 @@ describe("ProductProjection 黄金测试（L1）", () => {
     const snapshot = projection.getSnapshot();
     expect(snapshot.control.phase).toBe("error");
     expect(snapshot.queue).toMatchObject({
-      autoDrain: false,
-      pauseReason: "error",
+      autoDrain: true,
       items: [expect.objectContaining({ queueItemId: "queue-after-error" })],
     });
+    expect(snapshot.queue.pauseReason).toBeUndefined();
     expect(() => conversationSnapshotSchema.parse(snapshot)).not.toThrow();
   });
 
