@@ -66,6 +66,28 @@ export function snapshotMatchesPlan(
   return true;
 }
 
+export function classifyStalePlan(
+  plan: CoordinationIntegrationPlanRow,
+  snapshot: IntegrationSnapshot,
+): {
+  reason: "base_changed" | "gate_changed" | "input_changed";
+  failureKind: "baseline_changed" | "gate_changed" | "unknown";
+} {
+  const reason =
+    plan.baseCommit !== snapshot.baseCommit || plan.targetBranch !== snapshot.targetBranch
+      ? "base_changed"
+      : plan.gateConfigVersion !== snapshot.gateConfigVersion
+        ? "gate_changed"
+        : "input_changed";
+  const failureKind =
+    reason === "base_changed"
+      ? "baseline_changed"
+      : reason === "gate_changed"
+        ? "gate_changed"
+        : "unknown";
+  return { reason, failureKind };
+}
+
 export function workOrderResultCode(order: CoordinationWorkOrderRow): string | undefined {
   if (!order.resultJson) return undefined;
   try {

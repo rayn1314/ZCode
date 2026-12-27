@@ -27,6 +27,10 @@ export interface CoordinationPolicy {
   maxWorkOrderSteps: number;
   /** C 阶段：单步骤超时毫秒数；默认 30 分钟，上限 2 小时。 */
   workOrderStepTimeoutMs: number;
+  /** D2：同一失败链自动返修次数上限；默认 2，只能收紧。 */
+  maxReworkAttempts: number;
+  /** D2：单个集成计划允许的输入提交数上限；默认 20，只能收紧。 */
+  maxIntegrationInputs: number;
 }
 
 export const DEFAULT_COORDINATION_POLICY: CoordinationPolicy = {
@@ -50,6 +54,8 @@ export const DEFAULT_COORDINATION_POLICY: CoordinationPolicy = {
   resourcePools: { heavy: 1 },
   maxWorkOrderSteps: 20,
   workOrderStepTimeoutMs: 1_800_000,
+  maxReworkAttempts: 2,
+  maxIntegrationInputs: 20,
 };
 
 const nonNegativeInt = z.number().int().nonnegative();
@@ -147,6 +153,13 @@ export const coordinationPolicyOverridesSchema = z.strictObject({
     .max(DEFAULT_COORDINATION_POLICY.maxWorkOrderSteps)
     .optional(),
   workOrderStepTimeoutMs: z.number().int().min(1_000).max(7_200_000).optional(),
+  maxReworkAttempts: z.number().int().min(0).max(3).optional(),
+  maxIntegrationInputs: z
+    .number()
+    .int()
+    .min(1)
+    .max(DEFAULT_COORDINATION_POLICY.maxIntegrationInputs)
+    .optional(),
 });
 export type CoordinationPolicyOverrides = z.infer<typeof coordinationPolicyOverridesSchema>;
 

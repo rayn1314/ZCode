@@ -5,7 +5,6 @@ import {
   type CoordGetIntegrationOutput,
   type CoordResolveIntegrationConflictOutput,
   type CoordinationIsolationRunResult,
-  type CoordinationIntegrationReason,
 } from "@zcode/shared";
 import { CoordinationError } from "#src/session-coordination/errors.js";
 import {
@@ -34,7 +33,7 @@ import type {
   CoordinationWorkOrderRow,
 } from "#src/session-coordination/repo.js";
 import {
-  isTerminalCandidateStatus,
+  classifyStalePlan,
   orderedMembers,
   snapshotHasMissingCommit,
   snapshotMatchesPlan,
@@ -43,12 +42,16 @@ import {
   type IntegrationSnapshot,
   type SnapshotMember,
 } from "#src/session-coordination/integration-snapshot.js";
+import type { CoordinationDelegationEngine } from "#src/session-coordination/delegation-engine.js";
+import { processIntegrationVerification } from "#src/session-coordination/integration-verification.js";
+import { resolveCoordinationPolicy } from "#src/session-coordination/policy.js";
 import type { CoordinationWorkOrderEngine } from "#src/session-coordination/work-order-engine.js";
 import type { WorkOrderStepSettlementOutput } from "#src/session-coordination/work-order-step-settlement.js";
 
 export interface CoordinationIntegrationEngineOptions {
   repo: CoordinationRepo;
   workOrderEngine: CoordinationWorkOrderEngine;
+  delegationEngine?: CoordinationDelegationEngine;
   coordinationEnabled: () => boolean;
   now?: () => number;
   logger?: {
@@ -111,35 +114,28 @@ export class CoordinationIntegrationEngine {
       if (
         plan.status === "rework_pending" ||
         plan.status === "pending_landing" ||
-        plan.status === "verifying" ||
         plan.status === "verified"
       ) {
         if (snapshotMatchesPlan(plan, inputs, snapshot)) return;
       }
       if (!snapshotMatchesPlan(plan, inputs, snapshot)) {
-        const reason: CoordinationIntegrationReason =
-          plan.baseCommit !== snapshot.baseCommit || plan.targetBranch !== snapshot.targetBranch
-            ? "base_changed"
-            : plan.gateConfigVersion !== snapshot.gateConfigVersion
-              ? "gate_changed"
-              : "input_changed";
-        const failureKind =
-          reason === "base_changed"
-            ? "baseline_changed"
-            : reason === "gate_changed"
-              ? "gate_changed"
-              : "unknown";
+        const stale = classifyStalePlan(plan, snapshot);
         await this.repo.updateIntegrationPlan(plan.planId, {
           status: "stale",
-          reason,
-          failureKind,
+          ...stale,
           updatedAt: at,
         });
         const staleCandidate = await this.repo.getLatestCandidateForPlan(plan.planId);
-        if (staleCandidate && !isTerminalCandidateStatus(staleCandidate.status)) {
+        if (
+          staleCandidate &&
+          staleCandidate.status !== "superseded" &&
+          staleCandidate.status !== "invalidated"
+        ) {
+          const keepCodeFailure =
+            staleCandidate.status === "failed" && staleCandidate.failureKind === "code";
           await this.repo.updateCandidate(staleCandidate.candidateId, {
             status: "invalidated",
-            failureKind,
+            ...(keepCodeFailure ? {} : { failureKind: stale.failureKind }),
             updatedAt: at,
           });
         }
@@ -158,7 +154,6 @@ export class CoordinationIntegrationEngine {
       return;
     }
     if (
-      plan.status === "verifying" ||
       plan.status === "verified" ||
       plan.status === "rework_pending" ||
       plan.status === "pending_landing"
@@ -166,6 +161,28 @@ export class CoordinationIntegrationEngine {
       return;
     }
     if (freshGroup.pausedAt !== null) return;
+    if (plan.status === "verifying") {
+      const candidate = await this.repo.getLatestCandidateForPlan(plan.planId);
+      if (candidate) {
+        await processIntegrationVerification({
+          deps: {
+            repo: this.repo,
+            workOrderEngine: this.workOrderEngine,
+            ...(this.options.delegationEngine
+              ? { delegationEngine: this.options.delegationEngine }
+              : {}),
+            ...(this.options.logger ? { logger: this.options.logger } : {}),
+          },
+          group: freshGroup,
+          plan,
+          candidate,
+          inputs,
+          snapshot,
+          at,
+        });
+      }
+      return;
+    }
 
     if (plan.status === "collecting") {
       if (inputs.some((item) => item.commit.length === 0)) {
@@ -259,7 +276,9 @@ export class CoordinationIntegrationEngine {
   }> {
     const planId = `plan-${randomUUID()}`;
     const missing = snapshotHasMissingCommit(snapshot);
-    const status = missing ? "blocked" : snapshot.gateConfigVersion ? "collecting" : "collecting";
+    const policy = resolveCoordinationPolicy(JSON.stringify(group.policy));
+    const tooManyInputs = snapshot.members.length > policy.maxIntegrationInputs;
+    const status = missing || tooManyInputs ? "blocked" : "collecting";
     const plan: CoordinationIntegrationPlanRow = {
       planId,
       groupId: group.groupId,
@@ -268,8 +287,12 @@ export class CoordinationIntegrationEngine {
       targetBranch: snapshot.targetBranch,
       baseCommit: snapshot.baseCommit,
       gateConfigVersion: snapshot.gateConfigVersion,
-      failureKind: missing ? "environment" : null,
-      reason: missing ? "commit_missing" : snapshot.gateReason,
+      failureKind: missing || tooManyInputs ? "environment" : null,
+      reason: missing
+        ? "commit_missing"
+        : tooManyInputs
+          ? "inputs_incomplete"
+          : snapshot.gateReason,
       reworkDelegationId: null,
       createdAt: at,
       updatedAt: at,
@@ -352,6 +375,9 @@ export class CoordinationIntegrationEngine {
         inputCommits: inputs.map((item) => item.commit),
         conflictPaths: [],
         failureKind: null,
+        reworkDelegationId: null,
+        reworkAttempt: 0,
+        failureSignature: null,
         createdAt: at,
         updatedAt: at,
       };

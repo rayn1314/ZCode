@@ -119,6 +119,7 @@ C 阶段（RT10–RT12）已落地受管副本、隔离执行端口、资源租�
 
 ### 3.6 D2｜候选验证与自动返修
 
+- 迁移 `0018_session_coordination_roundtable_d_verification` 为 `coord_candidates` 追加 `rework_delegation_id`、`rework_attempt` 与内部失败签名列 `failure_signature`。
 - 验证工单绑定 `plan_id / plan_version / candidate_id / execution_key / gate_config_version`；每个候选在受管副本内重新检出/重置到候选提交后跑已批准门禁（Q4-A）。
 - 已验证结论只对 `(planVersion, candidateCommit, gateConfigVersion, baseCommit, isolationKey)` 有效；候选记录 `failure_kind`（`code|environment|baseline_changed|gate_changed|unknown`）、`rework_delegation_id`、`rework_attempt`。
 - 失败分类：断言/类型检查等可定位到改动 → `code`，只向责任成员派返修（复用 `CoordDelegate` followup + `requirement.kind=code`，附失败步骤、文件、脱敏日志片段、复现与期望）；环境/不可归因 → `blocked/needs_review`，不群发。

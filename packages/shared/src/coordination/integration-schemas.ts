@@ -118,6 +118,8 @@ export const coordinationCandidatePublicSchema = z.strictObject({
   inputCommits: z.array(z.string()),
   conflictPaths: z.array(z.string()),
   failureKind: coordinationIntegrationFailureKindSchema.optional(),
+  reworkDelegationId: z.string().optional(),
+  reworkAttempt: z.number().int().nonnegative().optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
 });

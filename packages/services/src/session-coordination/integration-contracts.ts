@@ -55,6 +55,9 @@ export interface CoordinationCandidateRow {
   inputCommits: string[];
   conflictPaths: string[];
   failureKind: string | null;
+  reworkDelegationId: string | null;
+  reworkAttempt: number;
+  failureSignature: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -128,6 +131,8 @@ export function candidateRowToPublic(row: CoordinationCandidateRow): Coordinatio
     ...(row.failureKind
       ? { failureKind: row.failureKind as CoordinationCandidatePublic["failureKind"] }
       : {}),
+    ...(row.reworkDelegationId ? { reworkDelegationId: row.reworkDelegationId } : {}),
+    ...(row.reworkAttempt > 0 ? { reworkAttempt: row.reworkAttempt } : {}),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

@@ -60,6 +60,9 @@ function mapCandidate(row: Record<string, unknown>): CoordinationCandidateRow {
       [],
     ),
     failureKind: row.failure_kind ? String(row.failure_kind) : null,
+    reworkDelegationId: row.rework_delegation_id ? String(row.rework_delegation_id) : null,
+    reworkAttempt: Number(row.rework_attempt ?? 0),
+    failureSignature: row.failure_signature ? String(row.failure_signature) : null,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };
@@ -111,6 +114,9 @@ export interface UpdateCandidatePatch {
   inputCommits?: string[];
   conflictPaths?: string[];
   failureKind?: string | null;
+  reworkDelegationId?: string | null;
+  reworkAttempt?: number;
+  failureSignature?: string | null;
   updatedAt?: number;
 }
 
@@ -311,8 +317,9 @@ export class CoordinationIntegrationBase extends CoordinationExecutionWorkOrders
         `INSERT INTO coord_candidates
            (candidate_id, plan_id, plan_version, status, base_commit, candidate_commit,
             gate_config_version, execution_key, input_commits_json, conflict_paths_json,
-            failure_kind, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            failure_kind, rework_delegation_id, rework_attempt, failure_signature,
+            created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         input.candidateId,
         input.planId,
@@ -325,6 +332,9 @@ export class CoordinationIntegrationBase extends CoordinationExecutionWorkOrders
         JSON.stringify(input.inputCommits),
         JSON.stringify(input.conflictPaths),
         input.failureKind,
+        input.reworkDelegationId,
+        input.reworkAttempt,
+        input.failureSignature,
         input.createdAt,
         input.updatedAt,
       );
@@ -346,12 +356,15 @@ export class CoordinationIntegrationBase extends CoordinationExecutionWorkOrders
         ["gateConfigVersion", "gate_config_version"],
         ["executionKey", "execution_key"],
         ["failureKind", "failure_kind"],
+        ["reworkDelegationId", "rework_delegation_id"],
+        ["reworkAttempt", "rework_attempt"],
+        ["failureSignature", "failure_signature"],
       ];
       for (const [key, column] of columns) {
         const value = patch[key];
         if (value !== undefined) {
           sets.push(`${column} = ?`);
-          params.push(value as string | null);
+          params.push(value as string | number | null);
         }
       }
       if (patch.inputCommits !== undefined) {

@@ -168,6 +168,54 @@ export async function isGitAncestor(
   return result.ok;
 }
 
+/** 候选验证前把受管副本重置到候选提交；保留被忽略文件（如 .zcode 门禁配置）。 */
+export async function resetIntegrationWorkspaceToCandidate(
+  workspacePath: string,
+  candidateCommit: string,
+): Promise<void> {
+  if (!(await resolveGitCommit(workspacePath, candidateCommit))) {
+    throw new CoordinationError("conflict", "候选提交在受管副本中不可解析");
+  }
+  const reset = await git(["-C", workspacePath, "reset", "--hard", candidateCommit]);
+  if (!reset.ok) {
+    throw new CoordinationError("conflict", "受管副本重置到候选提交失败");
+  }
+  const clean = await git(["-C", workspacePath, "clean", "-fd"]);
+  if (!clean.ok) {
+    throw new CoordinationError("conflict", "清理受管副本未跟踪文件失败");
+  }
+  const head = await resolveGitCommit(workspacePath, "HEAD");
+  if (head !== candidateCommit) {
+    throw new CoordinationError("conflict", "受管副本未切换到候选提交");
+  }
+}
+
+/** 列出单个提交改动的文件（仓库相对路径，正斜杠，已排序去重）。 */
+export async function listCommitChangedFiles(
+  workspacePath: string,
+  commit: string,
+): Promise<string[]> {
+  const result = await git([
+    "-C",
+    workspacePath,
+    "diff-tree",
+    "--no-commit-id",
+    "--name-only",
+    "-r",
+    "--root",
+    commit,
+  ]);
+  if (!result.ok) return [];
+  return [
+    ...new Set(
+      result.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim().replace(/\\/g, "/"))
+        .filter((line) => line.length > 0),
+    ),
+  ].sort();
+}
+
 async function ensureManagedGitIdentity(workspacePath: string): Promise<void> {
   const name = await git(["-C", workspacePath, "config", "--get", "user.name"]);
   if (!name.ok || !name.stdout.trim()) {

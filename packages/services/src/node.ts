@@ -3333,12 +3333,6 @@ export function createLocalServices(options: {
     workOrderLogRoot: coordinationWorkOrderLogRoot,
     logger: coordinationLogger,
   });
-  const coordinationIntegrationEngine = new CoordinationIntegrationEngine({
-    repo: coordinationRepo,
-    workOrderEngine: coordinationWorkOrderEngine,
-    coordinationEnabled: () => coordinationEnabled,
-    logger: coordinationLogger,
-  });
   const coordinationDelegationEngine = new CoordinationDelegationEngine({
     repo: coordinationRepo,
     delivery: coordinationDelivery,
@@ -3346,6 +3340,13 @@ export function createLocalServices(options: {
     readSnapshot: coordinationReadSessionSnapshot,
     isSessionIndexed: coordinationIsSessionIndexed,
     isExecutionAvailable: (group) => coordinationWorkOrderEngine.isExecutionAvailable(group),
+    logger: coordinationLogger,
+  });
+  const coordinationIntegrationEngine = new CoordinationIntegrationEngine({
+    repo: coordinationRepo,
+    workOrderEngine: coordinationWorkOrderEngine,
+    delegationEngine: coordinationDelegationEngine,
+    coordinationEnabled: () => coordinationEnabled,
     logger: coordinationLogger,
   });
   const coordinationToolService = new CoordinationToolService({
