@@ -24,6 +24,10 @@ import type {
   CoordRequestWorkOrderOutput,
   CoordGetWorkOrderInput,
   CoordGetWorkOrderOutput,
+  CoordGetIntegrationInput,
+  CoordGetIntegrationOutput,
+  CoordResolveIntegrationConflictInput,
+  CoordResolveIntegrationConflictOutput,
 } from "./schemas.js";
 
 // ── CLI ↔ bootstrap 受信桥类型（与 session-control 同构，不共享其包类型以保持 shared 零上层依赖） ──
@@ -99,4 +103,12 @@ export interface CoordinationControlMethods {
     trusted: CoordinationTrustedContext,
     input: CoordGetWorkOrderInput,
   ): Promise<CoordGetWorkOrderOutput>;
+  getIntegration(
+    trusted: CoordinationTrustedContext,
+    input: CoordGetIntegrationInput,
+  ): Promise<CoordGetIntegrationOutput>;
+  resolveIntegrationConflict(
+    trusted: CoordinationTrustedContext,
+    input: CoordResolveIntegrationConflictInput,
+  ): Promise<CoordResolveIntegrationConflictOutput>;
 }

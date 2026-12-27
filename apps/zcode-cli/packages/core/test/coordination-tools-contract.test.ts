@@ -26,6 +26,8 @@ const ACTION_BY_TOOL: Record<string, string> = {
   CoordStopMember: "stopMember",
   CoordRequestWorkOrder: "requestWorkOrder",
   CoordGetWorkOrder: "getWorkOrder",
+  CoordGetIntegration: "getIntegration",
+  CoordResolveIntegrationConflict: "resolveIntegrationConflict",
 };
 
 const READ_TOOLS = new Set([
@@ -33,6 +35,7 @@ const READ_TOOLS = new Set([
   "CoordReadInbox",
   "CoordReadMember",
   "CoordGetWorkOrder",
+  "CoordGetIntegration",
 ]);
 
 const MINIMAL_VALID_INPUT: Record<string, Record<string, unknown>> = {
@@ -66,6 +69,12 @@ const MINIMAL_VALID_INPUT: Record<string, Record<string, unknown>> = {
     argv: ["pnpm", "typecheck"],
   },
   CoordGetWorkOrder: {},
+  CoordGetIntegration: {},
+  CoordResolveIntegrationConflict: {
+    rationale: "冲突已在副本内处理完",
+    planId: "plan-1",
+    resolution: "resolved",
+  },
 };
 
 const OPTIONAL_FIELDS: Record<string, readonly string[]> = {
@@ -79,6 +88,8 @@ const OPTIONAL_FIELDS: Record<string, readonly string[]> = {
   CoordStopMember: ["delegationId"],
   CoordRequestWorkOrder: ["argv", "cwd", "checkId", "timeoutMs", "idempotencyKey"],
   CoordGetWorkOrder: ["workOrderId"],
+  CoordGetIntegration: ["planId"],
+  CoordResolveIntegrationConflict: ["note"],
 };
 
 function jsonSchemaOf(entry: ToolEntry): Record<string, unknown> {
@@ -135,14 +146,15 @@ function makeCoordination(): CoordinationClientPort {
   };
 }
 
-test("C 阶段 13 个 Coord* entry 契约：io:input 投影、严格 schema、权限与只读/写 flags", () => {
-  assert.equal(coordinationTools.length, 13);
+test("D 阶段 15 个 Coord* entry 契约：io:input 投影、严格 schema、权限与只读/写 flags", () => {
+  assert.equal(coordinationTools.length, 15);
   assert.deepEqual([...COORD_TOOL_NAMES].sort(), Object.keys(ACTION_BY_TOOL).sort());
-  // advisory 禁用集合：派发/改成员类写工具 + B 阶段建员/委派/停止 + C 阶段受控工单请求。
+  // advisory 禁用集合：派发/改成员类写工具 + B 阶段建员/委派/停止 + C 阶段受控工单请求 + D 阶段冲突处理。
   assert.deepEqual([...COORD_ADVISORY_FORBIDDEN_TOOL_NAMES].sort(), [
     "CoordCreateMember",
     "CoordDelegate",
     "CoordRequestWorkOrder",
+    "CoordResolveIntegrationConflict",
     "CoordRetryMember",
     "CoordSendMember",
     "CoordStopMember",

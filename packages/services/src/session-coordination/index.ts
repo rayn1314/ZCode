@@ -285,3 +285,30 @@ export {
   inspectCheckConfigFile,
   parseCheckConfigJson,
 } from "#src/session-coordination/check-config.js";
+export {
+  CoordinationIntegrationEngine,
+  type CoordinationIntegrationEngineOptions,
+} from "#src/session-coordination/integration-engine.js";
+export {
+  createIntegrationRuntime,
+  type CoordinationIntegrationRuntime,
+  type CoordinationIntegrationRuntimeOptions,
+} from "#src/session-coordination/integration-runtime.js";
+export { createIntegrationToolHandlers } from "#src/session-coordination/integration-tools.js";
+export {
+  candidateRowToPublic,
+  computeIntegrationExecutionKey,
+  integrationInputRowToPublic,
+  integrationRowToPublic,
+  landingRowToPublic,
+  type CoordinationCandidateRow,
+  type CoordinationIntegrationInputRow,
+  type CoordinationIntegrationPlanRow,
+  type CoordinationLandingRow,
+} from "#src/session-coordination/integration-contracts.js";
+export {
+  concludeIntegrationConflictResolution,
+  inspectIntegrationConflict,
+  resolveIntegrationGitSource,
+  resolveMemberDeliveryCommit,
+} from "#src/session-coordination/integration-git.js";

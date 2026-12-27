@@ -23,9 +23,10 @@ import type {
   CoordinationWorkOrderRunRow,
 } from "#src/session-coordination/repo.js";
 import type { CoordinationWorkOrderEngine } from "#src/session-coordination/work-order-engine.js";
+import type { CoordinationIntegrationEngine } from "#src/session-coordination/integration-engine.js";
 import { summaryJson, writeWorkOrderStepLog } from "#src/session-coordination/work-order-logs.js";
 import {
-  classifyWorkOrderStepOutcome,
+  classifyWorkOrderStepOutcomeWithIntegration,
   effectiveTimeoutMsForStep,
   parseWorkOrderStepArgv,
   resultParserForStep,
@@ -44,6 +45,7 @@ export interface CoordinationWorkOrderRuntimeOptions {
   leaseTtlMs?: number;
   heartbeatIntervalMs?: number;
   tempRoot?: string;
+  integrationEngine?: CoordinationIntegrationEngine;
   now?: () => number;
   logger?: {
     debug?(message: string, data?: unknown): void;
@@ -177,7 +179,9 @@ export function createWorkOrderRuntime(
     const hasRemainingSteps = runs.some(
       (item) => item.stepIndex > run.stepIndex && item.status !== "succeeded",
     );
-    const outcome = classifyWorkOrderStepOutcome({
+    const outcome = await classifyWorkOrderStepOutcomeWithIntegration({
+      integrationEngine: options.integrationEngine,
+      order,
       runResult,
       parser,
       cancelled,

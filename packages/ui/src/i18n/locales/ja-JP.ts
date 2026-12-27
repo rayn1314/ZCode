@@ -9397,6 +9397,10 @@ const jaJP: Record<string, string> = {
   "roundtable.workOrder.empty": "No work orders yet",
   "roundtable.workOrder.kind.command": "Command",
   "roundtable.workOrder.kind.check": "Check",
+
+  "roundtable.workOrder.kind.merge": "マージ",
+
+  "roundtable.workOrder.kind.land": "着地",
   "roundtable.workOrder.kind.unknown": "Other",
   "roundtable.workOrder.status.queued": "Queued",
   "roundtable.workOrder.status.waitingResource": "Waiting for resources",

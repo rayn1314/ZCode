@@ -37,6 +37,7 @@ import { createAppControlService } from "#src/app-control/index.js";
 import {
   CoordinationDelegationEngine,
   CoordinationDeliveryEngine,
+  CoordinationIntegrationEngine,
   CoordinationRepo,
   CoordinationToolService,
   CoordinationWorkOrderEngine,
@@ -3332,6 +3333,12 @@ export function createLocalServices(options: {
     workOrderLogRoot: coordinationWorkOrderLogRoot,
     logger: coordinationLogger,
   });
+  const coordinationIntegrationEngine = new CoordinationIntegrationEngine({
+    repo: coordinationRepo,
+    workOrderEngine: coordinationWorkOrderEngine,
+    coordinationEnabled: () => coordinationEnabled,
+    logger: coordinationLogger,
+  });
   const coordinationDelegationEngine = new CoordinationDelegationEngine({
     repo: coordinationRepo,
     delivery: coordinationDelivery,
@@ -3347,6 +3354,7 @@ export function createLocalServices(options: {
     human: coordinationHumanNotifier,
     delegationEngine: coordinationDelegationEngine,
     workOrderEngine: coordinationWorkOrderEngine,
+    integrationEngine: coordinationIntegrationEngine,
     coordinationEnabled: () => coordinationEnabled,
     getSummary: (_group, sessionId) => {
       const summary = coordinationWatcher.getSummary(
@@ -3485,6 +3493,9 @@ export function createLocalServices(options: {
       engine: coordinationWorkOrderEngine,
       executionIsolation: coordinationExecutionIsolation,
       resourceAdmission: coordinationResourceAdmission,
+    },
+    integration: {
+      engine: coordinationIntegrationEngine,
     },
     logger: coordinationLogger,
   });

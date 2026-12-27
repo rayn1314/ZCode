@@ -10010,6 +10010,10 @@ const zhCN: Record<string, string> = {
   "roundtable.workOrder.empty": "暂无工单",
   "roundtable.workOrder.kind.command": "命令",
   "roundtable.workOrder.kind.check": "正式检查",
+
+  "roundtable.workOrder.kind.merge": "合并",
+
+  "roundtable.workOrder.kind.land": "落地",
   "roundtable.workOrder.kind.unknown": "其他",
   "roundtable.workOrder.status.queued": "待排队",
   "roundtable.workOrder.status.waitingResource": "等待资源",

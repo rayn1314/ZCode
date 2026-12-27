@@ -21,6 +21,15 @@ export const WORK_ORDER_RESULT_CODES = [
   "check_config_missing",
   "check_config_invalid",
   "check_config_pending",
+  "merge_conflict",
+  "merge_failed",
+  "commit_missing",
+  "baseline_changed",
+  "gate_changed",
+  "landing_blocked",
+  "landing_unknown",
+  "landing_recheck_failed",
+  "rework_limit_reached",
 ] as const;
 export type CoordinationWorkOrderResultCode = (typeof WORK_ORDER_RESULT_CODES)[number];
 
@@ -142,6 +151,26 @@ export interface CoordinationWorkOrderCheckParams {
   steps: CoordinationWorkOrderCheckStepParams[];
 }
 
+/** merge 工单落库参数：由集成引擎按计划固定生成，模型没有请求入口。 */
+export interface CoordinationWorkOrderMergeParams {
+  planId: string;
+  planVersion: number;
+  inputId: string;
+  orderIndex: number;
+  commit: string;
+  candidateId: string;
+}
+
+/** land 工单落库参数：D3 使用，固定 argv 不接受模型参数。 */
+export interface CoordinationWorkOrderLandParams {
+  planId: string;
+  planVersion: number;
+  candidateId: string;
+  commit: string;
+  targetBranch: string;
+  expectedBaseCommit: string;
+}
+
 /**
  * 幂等比较用的语义载荷：只比较调用方实际传入的字段，忽略 check 的步骤快照，
  * 这样已批准配置变化后同载荷重放仍能命中同一工单。
@@ -155,6 +184,24 @@ export function workOrderSemanticPayload(
       argv: params.argv ?? null,
       cwd: params.cwd ?? null,
       timeoutMs: params.timeoutMs ?? null,
+    };
+  }
+  if (kind === "merge") {
+    return {
+      planId: params.planId ?? null,
+      planVersion: params.planVersion ?? null,
+      inputId: params.inputId ?? null,
+      commit: params.commit ?? null,
+    };
+  }
+  if (kind === "land") {
+    return {
+      planId: params.planId ?? null,
+      planVersion: params.planVersion ?? null,
+      candidateId: params.candidateId ?? null,
+      commit: params.commit ?? null,
+      targetBranch: params.targetBranch ?? null,
+      expectedBaseCommit: params.expectedBaseCommit ?? null,
     };
   }
   return {
@@ -241,6 +288,9 @@ export interface CoordinationCheckConfigRow {
   configJson: string;
   approvedBy: string;
   approvedAt: number;
+  /** D 阶段：批准来源组与人类 rationale（迁移 0017 追加列）。 */
+  approvedGroupId: string | null;
+  approvalRationale: string | null;
 }
 
 export interface CoordinationWorkOrderRunRow {
@@ -290,6 +340,12 @@ export interface EnqueueWorkOrderInput {
   logRoot: string | null;
   createdAt: number;
   steps: EnqueueWorkOrderStepInput[];
+  /** D 阶段集成绑定列；模型请求工单时为空。 */
+  planId?: string | null;
+  planVersion?: number | null;
+  candidateId?: string | null;
+  executionKey?: string | null;
+  gateConfigVersion?: string | null;
 }
 
 export interface WorkOrderStepCompletion {

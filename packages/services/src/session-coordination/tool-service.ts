@@ -17,6 +17,10 @@ import type {
   CoordGetOverviewOutput,
   CoordGetWorkOrderInput,
   CoordGetWorkOrderOutput,
+  CoordGetIntegrationInput,
+  CoordGetIntegrationOutput,
+  CoordResolveIntegrationConflictInput,
+  CoordResolveIntegrationConflictOutput,
   CoordReadInboxInput,
   CoordReadInboxOutput,
   CoordReadMemberInput,
@@ -52,6 +56,8 @@ import { inboxRowToCard } from "#src/session-coordination/delivery.js";
 import type { CoordinationLeaderCommandRunner } from "#src/session-coordination/leader-command.js";
 import type { CoordinationWorkOrderEngine } from "#src/session-coordination/work-order-engine.js";
 import { createWorkOrderToolHandlers } from "#src/session-coordination/work-order-tools.js";
+import type { CoordinationIntegrationEngine } from "#src/session-coordination/integration-engine.js";
+import { createIntegrationToolHandlers } from "#src/session-coordination/integration-tools.js";
 
 const CHARTER_SUMMARY_ADVISORY =
   "专责组长协调组：程序过滤并聚合组员事件，只把离散事实通过知会/处置请求送来；组长通过 Coord* 按钮处理，不直接写代码。当前仅提供建议（A 阶段）：只能只读查看、回执与升级人类，不能向成员派发消息或修改成员状态。";
@@ -77,6 +83,8 @@ export interface CoordinationToolServiceOptions {
   delegationEngine?: CoordinationDelegationEngine;
   /** C 阶段工单引擎：CoordRequestWorkOrder/CoordGetWorkOrder。 */
   workOrderEngine?: CoordinationWorkOrderEngine;
+  /** D 阶段集成引擎：CoordGetIntegration/CoordResolveIntegrationConflict。 */
+  integrationEngine?: CoordinationIntegrationEngine;
   coordinationEnabled: () => boolean;
   getSummary?: (
     group: CoordinationGroupRow,
@@ -179,6 +187,7 @@ export class CoordinationToolService {
   private readonly now: () => number;
   private readonly delegationHandlers: ReturnType<typeof createDelegationToolHandlers>;
   private readonly workOrderHandlers: ReturnType<typeof createWorkOrderToolHandlers>;
+  private readonly integrationHandlers: ReturnType<typeof createIntegrationToolHandlers>;
 
   constructor(private readonly options: CoordinationToolServiceOptions) {
     this.now = options.now ?? (() => Date.now());
@@ -197,6 +206,14 @@ export class CoordinationToolService {
     this.workOrderHandlers = createWorkOrderToolHandlers(
       {
         ...(options.workOrderEngine ? { engine: options.workOrderEngine } : {}),
+        now: this.now,
+      },
+      (ctx, toolName, args, rationale, resultCode, resultSummary) =>
+        this.audit(ctx, toolName, args, rationale, resultCode, resultSummary),
+    );
+    this.integrationHandlers = createIntegrationToolHandlers(
+      {
+        ...(options.integrationEngine ? { engine: options.integrationEngine } : {}),
         now: this.now,
       },
       (ctx, toolName, args, rationale, resultCode, resultSummary) =>
@@ -420,6 +437,20 @@ export class CoordinationToolService {
     input: CoordGetWorkOrderInput,
   ): Promise<CoordGetWorkOrderOutput> {
     return this.workOrderHandlers.getWorkOrder(ctx, input);
+  }
+
+  async getIntegration(
+    ctx: CoordinationToolCallContext,
+    input: CoordGetIntegrationInput,
+  ): Promise<CoordGetIntegrationOutput> {
+    return this.integrationHandlers.getIntegration(ctx, input);
+  }
+
+  async resolveIntegrationConflict(
+    ctx: CoordinationToolCallContext,
+    input: CoordResolveIntegrationConflictInput,
+  ): Promise<CoordResolveIntegrationConflictOutput> {
+    return this.integrationHandlers.resolveIntegrationConflict(ctx, input);
   }
 
   async escalateHuman(

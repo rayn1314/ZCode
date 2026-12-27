@@ -74,6 +74,47 @@ export interface WorkOrderStepSettlementOutput {
   continueNext?: boolean;
 }
 
+/** 固定 argv 的 merge/land 工单优先由集成引擎做冲突诊断，其余走通用分类。 */
+export async function classifyWorkOrderStepOutcomeWithIntegration(input: {
+  integrationEngine?: {
+    classifyFixedStep(step: {
+      order: CoordinationWorkOrderRow;
+      runResult: CoordinationIsolationRunResult;
+      cancelled: boolean;
+      hasRemainingSteps: boolean;
+      at: number;
+    }): Promise<WorkOrderStepSettlementOutput | undefined>;
+  };
+  order: CoordinationWorkOrderRow;
+  runResult: CoordinationIsolationRunResult;
+  parser: string;
+  cancelled: boolean;
+  kind: string;
+  hasRemainingSteps: boolean;
+  at: number;
+}): Promise<WorkOrderStepSettlementOutput> {
+  const { integrationEngine, order, runResult, parser, cancelled, kind, hasRemainingSteps, at } =
+    input;
+  if (integrationEngine) {
+    const fixed = await integrationEngine.classifyFixedStep({
+      order,
+      runResult,
+      cancelled,
+      hasRemainingSteps,
+      at,
+    });
+    if (fixed) return fixed;
+  }
+  return classifyWorkOrderStepOutcome({
+    runResult,
+    parser,
+    cancelled,
+    kind,
+    hasRemainingSteps,
+    at,
+  });
+}
+
 /** 工单步骤结果分类：正常结算与 processTreeExited=false 复查确认退出后共用同一口径。 */
 export function classifyWorkOrderStepOutcome(input: {
   runResult: CoordinationIsolationRunResult;

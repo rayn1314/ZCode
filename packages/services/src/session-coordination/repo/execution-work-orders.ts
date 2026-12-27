@@ -78,10 +78,26 @@ function semanticPayload(kind: string, paramsJson: string): string {
           cwd: parsed.cwd ?? null,
           timeoutMs: parsed.timeoutMs ?? null,
         }
-      : {
-          checkId: parsed.checkId ?? null,
-          timeoutMs: parsed.timeoutMs ?? null,
-        };
+      : kind === "merge"
+        ? {
+            planId: parsed.planId ?? null,
+            planVersion: parsed.planVersion ?? null,
+            inputId: parsed.inputId ?? null,
+            commit: parsed.commit ?? null,
+          }
+        : kind === "land"
+          ? {
+              planId: parsed.planId ?? null,
+              planVersion: parsed.planVersion ?? null,
+              candidateId: parsed.candidateId ?? null,
+              commit: parsed.commit ?? null,
+              targetBranch: parsed.targetBranch ?? null,
+              expectedBaseCommit: parsed.expectedBaseCommit ?? null,
+            }
+          : {
+              checkId: parsed.checkId ?? null,
+              timeoutMs: parsed.timeoutMs ?? null,
+            };
   return JSON.stringify(canonicalizeValue(picked));
 }
 
@@ -126,6 +142,17 @@ export class CoordinationExecutionWorkOrdersBase extends CoordinationDelegations
          ORDER BY created_at ASC, rowid ASC`,
       )
       .all(groupId) as Array<Record<string, unknown>>;
+    return rows.map(mapWorkOrder);
+  }
+
+  async listWorkOrdersForPlan(planId: string): Promise<CoordinationWorkOrderRow[]> {
+    const db = await this.db();
+    const rows = db
+      .prepare(
+        `SELECT * FROM coord_work_orders WHERE plan_id = ?
+         ORDER BY created_at ASC, rowid ASC`,
+      )
+      .all(planId) as Array<Record<string, unknown>>;
     return rows.map(mapWorkOrder);
   }
 
@@ -197,8 +224,9 @@ export class CoordinationExecutionWorkOrdersBase extends CoordinationDelegations
         `INSERT INTO coord_work_orders
            (work_order_id, group_id, kind, title, recipe_id, status, idempotency_key,
             params_json, rationale, requested_by_session_id, resource_pool, waiting_reason,
-            attempt_count, log_root, created_at)
-         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, NULL, 0, ?, ?)`,
+            attempt_count, log_root, plan_id, plan_version, candidate_id, execution_key,
+            gate_config_version, created_at)
+         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         input.workOrderId,
         input.groupId,
@@ -211,6 +239,11 @@ export class CoordinationExecutionWorkOrdersBase extends CoordinationDelegations
         input.requestedBySessionId,
         input.resourcePool,
         input.logRoot,
+        input.planId ?? null,
+        input.planVersion ?? null,
+        input.candidateId ?? null,
+        input.executionKey ?? null,
+        input.gateConfigVersion ?? null,
         input.createdAt,
       );
       const insertRun = db.prepare(

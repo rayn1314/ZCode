@@ -316,6 +316,9 @@ export function createAppCoordinationBridge(
     stopMember: (trusted, input) => callTool("stopMember", trusted, input),
     requestWorkOrder: (trusted, input) => callTool("requestWorkOrder", trusted, input),
     getWorkOrder: (trusted, input) => callTool("getWorkOrder", trusted, input),
+    getIntegration: (trusted, input) => callTool("getIntegration", trusted, input),
+    resolveIntegrationConflict: (trusted, input) =>
+      callTool("resolveIntegrationConflict", trusted, input),
   };
 
   /** D 阶段：组长命令经 Host 隔离端口执行；超时按命令超时加 30s 余量，透传中止信号。 */

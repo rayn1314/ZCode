@@ -3,6 +3,10 @@ import os from "node:os";
 import { extractCoordinationSignalsFromEvents } from "#src/session-coordination/runtime-signals.js";
 import type { ZCodeAgentWorkspaceTarget } from "#src/zcode-agent/zcodeAgent.js";
 import {
+  parsePendingReason,
+  workspaceMatchesGroup,
+} from "#src/session-coordination/runtime-helpers.js";
+import {
   classifyCoordination,
   type CoordinationClassifierInput,
   type CoordinationDecision,
@@ -42,6 +46,11 @@ import {
   createWorkOrderRuntime,
   type CoordinationWorkOrderRuntime,
 } from "#src/session-coordination/work-order-runtime.js";
+import type { CoordinationIntegrationEngine } from "#src/session-coordination/integration-engine.js";
+import {
+  createIntegrationRuntime,
+  type CoordinationIntegrationRuntime,
+} from "#src/session-coordination/integration-runtime.js";
 
 export { extractCoordinationSignalsFromEvents };
 
@@ -103,6 +112,10 @@ export interface SessionCoordinationRuntimeOptions {
     heartbeatIntervalMs?: number;
     tempRoot?: string;
   };
+  /** D 阶段集成运行时依赖：缺省不推进集成计划。 */
+  integration?: {
+    engine: CoordinationIntegrationEngine;
+  };
 }
 
 export interface SessionCoordinationRuntime {
@@ -124,20 +137,6 @@ export interface SessionCoordinationRuntime {
     signal: string | null;
     recentCountIn10m: number;
   }): Promise<void>;
-}
-
-/**
- * 跨工作区隔离判据：必须同时匹配 workspacePath 与 workspaceIdentity。
- * 异设备同名路径的 identity 不同，不能只按 sessionId 把所有组的成员观察串在一起。
- */
-function workspaceMatchesGroup(
-  group: CoordinationGroupRow,
-  target: ZCodeAgentWorkspaceTarget,
-): boolean {
-  if (group.workspacePath !== target.workspacePath) return false;
-  const groupIdentity = group.workspaceIdentity?.trim() ?? "";
-  const targetIdentity = target.workspaceIdentity?.trim() ?? "";
-  return groupIdentity === targetIdentity;
 }
 
 export function createSessionCoordinationRuntime(
@@ -190,8 +189,17 @@ export function createSessionCoordinationRuntime(
           ? { heartbeatIntervalMs: wo.heartbeatIntervalMs }
           : {}),
         ...(wo.tempRoot ? { tempRoot: wo.tempRoot } : {}),
+        ...(options.integration ? { integrationEngine: options.integration.engine } : {}),
         ...(logger ? { logger } : {}),
         now,
+      })
+    : undefined;
+  const integrationRuntime: CoordinationIntegrationRuntime | undefined = options.integration
+    ? createIntegrationRuntime({
+        engine: options.integration.engine,
+        isLeaseHeld: (groupId) =>
+          options.repo.isGroupLeaseHeld(groupId, ownerToken, leaseTtlMs, now()),
+        ...(logger ? { logger } : {}),
       })
     : undefined;
   let deliveryTimer: ReturnType<typeof setInterval> | null = null;
@@ -521,16 +529,6 @@ export function createSessionCoordinationRuntime(
     }
   }
 
-  function parsePendingReason(raw: string | null): string | null {
-    if (!raw) return null;
-    try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      return typeof parsed.reason === "string" ? parsed.reason : null;
-    } catch {
-      return null;
-    }
-  }
-
   async function pollMemberEvents(
     group: CoordinationGroupRow,
     member: CoordinationMemberRow,
@@ -698,6 +696,7 @@ export function createSessionCoordinationRuntime(
       }
       await options.delivery.tickGroup(group, ownerToken);
       await delegationRuntime?.tickGroup(group, at);
+      await integrationRuntime?.tickGroup(group, at);
       await workOrderRuntime?.tickGroup(group, at);
     }
   }

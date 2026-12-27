@@ -117,6 +117,8 @@ export function resolveRoundtableWorkOrderStatusId(
 const ROUNDTABLE_WORK_ORDER_KIND_KEYS: Record<CoordinationWorkOrderKind, string> = {
   command: "roundtable.workOrder.kind.command",
   check: "roundtable.workOrder.kind.check",
+  merge: "roundtable.workOrder.kind.merge",
+  land: "roundtable.workOrder.kind.land",
 };
 
 /** 工单类型 -> i18n key；未知值回退为通用文案。 */

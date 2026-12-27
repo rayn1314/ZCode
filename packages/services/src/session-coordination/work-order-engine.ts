@@ -294,7 +294,7 @@ export class CoordinationWorkOrderEngine {
 
   async refreshLeaderWorkspace(
     group: CoordinationGroupRow,
-    options?: { expectedBaseCommit?: string },
+    options?: { expectedBaseCommit?: string; force?: boolean },
   ): Promise<{ workspace: CoordinationLeaderWorkspaceRow; previousBaseCommit: string | null }> {
     return this.workspaceManager.refreshLeaderWorkspace(group, options);
   }
@@ -311,11 +311,13 @@ export class CoordinationWorkOrderEngine {
   async approveCheckConfig(
     group: CoordinationGroupRow,
     version: string,
+    rationale?: string,
   ): Promise<CoordinationCheckConfigStatus> {
     return approveCheckConfigForGroup({
       repo: this.repo,
       group,
       version,
+      ...(rationale !== undefined ? { rationale } : {}),
       now: this.now(),
     });
   }

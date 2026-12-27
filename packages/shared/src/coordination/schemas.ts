@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { rationaleSchema } from "./rationale-schema.js";
 
 /**
  * 跨会话统筹（session-coordination）反向协议：模型工具 action + 三支内部桥 action。
@@ -205,7 +206,6 @@ export type CoordReadMemberInput = z.infer<typeof coordReadMemberInputSchema>;
 export type CoordReadMemberOutput = z.infer<typeof coordReadMemberResultSchema>;
 
 // ── 写工具（P1：5 个，全部强制 rationale） ──
-const rationaleSchema = z.string().trim().min(1).max(1000);
 
 export const coordAckRequestInputSchema = z.strictObject({
   rationale: rationaleSchema,
@@ -338,8 +338,8 @@ export type CoordStopMemberInput = z.infer<typeof coordStopMemberInputSchema>;
 export type CoordStopMemberOutput = z.infer<typeof coordStopMemberResultSchema>;
 
 // ── C 阶段：工单、执行状态与组长工具 ──
-/** C 阶段工单类型：自由命令（只供排障，不产生「验证通过」）与正式检查（受保护门禁）。 */
-export const coordinationWorkOrderKindSchema = z.enum(["command", "check"]);
+/** C 阶段工单类型：自由命令（只供排障，不产生「验证通过」）与正式检查（受保护门禁）；D 阶段追加 Host 生成的 merge/land。 */
+export const coordinationWorkOrderKindSchema = z.enum(["command", "check", "merge", "land"]);
 export type CoordinationWorkOrderKind = z.infer<typeof coordinationWorkOrderKindSchema>;
 
 /** C 阶段工单状态：queued / waiting_resource / running 为在途，其余为终态。 */
@@ -395,6 +395,12 @@ export const coordinationWorkOrderPublicSchema = z.strictObject({
   attemptCount: z.number().int().nonnegative(),
   resultCode: z.string().optional(),
   evidenceKind: z.enum(["diagnostic", "check_passed"]).optional(),
+  /** D 阶段：集成相关工单绑定信息；旧 Host 不返回。 */
+  planId: z.string().optional(),
+  planVersion: z.number().int().positive().optional(),
+  candidateId: z.string().optional(),
+  executionKey: z.string().optional(),
+  gateConfigVersion: z.string().optional(),
   createdAt: z.number(),
   startedAt: z.number().optional(),
   finishedAt: z.number().optional(),
@@ -471,6 +477,15 @@ export const coordRequestWorkOrderInputSchema = z
     idempotencyKey: z.string().trim().min(1).max(200).optional(),
   })
   .superRefine((value, ctx) => {
+    if (value.kind === "merge" || value.kind === "land") {
+      // merge/land 工单只由 Host 集成引擎按固定 argv 生成，模型没有请求入口。
+      ctx.addIssue({
+        code: "custom",
+        path: ["kind"],
+        message: "merge/land 工单由 Host 生成，不接受模型请求",
+      });
+      return;
+    }
     if (value.kind === "command") {
       // 自由命令必须给出 argv，且不能混入正式检查的 checkId。
       if (value.argv === undefined) {
@@ -517,6 +532,8 @@ export const coordGetWorkOrderResultSchema = z.strictObject({
   workOrders: z.array(coordinationWorkOrderPublicSchema),
 });
 export type CoordGetWorkOrderOutput = z.infer<typeof coordGetWorkOrderResultSchema>;
+
+export * from "./integration-schemas.js";
 
 // ── D 阶段：组长命令经 Host 隔离端口执行（G1/G4） ──
 /** CLI 按会话 shell 选择构造好 argv；Host 解析受管副本内 cwd 并走隔离端口，一律前台。 */

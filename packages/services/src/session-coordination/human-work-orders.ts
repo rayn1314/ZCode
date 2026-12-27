@@ -73,6 +73,7 @@ export function createHumanWorkOrders(ctx: HumanWorkOrderControlContext) {
         workOrdersAvailable: executionAvailable,
         checkConfigAvailable: true,
         leaderWorkspaceAvailable: executionAvailable,
+        integrationAvailable: executionAvailable,
       } satisfies CoordinationCapabilities;
     },
 
@@ -99,7 +100,7 @@ export function createHumanWorkOrders(ctx: HumanWorkOrderControlContext) {
       const input = parseInput(approveCheckConfigInputSchema, rawInput);
       const group = await repo.getGroup(input.groupId);
       if (!group) throw new CoordinationError("not_found", "组不存在");
-      const status = await engine.approveCheckConfig(group, input.version);
+      const status = await engine.approveCheckConfig(group, input.version, input.rationale);
       await audit({
         groupId: group.groupId,
         toolName: "approveCheckConfig",

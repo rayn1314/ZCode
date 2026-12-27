@@ -35,6 +35,8 @@ export const coordinationCapabilitiesSchema = z.strictObject({
   checkConfigAvailable: z.boolean().optional(),
   /** C 阶段能力：受管副本能力随执行能力开放。 */
   leaderWorkspaceAvailable: z.boolean().optional(),
+  /** D 阶段能力握手：Host 支持集成计划/试合/落地；旧 Host 缺省按 false。 */
+  integrationAvailable: z.boolean().optional(),
 });
 export type CoordinationCapabilities = z.infer<typeof coordinationCapabilitiesSchema>;
 

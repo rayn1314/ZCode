@@ -23,10 +23,13 @@ const PROTOCOL_METHODS = {
   stopMember: "sessionCoord/stopMember",
   requestWorkOrder: "sessionCoord/requestWorkOrder",
   getWorkOrder: "sessionCoord/getWorkOrder",
+  getIntegration: "sessionCoord/getIntegration",
+  resolveIntegrationConflict: "sessionCoord/resolveIntegrationConflict",
   bridgeResolve: "sessionCoord/bridgeResolve",
   bridgeInboxDrain: "sessionCoord/bridgeInboxDrain",
   bridgeInboxRestore: "sessionCoord/bridgeInboxRestore",
   bridgeDelegationCheck: "sessionCoord/bridgeDelegationCheck",
+  bridgeRunLeaderCommand: "sessionCoord/bridgeRunLeaderCommand",
 } as const;
 
 function validRecipeInput() {
@@ -41,7 +44,7 @@ function validRecipeInput() {
 }
 
 describe("session-coordination 反向协议契约", () => {
-  it("17 条入口固定为 13 个工具 action + 4 个桥 action，method 名一一对应", () => {
+  it("20 条入口固定为 15 个工具 action + 5 个桥 action，method 名一一对应", () => {
     expect(Object.keys(coordinationProtocol).sort()).toEqual(Object.keys(PROTOCOL_METHODS).sort());
     for (const [action, methodName] of Object.entries(PROTOCOL_METHODS)) {
       expect(coordinationProtocol[action as keyof typeof coordinationProtocol].method).toBe(

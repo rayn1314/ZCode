@@ -42,6 +42,10 @@ import {
   applyCoordinationRoundtableDMigration,
   COORDINATION_ROUNDTABLE_D_CHECKSUM_INPUT,
 } from "#src/session/tasksDatabase/coordination-schema-v16.js";
+import {
+  applyCoordinationRoundtableDIntegrationMigration,
+  COORDINATION_ROUNDTABLE_D_INTEGRATION_CHECKSUM_INPUT,
+} from "#src/session/tasksDatabase/coordination-schema-v17.js";
 
 // 冻结的建表/触发器 SQL：迁移一旦发布就不能再变，写法与 TASK_GROUP_ADMISSIONS_SQL 一致。
 // 逐条 prepare 执行（等价于整段 exec，但避免把多语句模板当成可拼接命令的形态）。
@@ -279,6 +283,20 @@ const definitions = [
     touchedTables: ["coord_work_order_runs"],
     checksumInput: COORDINATION_ROUNDTABLE_D_CHECKSUM_INPUT,
     apply: applyCoordinationRoundtableDMigration,
+  },
+  {
+    // 圆桌工作台 D 阶段 D1：集成计划/输入/候选/落地表、工单绑定列与门禁批准来源列。
+    id: "0017_session_coordination_roundtable_d_integration",
+    touchedTables: [
+      "coord_integration_plans",
+      "coord_integration_inputs",
+      "coord_candidates",
+      "coord_landings",
+      "coord_work_orders",
+      "coord_check_configs",
+    ],
+    checksumInput: COORDINATION_ROUNDTABLE_D_INTEGRATION_CHECKSUM_INPUT,
+    apply: applyCoordinationRoundtableDIntegrationMigration,
   },
 ] as const;
 /**

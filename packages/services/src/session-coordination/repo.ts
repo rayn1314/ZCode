@@ -54,6 +54,21 @@ export {
   type WorkOrderStepCompletion,
 } from "#src/session-coordination/execution-contracts.js";
 export type { EnqueueWorkOrderResult } from "#src/session-coordination/repo/execution.js";
+export type {
+  CoordinationCandidateRow,
+  CoordinationIntegrationInputRow,
+  CoordinationIntegrationPlanRow,
+  CoordinationLandingRow,
+  CoordinationCandidateStatus,
+  CoordinationIntegrationInputStatus,
+  CoordinationIntegrationPlanStatus,
+  CoordinationLandingStatus,
+} from "#src/session-coordination/integration-contracts.js";
+export type {
+  UpdateCandidatePatch,
+  UpdateIntegrationInputPatch,
+  UpdateIntegrationPlanPatch,
+} from "#src/session-coordination/repo/integration.js";
 
 /** 统筹域唯一 SQL 写者：按职责继承链组合，公开方法与旧单类完全一致。 */
 export class CoordinationRepo extends CoordinationExecutionBase {}

@@ -207,6 +207,7 @@ export async function approveCheckConfigForGroup(input: {
   group: CoordinationGroupRow;
   version: string;
   now: number;
+  rationale?: string;
 }): Promise<CoordinationCheckConfigStatus> {
   const current = await getCheckConfigStatusForGroup({
     repo: input.repo,
@@ -228,6 +229,8 @@ export async function approveCheckConfigForGroup(input: {
     configJson: current.inspection.canonicalJson,
     approvedBy: "human",
     approvedAt: input.now,
+    approvedGroupId: input.group.groupId,
+    approvalRationale: input.rationale ?? null,
   });
   const updated = await getCheckConfigStatusForGroup({
     repo: input.repo,

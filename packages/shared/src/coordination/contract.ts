@@ -31,6 +31,10 @@ import {
   coordRequestWorkOrderResultSchema,
   coordGetWorkOrderInputSchema,
   coordGetWorkOrderResultSchema,
+  coordGetIntegrationInputSchema,
+  coordGetIntegrationResultSchema,
+  coordResolveIntegrationConflictInputSchema,
+  coordResolveIntegrationConflictResultSchema,
   coordBridgeDelegationCheckInputSchema,
   coordBridgeDelegationCheckResultSchema,
   coordBridgeRunLeaderCommandInputSchema,
@@ -55,7 +59,7 @@ export type {
   CoordinationTrustedContext,
 } from "./control-methods.js";
 
-/** 封闭的 18 个 entry：D 阶段 = 13 个模型工具 action + 5 个内部桥 action。 */
+/** 封闭的 20 个 entry：D 阶段 = 15 个模型工具 action + 5 个内部桥 action。 */
 export const coordinationProtocol = {
   getOverview: method("getOverview", coordGetOverviewInputSchema, coordGetOverviewResultSchema),
   readInbox: method("readInbox", coordReadInboxInputSchema, coordReadInboxResultSchema),
@@ -78,6 +82,16 @@ export const coordinationProtocol = {
     coordRequestWorkOrderResultSchema,
   ),
   getWorkOrder: method("getWorkOrder", coordGetWorkOrderInputSchema, coordGetWorkOrderResultSchema),
+  getIntegration: method(
+    "getIntegration",
+    coordGetIntegrationInputSchema,
+    coordGetIntegrationResultSchema,
+  ),
+  resolveIntegrationConflict: method(
+    "resolveIntegrationConflict",
+    coordResolveIntegrationConflictInputSchema,
+    coordResolveIntegrationConflictResultSchema,
+  ),
   bridgeResolve: method(
     "bridgeResolve",
     coordBridgeResolveInputSchema,
@@ -165,6 +179,8 @@ export interface LeaderStateCache {
   memberExecution?: "read_only" | "isolated";
   /** D 阶段握手：Host 支持组长命令经隔离端口执行；旧 Host 缺省按 false（拒绝/隐藏组长 Bash）。 */
   leaderCommandViaHost?: boolean;
+  /** D 阶段握手：Host 支持集成计划/试合/落地；旧 Host 缺省按 false。 */
+  integrationAvailable?: boolean;
   updatedAt: number;
 }
 

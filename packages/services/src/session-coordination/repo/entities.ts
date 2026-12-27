@@ -202,6 +202,12 @@ export interface CoordinationWorkOrderRow {
   attemptCount: number;
   /** C 阶段：日志根目录（日志落在 <logRoot>/<workOrderId>/<stepIndex>.log）。 */
   logRoot: string | null;
+  /** D 阶段：集成计划/候选/执行键绑定（旧工单为空）。 */
+  planId: string | null;
+  planVersion: number | null;
+  candidateId: string | null;
+  executionKey: string | null;
+  gateConfigVersion: string | null;
   createdAt: number;
   startedAt: number | null;
   finishedAt: number | null;
@@ -467,6 +473,11 @@ export function mapWorkOrder(row: Record<string, unknown>): CoordinationWorkOrde
     waitingReason: row.waiting_reason ? String(row.waiting_reason) : null,
     attemptCount: Number(row.attempt_count ?? 0),
     logRoot: row.log_root ? String(row.log_root) : null,
+    planId: row.plan_id ? String(row.plan_id) : null,
+    planVersion: row.plan_version == null ? null : Number(row.plan_version),
+    candidateId: row.candidate_id ? String(row.candidate_id) : null,
+    executionKey: row.execution_key ? String(row.execution_key) : null,
+    gateConfigVersion: row.gate_config_version ? String(row.gate_config_version) : null,
     createdAt: Number(row.created_at),
     startedAt: row.started_at == null ? null : Number(row.started_at),
     finishedAt: row.finished_at == null ? null : Number(row.finished_at),

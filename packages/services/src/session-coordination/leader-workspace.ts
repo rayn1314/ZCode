@@ -105,7 +105,7 @@ export interface CoordinationLeaderWorkspaceManager {
   ensureLeaderWorkspace(group: CoordinationGroupRow): Promise<CoordinationLeaderWorkspaceRow>;
   refreshLeaderWorkspace(
     group: CoordinationGroupRow,
-    options?: { expectedBaseCommit?: string },
+    options?: { expectedBaseCommit?: string; force?: boolean },
   ): Promise<{ workspace: CoordinationLeaderWorkspaceRow; previousBaseCommit: string | null }>;
 }
 
@@ -257,7 +257,7 @@ export function createLeaderWorkspaceManager(
 
   async function refreshInternal(
     group: CoordinationGroupRow,
-    refreshOptions?: { expectedBaseCommit?: string },
+    refreshOptions?: { expectedBaseCommit?: string; force?: boolean },
   ): Promise<{ workspace: CoordinationLeaderWorkspaceRow; previousBaseCommit: string | null }> {
     const root = options.leaderWorkspaceRoot?.trim();
     if (!root) {
@@ -271,6 +271,7 @@ export function createLeaderWorkspaceManager(
     const existing = await options.repo.getLeaderWorkspace(group.groupId);
     const previousBaseCommit = existing?.baseCommit ?? null;
     if (
+      !refreshOptions?.force &&
       existing &&
       existing.status === "ready" &&
       existing.leaderWorkspacePath === workspacePath &&

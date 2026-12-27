@@ -5,7 +5,7 @@ import type {
 } from "#src/session-coordination/execution-contracts.js";
 import { CoordinationError } from "#src/session-coordination/errors.js";
 import { nowOf } from "#src/session-coordination/repo/entities.js";
-import { CoordinationExecutionWorkOrdersBase } from "#src/session-coordination/repo/execution-work-orders.js";
+import { CoordinationIntegrationBase } from "#src/session-coordination/repo/integration.js";
 
 export type { EnqueueWorkOrderResult } from "#src/session-coordination/repo/execution-work-orders.js";
 
@@ -31,6 +31,8 @@ function mapCheckConfig(row: Record<string, unknown>): CoordinationCheckConfigRo
     configJson: String(row.config_json),
     approvedBy: String(row.approved_by ?? "human"),
     approvedAt: Number(row.approved_at),
+    approvedGroupId: row.approved_group_id ? String(row.approved_group_id) : null,
+    approvalRationale: row.approval_rationale ? String(row.approval_rationale) : null,
   };
 }
 
@@ -38,7 +40,7 @@ function mapCheckConfig(row: Record<string, unknown>): CoordinationCheckConfigRo
  * 圆桌工作台 C 阶段 SQL 写入口：受管副本与检查配置批准记录。
  * 工单/步骤/资源租约见 `execution-work-orders.ts`，公开方法经继承链汇入 `CoordinationRepo`。
  */
-export class CoordinationExecutionBase extends CoordinationExecutionWorkOrdersBase {
+export class CoordinationExecutionBase extends CoordinationIntegrationBase {
   // ── 受管副本 ──
 
   async getLeaderWorkspace(groupId: string): Promise<CoordinationLeaderWorkspaceRow | null> {
@@ -119,19 +121,24 @@ export class CoordinationExecutionBase extends CoordinationExecutionWorkOrdersBa
     configJson: string;
     approvedBy?: string;
     approvedAt: number;
+    approvedGroupId?: string | null;
+    approvalRationale?: string | null;
   }): Promise<CoordinationCheckConfigRow> {
     const db = await this.db();
     this.transaction(db, () => {
       db.prepare(
         `INSERT INTO coord_check_configs
-           (workspace_key, config_path, config_version, config_json, approved_by, approved_at)
-         VALUES (?, ?, ?, ?, ?, ?)
+           (workspace_key, config_path, config_version, config_json, approved_by, approved_at,
+            approved_group_id, approval_rationale)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(workspace_key) DO UPDATE SET
            config_path = excluded.config_path,
            config_version = excluded.config_version,
            config_json = excluded.config_json,
            approved_by = excluded.approved_by,
-           approved_at = excluded.approved_at`,
+           approved_at = excluded.approved_at,
+           approved_group_id = excluded.approved_group_id,
+           approval_rationale = excluded.approval_rationale`,
       ).run(
         input.workspaceKey,
         input.configPath,
@@ -139,6 +146,8 @@ export class CoordinationExecutionBase extends CoordinationExecutionWorkOrdersBa
         input.configJson,
         input.approvedBy ?? "human",
         input.approvedAt,
+        input.approvedGroupId ?? null,
+        input.approvalRationale ?? null,
       );
     });
     const row = await this.getCheckConfig(input.workspaceKey);

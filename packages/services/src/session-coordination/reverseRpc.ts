@@ -47,6 +47,8 @@ const TOOL_ACTIONS = new Set<CoordinationAction>([
   "stopMember",
   "requestWorkOrder",
   "getWorkOrder",
+  "getIntegration",
+  "resolveIntegrationConflict",
 ]);
 
 function isToolAction(action: CoordinationAction): action is CoordinationToolAction {
@@ -86,6 +88,10 @@ async function dispatchTool(
       return service.toolService.requestWorkOrder(ctx, input as never);
     case "getWorkOrder":
       return service.toolService.getWorkOrder(ctx, input as never);
+    case "getIntegration":
+      return service.toolService.getIntegration(ctx, input as never);
+    case "resolveIntegrationConflict":
+      return service.toolService.resolveIntegrationConflict(ctx, input as never);
   }
 }
 

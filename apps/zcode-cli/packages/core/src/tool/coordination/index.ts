@@ -12,6 +12,10 @@ import {
   coordGetOverviewResultSchema,
   coordGetWorkOrderInputSchema,
   coordGetWorkOrderResultSchema,
+  coordGetIntegrationInputSchema,
+  coordGetIntegrationResultSchema,
+  coordResolveIntegrationConflictInputSchema,
+  coordResolveIntegrationConflictResultSchema,
   coordReadInboxInputSchema,
   coordReadInboxResultSchema,
   coordReadMemberInputSchema,
@@ -28,11 +32,7 @@ import {
   type CoordinationControlMethods,
   type CoordinationTrustedContext,
 } from "@zcode/shared";
-import type {
-  ToolCoordinationCapabilities,
-  ToolEntry,
-  ToolExecutionContext,
-} from "../types.js";
+import type { ToolCoordinationCapabilities, ToolEntry, ToolExecutionContext } from "../types.js";
 
 export { resolveCoordinationExecutionWritePath } from "./execution-boundary.js";
 
@@ -273,6 +273,35 @@ const definitions: Definition[] = [
       modifiesWorkspace: false,
     },
   },
+  {
+    name: "CoordGetIntegration",
+    method: "getIntegration",
+    hint: "查看集成计划与候选",
+    description:
+      "查看本组当前集成计划、输入快照、候选提交与落地状态（包含冲突路径与失效原因）；可传 planId 查指定版本。只读。",
+    input: coordGetIntegrationInputSchema,
+    output: coordGetIntegrationResultSchema,
+    readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
+  },
+  {
+    name: "CoordResolveIntegrationConflict",
+    method: "resolveIntegrationConflict",
+    hint: "处理集成冲突后通知 Host 复核",
+    description:
+      "合并冲突在受管副本内处理完成后调用：resolution=resolved 时 Host 复核无未合并文件并收口合并提交；业务互斥无法机械解决时用 needs_human 等人类决策。模型不能传 argv 或路径。",
+    input: coordResolveIntegrationConflictInputSchema,
+    output: coordResolveIntegrationConflictResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: true,
+    },
+  },
 ];
 
 function createEntry(definition: Definition): ToolEntry {
@@ -368,6 +397,8 @@ export const COORD_ADVISORY_FORBIDDEN_TOOL_NAMES: ReadonlySet<string> = new Set(
   "CoordStopMember",
   // C 阶段：advisory 组不开放受控工单执行（只读工单查询仍可用）。
   "CoordRequestWorkOrder",
+  // D 阶段：advisory 组不开放集成冲突处理（只读集成查询仍可用）。
+  "CoordResolveIntegrationConflict",
 ]);
 
 /**

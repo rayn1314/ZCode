@@ -9825,6 +9825,10 @@ const esES: Record<string, string> = {
   "roundtable.workOrder.empty": "No work orders yet",
   "roundtable.workOrder.kind.command": "Command",
   "roundtable.workOrder.kind.check": "Check",
+
+  "roundtable.workOrder.kind.merge": "Fusión",
+
+  "roundtable.workOrder.kind.land": "Aterrizaje",
   "roundtable.workOrder.kind.unknown": "Other",
   "roundtable.workOrder.status.queued": "Queued",
   "roundtable.workOrder.status.waitingResource": "Waiting for resources",
