@@ -43,6 +43,7 @@ import {
   ITaskGroupService,
   IRemoteProjectService,
   IPromptAttachmentTransferService,
+  ISessionCoordinationService,
   type ServiceDescriptor,
   type IServiceAccessor,
 } from "@zcode/services";
@@ -82,6 +83,7 @@ export const REMOTE_WORKSPACE_RPC_REGISTRATIONS = [
   ["zcodeAgentService", IZCodeAgentService],
   ["zcodeSessionService", IZCodeSessionService],
   ["conversationShareService", IConversationShareService],
+  ["sessionCoordinationService", ISessionCoordinationService],
   ["botsService", IBotsService],
   ["fileWatcherService", IFileWatcherService],
   ["oauthService", IOAuthService],
@@ -267,6 +269,8 @@ export function createServerRemoteWorkspaceServiceCollection(params: {
         ? createUnsupportedRemoteConversationShareService()
         : params.connectionServices.conversationShareService,
     )
+    // 圆桌工作台：统筹事实属于项目所在 Host，远端工作区必须路由到目标环境而非本机 base。
+    .register(ISessionCoordinationService, params.connectionServices.sessionCoordinationService)
     .register(IBotsService, params.connectionServices.botsService)
     .register(IFileWatcherService, params.connectionServices.fileWatcherService)
     .register(IOAuthService, params.connectionServices.oauthService)

@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import os from "node:os";
-import type { SessionSummary } from "@zcode/shared/zcode-protocol-v4";
 import { extractCoordinationSignalsFromEvents } from "#src/session-coordination/runtime-signals.js";
 import type { ZCodeAgentWorkspaceTarget } from "#src/zcode-agent/zcodeAgent.js";
 import {
@@ -18,6 +17,12 @@ import type {
   CoordinationMemberRow,
   CoordinationRepo,
 } from "#src/session-coordination/repo.js";
+import {
+  computePendingWaitStep,
+  summaryToSnapshot,
+  updatePendingWaitState,
+  type PendingWaitState,
+} from "#src/session-coordination/runtime-pending-wait.js";
 import type {
   CoordinationWatcher,
   CoordinationWatcherSummaryChange,
@@ -70,15 +75,11 @@ export interface SessionCoordinationRuntimeOptions {
   autoTimers?: boolean;
 }
 
-interface PendingWaitState {
-  permissionSince: number | null;
-  userInputSince: number | null;
-  reason: string | null;
-}
-
 export interface SessionCoordinationRuntime {
   start(): void;
   dispose(): Promise<void>;
+  /** 当前 Host 的后台协调循环是否正在运行（已启动、未销毁且总开关开启）。 */
+  isRunning(): boolean;
   tickOnce(): Promise<void>;
   renewOnce(): Promise<void>;
   /** 供测试直接驱动一次摘要变更。 */
@@ -95,22 +96,18 @@ export interface SessionCoordinationRuntime {
   }): Promise<void>;
 }
 
-function summaryToSnapshot(summary: SessionSummary): CoordinationSummarySnapshot {
-  return {
-    sessionId: summary.sessionId,
-    phase: summary.phase,
-    ...(summary.lastOutcome ? { lastOutcome: summary.lastOutcome } : {}),
-    lastActivityAt: summary.lastActivityAt,
-    ...(summary.lastAssistantPreview ? { lastAssistantPreview: summary.lastAssistantPreview } : {}),
-    ...(summary.pendingInteractionSummary
-      ? {
-          pendingInteractionSummary: {
-            permissionCount: summary.pendingInteractionSummary.permissionCount,
-            userInputCount: summary.pendingInteractionSummary.userInputCount,
-          },
-        }
-      : {}),
-  };
+/**
+ * 跨工作区隔离判据：必须同时匹配 workspacePath 与 workspaceIdentity。
+ * 异设备同名路径的 identity 不同，不能只按 sessionId 把所有组的成员观察串在一起。
+ */
+function workspaceMatchesGroup(
+  group: CoordinationGroupRow,
+  target: ZCodeAgentWorkspaceTarget,
+): boolean {
+  if (group.workspacePath !== target.workspacePath) return false;
+  const groupIdentity = group.workspaceIdentity?.trim() ?? "";
+  const targetIdentity = target.workspaceIdentity?.trim() ?? "";
+  return groupIdentity === targetIdentity;
 }
 
 export function createSessionCoordinationRuntime(
@@ -251,46 +248,61 @@ export function createSessionCoordinationRuntime(
     sessionId: string,
     current: CoordinationSummarySnapshot | null | undefined,
     pendingReason: string | null,
-    baseline: boolean,
   ): PendingWaitState {
-    const key = memberKey(groupId, sessionId);
-    const existing = pendingWait.get(key) ?? {
-      permissionSince: null,
-      userInputSince: null,
-      reason: null,
-    };
-    const permissionCount = current?.pendingInteractionSummary?.permissionCount ?? 0;
-    const userInputCount = current?.pendingInteractionSummary?.userInputCount ?? 0;
-    const at = now();
-    if (permissionCount > 0 && (existing.permissionSince === null || baseline)) {
-      existing.permissionSince = existing.permissionSince ?? at;
-    }
-    if (userInputCount > 0 && (existing.userInputSince === null || baseline)) {
-      existing.userInputSince = existing.userInputSince ?? at;
-    }
-    existing.reason = pendingReason;
-    pendingWait.set(key, existing);
-    return existing;
+    return updatePendingWaitState(
+      pendingWait,
+      memberKey(groupId, sessionId),
+      current,
+      pendingReason,
+      now(),
+    );
   }
 
-  function clearWaitIfResolved(groupId: string, sessionId: string, decisionApplied: boolean): void {
-    const key = memberKey(groupId, sessionId);
-    const state = pendingWait.get(key);
-    if (!state) return;
-    if (decisionApplied) {
-      // 保留 permissionSince/userInputSince 直到下一轮分类看到 0 后触发 auto_close；
-      // classifer 根据 current count 为 0 且 since 非空产出 auto_close。
+  async function evaluatePendingWait(
+    group: CoordinationGroupRow,
+    member: CoordinationMemberRow,
+    at: number,
+  ): Promise<void> {
+    const key = memberKey(group.groupId, member.sessionId);
+    const summary =
+      options.watcher.getSummary(
+        {
+          workspacePath: group.workspacePath,
+          ...(group.workspaceIdentity ? { workspaceIdentity: group.workspaceIdentity } : {}),
+        },
+        member.sessionId,
+      ) ?? null;
+    const step = computePendingWaitStep({ pendingWait, key, group, member, summary, at });
+    if (!step) return;
+    if (step.decisions.length > 0) {
+      await applyDecisions(group, step.decisions);
     }
+    pendingWait.set(key, step.nextWait);
   }
 
   async function handleSummaryChange(
-    _target: ZCodeAgentWorkspaceTarget,
+    target: ZCodeAgentWorkspaceTarget,
     changes: CoordinationWatcherSummaryChange[],
   ): Promise<void> {
     if (disposed) return;
+    const at = now();
     const groups = await options.repo.listEnabledGroups();
+    // 多窗口防串写：只处理与本次摘要目标工作区一致、且当前窗口持有组租约的组。
+    // watcher 自身已按订阅代次丢弃旧订阅帧；这里再兜住跨工作区同 sessionId 与双窗口并发。
+    const eligibleGroups: CoordinationGroupRow[] = [];
+    for (const group of groups) {
+      if (!workspaceMatchesGroup(group, target)) continue;
+      if (!ownedGroups.has(group.groupId)) continue;
+      if (!(await options.repo.isGroupLeaseHeld(group.groupId, ownerToken, leaseTtlMs, at))) {
+        ownedGroups.delete(group.groupId);
+        continue;
+      }
+      eligibleGroups.push(group);
+    }
+    if (eligibleGroups.length === 0) return;
+
     for (const change of changes) {
-      for (const group of groups) {
+      for (const group of eligibleGroups) {
         const member = await getMemberCached(group, change.sessionId);
         if (!member || !member.enabled) continue;
         const current = change.summary ? summaryToSnapshot(change.summary) : null;
@@ -300,35 +312,33 @@ export function createSessionCoordinationRuntime(
             ? summaryToSnapshot(change.previous)
             : null;
         const pendingParsed = parsePendingReason(member.lastPendingSummaryJson);
-        const wait = updatePendingWait(
-          group.groupId,
-          member.sessionId,
-          current,
-          pendingParsed,
-          change.baseline,
-        );
-        // 无论租约归属，观察缓存都更新；后台写业务行仍由 applyDecisions 再查一次租约。
-        await options.repo.updateMemberObservation(
+        const wait = updatePendingWait(group.groupId, member.sessionId, current, pendingParsed);
+        const pendingSummaryJson = current?.pendingInteractionSummary
+          ? JSON.stringify({
+              ...current.pendingInteractionSummary,
+              ...(pendingParsed ? { reason: pendingParsed } : {}),
+            })
+          : null;
+        // 事务内复核租约后再写观察行；非持租窗口只读忽略，避免覆盖真正推进者的业务事实。
+        const written = await options.repo.updateMemberObservationIfLeaseHeld(
           group.groupId,
           member.sessionId,
           {
             phase: current?.phase ?? null,
             outcome: current?.lastOutcome ?? null,
-            pendingSummaryJson: current?.pendingInteractionSummary
-              ? JSON.stringify({
-                  ...current.pendingInteractionSummary,
-                  ...(pendingParsed ? { reason: pendingParsed } : {}),
-                })
-              : null,
-            lastSeenAt: now(),
+            pendingSummaryJson,
+            lastSeenAt: at,
           },
-          now(),
+          { ownerToken, ttlMs: leaseTtlMs, now: at },
         );
+        if (!written) {
+          ownedGroups.delete(group.groupId);
+          continue;
+        }
         member.lastPhase = current?.phase ?? null;
         member.lastOutcome = current?.lastOutcome ?? null;
-        member.lastPendingSummaryJson = current?.pendingInteractionSummary
-          ? JSON.stringify(current.pendingInteractionSummary)
-          : null;
+        member.lastPendingSummaryJson = pendingSummaryJson;
+        member.lastSeenAt = at;
         if (change.baseline) continue;
 
         let blocked: CoordinationStreamRecoveryBlockedSignal | undefined;
@@ -370,25 +380,71 @@ export function createSessionCoordinationRuntime(
             modelRetryStallMs: group.policy.modelRetryStallMs,
           },
         };
-        const decisions = classifyCoordination(classifierInput);
+        const permissionCount = current?.pendingInteractionSummary?.permissionCount ?? 0;
+        const userInputCount = current?.pendingInteractionSummary?.userInputCount ?? 0;
+        const rawDecisions = classifyCoordination(classifierInput);
+        // 等待已升级过且计数仍 > 0 时，不因预览/阶段等摘要变化重复合并同一条升级单。
+        const decisions = rawDecisions.filter((decision) => {
+          if (
+            decision.type === "human_request" &&
+            decision.kind === "permission_wait" &&
+            permissionCount > 0 &&
+            wait.permissionEscalated
+          )
+            return false;
+          if (
+            decision.type === "human_request" &&
+            decision.kind === "user_input_wait" &&
+            userInputCount > 0 &&
+            wait.userInputEscalated
+          )
+            return false;
+          if (
+            decision.type === "inbox" &&
+            decision.kind === "permission_wait" &&
+            permissionCount > 0 &&
+            wait.permissionEscalated
+          )
+            return false;
+          return true;
+        });
         await applyDecisions(group, decisions);
+        if (
+          permissionCount > 0 &&
+          rawDecisions.some(
+            (decision) => decision.type === "human_request" && decision.kind === "permission_wait",
+          )
+        ) {
+          wait.permissionEscalated = true;
+        }
+        if (
+          userInputCount > 0 &&
+          rawDecisions.some(
+            (decision) => decision.type === "human_request" && decision.kind === "user_input_wait",
+          )
+        ) {
+          wait.userInputEscalated = true;
+        }
         if (retryState?.recovered) {
           retryByMember.delete(memberKey(group.groupId, member.sessionId));
         }
         if (lastSeq !== undefined) {
-          await options.repo.updateMemberObservation(
+          const seqWritten = await options.repo.updateMemberObservationIfLeaseHeld(
             group.groupId,
             member.sessionId,
             { lastEventSequence: lastSeq },
-            now(),
+            { ownerToken, ttlMs: leaseTtlMs, now: now() },
           );
-          member.lastEventSequence = lastSeq;
+          if (seqWritten) member.lastEventSequence = lastSeq;
         }
-        const permissionCount = current?.pendingInteractionSummary?.permissionCount ?? 0;
-        const userInputCount = current?.pendingInteractionSummary?.userInputCount ?? 0;
-        if (permissionCount === 0) wait.permissionSince = null;
-        if (userInputCount === 0) wait.userInputSince = null;
-        clearWaitIfResolved(group.groupId, member.sessionId, decisions.length > 0);
+        if (permissionCount === 0) {
+          wait.permissionSince = null;
+          wait.permissionEscalated = false;
+        }
+        if (userInputCount === 0) {
+          wait.userInputSince = null;
+          wait.userInputEscalated = false;
+        }
       }
     }
   }
@@ -459,6 +515,8 @@ export function createSessionCoordinationRuntime(
         permissionSince: null,
         userInputSince: null,
         reason: null,
+        permissionEscalated: false,
+        userInputEscalated: false,
       };
       const decisions = classifyCoordination({
         groupId: group.groupId,
@@ -502,7 +560,7 @@ export function createSessionCoordinationRuntime(
   async function renewOnce(): Promise<void> {
     if (disposed || !options.coordinationEnabled()) return;
     const at = now();
-    for (const groupId of [...ownedGroups]) {
+    for (const groupId of ownedGroups) {
       const held = await options.repo.renewGroupLease(groupId, ownerToken, at);
       if (!held) ownedGroups.delete(groupId);
     }
@@ -562,6 +620,8 @@ export function createSessionCoordinationRuntime(
             await applyDecisions(group, decisions);
           }
         }
+        // E8/E9：即使没有任何新事件，也按持久时钟补评权限/提问等待与归零清理。
+        await evaluatePendingWait(group, member, at);
       }
       await options.delivery.tickGroup(group, ownerToken);
     }
@@ -579,6 +639,7 @@ export function createSessionCoordinationRuntime(
     for (const group of groups) {
       const key = group.workspaceIdentity?.trim() || group.workspacePath;
       if (key !== input.workspaceKey) continue;
+      if (!workspaceMatchesGroup(group, input.target)) continue;
       if (!(await options.repo.isGroupLeaseHeld(group.groupId, ownerToken, leaseTtlMs, now())))
         continue;
       await refreshMemberCache(group);
@@ -620,6 +681,9 @@ export function createSessionCoordinationRuntime(
         }, options.leaseRenewMs ?? LEASE_RENEW_MS);
         renewTimer.unref?.();
       }
+    },
+    isRunning() {
+      return started && !disposed && options.coordinationEnabled();
     },
     async dispose() {
       if (disposed) return;

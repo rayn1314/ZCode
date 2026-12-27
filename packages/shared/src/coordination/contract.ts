@@ -162,6 +162,8 @@ export interface LeaderStateCache {
   isLeader: boolean;
   allowedRoots: string[];
   allowedRealRoots: string[];
+  /** advisory 组（A 阶段仅提供建议）：隐藏/拒绝派发类工具，仅保留只读、回执与升级人类。 */
+  advisoryOnly?: boolean;
   updatedAt: number;
 }
 

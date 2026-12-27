@@ -3296,8 +3296,55 @@ export function createLocalServices(options: {
   };
   const coordinationHumanService = createHumanCoordinationService({
     repo: coordinationRepo,
-    ownership: { taskIndexRepo, zcodeTaskService },
+    ownership: {
+      taskIndexRepo,
+      zcodeTaskService,
+      findActiveOccupancy: (sessionId) => coordinationRepo.findActiveOccupancy(sessionId),
+      // 辅助会话（子代理/工作流子会话/侧边问答）只存在于 sessions-index 的真实 sessionKind，
+      // tasks-index 只登记根会话；查询失败按普通根会话处理，不臆断拒绝。
+      lookupSessionKind: async (target, sessionId) => {
+        try {
+          const sessions = await zcodeAgentService.listSessions({
+            workspacePath: target.workspacePath,
+            ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
+            sessionIds: [sessionId],
+            runtimePolicy: "existing-only",
+          });
+          return sessions.find((session) => session.sessionId === sessionId)?.sessionKind;
+        } catch (error) {
+          coordinationLogger.debug(undefined, "统筹：查询会话类型失败，按普通根会话处理", error);
+          return undefined;
+        }
+      },
+    },
     coordinationEnabled,
+    // 用闭包延迟读取：humanService 创建早于 coordinationRuntime 赋值。
+    runtimeAvailable: () => coordinationRuntime?.isRunning() ?? false,
+    getSessionSummary: (group, sessionId) => {
+      const summary = coordinationWatcher.getSummary(
+        {
+          workspacePath: group.workspacePath,
+          ...(group.workspaceIdentity ? { workspaceIdentity: group.workspaceIdentity } : {}),
+        },
+        sessionId,
+      );
+      return summary ?? null;
+    },
+    sessionExists: async (group, sessionId) => {
+      const target = {
+        workspacePath: group.workspacePath,
+        ...(group.workspaceIdentity ? { workspaceIdentity: group.workspaceIdentity } : {}),
+      };
+      try {
+        const meta = await taskIndexRepo.getTaskMeta({ ...target, taskId: sessionId });
+        if (meta) return true;
+      } catch (error) {
+        coordinationLogger.debug(undefined, "统筹：查询任务索引存在性失败，回退摘要判断", error);
+        return coordinationWatcher.getSummary(target, sessionId) !== undefined;
+      }
+      // 索引里查不到时再看 sessions-index 摘要，避免刚创建尚未落索引的会话被误报缺失。
+      return coordinationWatcher.getSummary(target, sessionId) !== undefined;
+    },
     createTask: async (params) =>
       (await zcodeTaskService.createTask({
         workspacePath: params.workspacePath,
@@ -3885,8 +3932,13 @@ export function createLocalServices(options: {
       );
     }
   }
-  // 跨会话统筹后台循环只在常驻云机 Host 且总开关开启时启动；stdio/桌面按连接存亡不点火。
-  if (coordinationEnabled && options?.serviceAuthorityMode === "standalone-server") {
+  // 跨会话统筹后台循环只在总开关开启且为常驻云机 / 桌面本地 Window Host 时启动；
+  // 多窗口各自点火靠数据库组租约互斥推进；stdio / attached-remote 不点火。
+  if (
+    coordinationEnabled &&
+    (options?.serviceAuthorityMode === "standalone-server" ||
+      options?.serviceAuthorityMode === "desktop-local")
+  ) {
     coordinationRuntime.start();
     coordinationRuntimeDisposers.set(services, () => coordinationRuntime.dispose());
   }

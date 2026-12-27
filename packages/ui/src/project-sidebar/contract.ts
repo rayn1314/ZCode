@@ -7,6 +7,7 @@ import type {
   RemoteWorkspaceRecoveryStatus,
 } from "@/app-shell/types.js";
 import type { Theme } from "@/useTheme.js";
+import type { RoundtableServiceAccessor } from "@/roundtable/contract.js";
 export {
   LEGACY_SINGLE_ROOT_PROJECT_PREFIX,
   isArchivedTaskDeletionBatchUnsupported,
@@ -114,6 +115,8 @@ export interface ProjectSidebarProps {
   workspacePath: string;
   workspaceIdentity?: string;
   workspaceRemoteSessionId?: string;
+  /** 当前 workspace 作用域服务（圆桌写操作跟随目标 Host，而不是固定走本机 base）。 */
+  services?: RoundtableServiceAccessor | null;
   activePreviewPath?: string | null;
   onOpenFileManager?: (target: SidebarFileTreeTarget) => void;
   onSelectTask: (
@@ -179,4 +182,6 @@ export interface ProjectSidebarProps {
   onFileTreeOpenChange?: (open: boolean) => void;
   onWebRemoteTaskOpen?: (options: { crossWorkspace: boolean }) => void;
   onWebRemoteTaskSwitchingChange?: (switching: boolean) => void;
+  /** 选中圆桌后的壳层导航（桌面切主视图 / 手机进入对话）；store 选中由侧栏负责。 */
+  onSelectRoundtable?: (groupId: string) => void;
 }

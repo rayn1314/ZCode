@@ -46,6 +46,8 @@ const WEB_REMOTE_REPLAYABLE_ALLOWED_CHANNELS = new Set<string>([
   // ConversationShare 由 scopeConversationShareServiceForAttachment 按 clientMode 包装：手机只保留
   // getCapabilities/getPreview 只读透传，publish/import/continuation 一律 feature_disabled。
   ServiceChannels.ConversationShare,
+  // 圆桌工作台 A 阶段：手机经现有 attachment 复用项目所在 Host 的统筹管理面，不另起 Host。
+  ServiceChannels.SessionCoordination,
   ServiceChannels.FileWatcher,
   ServiceChannels.OAuth,
   ServiceChannels.ProviderSettings,

@@ -1,4 +1,7 @@
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+import { COORDINATION_SCHEMA_SQL } from "../src/session/tasksDatabase/coordination-schema-v12.js";
+import { applyCoordinationRoundtableAMigration } from "../src/session/tasksDatabase/coordination-schema-v13.js";
 import { DEFAULT_COORDINATION_POLICY } from "../src/session-coordination/policy.js";
 import {
   createCoordinationFixture,
@@ -38,7 +41,7 @@ async function createGroup(
 }
 
 describe("CoordinationRepo：唯一写者与事务不变量", () => {
-  it("一个组长会话全库至多属于一个组，唯一索引兜底", async () => {
+  it("同一时刻一个组长会话至多属于一个 active 组，唯一索引兜底", async () => {
     const f = setup();
     await createGroup(f);
     await expect(
@@ -50,7 +53,7 @@ describe("CoordinationRepo：唯一写者与事务不变量", () => {
         leaderSessionId: FIXTURE_LEADER,
         now: FIXTURE_NOW,
       }),
-    ).rejects.toThrow("该会话已经是另一个组的组长");
+    ).rejects.toThrow("该会话已经是另一个进行中圆桌的组长");
     expect(() =>
       f.db
         .prepare(
@@ -59,6 +62,24 @@ describe("CoordinationRepo：唯一写者与事务不变量", () => {
         )
         .run(FIXTURE_WORKSPACE, FIXTURE_LEADER, FIXTURE_NOW, FIXTURE_NOW),
     ).toThrow();
+  });
+
+  it("结束圆桌转只读历史后，组长会话可被新圆桌复用", async () => {
+    const f = setup();
+    await createGroup(f);
+    await f.repo.endGroup(FIXTURE_GROUP_ID, FIXTURE_NOW + 1000);
+    expect(await f.repo.getGroupByLeader(FIXTURE_LEADER)).toBeNull();
+    const next = await f.repo.createGroup({
+      groupId: "g-next",
+      title: "新圆桌",
+      workspaceKey: "ws-key",
+      workspacePath: FIXTURE_WORKSPACE,
+      leaderSessionId: FIXTURE_LEADER,
+      now: FIXTURE_NOW + 2000,
+    });
+    expect(next.leaderSessionId).toBe(FIXTURE_LEADER);
+    expect(next.status).toBe("active");
+    expect((await f.repo.getGroup(FIXTURE_GROUP_ID))?.status).toBe("ended");
   });
 
   it("同组 dedupe_open_key 在 open 期间合并；deferred 到期回 open 原地更新同一行", async () => {
@@ -221,5 +242,197 @@ describe("CoordinationRepo：唯一写者与事务不变量", () => {
     expect(
       await f.repo.isGroupLeaseHeld(FIXTURE_GROUP_ID, "owner-b", 60_000, FIXTURE_NOW + 90_001),
     ).toBe(true);
+  });
+
+  it("0013 迁移幂等：老库补齐组新列并新建 coord_operations，默认 active/advisory/not_ready", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(COORDINATION_SCHEMA_SQL);
+      db.prepare(
+        `INSERT INTO coord_groups(group_id, title, workspace_key, workspace_path, leader_session_id, created_at, updated_at)
+         VALUES ('g-old', '旧组', 'ws', '/tmp/ws', 'sess-old', 1, 1)`,
+      ).run();
+      applyCoordinationRoundtableAMigration(db);
+      applyCoordinationRoundtableAMigration(db);
+      const columns = new Set(
+        db
+          .prepare("PRAGMA table_info(coord_groups)")
+          .all()
+          .map((entry) => String(entry.name)),
+      );
+      for (const column of [
+        "status",
+        "mode",
+        "leader_state",
+        "leader_state_reason",
+        "goal",
+        "ended_at",
+      ]) {
+        expect(columns.has(column)).toBe(true);
+      }
+      const row = db
+        .prepare(`SELECT status, mode, leader_state FROM coord_groups WHERE group_id = 'g-old'`)
+        .get() as Record<string, unknown>;
+      expect(row).toMatchObject({ status: "active", mode: "advisory", leader_state: "not_ready" });
+      expect(
+        db
+          .prepare(
+            `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'coord_operations'`,
+          )
+          .get(),
+      ).toBeTruthy();
+    } finally {
+      db.close();
+    }
+  });
+
+  it("A 阶段组状态：默认字段、updateLeaderState、endGroup 只读保留与 findActiveOccupancy", async () => {
+    const f = setup();
+    const created = await f.repo.createGroup({
+      groupId: FIXTURE_GROUP_ID,
+      title: "圆桌",
+      workspaceKey: "ws-key",
+      workspacePath: FIXTURE_WORKSPACE,
+      leaderSessionId: FIXTURE_LEADER,
+      goal: "把目标说清楚",
+      now: FIXTURE_NOW,
+    });
+    expect(created).toMatchObject({
+      status: "active",
+      mode: "advisory",
+      leaderState: "not_ready",
+      goal: "把目标说清楚",
+      endedAt: null,
+    });
+    const ready = await f.repo.updateLeaderState(FIXTURE_GROUP_ID, "ready", null, FIXTURE_NOW + 1);
+    expect(ready.leaderState).toBe("ready");
+    expect(ready.leaderStateReason).toBeNull();
+    await f.repo.upsertMember(FIXTURE_GROUP_ID, { sessionId: FIXTURE_MEMBER }, FIXTURE_NOW);
+    expect(await f.repo.findActiveOccupancy(FIXTURE_LEADER)).toEqual({
+      groupId: FIXTURE_GROUP_ID,
+      role: "leader",
+    });
+    expect(await f.repo.findActiveOccupancy(FIXTURE_MEMBER)).toEqual({
+      groupId: FIXTURE_GROUP_ID,
+      role: "member",
+    });
+    expect(await f.repo.findActiveOccupancy("sess-free")).toBeNull();
+
+    const ended = await f.repo.endGroup(FIXTURE_GROUP_ID, FIXTURE_NOW + 2);
+    expect(ended).toMatchObject({ status: "ended", enabled: false, endedAt: FIXTURE_NOW + 2 });
+    expect(await f.repo.listEnabledGroups()).toEqual([]);
+    expect(await f.repo.listGroups()).toHaveLength(1);
+    expect(await f.repo.listMembers(FIXTURE_GROUP_ID)).toHaveLength(1);
+    expect(await f.repo.findActiveOccupancy(FIXTURE_MEMBER)).toBeNull();
+    const endedAgain = await f.repo.endGroup(FIXTURE_GROUP_ID, FIXTURE_NOW + 100);
+    expect(endedAgain.endedAt).toBe(FIXTURE_NOW + 2);
+  });
+
+  it("操作幂等账本：pending/attach/complete/fail/reopen 事务写且按 operationId 唯一", async () => {
+    const f = setup();
+    const first = await f.repo.createPendingOperation({
+      operationId: "op-1",
+      kind: "create_group",
+      requestHash: "hash-a",
+      now: FIXTURE_NOW,
+    });
+    expect(first.created).toBe(true);
+    expect(first.row).toMatchObject({ status: "pending", requestHash: "hash-a" });
+    const duplicate = await f.repo.createPendingOperation({
+      operationId: "op-1",
+      kind: "create_group",
+      requestHash: "hash-b",
+      now: FIXTURE_NOW + 1,
+    });
+    expect(duplicate.created).toBe(false);
+    expect(duplicate.row.requestHash).toBe("hash-a");
+
+    const attached = await f.repo.attachOperationLeader(
+      "op-1",
+      { leaderSessionId: FIXTURE_LEADER, groupId: FIXTURE_GROUP_ID },
+      FIXTURE_NOW + 2,
+    );
+    expect(attached).toMatchObject({
+      leaderSessionId: FIXTURE_LEADER,
+      groupId: FIXTURE_GROUP_ID,
+    });
+    const completed = await f.repo.completeOperation(
+      "op-1",
+      { groupId: FIXTURE_GROUP_ID },
+      FIXTURE_NOW + 3,
+    );
+    expect(completed.status).toBe("completed");
+    expect(completed.resultJson).toBe(JSON.stringify({ groupId: FIXTURE_GROUP_ID }));
+
+    await f.repo.createPendingOperation({
+      operationId: "op-2",
+      kind: "end_group",
+      requestHash: "hash-c",
+      now: FIXTURE_NOW,
+    });
+    const failed = await f.repo.failOperation(
+      "op-2",
+      { error: { code: "conflict", message: "x" } },
+      FIXTURE_NOW + 1,
+    );
+    expect(failed.status).toBe("failed");
+    expect((await f.repo.getOperation("op-2"))?.resultJson).toContain("conflict");
+    const reopened = await f.repo.claimOperation({
+      operationId: "op-2",
+      ownerToken: "owner-a",
+      leaseMs: 1_000,
+      reopenFailed: true,
+      now: FIXTURE_NOW + 2,
+    });
+    expect(reopened.claimed).toBe(true);
+    expect(reopened.row).toMatchObject({
+      status: "pending",
+      resultJson: null,
+      claimOwner: "owner-a",
+    });
+    // 认领租约未过期时，另一执行者不能接管同一操作，避免并发重试重复建组长。
+    const busy = await f.repo.claimOperation({
+      operationId: "op-2",
+      ownerToken: "owner-b",
+      leaseMs: 1_000,
+      now: FIXTURE_NOW + 3,
+    });
+    expect(busy.claimed).toBe(false);
+    expect(busy.row.claimOwner).toBe("owner-a");
+    // 租约过期视为执行者崩溃，可由后续重试接管。
+    const takeover = await f.repo.claimOperation({
+      operationId: "op-2",
+      ownerToken: "owner-b",
+      leaseMs: 1_000,
+      now: FIXTURE_NOW + 2 + 1_000,
+    });
+    expect(takeover.claimed).toBe(true);
+    expect(takeover.row.claimOwner).toBe("owner-b");
+    // 旧认领人迟到的失败回调不能覆盖接管后的记录；已完成操作也不能被失败回调覆盖。
+    const staleFail = await f.repo.failOperation(
+      "op-2",
+      { error: { code: "x", message: "stale" } },
+      FIXTURE_NOW + 1_100,
+      "owner-a",
+    );
+    expect(staleFail.status).toBe("pending");
+    const failedByOwner = await f.repo.failOperation(
+      "op-2",
+      { error: { code: "x", message: "real" } },
+      FIXTURE_NOW + 1_200,
+      "owner-b",
+    );
+    expect(failedByOwner.status).toBe("failed");
+    // 失败清空 claim_owner 后，旧认领人迟到的 complete 也不能把 failed 覆盖成 completed。
+    const staleComplete = await f.repo.completeOperation(
+      "op-2",
+      { ok: true },
+      FIXTURE_NOW + 1_300,
+      "owner-a",
+    );
+    expect(staleComplete.status).toBe("failed");
+    await f.repo.failOperation("op-1", { error: { code: "x", message: "late" } }, FIXTURE_NOW + 10);
+    expect((await f.repo.getOperation("op-1"))?.status).toBe("completed");
+    expect(await f.repo.getOperation("op-missing")).toBeNull();
   });
 });

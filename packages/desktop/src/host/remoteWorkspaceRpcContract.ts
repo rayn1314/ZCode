@@ -17,6 +17,7 @@ export const REMOTE_WORKSPACE_RPC_CHANNELS = [
   "zcodeAgentService",
   "zcodeSessionService",
   "conversationShareService",
+  "sessionCoordinationService",
   "botsService",
   "fileWatcherService",
   "oauthService",

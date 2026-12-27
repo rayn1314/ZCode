@@ -34,6 +34,7 @@ import {
   type IServiceAccessor,
   ServiceCollection,
 } from "@zcode/services";
+import { ServiceChannels } from "@zcode/shared";
 import { REMOTE_WORKSPACE_RPC_CHANNELS } from "../src/host/remoteWorkspaceRpcContract.js";
 import {
   REMOTE_WORKSPACE_RPC_REGISTRATIONS,
@@ -239,6 +240,9 @@ describe("server remote workspace host service wiring", () => {
     expect(services.get(IOnboardingRecordService)).toBe(remoteServices.onboardingRecordService);
     expect(services.get(ICredentialService)).toBe(remoteServices.credentialService);
     expect(services.get(IBroadcastService)).toBe(remoteServices.broadcastService);
+    expect(services.get({ channelName: ServiceChannels.SessionCoordination })).toBe(
+      remoteServices.sessionCoordinationService,
+    );
     expect(services.get(IBotsService)).toBe(remoteServices.botsService);
     expect(services.get(IOAuthService)).toBe(remoteServices.oauthService);
     expect(services.get(IProviderSettingsService)).toBe(remoteServices.providerSettingsService);

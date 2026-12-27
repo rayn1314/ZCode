@@ -1,6 +1,6 @@
 import path from "node:path";
 import { realpathSync } from "node:fs";
-import { COORD_TOOL_NAMES } from "./index.js";
+import { COORD_ADVISORY_FORBIDDEN_TOOL_NAMES, COORD_TOOL_NAMES } from "./index.js";
 
 export type LeaderToolPolicyDecision = { decision: "allow" } | { decision: "deny"; reason: string };
 
@@ -45,14 +45,21 @@ function isWithin(root: string, target: string): boolean {
 /**
  * 组长专责护栏纯函数：只做同步只读判定；任何异常一律 deny（fail-closed）。
  * 路径解析基准必须用调用方传入的会话 cwd，不能用 process.cwd()。
+ * advisoryOnly 为 true 时额外拒绝派发/改成员类写工具（纵深防御，安全边界仍在 Host）。
  */
 export function evaluateLeaderToolPolicy(
   toolName: string,
   toolInput: unknown,
   allowedRealRoots: readonly string[],
   cwd: string,
+  advisoryOnly = false,
 ): LeaderToolPolicyDecision {
   try {
+    if (advisoryOnly && COORD_ADVISORY_FORBIDDEN_TOOL_NAMES.has(toolName)) {
+      return deny(
+        "当前圆桌仅提供建议（A 阶段），不能向成员派发消息或修改成员状态；请由用户在原会话直接操作。",
+      );
+    }
     if (COORD_TOOL_NAMES.has(toolName)) return { decision: "allow" };
     if (toolName === "Bash") {
       return deny(

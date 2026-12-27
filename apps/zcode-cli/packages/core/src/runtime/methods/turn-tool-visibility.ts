@@ -1,5 +1,8 @@
 import { SEARCH_PLUGINS_TOOL_NAME, SUGGEST_PLUGIN_INSTALL_TOOL_NAME } from "@zcode/contracts";
-import { COORD_TOOL_NAMES } from "../../tool/coordination/index.js";
+import {
+  COORD_ADVISORY_FORBIDDEN_TOOL_NAMES,
+  COORD_TOOL_NAMES,
+} from "../../tool/coordination/index.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import {
   AUTOMATION_MUTATION_TOOL_NAMES,
@@ -25,6 +28,11 @@ function buildTurnDisallowedTools(
   // Coord* 只在已确认是组长的会话里曝光；bridge 未 resolve 或身份变更时按 fail-closed 隐藏。
   if (runtime.coordinationLeaderStateCache?.isLeader !== true) {
     for (const toolName of COORD_TOOL_NAMES) {
+      tools.add(toolName);
+    }
+  } else if (runtime.coordinationLeaderStateCache.advisoryOnly === true) {
+    // advisory 组只保留只读、回执与升级人类；隐藏派发/改成员类写工具，避免模型看到不可用按钮。
+    for (const toolName of COORD_ADVISORY_FORBIDDEN_TOOL_NAMES) {
       tools.add(toolName);
     }
   }

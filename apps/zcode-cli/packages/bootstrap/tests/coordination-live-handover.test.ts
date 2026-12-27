@@ -17,7 +17,7 @@ import { InMemoryHookRunner } from "../../core/src/hooks/runner.js";
 import type { AgentRuntimeInternal } from "../../core/src/runtime/internal.js";
 import { getTurnTools } from "../../core/src/runtime/methods/turn-tool-visibility.js";
 import type { RegularTurnLoopState } from "../../core/src/runtime/methods/turn-loop-state.js";
-import { COORD_TOOL_NAMES } from "../../core/src/tool/coordination/index.js";
+import { COORD_TOOL_NAMES, COORD_ADVISORY_FORBIDDEN_TOOL_NAMES } from "../../core/src/tool/coordination/index.js";
 
 const SESSION_S = "sess-S";
 const OTHER_LEADER = "sess-other-leader";
@@ -64,12 +64,16 @@ function inboxCard(inboxId: string): CoordinationInboxCard {
  * 可控 Host DB + 协议级 fake requestClient：所有应答都按 coordinationProtocol
  * 的 method 匹配，并用 endpoint.params / endpoint.result 双向校验，绝不手写松形状桩。
  */
-function createFakeHost(workspacePath: string, initial: { enabled: boolean; leaderSessionId: string | null }) {
+function createFakeHost(
+  workspacePath: string,
+  initial: { enabled: boolean; leaderSessionId: string | null; advisoryOnly?: boolean },
+) {
   const db = {
     enabled: initial.enabled,
     groupId: GROUP_ID,
     leaderSessionId: initial.leaderSessionId,
     allowedRoots: [workspacePath],
+    advisoryOnly: initial.advisoryOnly === true,
     inboxCards: [] as CoordinationInboxCard[],
   };
   const counters = { resolveCalls: 0, drainCalls: 0, restoreCalls: 0, sendMemberCalls: 0 };
@@ -100,7 +104,13 @@ function createFakeHost(workspacePath: string, initial: { enabled: boolean; lead
           result: {
             enabled: db.enabled,
             isLeader,
-            ...(isLeader ? { groupId: db.groupId, allowedRoots: [...db.allowedRoots] } : {}),
+            ...(isLeader
+              ? {
+                  groupId: db.groupId,
+                  allowedRoots: [...db.allowedRoots],
+                  advisoryOnly: db.advisoryOnly,
+                }
+              : {}),
           },
         };
         break;
@@ -157,6 +167,9 @@ function createFakeHost(workspacePath: string, initial: { enabled: boolean; lead
     setEnabled(enabled: boolean): void {
       db.enabled = enabled;
     },
+    setAdvisoryOnly(advisoryOnly: boolean): void {
+      db.advisoryOnly = advisoryOnly;
+    },
     seedInbox(inboxId: string): void {
       db.inboxCards.push(inboxCard(inboxId));
     },
@@ -190,7 +203,10 @@ function makeHookInput(
   } as HookInput;
 }
 
-function createLiveHarness(workspacePath: string, initial: { enabled: boolean; leaderSessionId: string | null }) {
+function createLiveHarness(
+  workspacePath: string,
+  initial: { enabled: boolean; leaderSessionId: string | null; advisoryOnly?: boolean },
+) {
   const host = createFakeHost(workspacePath, initial);
   const port = createAppCoordinationBridge({
     requestClient: host.requestClient as never,
@@ -243,6 +259,13 @@ function expectAllCoordToolsVisible(toolNames: string[]): void {
 
 function expectNoCoordToolsVisible(toolNames: string[]): void {
   for (const name of COORD_TOOL_NAMES) expect(toolNames).not.toContain(name);
+}
+
+function expectAdvisoryCoordToolsVisible(toolNames: string[]): void {
+  for (const name of COORD_TOOL_NAMES) {
+    if (COORD_ADVISORY_FORBIDDEN_TOOL_NAMES.has(name)) expect(toolNames).not.toContain(name);
+    else expect(toolNames).toContain(name);
+  }
 }
 
 describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () => {
@@ -443,6 +466,105 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
         expectAllCoordToolsVisible(h.turnTools());
         expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBe("deny");
         expect((await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") })).permissionBehavior).toBe("deny");
+      });
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("7. advisory 组：隐藏三个写工具、护栏拒绝写工具、只读/回执/升级人类放行，模式提示不重复，切回 delegated 恢复", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "zcode-coord-live-"));
+    try {
+      const realWorkspace = realpathSync(workspace);
+      await withFakeNow(START_NOW, async () => {
+        const h = createLiveHarness(realWorkspace, {
+          enabled: true,
+          leaderSessionId: SESSION_S,
+          advisoryOnly: true,
+        });
+        const firstPrompt = await h.runUserPromptSubmit();
+        await settle();
+
+        expect(h.port.stateCache.isLeader).toBe(true);
+        expect(h.port.stateCache.advisoryOnly).toBe(true);
+        expect(h.port.bridge.leaderMemory.kind).toBe("leader");
+        expect(firstPrompt.additionalContexts.join("\n")).toContain("仅提供建议");
+
+        // 同一组再次自然活动：模式提示不重复堆叠。
+        const secondPrompt = await h.runUserPromptSubmit();
+        await settle();
+        expect(secondPrompt.additionalContexts.join("\n")).not.toContain("仅提供建议");
+
+        expectAdvisoryCoordToolsVisible(h.turnTools());
+        for (const toolName of COORD_ADVISORY_FORBIDDEN_TOOL_NAMES) {
+          const denied = await h.runPreToolUse(toolName, {});
+          expect(denied.permissionBehavior, toolName).toBe("deny");
+          expect(denied.hookPermissionDecisionReason ?? "").toContain("仅提供建议");
+        }
+        for (const toolName of [
+          "CoordGetOverview",
+          "CoordReadInbox",
+          "CoordReadMember",
+          "CoordAckRequest",
+          "CoordEscalateHuman",
+        ]) {
+          expect((await h.runPreToolUse(toolName, {})).permissionBehavior, toolName).toBeUndefined();
+        }
+
+        // 切回 delegated：写工具重新可见并放行。
+        h.host.setAdvisoryOnly(false);
+        await h.runUserPromptSubmit();
+        await settle();
+        expect(h.port.stateCache.advisoryOnly).toBe(false);
+        expectAllCoordToolsVisible(h.turnTools());
+        expect((await h.runPreToolUse("CoordSendMember", {})).permissionBehavior).toBeUndefined();
+
+        // 再次进入 advisory：重新提示并恢复护栏拦截。
+        h.host.setAdvisoryOnly(true);
+        const reEntered = await h.runUserPromptSubmit();
+        await settle();
+        expect(h.port.stateCache.advisoryOnly).toBe(true);
+        expect(reEntered.additionalContexts.join("\n")).toContain("仅提供建议");
+        expect((await h.runPreToolUse("CoordSendMember", {})).permissionBehavior).toBe("deny");
+      });
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("8. advisory 组长被换走或关组：stateCache.advisoryOnly 复位，Coord* 全部隐藏", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "zcode-coord-live-"));
+    try {
+      const realWorkspace = realpathSync(workspace);
+      await withFakeNow(START_NOW, async () => {
+        const h = createLiveHarness(realWorkspace, {
+          enabled: true,
+          leaderSessionId: SESSION_S,
+          advisoryOnly: true,
+        });
+        await h.runUserPromptSubmit();
+        await settle();
+        expect(h.port.stateCache.advisoryOnly).toBe(true);
+
+        // 换走组长：非 leader 不残留旧 advisory 模式。
+        h.host.reassignLeader(OTHER_LEADER);
+        await h.runUserPromptSubmit();
+        await settle();
+        expect(h.port.stateCache.isLeader).toBe(false);
+        expect(h.port.stateCache.advisoryOnly).toBe(false);
+        expectNoCoordToolsVisible(h.turnTools());
+
+        // 重新指定为组长且 advisory 仍为 true，再关组：同样复位。
+        h.host.reassignLeader(SESSION_S);
+        await h.runUserPromptSubmit();
+        await settle();
+        expect(h.port.stateCache.advisoryOnly).toBe(true);
+        h.host.setEnabled(false);
+        await h.runUserPromptSubmit();
+        await settle();
+        expect(h.port.stateCache.isLeader).toBe(false);
+        expect(h.port.stateCache.advisoryOnly).toBe(false);
+        expectNoCoordToolsVisible(h.turnTools());
       });
     } finally {
       rmSync(workspace, { recursive: true, force: true });

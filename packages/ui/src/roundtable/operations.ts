@@ -1,0 +1,145 @@
+/**
+ * 圆桌写操作幂等辅助：
+ * - 同一次提交（含超时重试）复用同一 operationId；
+ * - 超时或网络不明确时先用 getOperation 查询结果，再决定是否允许重试。
+ */
+import type { CoordinationOperationPublic } from "./contract.js";
+import { formatRoundtableErrorCode } from "./pure.js";
+
+const DEFAULT_OPERATION_TIMEOUT_MS = 15_000;
+
+const DEFINITE_ERROR_CODES = new Set([
+  "disabled",
+  "unavailable",
+  "conflict",
+  "invalid_input",
+  "forbidden",
+  "not_found",
+  "archived",
+  "deleted",
+  "no_first_turn",
+  "not_root_session",
+  "automation",
+  "workspace_mismatch",
+  "already_in_group",
+  "is_leader",
+]);
+
+export class RoundtableOperationError extends Error {
+  readonly code: string | null;
+  readonly operationId: string;
+  /** true 表示结果未知（已尝试 getOperation 但仍 pending/查询失败），可用同一 operationId 重试。 */
+  readonly unresolved: boolean;
+
+  constructor(
+    message: string,
+    options: { code?: string | null; operationId: string; unresolved: boolean },
+  ) {
+    super(message);
+    this.name = "RoundtableOperationError";
+    this.code = options.code ?? null;
+    this.operationId = options.operationId;
+    this.unresolved = options.unresolved;
+  }
+}
+
+export function createRoundtableOperationId(): string {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi && typeof cryptoApi.randomUUID === "function") {
+    return cryptoApi.randomUUID();
+  }
+  return `rt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  if (typeof error === "string" && error) return error;
+  // 文案由调用方按 code 走 i18n，这里不硬编码可展示文案。
+  return "";
+}
+
+function extractOperationResult<T>(operation: CoordinationOperationPublic): T {
+  if (operation.result === undefined || operation.result === null) {
+    throw new RoundtableOperationError("", {
+      code: "invalid_result",
+      operationId: operation.operationId,
+      unresolved: false,
+    });
+  }
+  return operation.result as T;
+}
+
+async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+): Promise<{ timedOut: false; value: T } | { timedOut: true }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<{ timedOut: true }>((resolve) => {
+    timer = setTimeout(() => resolve({ timedOut: true }), timeoutMs);
+  });
+  try {
+    return await Promise.race([
+      promise.then((value) => ({ timedOut: false as const, value })),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+async function resolveOperationOutcome<T>(
+  operationId: string,
+  getOperation: (operationId: string) => Promise<CoordinationOperationPublic>,
+): Promise<{ status: "completed"; result: T } | { status: "pending" } | { status: "failed" }> {
+  try {
+    const operation = await getOperation(operationId);
+    if (operation.status === "completed") {
+      return { status: "completed", result: extractOperationResult<T>(operation) };
+    }
+    if (operation.status === "failed") return { status: "failed" };
+    return { status: "pending" };
+  } catch {
+    return { status: "pending" };
+  }
+}
+
+export async function runRoundtableOperation<T>(params: {
+  operationId: string;
+  execute: (operationId: string) => Promise<T>;
+  getOperation: (operationId: string) => Promise<CoordinationOperationPublic>;
+  timeoutMs?: number;
+}): Promise<T> {
+  const { operationId, execute, getOperation, timeoutMs = DEFAULT_OPERATION_TIMEOUT_MS } = params;
+
+  let outcome: { timedOut: false; value: T } | { timedOut: true };
+  try {
+    outcome = await withTimeout(execute(operationId), timeoutMs);
+  } catch (error) {
+    const code = formatRoundtableErrorCode(error);
+    if (code && DEFINITE_ERROR_CODES.has(code)) {
+      throw new RoundtableOperationError(getErrorMessage(error), {
+        code,
+        operationId,
+        unresolved: false,
+      });
+    }
+    // 结果不明确：先按原操作编号查结果，避免超时/断线重试造成重复建组。
+    const resolved = await resolveOperationOutcome<T>(operationId, getOperation);
+    if (resolved.status === "completed") return resolved.result;
+    throw new RoundtableOperationError(getErrorMessage(error), {
+      code,
+      operationId,
+      unresolved: resolved.status === "pending",
+    });
+  }
+
+  if (!outcome.timedOut) return outcome.value;
+
+  const resolved = await resolveOperationOutcome<T>(operationId, getOperation);
+  if (resolved.status === "completed") return resolved.result;
+  throw new RoundtableOperationError("", {
+    code: resolved.status === "failed" ? "failed" : "timeout",
+    operationId,
+    unresolved: resolved.status === "pending",
+  });
+}

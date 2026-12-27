@@ -65,6 +65,7 @@ function preToolInput(toolName: string, toolInput: unknown, cwd = "/tmp"): HookI
 function createMutableBridge(input: {
   kind: LeaderMemory["kind"];
   allowedRealRoots?: string[];
+  advisoryOnly?: boolean;
   resolve?: (forceRefresh?: boolean) => Promise<CoordBridgeResolveOutput>;
 }) {
   const roots = input.allowedRealRoots ?? [];
@@ -73,6 +74,7 @@ function createMutableBridge(input: {
     isLeader: input.kind === "leader",
     allowedRoots: [...roots],
     allowedRealRoots: [...roots],
+    advisoryOnly: input.kind === "leader" && input.advisoryOnly === true,
     updatedAt: Date.now(),
   };
   const resolveCalls: boolean[] = [];
@@ -493,6 +495,106 @@ test("A5 st 与 leaderMemory 不一致：局部 resolve 返回 isLeader:false �
     assert.equal(bridge.leaderMemory.kind, "leader");
     assert.equal(
       (await guardRunner(bridge.port).run(preToolInput("Bash", { command: "git status" }, root)))
+        .permissionBehavior,
+      "deny",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("A7 advisory 模式：三个写工具被护栏拒绝，只读/回执/升级人类仍放行，恢复 delegated 后写工具放行", async () => {
+  const root = mkdtempSync(join(tmpdir(), "zcode-coord-advisory-"));
+  try {
+    writeFileSync(join(root, "ok.txt"), "hello");
+    const writeTools = ["CoordSendMember", "CoordRetryMember", "CoordUpdateMember"];
+    const allowedCoordTools = [
+      "CoordGetOverview",
+      "CoordReadInbox",
+      "CoordReadMember",
+      "CoordAckRequest",
+      "CoordEscalateHuman",
+    ];
+
+    // 纯函数：advisoryOnly 只拦三个派发/改成员写工具，其余 Coord* 与根内只读不受影响。
+    for (const toolName of writeTools) {
+      const decision = evaluateLeaderToolPolicy(toolName, {}, [root], root, true);
+      assert.equal(decision.decision, "deny", `${toolName} 在 advisory 下必须拒绝`);
+      assert.match(
+        decision.decision === "deny" ? decision.reason : "",
+        /仅提供建议/,
+        `${toolName} 拒绝原因需说明 advisory 模式`,
+      );
+    }
+    for (const toolName of allowedCoordTools) {
+      assert.equal(
+        evaluateLeaderToolPolicy(toolName, {}, [root], root, true).decision,
+        "allow",
+        `${toolName} 在 advisory 下必须放行`,
+      );
+    }
+
+    const bridge = createMutableBridge({
+      kind: "leader",
+      allowedRealRoots: [root],
+      advisoryOnly: true,
+    });
+    const runner = guardRunner(bridge.port);
+
+    for (const toolName of writeTools) {
+      const result = await runner.run(preToolInput(toolName, {}, root));
+      assert.equal(result.permissionBehavior, "deny", `${toolName} 必须被 deny`);
+      assert.match(result.hookPermissionDecisionReason ?? "", /仅提供建议/);
+    }
+    for (const toolName of allowedCoordTools) {
+      assert.equal(
+        (await runner.run(preToolInput(toolName, {}, root))).permissionBehavior,
+        undefined,
+        `${toolName} 必须放行`,
+      );
+    }
+    assert.equal(
+      (await runner.run(preToolInput("Read", { file_path: join(root, "ok.txt") }, root)))
+        .permissionBehavior,
+      undefined,
+    );
+
+    // 已知 leader 但 Host 失联：继续按缓存的 advisoryOnly 拦截写工具（不因失联放开）。
+    bridge.port.bridge.resolve = async () => {
+      throw new Error("host unreachable");
+    };
+    assert.equal(
+      (await runner.run(preToolInput("CoordSendMember", {}, root))).permissionBehavior,
+      "deny",
+    );
+    assert.equal(
+      (await runner.run(preToolInput("CoordReadInbox", {}, root))).permissionBehavior,
+      undefined,
+    );
+
+    // resolve 变回 delegated：写工具恢复放行。
+    bridge.port.bridge.resolve = async () => {
+      bridge.stateCache.advisoryOnly = false;
+      return { enabled: true, isLeader: true, advisoryOnly: false };
+    };
+    for (const toolName of writeTools) {
+      assert.equal(
+        (await runner.run(preToolInput(toolName, {}, root))).permissionBehavior,
+        undefined,
+        `${toolName} 在 delegated 下应放行`,
+      );
+    }
+
+    // 未知身份仍 fail-closed：即使 stateCache 残留 advisory，也由 onError:Deny 拒绝。
+    const unknown = createMutableBridge({
+      kind: "unknown",
+      advisoryOnly: true,
+      resolve: async () => {
+        throw new Error("host unreachable");
+      },
+    });
+    assert.equal(
+      (await guardRunner(unknown.port).run(preToolInput("CoordReadInbox", {}, root)))
         .permissionBehavior,
       "deny",
     );

@@ -551,3 +551,306 @@ describe("MemberWatcher：订阅隔离、ACK 前 staging 与组帧管线", () =>
     });
   });
 });
+
+function createStubWatcher() {
+  const summaries = new Map<string, SessionSummary>();
+  const watched: Array<{ workspacePath: string; workspaceIdentity?: string }> = [];
+  return {
+    summaries,
+    watched,
+    watchWorkspace: vi.fn((target: { workspacePath: string; workspaceIdentity?: string }) => {
+      watched.push(target);
+    }),
+    getSummary: vi.fn((_target: unknown, sessionId: string) => summaries.get(sessionId)),
+    readSessionEvents: vi.fn(async () => []),
+    dispose: vi.fn(),
+  };
+}
+
+function createRuntimeForTest(
+  f: CoordinationTestFixture,
+  stub: ReturnType<typeof createStubWatcher>,
+  nowRef: { value: number },
+  ownerToken: string,
+) {
+  const human = new HumanEscalationNotifier({ repo: f.repo, now: () => nowRef.value });
+  const rt = createSessionCoordinationRuntime({
+    repo: f.repo,
+    watcher: stub as never,
+    delivery: { tickGroup: vi.fn(async () => undefined) } as never,
+    human,
+    coordinationEnabled: () => true,
+    ownerToken,
+    autoTimers: false,
+    now: () => nowRef.value,
+  });
+  return { runtime: rt, human };
+}
+
+describe("SessionCoordinationRuntime：无事件等待、重启基线与多窗口租约门禁", () => {
+  it("isRunning 仅在已启动、未销毁且总开关开启时为 true", async () => {
+    fixture = createCoordinationFixture();
+    const stub = createStubWatcher();
+    const enabled = createSessionCoordinationRuntime({
+      repo: fixture.repo,
+      watcher: stub as never,
+      delivery: { tickGroup: vi.fn(async () => undefined) } as never,
+      human: new HumanEscalationNotifier({ repo: fixture.repo, now: () => FIXTURE_NOW }),
+      coordinationEnabled: () => true,
+      autoTimers: false,
+      now: () => FIXTURE_NOW,
+    });
+    expect(enabled.isRunning()).toBe(false);
+    enabled.start();
+    expect(enabled.isRunning()).toBe(true);
+    await enabled.dispose();
+    expect(enabled.isRunning()).toBe(false);
+
+    const disabled = createSessionCoordinationRuntime({
+      repo: fixture.repo,
+      watcher: stub as never,
+      delivery: { tickGroup: vi.fn(async () => undefined) } as never,
+      human: new HumanEscalationNotifier({ repo: fixture.repo, now: () => FIXTURE_NOW }),
+      coordinationEnabled: () => false,
+      autoTimers: false,
+      now: () => FIXTURE_NOW,
+    });
+    disabled.start();
+    expect(disabled.isRunning()).toBe(false);
+    await disabled.dispose();
+  });
+
+  it("无新事件 tick 也能按持久时钟升级权限/提问等待，计数归零后自动关闭并清理", async () => {
+    fixture = createCoordinationFixture();
+    const nowRef = { value: FIXTURE_NOW };
+    const stub = createStubWatcher();
+    const { runtime: rt } = createRuntimeForTest(fixture, stub, nowRef, "owner-wait");
+    await fixture.repo.createGroup({
+      groupId: FIXTURE_GROUP_ID,
+      title: "等待桌",
+      workspaceKey: "ws-key",
+      workspacePath: FIXTURE_WORKSPACE,
+      leaderSessionId: FIXTURE_LEADER,
+      policy: { permissionWaitMs: 60_000, userInputWaitMs: 60_000 },
+      now: FIXTURE_NOW,
+    });
+    await fixture.repo.upsertMember(FIXTURE_GROUP_ID, { sessionId: FIXTURE_MEMBER }, FIXTURE_NOW);
+    try {
+      await rt.tickOnce();
+      const waiting = makeSummary(FIXTURE_MEMBER, {
+        phase: "running",
+        pendingInteractionSummary: { permissionCount: 1, userInputCount: 1 },
+        pendingInteraction: { interactionId: "int-1", kind: "permission", toolName: "Bash" },
+      });
+      stub.summaries.set(FIXTURE_MEMBER, waiting);
+      await rt.handleSummaryChange(TARGET, [
+        {
+          sessionId: FIXTURE_MEMBER,
+          summary: waiting,
+          previous: null,
+          removed: false,
+          baseline: true,
+        },
+      ]);
+      expect(
+        await fixture.repo.listRequests({ groupId: FIXTURE_GROUP_ID, target: "human" }),
+      ).toHaveLength(0);
+
+      nowRef.value = FIXTURE_NOW + 59_999;
+      await rt.tickOnce();
+      expect(
+        await fixture.repo.listRequests({ groupId: FIXTURE_GROUP_ID, target: "human" }),
+      ).toHaveLength(0);
+
+      nowRef.value = FIXTURE_NOW + 60_000;
+      await rt.tickOnce();
+      const open = await fixture.repo.listRequests({
+        groupId: FIXTURE_GROUP_ID,
+        target: "human",
+        status: "open",
+      });
+      expect(open.map((row) => row.kind).sort()).toEqual(["permission_wait", "user_input_wait"]);
+      expect(open.every((row) => row.occurrenceCount === 1)).toBe(true);
+
+      // 同一等待再次 tick 不重复合并同一条升级单
+      await rt.tickOnce();
+      const openAgain = await fixture.repo.listRequests({
+        groupId: FIXTURE_GROUP_ID,
+        target: "human",
+        status: "open",
+      });
+      expect(openAgain).toHaveLength(2);
+      expect(openAgain.every((row) => row.occurrenceCount === 1)).toBe(true);
+
+      const cleared = makeSummary(FIXTURE_MEMBER, { phase: "running" });
+      stub.summaries.set(FIXTURE_MEMBER, cleared);
+      await rt.handleSummaryChange(TARGET, [
+        {
+          sessionId: FIXTURE_MEMBER,
+          summary: cleared,
+          previous: waiting,
+          removed: false,
+          baseline: false,
+        },
+      ]);
+      expect(
+        await fixture.repo.listRequests({
+          groupId: FIXTURE_GROUP_ID,
+          target: "human",
+          status: "open",
+        }),
+      ).toEqual([]);
+      const closed = await fixture.repo.listRequests({
+        groupId: FIXTURE_GROUP_ID,
+        target: "human",
+      });
+      expect(closed.every((row) => row.status === "closed")).toBe(true);
+      expect(closed.map((row) => row.resolutionKind)).toEqual(["auto_cleared", "auto_cleared"]);
+
+      nowRef.value = FIXTURE_NOW + 200_000;
+      await rt.tickOnce();
+      expect(
+        await fixture.repo.listRequests({ groupId: FIXTURE_GROUP_ID, target: "human" }),
+      ).toHaveLength(2);
+    } finally {
+      await rt.dispose();
+    }
+  });
+
+  it("进程重启后从 lastSeenAt/lastPendingSummaryJson 恢复等待基线并到期升级", async () => {
+    fixture = createCoordinationFixture();
+    const nowRef = { value: FIXTURE_NOW };
+    const stub1 = createStubWatcher();
+    const first = createRuntimeForTest(fixture, stub1, nowRef, "owner-restart-1");
+    await fixture.repo.createGroup({
+      groupId: FIXTURE_GROUP_ID,
+      title: "重启桌",
+      workspaceKey: "ws-key",
+      workspacePath: FIXTURE_WORKSPACE,
+      leaderSessionId: FIXTURE_LEADER,
+      policy: { permissionWaitMs: 60_000, userInputWaitMs: 60_000 },
+      now: FIXTURE_NOW,
+    });
+    await fixture.repo.upsertMember(FIXTURE_GROUP_ID, { sessionId: FIXTURE_MEMBER }, FIXTURE_NOW);
+    try {
+      await first.runtime.tickOnce();
+      const waiting = makeSummary(FIXTURE_MEMBER, {
+        phase: "running",
+        pendingInteractionSummary: { permissionCount: 1, userInputCount: 0 },
+        pendingInteraction: { interactionId: "int-perm", kind: "permission", toolName: "Bash" },
+      });
+      stub1.summaries.set(FIXTURE_MEMBER, waiting);
+      await first.runtime.handleSummaryChange(TARGET, [
+        {
+          sessionId: FIXTURE_MEMBER,
+          summary: waiting,
+          previous: null,
+          removed: false,
+          baseline: true,
+        },
+      ]);
+    } finally {
+      await first.runtime.dispose();
+    }
+
+    // 新进程：内存 pendingWait 为空、watcher 无摘要缓存，只能从成员持久化的等待基线续算。
+    const nowRef2 = { value: FIXTURE_NOW + 60_000 };
+    const stub2 = createStubWatcher();
+    const second = createRuntimeForTest(fixture, stub2, nowRef2, "owner-restart-2");
+    try {
+      await second.runtime.tickOnce();
+      const open = await fixture.repo.listRequests({
+        groupId: FIXTURE_GROUP_ID,
+        target: "human",
+        status: "open",
+      });
+      expect(open).toHaveLength(1);
+      expect(open[0]).toMatchObject({ kind: "permission_wait", sessionId: FIXTURE_MEMBER });
+    } finally {
+      await second.runtime.dispose();
+    }
+  });
+
+  it("多窗口防串写：跨工作区同 sessionId 不串写，非持租窗口不写观察记录", async () => {
+    fixture = createCoordinationFixture();
+    const nowRef = { value: FIXTURE_NOW };
+    const sharedSession = "sess-shared";
+    await fixture.repo.createGroup({
+      groupId: "g-a",
+      title: "A桌",
+      workspaceKey: "ws-a",
+      workspacePath: "/ws-a",
+      leaderSessionId: "leader-a",
+      now: FIXTURE_NOW,
+    });
+    await fixture.repo.createGroup({
+      groupId: "g-b",
+      title: "B桌",
+      workspaceKey: "ws-b",
+      workspacePath: "/ws-b",
+      leaderSessionId: "leader-b",
+      now: FIXTURE_NOW,
+    });
+    await fixture.repo.upsertMember("g-a", { sessionId: sharedSession }, FIXTURE_NOW);
+    await fixture.repo.upsertMember("g-b", { sessionId: sharedSession }, FIXTURE_NOW);
+    const stub1 = createStubWatcher();
+    const stub2 = createStubWatcher();
+    const owner1 = createRuntimeForTest(fixture, stub1, nowRef, "owner-1");
+    const owner2 = createRuntimeForTest(fixture, stub2, nowRef, "owner-2");
+    try {
+      await owner1.runtime.tickOnce();
+      await owner2.runtime.tickOnce();
+
+      const runningB = makeSummary(sharedSession, { workspaceId: "/ws-b", phase: "running" });
+      await owner1.runtime.handleSummaryChange({ workspacePath: "/ws-b" }, [
+        {
+          sessionId: sharedSession,
+          summary: runningB,
+          previous: null,
+          removed: false,
+          baseline: true,
+        },
+      ]);
+      expect((await fixture.repo.getMember("g-a", sharedSession))?.lastPhase).toBeNull();
+      expect((await fixture.repo.getMember("g-b", sharedSession))?.lastPhase).toBe("running");
+
+      const errorB = makeSummary(sharedSession, {
+        workspaceId: "/ws-b",
+        phase: "error",
+        lastOutcome: "error",
+        lastAssistantPreview: "boom",
+      });
+      // 非持租窗口 owner2：必须被租约门禁忽略，不能改观察记录或写业务行。
+      await owner2.runtime.handleSummaryChange({ workspacePath: "/ws-b" }, [
+        {
+          sessionId: sharedSession,
+          summary: errorB,
+          previous: runningB,
+          removed: false,
+          baseline: false,
+        },
+      ]);
+      expect((await fixture.repo.getMember("g-b", sharedSession))?.lastPhase).toBe("running");
+      expect(await fixture.repo.listRequests({ groupId: "g-b" })).toHaveLength(0);
+
+      // 持租窗口 owner1 正常写入并产出 E4 请求；A 桌不受 B 工作区同 sessionId 影响。
+      await owner1.runtime.handleSummaryChange({ workspacePath: "/ws-b" }, [
+        {
+          sessionId: sharedSession,
+          summary: errorB,
+          previous: runningB,
+          removed: false,
+          baseline: false,
+        },
+      ]);
+      expect((await fixture.repo.getMember("g-b", sharedSession))?.lastPhase).toBe("error");
+      const requests = await fixture.repo.listRequests({ groupId: "g-b" });
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({ target: "leader", kind: "turn_error" });
+      expect((await fixture.repo.getMember("g-a", sharedSession))?.lastPhase).toBeNull();
+    } finally {
+      await owner1.runtime.dispose();
+      await owner2.runtime.dispose();
+    }
+  });
+});

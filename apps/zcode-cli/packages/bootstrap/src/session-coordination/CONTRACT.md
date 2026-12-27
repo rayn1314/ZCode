@@ -8,6 +8,7 @@
 - 绑定字段 `callerSessionId` 固定取启动 `sessionId`；工具调用的 `callId` 取 `trusted.toolCallId`，桥调用取 `crypto.randomUUID()`。`callTool` 强校验 `trusted.caller !== "client"`、`rootSession` 的 sessionId / workspacePath / `workspaceIdentity` / sourceServerId 与启动绑定一致且 `toolCallId` 存在，并透传 `AbortSignal`。
 - 子代理（`runtimeScope === "subagent"`）永不注入；`taskType` 仅 `undefined` / `interactive` / `fork` / `workflow_parent` 可注入。注入不依赖 `appControlEnabled` 或 spawn env，身份由 Host 动态判定。
 - `leaderMemory`（`unknown` / `leader` / `nonLeader`）与 `stateCache` 只由成功的 `bridgeResolve` 原地更新；`resolve` 有 2s 缓存、单飞与序号防乱序回写，失败不改写身份三态。超时按动作区分：resolve/drain 3s、restore 1.5s、control 30s。
+- `stateCache.advisoryOnly` 仅在「已启用且是组长且响应 `advisoryOnly === true`」时为 true；换回 delegated、换班、关组或非组长响应都会复位为 false，避免旧模式残留影响工具可见性与护栏。
 
 依赖方向：
 

@@ -17,6 +17,13 @@ import { TID_APP_HEADER } from "@zcode/shared/test-ids";
 import { sidePaneTerminalSessionRegistry } from "@/terminal/sidePaneTerminalSessionRegistry.js";
 import { V4ChatPane } from "@/v4/V4ChatPane.js";
 import { V4WorkspaceChatArea } from "@/v4/V4WorkspaceChatArea.js";
+import {
+  clearRoundtableSelection,
+  RoundtableWorkspace,
+  useRoundtableProjectSync,
+  useRoundtableSelectedGroupId,
+  type RoundtableSessionTarget,
+} from "@/roundtable/index.js";
 import { V4SplitPaneEntryProvider } from "@/v4/splitPaneEntryContext.js";
 import {
   readFloatingAnchorPreference,
@@ -173,6 +180,7 @@ const CONVERSATION_AUTO_COLLAPSE_RESIZE_IDLE_MS = 300;
 // 性能修复：ResizablePanelGroup 收到深相等的新 panelIds 数组，
 // 会跟随 chat streaming render 重算布局上下文；固定数组语义上不会随消息变化。
 const WORKSPACE_BODY_PANEL_IDS = ["conversation-column", "browser"];
+const WORKSPACE_ROUNDTABLE_PANEL_IDS = ["conversation-column"];
 const WORKSPACE_CONVERSATION_PANEL_IDS = ["conversation", "terminal"];
 
 type WebRemoteNavigationDragSession = {
@@ -535,6 +543,16 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   const [draftHeaderDropTargetController, registerDraftHeaderDropTarget] =
     useConversationDropTarget();
   const workspaceKey = workspaceIdentity?.trim() || workspaceAbsPath;
+  const roundtableSelectedGroupId = useRoundtableSelectedGroupId(workspaceKey);
+  const isRoundtableActive = Boolean(roundtableSelectedGroupId) && workspaceMainView === "chat";
+  useRoundtableProjectSync({
+    workspaceKey,
+    workspacePath: workspaceAbsPath,
+    workspaceIdentity,
+    services,
+    platform,
+    activeTaskId,
+  });
   const fileTreeOpenRequestIdRef = useRef(0);
   const [fileTreeOpenRequest, setFileTreeOpenRequest] = useState<SidebarFileTreeOpenRequest | null>(
     () =>
@@ -1444,6 +1462,30 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     },
     [handleSelectTaskInChat],
   );
+  const handleOpenRoundtableSession = useCallback(
+    (target: RoundtableSessionTarget) => {
+      clearRoundtableSelection(workspaceKey);
+      handleSelectTaskInChat(
+        target.workspacePath,
+        target.sessionId,
+        target.workspaceIdentity,
+        target.remoteSessionId,
+      );
+    },
+    [handleSelectTaskInChat, workspaceKey],
+  );
+  const handleSelectRoundtable = useCallback(() => {
+    // 选中状态由侧栏写入 roundtable store；壳层只负责切回 chat 主视图。
+    showChatMainView();
+  }, [showChatMainView]);
+  const handleSidebarSelectTask = useCallback(
+    (...args: Parameters<typeof handleSelectTaskInChat>) => {
+      clearRoundtableSelection(workspaceKey);
+      handleSelectTaskInChat(...args);
+    },
+    [handleSelectTaskInChat, workspaceKey],
+  );
+
   // 左栏子代理子区块 → 右侧子会话面板。
   // 目标里带的是该行**自己**的 workspace 坐标，不用壳层当前 workspace 顶替：
   // 左栏是跨 workspace 混排视图（grouped 混 workspaceTabs），父会话可能不在激活 workspace 里。
@@ -1635,6 +1677,20 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       );
     },
     [handleStartDraftInWorkspace, showChatMainView],
+  );
+  const handleSidebarCreateTask = useCallback(
+    (request?: Parameters<typeof handleCreateTaskInChat>[0]) => {
+      clearRoundtableSelection(workspaceKey);
+      handleCreateTaskInChat(request);
+    },
+    [handleCreateTaskInChat, workspaceKey],
+  );
+  const handleSidebarStartDraft = useCallback(
+    (...args: Parameters<typeof handleStartDraftInWorkspaceInChat>) => {
+      clearRoundtableSelection(workspaceKey);
+      handleStartDraftInWorkspaceInChat(...args);
+    },
+    [handleStartDraftInWorkspaceInChat, workspaceKey],
   );
   const handleCreateProjectDraft = useCallback(
     (path: string, identity?: string) =>
@@ -2228,7 +2284,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     workspaceMainView !== "goals" &&
     workspaceMainView !== "plugin-store";
   const shouldRenderWorkspaceHeader =
-    shouldRenderMainViewHeader && (activeTaskId !== null || isDesktop);
+    shouldRenderMainViewHeader && (activeTaskId !== null || isDesktop) && !isRoundtableActive;
   // 修复原因：ErrorBoundary resetKeys 的数组如果每次 render 都重新创建，
   // 即使 workspace/task 没变化也会在 React DevTools Components 轨道里持续表现为子树 props 变化。
   const workspaceOnlyResetKeys = useMemo(() => [workspaceKey], [workspaceKey]);
@@ -2252,6 +2308,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
         workspacePath={workspaceAbsPath}
         workspaceIdentity={workspaceIdentity}
         workspaceRemoteSessionId={workspaceRemoteSessionId}
+        services={services}
         onOpenFileManager={
           mobile
             ? (target) => {
@@ -2261,14 +2318,22 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
               }
             : handleOpenSidebarFiles
         }
-        onSelectTask={handleSelectTaskInChat}
-        onStartDraftInWorkspace={handleStartDraftInWorkspaceInChat}
+        onSelectTask={handleSidebarSelectTask}
+        onStartDraftInWorkspace={handleSidebarStartDraft}
+        onSelectRoundtable={
+          mobile
+            ? () => {
+                handleSelectRoundtable();
+                mobile.navigateToChat();
+              }
+            : handleSelectRoundtable
+        }
         // 侧栏文件入口统一走 onOpenFileManager；上游 v3.18 已从 ProjectSidebarProps 移除
         // 从未被侧栏消费的 onOpenCodeViewer，这里不再透传。
         onOpenBrowserUrl={handleOpenBrowserUrl}
         fileTreeOpenRequest={fileTreeOpenRequest}
-        onCreateTask={handleCreateTaskInChat}
-        onCreateConversationTask={onCreateConversationTask ?? handleCreateTaskInChat}
+        onCreateTask={handleSidebarCreateTask}
+        onCreateConversationTask={onCreateConversationTask ?? handleSidebarCreateTask}
         onCreateConversationTaskOnSource={onCreateConversationTaskOnSource}
         onOpenFolderFromWorkspaceMenu={onOpenFolderFromWorkspaceMenu}
         onOpenRemoteWorkspace={onOpenRemoteWorkspace}
@@ -2520,52 +2585,68 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                   activeSessionId，避免新建 v4 session 因 meta 缓存未刷新而停在 draft。 */}
                 {/* Bug 根因：计划详情功能只给桌面 V4WorkspaceChatArea 接了回调，手机卡片因此
                   显示按钮却无法打开抽屉；两端必须复用同一个 renderer Side Pane 入口。 */}
-                <V4ChatPane
-                  allowEscapeStopOutsidePane={
-                    isWorkspaceVisible && !isSidePaneOpen && !isSidePaneVisible
-                  }
-                  readOnly={Boolean(workspaceReadOnlyReason)}
-                  readOnlyReason={workspaceReadOnlyReason}
-                  workspacePath={workspaceAbsPath}
-                  workspaceIdentity={workspaceIdentity}
-                  isDesktop={isDesktop === true}
-                  compactForRemoteControl={isWebRemoteControlShell}
-                  sessionId={activeTaskId}
-                  provider={activeTaskProvider ?? undefined}
-                  onSessionCreated={handleV4SessionCreated}
-                  onSessionDeleted={handleV4SessionDeleted}
-                  draftComposerHeader={draftComposerHeader}
-                  gitSummary={gitState.summary}
-                  gitDirtyFileCount={gitDirtyFileCount}
-                  gitWorktreeReviewSourceId={gitWorktreeReviewSourceId}
-                  gitWorktreeChangeSummary={gitWorktreeChangeSummary}
-                  activeTaskChangeSummary={activeTaskChangeSummary}
-                  onRefreshGit={handleRefreshGit}
-                  onOpenGitReview={handleOpenGitReview}
-                  onOpenBrowserUrl={handleOpenBrowserUrl}
-                  onOpenAutomationsMain={handleOpenAutomations}
-                  onOpenCodeViewer={handleOpenCodeViewer}
-                  onAutoOpenAssistantPptx={
-                    isDesktop && !isWebRemoteControlShell ? handleAutoOpenAssistantPptx : undefined
-                  }
-                  onOpenFileLink={handleOpenMarkdownFileLink}
-                  onOpenBackgroundBash={handleOpenBackgroundBash}
-                  onOpenSubagentSession={handleOpenSubagentSession}
-                  onOpenSubagentDirectory={handleOpenSubagentDirectory}
-                  onSyncSubagentSessionTabs={handleSyncSubagentSessionTabs}
-                  onOpenPlanDetail={handleOpenPlanDetail}
-                  onOpenWorkflowRun={handleOpenWorkflowRun}
-                  onOpenWorkflowArtifact={handleOpenWorkflowArtifact}
-                  onOpenWorkflowRunDirectory={handleOpenWorkflowRunDirectory}
-                  onOpenWorkflowActorSession={handleOpenWorkflowActorSession}
-                  onOpenWorkflowWorkspace={handleOpenWorkflowWorkspace}
-                  conversationFindQuery={conversationFindQuery}
-                  conversationFindActiveIndex={conversationFindActiveIndex}
-                  conversationFindNavigationRequestId={conversationFindNavigationRequestId}
-                  onConversationFindMatchStateChange={onConversationFindMatchStateChange}
-                  searchResultHighlightRequest={activeSearchResultHighlightRequest}
-                  onSearchResultHighlightDone={onSearchResultHighlightDone}
-                />
+                {isRoundtableActive ? (
+                  <RoundtableWorkspace
+                    workspaceKey={workspaceKey}
+                    workspacePath={workspaceAbsPath}
+                    workspaceIdentity={workspaceIdentity}
+                    remoteSessionId={workspaceRemoteSessionId}
+                    services={services}
+                    activeTaskId={activeTaskId}
+                    isDesktop={isDesktop}
+                    onOpenSession={handleOpenRoundtableSession}
+                    onExitRoundtable={() => clearRoundtableSelection(workspaceKey)}
+                  />
+                ) : (
+                  <V4ChatPane
+                    allowEscapeStopOutsidePane={
+                      isWorkspaceVisible && !isSidePaneOpen && !isSidePaneVisible
+                    }
+                    readOnly={Boolean(workspaceReadOnlyReason)}
+                    readOnlyReason={workspaceReadOnlyReason}
+                    workspacePath={workspaceAbsPath}
+                    workspaceIdentity={workspaceIdentity}
+                    isDesktop={isDesktop === true}
+                    compactForRemoteControl={isWebRemoteControlShell}
+                    sessionId={activeTaskId}
+                    provider={activeTaskProvider ?? undefined}
+                    onSessionCreated={handleV4SessionCreated}
+                    onSessionDeleted={handleV4SessionDeleted}
+                    draftComposerHeader={draftComposerHeader}
+                    gitSummary={gitState.summary}
+                    gitDirtyFileCount={gitDirtyFileCount}
+                    gitWorktreeReviewSourceId={gitWorktreeReviewSourceId}
+                    gitWorktreeChangeSummary={gitWorktreeChangeSummary}
+                    activeTaskChangeSummary={activeTaskChangeSummary}
+                    onRefreshGit={handleRefreshGit}
+                    onOpenGitReview={handleOpenGitReview}
+                    onOpenBrowserUrl={handleOpenBrowserUrl}
+                    onOpenAutomationsMain={handleOpenAutomations}
+                    onOpenCodeViewer={handleOpenCodeViewer}
+                    onAutoOpenAssistantPptx={
+                      isDesktop && !isWebRemoteControlShell
+                        ? handleAutoOpenAssistantPptx
+                        : undefined
+                    }
+                    onOpenFileLink={handleOpenMarkdownFileLink}
+                    onOpenBackgroundBash={handleOpenBackgroundBash}
+                    onOpenSubagentSession={handleOpenSubagentSession}
+                    onOpenSubagentDirectory={handleOpenSubagentDirectory}
+                    onSyncSubagentSessionTabs={handleSyncSubagentSessionTabs}
+                    onOpenPlanDetail={handleOpenPlanDetail}
+                    onOpenWorkflowRun={handleOpenWorkflowRun}
+                    onOpenWorkflowArtifact={handleOpenWorkflowArtifact}
+                    onOpenWorkflowRunDirectory={handleOpenWorkflowRunDirectory}
+                    onOpenWorkflowActorSession={handleOpenWorkflowActorSession}
+                    onOpenWorkflowWorkspace={handleOpenWorkflowWorkspace}
+                    conversationFindQuery={conversationFindQuery}
+                    conversationFindActiveIndex={conversationFindActiveIndex}
+                    conversationFindNavigationRequestId={conversationFindNavigationRequestId}
+                    onConversationFindMatchStateChange={onConversationFindMatchStateChange}
+                    searchResultHighlightRequest={activeSearchResultHighlightRequest}
+                    onSearchResultHighlightDone={onSearchResultHighlightDone}
+                  />
+                )}
               </ScopedErrorBoundary>
             </div>
           )
@@ -2702,7 +2783,9 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
           }
           <ResizablePanelGroup
             layoutId="workspace-body-layout"
-            panelIds={WORKSPACE_BODY_PANEL_IDS}
+            panelIds={
+              isRoundtableActive ? WORKSPACE_ROUNDTABLE_PANEL_IDS : WORKSPACE_BODY_PANEL_IDS
+            }
             className={cn(
               "min-h-0 flex-1",
               isWebRemoteControlShell && "max-md:!flex-col",
@@ -3022,6 +3105,22 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                               ) : null}
                               {viewedCreation ? (
                                 <ManagedWorktreeCreationView creation={viewedCreation} />
+                              ) : isRoundtableActive ? (
+                                <RoundtableWorkspace
+                                  workspaceKey={workspaceKey}
+                                  workspacePath={workspaceAbsPath}
+                                  workspaceIdentity={workspaceIdentity}
+                                  remoteSessionId={workspaceRemoteSessionId}
+                                  services={services}
+                                  activeTaskId={activeTaskId}
+                                  isDesktop={isDesktop}
+                                  reserveWindowControls={Boolean(usesInlineWindowControls)}
+                                  windowsWindowControlsRightPaddingPx={
+                                    windowsWindowControlsRightPaddingPx
+                                  }
+                                  onOpenSession={handleOpenRoundtableSession}
+                                  onExitRoundtable={() => clearRoundtableSelection(workspaceKey)}
+                                />
                               ) : (
                                 <V4WorkspaceChatArea
                                   allowEscapeStopOutsidePane={
@@ -3131,7 +3230,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             </ResizablePanel>
             {/* Bugfix：Browser Guest Host 必须与主视图路由解耦，避免 automations/plugin
                     切换时卸载 Guest；截图请求期间由上层临时展开真实面板承载可合成的 WebContents。 */}
-            {sidePanePanel}
+            {isRoundtableActive ? null : sidePanePanel}
           </ResizablePanelGroup>
         </div>
         <ScopedErrorBoundary

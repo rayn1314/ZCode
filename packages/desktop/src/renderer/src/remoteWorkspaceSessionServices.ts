@@ -59,6 +59,8 @@ export function buildRemoteWorkspaceSessionServices(
     zcodeSessionService: remoteServices.zcodeSessionService,
     // 分享使用本地登录/API，但 Rows 与文件必须绑定当前远端 connection scope。
     conversationShareService: remoteServices.conversationShareService,
+    // 圆桌工作台事实属于项目所在 Host：远端工作区必须用远端统筹服务，不能回落到本机 base。
+    sessionCoordinationService: remoteServices.sessionCoordinationService,
     fileWatcherService: remoteServices.fileWatcherService,
     // Provider/Model 事实属于目标 Environment；不能因 merge 先展开 baseServices 而回落到本地。
     modelSelectionService: remoteServices.modelSelectionService,

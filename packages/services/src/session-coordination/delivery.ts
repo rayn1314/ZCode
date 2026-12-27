@@ -239,7 +239,11 @@ export class CoordinationDeliveryEngine {
   async sendToMemberWithQuota(input: SendMemberWithQuotaInput): Promise<CoordSendMemberOutput> {
     const now = input.now ?? this.now();
     const group = input.group;
-    if (!group.enabled || input.sessionId === group.leaderSessionId) {
+    // 最后一道闸：A 阶段 advisory 组只给建议，任何路径都不得向成员发文本或水化会话。
+    if (group.mode === "advisory") {
+      return { status: "unavailable" };
+    }
+    if (!group.enabled || group.status === "ended" || input.sessionId === group.leaderSessionId) {
       return { status: "unavailable" };
     }
     const member = await this.options.repo.getMember(group.groupId, input.sessionId);
@@ -333,7 +337,12 @@ export class CoordinationDeliveryEngine {
   async tickGroup(group: CoordinationGroupRow, ownerToken: string): Promise<void> {
     const now = this.now();
     if (!(await this.options.repo.isGroupLeaseHeld(group.groupId, ownerToken, 60_000, now))) return;
-    if (!group.enabled) return;
+    if (!group.enabled || group.status === "ended") return;
+    // advisory（A 阶段仅建议）：只做 deferred 过期清理，不打包、不重发、不提醒，不向任何人发文本。
+    if (group.mode === "advisory") {
+      await this.expireDeferred(now);
+      return;
+    }
     await this.expireDeferred(now);
     const step1Attempted = await this.resendExistingBatches(group, now);
     if (!step1Attempted) await this.packAndSendNewBatch(group, now);
@@ -637,6 +646,9 @@ export function assertCoordinationGroupEnabled(
   group: CoordinationGroupRow | null,
 ): CoordinationGroupRow {
   if (!group) throw new CoordinationError("not_found", "组不存在");
+  if (group.status === "ended") {
+    throw new CoordinationError("disabled", "该圆桌已结束（只读）");
+  }
   if (!group.enabled) throw new CoordinationError("disabled", "该组已停用");
   return group;
 }

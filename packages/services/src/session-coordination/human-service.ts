@@ -1,168 +1,102 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import type { CoordinationInboxCard, ModelSelection } from "@zcode/shared";
+import type { SessionSummary } from "@zcode/shared/zcode-protocol-v4";
 import {
-  COORDINATION_CLIENT_ID,
-  type CoordinationInboxCard,
-  type ModelSelection,
-} from "@zcode/shared";
-import { createHostCommandEnvelope } from "#src/zcode-agent/zcodeV4HostCommand.js";
-import { CoordinationError } from "#src/session-coordination/errors.js";
-import {
+  addMembersInputSchema,
   closeHumanRequestInputSchema,
   createGroupInputSchema,
   deleteGroupInputSchema,
+  endGroupInputSchema,
+  getCapabilitiesInputSchema,
+  getGroupFileChangesInputSchema,
+  getOperationInputSchema,
   getOverviewInputSchema,
+  getRoundtableSnapshotInputSchema,
   listInboxInputSchema,
   listMembersInputSchema,
   listRequestsInputSchema,
   reassignLeaderInputSchema,
   removeMemberInputSchema,
+  retryLeaderInitInputSchema,
   updateGroupInputSchema,
   upsertMemberInputSchema,
+  type AddMembersResult,
+  type CoordinationCapabilities,
+  type CoordinationCreateGroupResult,
   type CoordinationGroupOverview,
   type CoordinationGroupPublic,
+  type CoordinationLeaderState,
   type CoordinationMemberPublic,
-  type CoordinationRequestPublic,
+  type CoordinationOperationPublic,
+  type CoordinationRejectedMember,
   type ISessionCoordinationService,
 } from "#src/session-coordination/contract.js";
 import { inboxRowToCard } from "#src/session-coordination/delivery.js";
-import type {
-  CoordinationGroupRow,
-  CoordinationMemberRow,
-  CoordinationRequestRow,
-  CoordinationRepo,
+import { CoordinationError } from "#src/session-coordination/errors.js";
+import { createLeaderHelpers } from "#src/session-coordination/human-leader.js";
+import { createOperationLedger } from "#src/session-coordination/human-operations.js";
+import {
+  buildGroupFileChanges,
+  buildRoundtableSnapshot,
+  memberToPublicForGroup as projectMemberToPublic,
+} from "#src/session-coordination/human-projection.js";
+import {
+  groupToPublic,
+  memberToPublic,
+  operationHash,
+  parseInput,
+  parseResultJson,
+  requestToPublic,
+  type CoordinationGroupWorkspaceTarget,
+  type HumanCoordinationServiceDeps,
+  type SessionWorkspaceLookupDeps,
+} from "#src/session-coordination/human-public.js";
+import { evaluateMemberEligibility } from "#src/session-coordination/ownership.js";
+import {
+  coordinationSha256Hex,
+  type CoordinationGroupRow,
+  type CoordinationMemberRow,
 } from "#src/session-coordination/repo.js";
-import { assertSessionInWorkspace } from "#src/session-coordination/ownership.js";
 
-export const LEADER_CHARTER_PROMPT = `你是本组的专责组长，是用户在本组的授权替身。
-角色与边界：你不直接写代码、不改文件、不用 Bash（程序会拒绝）、不代批权限、不做 git push、不放宽门禁、不删数据。
-工作循环：每次被叫醒或收到人类消息，先调 CoordGetOverview 看全局与未闭合请求；收件箱知会由钩子自动带入上下文，需要更早看可调 CoordReadInbox；处理完每条处置请求必须调 CoordAckRequest 回执。
-处置手册：宿主流重试已自愈的知会看一眼即可；回合失败（E4）先 CoordReadMember 看错误与工作树状态，再 CoordSendMember（默认 queue）派回原责任会话自修，或 CoordRetryMember 让它先自查现场再继续；权限弹窗/提问卡已自动推人类，不要发消息去催；拿不准或需要越界授权用 CoordEscalateHuman（写清问题、你的推荐、不处理的后果）。
-消息纪律：给组员默认用 queue，只有确需立即纠正正在走偏的组员才用 guide；同一组员没回话前不连发（程序也会拦）；每次调用写工具写清 rationale（看到什么、判了什么、理由）；下结论前核工单/回执证据，不只听自述。
-人类沟通风格：升级给人类时用大白话给结论、画面、代价和你的推荐，不给纯技术选项菜单。`;
-
-function parseInput<T>(
-  schema: {
-    safeParse(value: unknown):
-      | { success: true; data: T }
-      | {
-          success: false;
-          error: { issues: Array<{ message: string; path: Array<string | number | symbol> }> };
-        };
-  },
-  input: unknown,
-): T {
-  const parsed = schema.safeParse(input ?? {});
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    throw new CoordinationError(
-      "invalid_input",
-      `参数不合法${issue ? `：${issue.path.join(".") || "input"} ${issue.message}` : ""}`,
-    );
-  }
-  return parsed.data;
-}
-
-export function groupToPublic(row: CoordinationGroupRow): CoordinationGroupPublic {
-  return {
-    groupId: row.groupId,
-    title: row.title,
-    workspaceKey: row.workspaceKey,
-    workspacePath: row.workspacePath,
-    ...(row.workspaceIdentity ? { workspaceIdentity: row.workspaceIdentity } : {}),
-    enabled: row.enabled,
-    leaderSessionId: row.leaderSessionId,
-    policy: { ...row.policy } as Record<string, unknown>,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-export function memberToPublic(row: CoordinationMemberRow): CoordinationMemberPublic {
-  return {
-    groupId: row.groupId,
-    sessionId: row.sessionId,
-    ...(row.batchLabel ? { batchLabel: row.batchLabel } : {}),
-    ...(row.branchName ? { branchName: row.branchName } : {}),
-    ...(row.worktreePath ? { worktreePath: row.worktreePath } : {}),
-    ownedPaths: [...row.ownedPaths],
-    notifyOnComplete: row.notifyOnComplete,
-    enabled: row.enabled,
-    ...(row.lastPhase ? { lastPhase: row.lastPhase } : {}),
-    ...(row.lastOutcome ? { lastOutcome: row.lastOutcome } : {}),
-    ...(row.lastSeenAt !== null ? { lastSeenAt: row.lastSeenAt } : {}),
-  };
-}
-
-function parsePayload(raw: string): unknown {
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return raw;
-  }
-}
-
-export function requestToPublic(row: CoordinationRequestRow): CoordinationRequestPublic {
-  return {
-    requestId: row.requestId,
-    groupId: row.groupId,
-    target: row.target,
-    kind: row.kind,
-    ...(row.category ? { category: row.category } : {}),
-    severity: row.severity,
-    ...(row.sessionId ? { sessionId: row.sessionId } : {}),
-    title: row.title,
-    payload: parsePayload(row.payloadJson),
-    status: row.status,
-    ...(row.resolutionKind ? { resolutionKind: row.resolutionKind } : {}),
-    ...(row.resolutionNote ? { resolutionNote: row.resolutionNote } : {}),
-    ...(row.deferExpiresAt !== null ? { deferExpiresAt: row.deferExpiresAt } : {}),
-    deliveryStatus: row.deliveryStatus,
-    ...(row.firstDispatchedAt !== null ? { firstDispatchedAt: row.firstDispatchedAt } : {}),
-    ...(row.dispatchedAt !== null ? { dispatchedAt: row.dispatchedAt } : {}),
-    reminderCount: row.reminderCount,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-export interface SessionWorkspaceLookupDeps {
-  taskIndexRepo: Pick<import("#src/session/taskIndexRepo.js").TaskIndexRepo, "listTaskMetas">;
-  zcodeTaskService: Pick<
-    import("#src/session/zcodeTaskService.js").IZCodeTaskService,
-    "listDeletedTaskIds"
-  >;
-}
-
-export interface HumanCoordinationServiceDeps {
-  repo: CoordinationRepo;
-  ownership: SessionWorkspaceLookupDeps;
-  coordinationEnabled: boolean;
-  createTask?: (params: {
-    workspacePath: string;
-    workspaceIdentity?: string;
-    modelSelection?: ModelSelection;
-    mode?: string;
-    v4Create?: boolean;
-  }) => Promise<{ taskId?: string; sessionId?: string }>;
-  agent?: {
-    sendConversationCommandV4(params: {
-      workspacePath: string;
-      workspaceIdentity?: string;
-      envelope: ReturnType<typeof createHostCommandEnvelope>;
-    }): Promise<{ status?: string }>;
-  };
-  logger?: { warn?(message: string, data?: unknown): void };
-  now?: () => number;
-}
-
-const CHARTER_TIMEOUT_NOTE = "组长章程投递失败（不影响建组）";
+export {
+  LEADER_CHARTER_PROMPT,
+  groupToPublic,
+  memberToPublic,
+  requestToPublic,
+} from "#src/session-coordination/human-public.js";
+export type {
+  CoordinationGroupWorkspaceTarget,
+  HumanCoordinationServiceDeps,
+  SessionWorkspaceLookupDeps,
+} from "#src/session-coordination/human-public.js";
 
 export function createHumanCoordinationService(
   deps: HumanCoordinationServiceDeps,
 ): ISessionCoordinationService {
   const now = deps.now ?? (() => Date.now());
+  const ownershipDeps: SessionWorkspaceLookupDeps = {
+    ...deps.ownership,
+    findActiveOccupancy:
+      deps.ownership.findActiveOccupancy ??
+      ((sessionId) => deps.repo.findActiveOccupancy(sessionId)),
+  };
+  const isRuntimeAvailable = (): boolean =>
+    deps.runtimeAvailable ? deps.runtimeAvailable() : deps.coordinationEnabled;
+  const { beginOperation, completeOperation, failOperation } = createOperationLedger(
+    deps.repo,
+    now,
+  );
+  const { createLeaderSession, sendCharter, assertLeaderFree, assertLeaderCandidate } =
+    createLeaderHelpers({ deps, ownershipDeps });
+
+  /** 会新建会话/加入成员/改任组长的写入口要求总开关开启；结束、停用、移出等清理动作不受限。 */
+  function assertCoordinationWritable(): void {
+    if (!deps.coordinationEnabled) {
+      throw new CoordinationError("disabled", "跨会话统筹总开关未启用，不能执行该操作");
+    }
+  }
 
   async function audit(input: {
     groupId: string;
@@ -184,120 +118,351 @@ export function createHumanCoordinationService(
     });
   }
 
-  async function createLeaderSession(input: {
-    workspacePath: string;
-    workspaceIdentity?: string;
-    modelSelection?: ModelSelection;
-    mode?: string;
-  }): Promise<string> {
-    if (!deps.createTask)
-      throw new CoordinationError("unavailable", "当前 Host 不支持自动创建组长会话");
-    const result = await deps.createTask({
-      workspacePath: input.workspacePath,
-      ...(input.workspaceIdentity ? { workspaceIdentity: input.workspaceIdentity } : {}),
-      ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
-      ...(input.mode ? { mode: input.mode } : {}),
-      v4Create: true,
-    });
-    const sessionId = result.taskId ?? result.sessionId;
-    if (!sessionId) throw new CoordinationError("unavailable", "创建组长会话未返回 sessionId");
-    return sessionId;
+  function memberToPublicForGroup(
+    group: CoordinationGroupWorkspaceTarget,
+    row: CoordinationMemberRow,
+    summary?: SessionSummary | null,
+  ): CoordinationMemberPublic {
+    return projectMemberToPublic(deps, group, row, summary);
   }
 
-  async function sendCharter(group: {
-    groupId: string;
-    workspacePath: string;
-    workspaceIdentity: string | null;
-    leaderSessionId: string;
-    title: string;
-  }): Promise<void> {
-    if (!deps.agent) return;
-    const envelope = createHostCommandEnvelope({
-      type: "sendText",
-      sessionId: group.leaderSessionId,
-      commandId: `coord-charter-${group.groupId.slice(-24)}`,
-      clientId: COORDINATION_CLIENT_ID,
-      payload: {
-        text: `你是组「${group.title}」的专责组长。\n\n${LEADER_CHARTER_PROMPT}`,
-        requestedDelivery: "queue",
-      },
-    });
-    try {
-      await deps.agent.sendConversationCommandV4({
+  async function addMembersInternal(
+    group: CoordinationGroupRow,
+    sessionIds: string[],
+    options: { treatExistingInGroupAsAdded: boolean },
+  ): Promise<{ added: CoordinationMemberRow[]; rejectedMembers: CoordinationRejectedMember[] }> {
+    const added: CoordinationMemberRow[] = [];
+    const rejectedMembers: CoordinationRejectedMember[] = [];
+    const seen = new Set<string>();
+    for (const sessionId of sessionIds) {
+      if (seen.has(sessionId)) {
+        rejectedMembers.push({
+          sessionId,
+          code: "already_in_group",
+          reason: "同一请求中重复选择了该会话",
+        });
+        continue;
+      }
+      seen.add(sessionId);
+      const eligibility = await evaluateMemberEligibility(ownershipDeps, {
         workspacePath: group.workspacePath,
-        ...(group.workspaceIdentity ? { workspaceIdentity: group.workspaceIdentity } : {}),
-        envelope,
+        workspaceIdentity: group.workspaceIdentity,
+        sessionId,
+        groupId: group.groupId,
+        role: "member",
       });
-    } catch (error) {
-      deps.logger?.warn?.(CHARTER_TIMEOUT_NOTE, error);
+      if (!eligibility.ok) {
+        // 幂等补全：上次已把该会话加进本组但操作未收尾时，重试按已加入返回而不是重复报错。
+        if (options.treatExistingInGroupAsAdded && eligibility.code === "already_in_group") {
+          const existing = await deps.repo.getMember(group.groupId, sessionId);
+          if (existing) {
+            added.push(existing);
+            continue;
+          }
+        }
+        rejectedMembers.push({
+          sessionId,
+          code: eligibility.code,
+          reason: eligibility.reason,
+        });
+        continue;
+      }
+      const member = await deps.repo.upsertMember(group.groupId, { sessionId }, now());
+      added.push(member);
     }
-  }
-
-  async function assertLeaderFree(leaderSessionId: string, groupId?: string): Promise<void> {
-    if (groupId) {
-      const group = await deps.repo.getGroup(groupId);
-      if (group?.leaderSessionId === leaderSessionId) return;
-    }
-    const existing = await deps.repo.getGroupByLeader(leaderSessionId);
-    if (existing && existing.groupId !== groupId) {
-      throw new CoordinationError("conflict", "该会话已经是另一个组的组长");
-    }
+    return { added, rejectedMembers };
   }
 
   return {
+    async getCapabilities(rawInput) {
+      parseInput(getCapabilitiesInputSchema, rawInput);
+      return {
+        protocolVersion: 1,
+        coordinationEnabled: deps.coordinationEnabled,
+        runtimeAvailable: isRuntimeAvailable(),
+        advisoryOnly: true,
+      } satisfies CoordinationCapabilities;
+    },
+
     async createGroup(rawInput) {
       const input = parseInput(createGroupInputSchema, rawInput);
-      let leaderSessionId = input.leaderSessionId;
-      if (leaderSessionId) {
-        await assertLeaderFree(leaderSessionId);
-        await assertSessionInWorkspace(deps.ownership, {
-          workspacePath: input.workspacePath,
-          workspaceIdentity: input.workspaceIdentity,
-          sessionId: leaderSessionId,
-        });
-      } else {
-        leaderSessionId = await createLeaderSession({
-          workspacePath: input.workspacePath,
-          workspaceIdentity: input.workspaceIdentity,
-          modelSelection: input.modelSelection as ModelSelection | undefined,
-          mode: input.mode,
-        });
+      const goal = input.goal?.trim() || undefined;
+      const memberSessionIds = input.memberSessionIds ?? [];
+      if (!goal && memberSessionIds.length === 0) {
+        throw new CoordinationError(
+          "invalid_input",
+          "请填写圆桌目标，或至少选择一个已有会话加入圆桌",
+        );
       }
-      const groupId = `group_${randomUUID()}`;
-      const group = await deps.repo.createGroup({
-        groupId,
+      assertCoordinationWritable();
+      if (!isRuntimeAvailable()) {
+        throw new CoordinationError(
+          "unavailable",
+          "当前 Host 的跨会话统筹后台未运行，无法创建圆桌",
+        );
+      }
+
+      const requestHash = operationHash("create_group", {
         title: input.title,
         workspaceKey: input.workspaceKey,
         workspacePath: input.workspacePath,
         workspaceIdentity: input.workspaceIdentity ?? null,
-        leaderSessionId,
-        policy: input.policy,
-        now: now(),
+        leaderSessionId: input.leaderSessionId ?? null,
+        goal: goal ?? null,
+        memberSessionIds,
+        modelSelection: input.modelSelection ?? null,
+        mode: input.mode ?? null,
+        policy: input.policy ?? null,
+        rationale: input.rationale ?? null,
       });
-      if (!input.leaderSessionId) {
-        await sendCharter({
-          groupId: group.groupId,
-          workspacePath: group.workspacePath,
-          workspaceIdentity: group.workspaceIdentity,
-          leaderSessionId,
-          title: group.title,
+      const operation = await beginOperation({
+        operationId: input.operationId,
+        kind: "create_group",
+        requestHash,
+      });
+      if (operation.replayed) return operation.result as CoordinationCreateGroupResult;
+      let opRow = operation.row;
+
+      try {
+        // 幂等建桌：有 operationId 时 groupId 由编号派生，崩溃后重试能找回同一组，避免重复建桌。
+        const deterministicGroupId = input.operationId
+          ? `group_${coordinationSha256Hex(`op:${input.operationId}`).slice(0, 32)}`
+          : `group_${randomUUID()}`;
+        let group = opRow?.groupId ? await deps.repo.getGroup(opRow.groupId) : null;
+        if (!group) group = await deps.repo.getGroup(deterministicGroupId);
+
+        // 组已存在时以库内组长为准：绝不再新建组长会话，避免崩溃重试产生孤儿会话。
+        let leaderSessionId = group?.leaderSessionId ?? opRow?.leaderSessionId ?? null;
+        if (!leaderSessionId) {
+          if (input.leaderSessionId) {
+            await assertLeaderFree(input.leaderSessionId);
+            await assertLeaderCandidate(
+              { workspacePath: input.workspacePath, workspaceIdentity: input.workspaceIdentity },
+              input.leaderSessionId,
+            );
+            leaderSessionId = input.leaderSessionId;
+          } else {
+            leaderSessionId = await createLeaderSession({
+              workspacePath: input.workspacePath,
+              workspaceIdentity: input.workspaceIdentity,
+              modelSelection: input.modelSelection as ModelSelection | undefined,
+              mode: input.mode,
+            });
+          }
+          if (opRow) {
+            opRow = await deps.repo.attachOperationLeader(
+              input.operationId!,
+              { leaderSessionId },
+              now(),
+              operation.claimOwner,
+            );
+          }
+        }
+        if (!group) {
+          group = await deps.repo.createGroup({
+            groupId: deterministicGroupId,
+            title: input.title,
+            workspaceKey: input.workspaceKey,
+            workspacePath: input.workspacePath,
+            workspaceIdentity: input.workspaceIdentity ?? null,
+            leaderSessionId,
+            policy: input.policy,
+            // A 阶段新桌一律 advisory：仅给建议，不向成员自动派发文本。
+            mode: "advisory",
+            status: "active",
+            leaderState: "not_ready",
+            goal: goal ?? null,
+            now: now(),
+          });
+        }
+        if (opRow && opRow.groupId !== group.groupId) {
+          opRow = await deps.repo.attachOperationLeader(
+            input.operationId!,
+            { groupId: group.groupId },
+            now(),
+            operation.claimOwner,
+          );
+        }
+
+        // 新组与绑定已有组长都要发送章程；失败只把 leaderState 降为 not_ready 并记原因，不回滚组。
+        const charter = await sendCharter(group);
+        const leaderState: CoordinationLeaderState = charter.accepted ? "ready" : "not_ready";
+        const updatedGroup = await deps.repo.updateLeaderState(
+          group.groupId,
+          leaderState,
+          charter.accepted ? null : (charter.reason ?? "charter_not_accepted"),
+          now(),
+        );
+
+        const memberOutcome = await addMembersInternal(updatedGroup, memberSessionIds, {
+          treatExistingInGroupAsAdded: operation.resumed,
         });
+        const members = await deps.repo.listMembers(updatedGroup.groupId);
+        const resolvedLeaderSessionId = updatedGroup.leaderSessionId ?? leaderSessionId;
+        const result: CoordinationCreateGroupResult = {
+          group: groupToPublic(updatedGroup),
+          leaderSessionId: resolvedLeaderSessionId,
+          leaderState,
+          members: members.map((row) => memberToPublicForGroup(updatedGroup, row)),
+          rejectedMembers: memberOutcome.rejectedMembers,
+          ...(input.operationId ? { operationId: input.operationId } : {}),
+        };
+        await audit({
+          groupId: updatedGroup.groupId,
+          toolName: "createGroup",
+          args: { ...input, leaderSessionId: resolvedLeaderSessionId },
+          rationale: input.rationale,
+          resultCode: "ok",
+          resultSummary: `创建圆桌并绑定组长 ${resolvedLeaderSessionId}（leaderState=${leaderState}，成员 ${members.length}，拒绝 ${memberOutcome.rejectedMembers.length}）`,
+        });
+        await completeOperation(input.operationId, result, operation.claimOwner);
+        return result;
+      } catch (error) {
+        await failOperation(input.operationId, error, operation.claimOwner);
+        throw error;
       }
-      await audit({
-        groupId,
-        toolName: "createGroup",
-        args: { ...input, leaderSessionId },
-        rationale: input.rationale,
-        resultCode: "ok",
-        resultSummary: `创建组并绑定组长 ${leaderSessionId}`,
+    },
+
+    async addMembers(rawInput) {
+      const input = parseInput(addMembersInputSchema, rawInput);
+      assertCoordinationWritable();
+      const group = await deps.repo.getGroup(input.groupId);
+      if (!group) throw new CoordinationError("not_found", "组不存在");
+      const requestHash = operationHash("add_members", {
+        groupId: input.groupId,
+        sessionIds: input.sessionIds,
+        rationale: input.rationale ?? null,
       });
-      return {
-        group: groupToPublic(group),
-        leaderSessionId,
-        ...(!deps.coordinationEnabled
-          ? { warning: "coordination_disabled_globally" as const }
-          : {}),
+      const operation = await beginOperation({
+        operationId: input.operationId,
+        kind: "add_members",
+        requestHash,
+      });
+      if (operation.replayed) return operation.result as AddMembersResult;
+      try {
+        if (group.status !== "active" || !group.enabled) {
+          throw new CoordinationError("disabled", "圆桌已结束或已停用，不能再添加成员");
+        }
+        const outcome = await addMembersInternal(group, input.sessionIds, {
+          treatExistingInGroupAsAdded: operation.resumed,
+        });
+        const result: AddMembersResult = {
+          added: outcome.added.map((row) => memberToPublicForGroup(group, row)),
+          rejectedMembers: outcome.rejectedMembers,
+        };
+        await audit({
+          groupId: group.groupId,
+          toolName: "addMembers",
+          args: input,
+          rationale: input.rationale,
+          resultCode: "ok",
+          resultSummary: `新增成员 ${outcome.added.length}，拒绝 ${outcome.rejectedMembers.length}`,
+        });
+        await completeOperation(input.operationId, result, operation.claimOwner);
+        return result;
+      } catch (error) {
+        await failOperation(input.operationId, error, operation.claimOwner);
+        throw error;
+      }
+    },
+
+    async retryLeaderInit(rawInput) {
+      const input = parseInput(retryLeaderInitInputSchema, rawInput);
+      assertCoordinationWritable();
+      const group = await deps.repo.getGroup(input.groupId);
+      if (!group) throw new CoordinationError("not_found", "组不存在");
+      if (group.status !== "active" || !group.enabled) {
+        throw new CoordinationError("disabled", "圆桌已结束或已停用，不能重试组长初始化");
+      }
+      if (!group.leaderSessionId) {
+        throw new CoordinationError("conflict", "该圆桌没有绑定组长会话，无法重试初始化");
+      }
+      // 重发章程只复用既有组长会话，绝不新建会话。
+      const charter = await sendCharter(group);
+      const leaderState: CoordinationLeaderState = charter.accepted ? "ready" : "not_ready";
+      const updated = await deps.repo.updateLeaderState(
+        group.groupId,
+        leaderState,
+        charter.accepted ? null : (charter.reason ?? "charter_not_accepted"),
+        now(),
+      );
+      await audit({
+        groupId: group.groupId,
+        toolName: "retryLeaderInit",
+        args: input,
+        rationale: input.rationale,
+        resultCode: leaderState,
+        resultSummary: charter.accepted
+          ? `重新发送组长章程成功（${group.leaderSessionId}）`
+          : `重新发送组长章程失败：${charter.reason ?? "unknown"}`,
+      });
+      return { group: groupToPublic(updated), leaderState };
+    },
+
+    async endGroup(rawInput) {
+      const input = parseInput(endGroupInputSchema, rawInput);
+      const existing = await deps.repo.getGroup(input.groupId);
+      if (!existing) throw new CoordinationError("not_found", "组不存在");
+      const requestHash = operationHash("end_group", {
+        groupId: input.groupId,
+        rationale: input.rationale ?? null,
+      });
+      const operation = await beginOperation({
+        operationId: input.operationId,
+        kind: "end_group",
+        requestHash,
+      });
+      if (operation.replayed) return operation.result as { group: CoordinationGroupPublic };
+      try {
+        let updated = existing;
+        if (existing.status !== "ended") {
+          updated = await deps.repo.endGroup(existing.groupId, now());
+          await audit({
+            groupId: updated.groupId,
+            toolName: "endGroup",
+            args: input,
+            rationale: input.rationale,
+            resultCode: "ok",
+            resultSummary: "结束圆桌并保留只读记录",
+          });
+        }
+        const result = { group: groupToPublic(updated) };
+        await completeOperation(input.operationId, result, operation.claimOwner);
+        return result;
+      } catch (error) {
+        await failOperation(input.operationId, error, operation.claimOwner);
+        throw error;
+      }
+    },
+
+    async getOperation(rawInput) {
+      const input = parseInput(getOperationInputSchema, rawInput);
+      const row = await deps.repo.getOperation(input.operationId);
+      if (!row) throw new CoordinationError("not_found", "操作记录不存在");
+      const result: CoordinationOperationPublic = {
+        operationId: row.operationId,
+        kind: row.kind,
+        status: row.status,
+        ...(row.groupId ? { groupId: row.groupId } : {}),
+        ...(row.resultJson !== null ? { result: parseResultJson(row.resultJson) } : {}),
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
       };
+      return result;
+    },
+
+    async getRoundtableSnapshot(rawInput) {
+      const input = parseInput(getRoundtableSnapshotInputSchema, rawInput);
+      const group = await deps.repo.getGroup(input.groupId);
+      if (!group) throw new CoordinationError("not_found", "组不存在");
+      return buildRoundtableSnapshot({ repo: deps.repo, deps, group });
+    },
+
+    async getGroupFileChanges(rawInput) {
+      const input = parseInput(getGroupFileChangesInputSchema, rawInput);
+      const group = await deps.repo.getGroup(input.groupId);
+      if (!group) throw new CoordinationError("not_found", "组不存在");
+      return buildGroupFileChanges({ repo: deps.repo, group });
     },
 
     async listGroups() {
@@ -307,6 +472,12 @@ export function createHumanCoordinationService(
 
     async updateGroup(rawInput) {
       const input = parseInput(updateGroupInputSchema, rawInput);
+      if (input.enabled === true) assertCoordinationWritable();
+      const current = await deps.repo.getGroup(input.groupId);
+      if (!current) throw new CoordinationError("not_found", "组不存在");
+      if (current.status === "ended") {
+        throw new CoordinationError("disabled", "圆桌已结束（只读），不能再修改");
+      }
       const group = await deps.repo.updateGroup(
         input.groupId,
         {
@@ -329,16 +500,16 @@ export function createHumanCoordinationService(
 
     async reassignLeader(rawInput) {
       const input = parseInput(reassignLeaderInputSchema, rawInput);
+      assertCoordinationWritable();
       const current = await deps.repo.getGroup(input.groupId);
       if (!current) throw new CoordinationError("not_found", "组不存在");
+      if (current.status === "ended" || !current.enabled) {
+        throw new CoordinationError("disabled", "圆桌已结束或已停用，不能更换组长");
+      }
       let leaderSessionId = input.leaderSessionId;
       if (leaderSessionId) {
-        await assertSessionInWorkspace(deps.ownership, {
-          workspacePath: current.workspacePath,
-          workspaceIdentity: current.workspaceIdentity ?? undefined,
-          sessionId: leaderSessionId,
-        });
         await assertLeaderFree(leaderSessionId, input.groupId);
+        await assertLeaderCandidate(current, leaderSessionId, input.groupId);
       } else {
         leaderSessionId = await createLeaderSession({
           workspacePath: current.workspacePath,
@@ -348,30 +519,33 @@ export function createHumanCoordinationService(
         });
       }
       const group = await deps.repo.reassignLeader(input.groupId, leaderSessionId, now());
-      if (!input.leaderSessionId) {
-        await sendCharter({
-          groupId: group.groupId,
-          workspacePath: group.workspacePath,
-          workspaceIdentity: group.workspaceIdentity,
-          leaderSessionId,
-          title: group.title,
-        });
-      }
+      // 绑定已有或新建组长都要发送章程并更新就绪态；失败只降级 not_ready，不回滚换人。
+      const charter = await sendCharter(group);
+      const leaderState: CoordinationLeaderState = charter.accepted ? "ready" : "not_ready";
+      const updated = await deps.repo.updateLeaderState(
+        group.groupId,
+        leaderState,
+        charter.accepted ? null : (charter.reason ?? "charter_not_accepted"),
+        now(),
+      );
       await audit({
         groupId: input.groupId,
         toolName: "reassignLeader",
         args: { ...input, leaderSessionId },
         rationale: input.rationale,
         resultCode: "ok",
-        resultSummary: `组长改为 ${leaderSessionId}`,
+        resultSummary: `组长改为 ${leaderSessionId}（leaderState=${leaderState}）`,
       });
-      return { group: groupToPublic(group), leaderSessionId };
+      return { group: groupToPublic(updated), leaderSessionId };
     },
 
     async deleteGroup(rawInput) {
       const input = parseInput(deleteGroupInputSchema, rawInput);
       const group = await deps.repo.getGroup(input.groupId);
       if (!group) throw new CoordinationError("not_found", "组不存在");
+      if (group.status === "ended") {
+        throw new CoordinationError("disabled", "圆桌已结束（只读保留），不能物理删除");
+      }
       if (group.enabled) throw new CoordinationError("conflict", "删除前必须先停用该组");
       await deps.repo.deleteGroup(input.groupId);
       await deps.repo.insertDecision({
@@ -389,16 +563,28 @@ export function createHumanCoordinationService(
 
     async upsertMember(rawInput) {
       const input = parseInput(upsertMemberInputSchema, rawInput);
+      assertCoordinationWritable();
       const group = await deps.repo.getGroup(input.groupId);
       if (!group) throw new CoordinationError("not_found", "组不存在");
+      if (group.status === "ended" || !group.enabled) {
+        throw new CoordinationError("disabled", "圆桌已结束或已停用，不能修改成员");
+      }
       if (input.sessionId === group.leaderSessionId) {
         throw new CoordinationError("invalid_input", "组长不能同时登记为组员");
       }
-      await assertSessionInWorkspace(deps.ownership, {
+      const existingMember = await deps.repo.getMember(group.groupId, input.sessionId);
+      const eligibility = await evaluateMemberEligibility(ownershipDeps, {
         workspacePath: group.workspacePath,
-        workspaceIdentity: group.workspaceIdentity ?? undefined,
+        workspaceIdentity: group.workspaceIdentity,
         sessionId: input.sessionId,
+        groupId: group.groupId,
+        role: "member",
+        // 更新本组已有成员元数据时允许保留原成员身份，不当作 already_in_group。
+        allowExistingInGroup: existingMember !== null,
       });
+      if (!eligibility.ok) {
+        throw new CoordinationError("invalid_input", eligibility.reason);
+      }
       let worktreePath = input.worktreePath;
       if (worktreePath === undefined) worktreePath = group.workspacePath;
       if (worktreePath !== null && worktreePath !== undefined) {
@@ -437,11 +623,16 @@ export function createHumanCoordinationService(
         resultCode: "ok",
         resultSummary: `登记组员 ${input.sessionId}`,
       });
-      return { member: memberToPublic(member) };
+      return { member: memberToPublicForGroup(group, member) };
     },
 
     async removeMember(rawInput) {
       const input = parseInput(removeMemberInputSchema, rawInput);
+      const group = await deps.repo.getGroup(input.groupId);
+      if (!group) throw new CoordinationError("not_found", "组不存在");
+      if (group.status === "ended" || !group.enabled) {
+        throw new CoordinationError("disabled", "圆桌已结束或已停用，不能移除成员");
+      }
       const removed = await deps.repo.removeMember(input.groupId, input.sessionId);
       if (removed) {
         await audit({
@@ -458,8 +649,15 @@ export function createHumanCoordinationService(
 
     async listMembers(rawInput) {
       const input = parseInput(listMembersInputSchema, rawInput);
-      const members = await deps.repo.listMembers(input.groupId);
-      return { members: members.map(memberToPublic) };
+      const [group, members] = await Promise.all([
+        deps.repo.getGroup(input.groupId),
+        deps.repo.listMembers(input.groupId),
+      ]);
+      return {
+        members: members.map((row) =>
+          group ? memberToPublicForGroup(group, row) : memberToPublic(row),
+        ),
+      };
     },
 
     async getOverview(rawInput) {
@@ -521,6 +719,12 @@ export function createHumanCoordinationService(
 
     async closeHumanRequest(rawInput) {
       const input = parseInput(closeHumanRequestInputSchema, rawInput);
+      const existingRequest = await deps.repo.getRequest(input.requestId);
+      if (!existingRequest) throw new CoordinationError("not_found", "请求不存在");
+      const group = await deps.repo.getGroup(existingRequest.groupId);
+      if (group?.status === "ended") {
+        throw new CoordinationError("disabled", "圆桌已结束（只读），不能再处理待办");
+      }
       const rationale = input.rationale?.trim() || "人类管理 RPC：closeHumanRequest";
       const row = await deps.repo.closeHumanRequest(input.requestId, rationale, now());
       await audit({

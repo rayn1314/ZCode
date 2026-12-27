@@ -266,3 +266,75 @@ test("C9-7 15s 节流：同回合 PostToolUse 限频，UserPromptSubmit 强制�
     assert.equal(bridge.drainCalls.length, 3);
   });
 });
+
+test("C9-8 advisory 模式：注入一次中文模式提示，不重复堆叠，退出后再进入可重新提示", async () => {
+  let advisory = true;
+  const bridge = makeInboxBridge({
+    resolve: async () => ({
+      enabled: true,
+      isLeader: true,
+      groupId: "grp_1",
+      advisoryOnly: advisory,
+    }),
+  });
+  const runner = inboxRunner(bridge.port);
+  const first = await runner.run(makeInput(HookEventName.UserPromptSubmit, { prompt: "继续" }));
+  assert.equal(first.additionalContexts.length, 1);
+  assert.match(first.additionalContexts[0]!, /仅提供建议/);
+  assert.match(first.additionalContexts[0]!, /不能向成员派发/);
+  assert.match(first.additionalContexts[0]!, /CoordAckRequest/);
+  assert.match(first.additionalContexts[0]!, /CoordEscalateHuman/);
+
+  // 同一组再次自然活动：不重复注入模式提示（无新卡时不产出上下文）。
+  const second = await runner.run(makeInput(HookEventName.UserPromptSubmit, { prompt: "继续" }));
+  assert.equal(second.additionalContexts.length, 0);
+
+  // 切回 delegated 后再进入 advisory：模式提示重新注入。
+  advisory = false;
+  await runner.run(makeInput(HookEventName.UserPromptSubmit, { prompt: "继续" }));
+  advisory = true;
+  const again = await runner.run(makeInput(HookEventName.UserPromptSubmit, { prompt: "继续" }));
+  assert.equal(again.additionalContexts.length, 1);
+  assert.match(again.additionalContexts[0]!, /仅提供建议/);
+});
+
+test("C9-9 advisory 模式与知会卡同轮合并：首次同时带模式提示与知会，后续只带知会", async () => {
+  let cardSeq = 0;
+  const bridge = makeInboxBridge({
+    resolve: async () => ({ enabled: true, isLeader: true, groupId: "grp_1", advisoryOnly: true }),
+    drainInbox: async () => {
+      cardSeq += 1;
+      return {
+        groupId: "grp_1",
+        cards: [card({ inboxId: `inbox_${cardSeq}`, title: `组员完成 ${cardSeq}` })],
+        remainingUnread: 0,
+      };
+    },
+  });
+  const runner = inboxRunner(bridge.port);
+  const first = await runner.run(makeInput(HookEventName.UserPromptSubmit, { prompt: "继续" }));
+  assert.equal(first.additionalContexts.length, 1);
+  assert.match(first.additionalContexts[0]!, /仅提供建议/);
+  assert.match(first.additionalContexts[0]!, /<coordination-inbox>/);
+  assert.match(first.additionalContexts[0]!, /组员完成 1/);
+
+  const second = await runner.run(makeInput(HookEventName.UserPromptSubmit, { prompt: "继续" }));
+  assert.equal(second.additionalContexts.length, 1);
+  assert.doesNotMatch(second.additionalContexts[0]!, /仅提供建议/);
+  assert.match(second.additionalContexts[0]!, /组员完成 2/);
+});
+
+test("C9-10 非 leader / 未启用 / 无 groupId 即使 advisoryOnly=true 也不注入提示、不 drain", async () => {
+  for (const state of [
+    { enabled: true, isLeader: false, groupId: "grp_1", advisoryOnly: true },
+    { enabled: false, isLeader: true, groupId: "grp_1", advisoryOnly: true },
+    { enabled: true, isLeader: true, groupId: undefined, advisoryOnly: true },
+  ]) {
+    const bridge = makeInboxBridge({ resolve: async () => state });
+    const result = await inboxRunner(bridge.port).run(
+      makeInput(HookEventName.UserPromptSubmit, { prompt: "继续" }),
+    );
+    assert.equal(result.additionalContexts.length, 0, JSON.stringify(state));
+    assert.equal(bridge.drainCalls.length, 0, JSON.stringify(state));
+  }
+});

@@ -65,6 +65,7 @@ export function createAppCoordinationBridge(
     isLeader: false,
     allowedRoots: [],
     allowedRealRoots: [],
+    advisoryOnly: false,
     updatedAt: 0,
   };
   const leaderMemory: LeaderMemory = { kind: "unknown", allowedRealRoots: [] };
@@ -82,25 +83,28 @@ export function createAppCoordinationBridge(
   }
 
   function applySuccess(next: CoordBridgeResolveOutput): void {
-    const allowedRealRoots =
-      next.enabled && next.isLeader
-        ? [
-            ...new Set(
-              (next.allowedRoots ?? [])
-                .map((root) => safeRealpath(root))
-                .filter((root): root is string => Boolean(root)),
-            ),
-          ]
-        : [];
+    const isLeader = next.enabled && next.isLeader;
+    const allowedRealRoots = isLeader
+      ? [
+          ...new Set(
+            (next.allowedRoots ?? [])
+              .map((root) => safeRealpath(root))
+              .filter((root): root is string => Boolean(root)),
+          ),
+        ]
+      : [];
     cache = { value: next, expiresAt: Date.now() + RESOLVE_CACHE_TTL_MS };
     Object.assign(stateCache, {
-      isLeader: next.enabled && next.isLeader,
+      isLeader,
       allowedRoots: next.allowedRoots ?? [],
       allowedRealRoots,
+      // 修复原因：advisory 模式必须跟随每次成功的身份解析整体改写，换班/撤权/关组后
+      // 不能残留旧模式，否则工具可见性与护栏会继续按过期能力放行或拒绝。
+      advisoryOnly: isLeader && next.advisoryOnly === true,
       updatedAt: Date.now(),
     });
-    leaderMemory.kind = next.enabled && next.isLeader ? "leader" : "nonLeader";
-    leaderMemory.allowedRealRoots = next.enabled && next.isLeader ? allowedRealRoots : [];
+    leaderMemory.kind = isLeader ? "leader" : "nonLeader";
+    leaderMemory.allowedRealRoots = isLeader ? allowedRealRoots : [];
   }
 
   async function requestBridgeResolveOnce(): Promise<CoordBridgeResolveOutput> {

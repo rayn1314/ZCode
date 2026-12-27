@@ -69,6 +69,7 @@ import type { ISourceServerManagementService } from "./source-server-management/
 import type { IOnboardingRecordService } from "./onboarding/onboardingRecord.js";
 import type { IConversationShareService } from "./conversation-share/conversationShare.js";
 import type { IMigrationService } from "./migration/migration.js";
+import type { ISessionCoordinationService } from "#src/session-coordination/contract.js";
 
 /** UI 层消费的统一服务接口 */
 export interface IServiceAccessor {
@@ -101,6 +102,8 @@ export interface IServiceAccessor {
   // CUA 是 opt-in 内测特性：local macOS host 提供，远端 等 host 没有。可选避免连锁必填。
   readonly cuaPermissionService?: ICuaPermissionService;
   readonly conversationShareService: IConversationShareService;
+  /** 圆桌工作台（跨会话统筹）人类管理面；旧 Host / 未注册通道时可缺失，UI 按能力降级。 */
+  readonly sessionCoordinationService?: ISessionCoordinationService;
   readonly botsService: IBotsService;
   readonly fileWatcherService: IFileWatcherService;
   readonly oauthService: IOAuthService;

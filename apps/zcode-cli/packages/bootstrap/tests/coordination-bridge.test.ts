@@ -66,4 +66,53 @@ describe("协调桥 resolve 并发与换班语义", () => {
     await expect(bridge.bridge.resolve(false)).rejects.toThrow("sync boom");
     await expect(bridge.bridge.resolve(false)).rejects.toThrow("sync boom");
   });
+
+  it("advisoryOnly 写入 stateCache；换回 delegated、换班或关组后复位，不残留旧模式", async () => {
+    let next: Record<string, unknown> = {
+      enabled: true,
+      isLeader: true,
+      groupId: "g-1",
+      allowedRoots: ["/tmp/ws"],
+      advisoryOnly: true,
+    };
+    const { bridge } = bridgeWith(() => okResult(next));
+
+    await bridge.bridge.resolve(true);
+    expect(bridge.stateCache.advisoryOnly).toBe(true);
+    expect(bridge.stateCache.isLeader).toBe(true);
+
+    // 切回 delegated：显式 false 覆盖。
+    next = {
+      enabled: true,
+      isLeader: true,
+      groupId: "g-1",
+      allowedRoots: ["/tmp/ws"],
+      advisoryOnly: false,
+    };
+    await bridge.bridge.resolve(true);
+    expect(bridge.stateCache.advisoryOnly).toBe(false);
+
+    // 再次进入 advisory 后换走组长：即使响应异常带 advisoryOnly:true 也必须复位。
+    next = {
+      enabled: true,
+      isLeader: true,
+      groupId: "g-1",
+      allowedRoots: ["/tmp/ws"],
+      advisoryOnly: true,
+    };
+    await bridge.bridge.resolve(true);
+    expect(bridge.stateCache.advisoryOnly).toBe(true);
+    next = { enabled: true, isLeader: false, advisoryOnly: true };
+    await bridge.bridge.resolve(true);
+    expect(bridge.stateCache.isLeader).toBe(false);
+    expect(bridge.stateCache.advisoryOnly).toBe(false);
+
+    // 关组：同样复位。
+    next = { enabled: true, isLeader: true, groupId: "g-1", advisoryOnly: true };
+    await bridge.bridge.resolve(true);
+    next = { enabled: false, isLeader: true, advisoryOnly: true };
+    await bridge.bridge.resolve(true);
+    expect(bridge.stateCache.isLeader).toBe(false);
+    expect(bridge.stateCache.advisoryOnly).toBe(false);
+  });
 });

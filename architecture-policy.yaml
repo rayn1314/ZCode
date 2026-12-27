@@ -353,6 +353,8 @@ modules:
       - task-row-hover
       # 主导航挂 nav.primary 插槽组件（docs/plugins/extension-host.md §16.4）。
       - extension-slots
+      # 会话列表上方的圆桌工作台区、多选草稿与「回到圆桌」行菜单。
+      - roundtable
     publicEntrypoints:
       - packages/ui/src/project-sidebar/index.tsx
       - packages/ui/src/project-sidebar/contract.ts
@@ -2616,6 +2618,20 @@ modules:
       - packages/ui/src/GitPane/contract.ts
     layers:
       ui: .
+
+  # roundtable：圆桌工作台 UI（侧栏入口、工作区、详情、成员预览与项目级同步）
+  - id: roundtable
+    roots:
+      - packages/ui/src/roundtable
+    managed: true
+    requires: [services, shared, ui]
+    publicEntrypoints:
+      - packages/ui/src/roundtable/index.ts
+      - packages/ui/src/roundtable/contract.ts
+    layers:
+      contract: contract.ts
+      ui: .
+    layerOrder: [contract, ui]
 
 global:
   # 临时时间戳（2026-09-10）：unmanaged-new-file 只约束此日期之后首次入库的文件。

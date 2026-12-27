@@ -9,6 +9,7 @@ import { ArrowUpToLine, Clock, GitBranch, ListTree, LoaderCircle, Moon, X } from
 import { formatWorktreeLabel } from "@/managed-worktrees/index.js";
 import { cn } from "@/components/lib/utils.js";
 import { Badge } from "@/components/ui/badge.js";
+import { Checkbox } from "@/components/ui/checkbox.js";
 import { toast } from "@/components/ui/toast.js";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -264,7 +265,15 @@ function GroupedTaskRowComponent({
     loadTaskPaths: contextMenuOpen,
     loadProviderConfig: contextMenuOpen,
   });
+  const roundtableSelection = presentation.roundtable?.selection;
+  const selectionActive = Boolean(roundtableSelection?.active);
+  const isSelected =
+    selectionActive && Boolean(roundtableSelection?.selectedTaskIds.has(task.taskId));
   const handleSelect = () => {
+    if (selectionActive) {
+      roundtableSelection?.onToggleTaskId(task.taskId);
+      return;
+    }
     onSelectTask(task.workspacePath, task.taskId, task.workspaceIdentity);
   };
   const handleRowClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -273,6 +282,7 @@ function GroupedTaskRowComponent({
     handleSelect();
   };
   const handleRowDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (selectionActive) return;
     if (workspaceActionsDisabled || dragging || contextMenuOpen) return;
     if (isHoverNone || event.defaultPrevented) return;
     if (isTaskRowRenameBlockedTarget(event.target)) return;
@@ -378,7 +388,8 @@ function GroupedTaskRowComponent({
     event.preventDefault();
     handleSelect();
   };
-  const dragDisabled = workspaceActionsDisabled || !dragId || contextMenuOpen || dragOverlay;
+  const dragDisabled =
+    workspaceActionsDisabled || !dragId || contextMenuOpen || dragOverlay || selectionActive;
   const draggable = useDraggable({
     id: dragId ?? `disabled:${workspaceKey}:${task.taskId}`,
     disabled: dragDisabled,
@@ -399,6 +410,7 @@ function GroupedTaskRowComponent({
   // Tooltip Portal 可能先以未定位坐标绘制。改为交互状态决定 action 是否挂载，
   // 同时保留键盘、触摸设备和手机远控 active task 的入口。
   const shouldMountHoverActions =
+    !selectionActive &&
     !task.pendingInteraction &&
     (taskRowHovered || taskRowFocusWithin || isHoverNone || isMobileActive);
   // 触屏端 isHoverNone 只负责常驻 action；时间、状态点和 cron/off-peak 元信息
@@ -431,11 +443,19 @@ function GroupedTaskRowComponent({
         "group/task-row",
         TASK_GROUP_ROW_CLASS,
         "cursor-pointer",
-        isActive ? "bg-selected" : "hover:bg-surface-hover",
+        isSelected ? "bg-selected" : isActive ? "bg-selected" : "hover:bg-surface-hover",
         dragging && "opacity-0",
       )}
     >
       <span className={TASK_GROUP_ROW_LINE_CLASS}>
+        {selectionActive ? (
+          <Checkbox
+            checked={isSelected}
+            tabIndex={-1}
+            aria-hidden="true"
+            className="pointer-events-none"
+          />
+        ) : null}
         <TaskTitleOverflowText as="span" className="text-foreground" title={taskTitle}>
           {/* Bugfix: grouped task 标题超出时不要显示省略号，右侧渐隐能保留标题连续性，避免和右侧状态元信息挤在一起。 */}
           {taskTitle}
@@ -567,6 +587,12 @@ function GroupedTaskRowComponent({
           onOpenTaskFeedback={() => void handleOpenTaskFeedback()}
           disabledReason={workspaceActionsDisabledReason}
           archiveDisabledReason={archiveDisabledReason}
+          roundtableGroup={(() => {
+            const membership = presentation.roundtable?.groupByTaskId?.get(task.taskId);
+            const onReturn = presentation.roundtable?.onReturnToGroup;
+            if (!membership || !onReturn) return undefined;
+            return { title: membership.title, onReturn: () => onReturn(membership.groupId) };
+          })()}
         />
       ) : null}
     </ContextMenu>

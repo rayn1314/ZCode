@@ -57,6 +57,8 @@ export const coordGetOverviewResultSchema = z.strictObject({
     enabled: z.boolean(),
     workspacePath: z.string(),
     workspaceIdentity: z.string().optional(),
+    /** A 阶段仅建议模式：组长只可读、回执与升级人类，不能派发成员。 */
+    advisoryOnly: z.boolean().optional(),
     charterSummary: z.string(),
     authorizationSummary: z.string(),
   }),
@@ -225,6 +227,8 @@ export const coordBridgeResolveResultSchema = z.strictObject({
   isLeader: z.boolean(),
   groupId: z.string().optional(),
   allowedRoots: z.array(z.string()).optional(),
+  /** advisory 组：CLI 隐藏/拒绝派发类工具，仅保留只读、回执与升级人类。 */
+  advisoryOnly: z.boolean().optional(),
 });
 export type CoordBridgeResolveOutput = z.infer<typeof coordBridgeResolveResultSchema>;
 

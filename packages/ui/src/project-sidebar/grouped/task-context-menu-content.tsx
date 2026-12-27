@@ -32,6 +32,7 @@ export function GroupedTaskContextMenuContent({
   onOpenTaskFeedback,
   disabledReason,
   archiveDisabledReason,
+  roundtableGroup,
 }: {
   task: ZCodeTaskMeta;
   currentGroupId?: string;
@@ -58,9 +59,19 @@ export function GroupedTaskContextMenuContent({
   disabledReason?: string;
   /** 归档专属的禁用原因（运行中任务）；其余操作不受影响。 */
   archiveDisabledReason?: string;
+  /** 成员会话回到所属圆桌。 */
+  roundtableGroup?: { title: string; onReturn: () => void };
 }) {
   return (
     <ContextMenuContent className="w-56">
+      {roundtableGroup ? (
+        <>
+          <ContextMenuItem data-testid="task-roundtable-return" onSelect={roundtableGroup.onReturn}>
+            {intl.formatMessage({ id: "roundtable.action.backToRoundtable" })}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+        </>
+      ) : null}
       <ContextMenuSub>
         <SidebarNativeTooltip>
           <ContextMenuSubTrigger

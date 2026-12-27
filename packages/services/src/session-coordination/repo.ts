@@ -3,6 +3,7 @@ import { CoordinationBatchesBase } from "#src/session-coordination/repo/batches.
 export {
   coordinationFingerprint,
   coordinationSha256Hex,
+  parsePendingSummaryJson,
   type AckLeaderItem,
   type AckLeaderResult,
   type CoordinationDecisionInput,
@@ -10,6 +11,7 @@ export {
   type CoordinationGroupRow,
   type CoordinationInboxRow,
   type CoordinationMemberRow,
+  type CoordinationOperationRow,
   type CoordinationRecipeRow,
   type CoordinationRequestRow,
   type CoordinationRequestTarget,
@@ -21,6 +23,7 @@ export {
   type InsertInboxCardInput,
   type InsertLeaderRequestInput,
   type InsertLeaderRequestResult,
+  type PendingSummarySnapshot,
   type PreDeductMemberSendResult,
   type UpsertMemberInput,
 } from "#src/session-coordination/repo/entities.js";

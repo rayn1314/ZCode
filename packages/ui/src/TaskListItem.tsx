@@ -22,6 +22,7 @@ import {
 import { formatWorktreeLabel } from "@/managed-worktrees/index.js";
 import { Badge } from "@/components/ui/badge.js";
 import { Button } from "@/components/ui/button.js";
+import { Checkbox } from "@/components/ui/checkbox.js";
 import { cn } from "@/components/lib/utils.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { getPathLeaf } from "@/lib/path.js";
@@ -98,6 +99,9 @@ interface TaskListItemProps {
   actionsDisabled?: boolean;
   actionsDisabledReason?: string;
   renameOnDoubleClick?: boolean;
+  /** 圆桌多选模式：行点击切换选中，不打开任务，也不展示行内写操作。 */
+  selectionMode?: boolean;
+  isSelected?: boolean;
 }
 
 export function shouldShowRemoteConnectionOverlay(params: {
@@ -157,6 +161,8 @@ function areTaskListItemPropsEqual(left: TaskListItemProps, right: TaskListItemP
     left.actionsDisabled === right.actionsDisabled &&
     left.actionsDisabledReason === right.actionsDisabledReason &&
     left.renameOnDoubleClick === right.renameOnDoubleClick &&
+    left.selectionMode === right.selectionMode &&
+    left.isSelected === right.isSelected &&
     left.onSelectTask === right.onSelectTask &&
     left.onArchiveTaskInline === right.onArchiveTaskInline &&
     left.onCancelArchiveConfirm === right.onCancelArchiveConfirm &&
@@ -193,6 +199,8 @@ export const MemoTaskItem = memo(function TaskListItem({
   actionsDisabled = false,
   actionsDisabledReason,
   renameOnDoubleClick = true,
+  selectionMode = false,
+  isSelected = false,
 }: TaskListItemProps) {
   const [hoverActionsVisible, setHoverActionsVisible] = useState(false);
   const [focusActionsVisible, setFocusActionsVisible] = useState(false);
@@ -308,13 +316,17 @@ export const MemoTaskItem = memo(function TaskListItem({
       </Badge>
     ) : null;
   const handleSelect = useCallback(() => {
+    if (selectionMode) {
+      onSelectTask(task.taskId);
+      return;
+    }
     runUserAction({
       input: { featureId: "task.lifecycle", action: "open", trigger: "button" },
       operation: () => onSelectTask(task.taskId),
       completed: { resultSource: "optimistic_projection" },
       failureStage: "task_open",
     });
-  }, [onSelectTask, task.taskId]);
+  }, [onSelectTask, selectionMode, task.taskId]);
   const handleRowClick = useCallback(
     (event: React.MouseEvent<HTMLLIElement>) => {
       // 双击的第二击交给 onDoubleClick 的重命名，避免重复打开任务或重复建立远端连接。
@@ -325,6 +337,7 @@ export const MemoTaskItem = memo(function TaskListItem({
   );
   const handleRowDoubleClick = useCallback(
     (event: React.MouseEvent<HTMLLIElement>) => {
+      if (selectionMode) return;
       if (!renameOnDoubleClick || workspaceActionsDisabled || isArchived) return;
       if (isArchiveConfirming || isHoverNone || event.defaultPrevented) return;
       if (isTaskRowRenameBlockedTarget(event.target)) return;
@@ -336,6 +349,7 @@ export const MemoTaskItem = memo(function TaskListItem({
       isHoverNone,
       onStartRenameTask,
       renameOnDoubleClick,
+      selectionMode,
       task.taskId,
       task.title,
       workspaceActionsDisabled,
@@ -343,7 +357,7 @@ export const MemoTaskItem = memo(function TaskListItem({
   );
   const handleDragStart = useCallback(
     (event: React.DragEvent<HTMLLIElement>) => {
-      if (!canDragToWorkbench) {
+      if (!canDragToWorkbench || selectionMode) {
         event.preventDefault();
         return;
       }
@@ -380,6 +394,7 @@ export const MemoTaskItem = memo(function TaskListItem({
     [
       canDragToWorkbench,
       remoteSessionId,
+      selectionMode,
       task.taskId,
       task.workspaceIdentity,
       taskTitle,
@@ -591,7 +606,7 @@ export const MemoTaskItem = memo(function TaskListItem({
       </TaskRowActionButton>
     ) : null;
   const taskActionGroupNode =
-    fileTreeActionNode || archiveActionNode ? (
+    !selectionMode && (fileTreeActionNode || archiveActionNode) ? (
       <span data-task-row-actions="true" className="flex shrink-0 items-center gap-0.5">
         {fileTreeActionNode}
         {archiveActionNode}
@@ -619,7 +634,7 @@ export const MemoTaskItem = memo(function TaskListItem({
   // hover:none 只让右侧 task actions 常驻；如果也用它接管 leading 槽，
   // 触屏端的错误、未读和 loading 状态会被 Pin 永久替换。
   const shouldRenderPinAction =
-    showPinAction && (showPinnedState || shouldSuppressWorkspaceTaskMetadata);
+    !selectionMode && showPinAction && (showPinnedState || shouldSuppressWorkspaceTaskMetadata);
   const taskRow = (
     <li
       ref={itemRef}
@@ -630,8 +645,9 @@ export const MemoTaskItem = memo(function TaskListItem({
       onClick={handleRowClick}
       onDoubleClick={handleRowDoubleClick}
       onContextMenu={handleContextMenu}
-      draggable={canDragToWorkbench}
+      draggable={canDragToWorkbench && !selectionMode}
       onDragStart={handleDragStart}
+      data-roundtable-selected={selectionMode && isSelected ? "true" : undefined}
       onDragEnd={handleDragEnd}
       onMouseEnter={hoverEnabled ? handleMouseEnter : undefined}
       onMouseLeave={hoverEnabled ? handleMouseLeave : undefined}
@@ -659,7 +675,11 @@ export const MemoTaskItem = memo(function TaskListItem({
           : hasWorkflowRunLines
             ? "items-start"
             : "items-center",
-        isActive ? "bg-selected" : hoverEnabled && "hover:bg-surface-hover",
+        isSelected
+          ? "bg-selected"
+          : isActive
+            ? "bg-selected"
+            : hoverEnabled && "hover:bg-surface-hover",
       )}
     >
       {/* Bugfix: 之前任务列表依赖 divide-y 画分隔线，深色侧栏里每个 item 上下都会出现明显黑线，
@@ -673,25 +693,37 @@ export const MemoTaskItem = memo(function TaskListItem({
           variant === "timeline" ? "mt-0.5" : hasWorkflowRunLines ? "mt-1" : undefined,
         )}
       >
-        <span
-          aria-hidden="true"
-          className={cn(
-            "flex size-4 items-center justify-center transition-opacity",
-            // SVG 自身旋转会逐帧重算样式；让现有 HTML 槽位合成旋转，保留图标与状态语义。
-            leadingIndicator === "loading" && "animate-spin",
-            shouldRenderPinAction && "hidden",
-            isMobileActive && "invisible",
-          )}
-        >
-          {/* 无状态只保留对齐槽，不显示代表空闲的占位圆点。 */}
-          {leadingIndicator === "error" ? (
-            <span data-error-indicator="true" className="h-1.5 w-1.5 rounded-full bg-destructive" />
-          ) : leadingIndicator === "unread" ? (
-            <span data-unread-indicator="true" className="size-[7px] rounded-full bg-icon-blue" />
-          ) : leadingIndicator === "loading" ? (
-            <LoaderCircle className="size-4 text-foreground-subtle" />
-          ) : null}
-        </span>
+        {selectionMode ? (
+          <Checkbox
+            checked={isSelected}
+            tabIndex={-1}
+            aria-hidden="true"
+            className="pointer-events-none"
+          />
+        ) : (
+          <span
+            aria-hidden="true"
+            className={cn(
+              "flex size-4 items-center justify-center transition-opacity",
+              // SVG 自身旋转会逐帧重算样式；让现有 HTML 槽位合成旋转，保留图标与状态语义。
+              leadingIndicator === "loading" && "animate-spin",
+              shouldRenderPinAction && "hidden",
+              isMobileActive && "invisible",
+            )}
+          >
+            {/* 无状态只保留对齐槽，不显示代表空闲的占位圆点。 */}
+            {leadingIndicator === "error" ? (
+              <span
+                data-error-indicator="true"
+                className="h-1.5 w-1.5 rounded-full bg-destructive"
+              />
+            ) : leadingIndicator === "unread" ? (
+              <span data-unread-indicator="true" className="size-[7px] rounded-full bg-icon-blue" />
+            ) : leadingIndicator === "loading" ? (
+              <LoaderCircle className="size-4 text-foreground-subtle" />
+            ) : null}
+          </span>
+        )}
         {shouldRenderPinAction ? (
           <ControlHintTooltip
             title={

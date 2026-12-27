@@ -66,6 +66,7 @@ async function seedGroup(f: CoordinationTestFixture) {
     workspaceKey: "ws-key",
     workspacePath: FIXTURE_WORKSPACE,
     leaderSessionId: FIXTURE_LEADER,
+    mode: "delegated",
     now: FIXTURE_NOW,
   });
   await f.repo.acquireGroupLease(FIXTURE_GROUP_ID, "owner-test", 60_000, FIXTURE_NOW);
@@ -227,5 +228,54 @@ describe("CoordinationDeliveryEngine：批次不可变、双通道隔离与配�
     });
     expect(rejected.status).toBe("unavailable");
     expect(ctx.sends).toHaveLength(3);
+  });
+
+  it("advisory 组：tickGroup 只清 deferred，不打包/不重发/不提醒；sendToMemberWithQuota 直接 unavailable", async () => {
+    const ctx = setup();
+    const group = await ctx.fixture.repo.createGroup({
+      groupId: FIXTURE_GROUP_ID,
+      title: "建议桌",
+      workspaceKey: "ws-key",
+      workspacePath: FIXTURE_WORKSPACE,
+      leaderSessionId: FIXTURE_LEADER,
+      now: FIXTURE_NOW,
+    });
+    expect(group.mode).toBe("advisory");
+    await ctx.fixture.repo.upsertMember(
+      FIXTURE_GROUP_ID,
+      { sessionId: FIXTURE_MEMBER },
+      FIXTURE_NOW,
+    );
+    await ctx.fixture.repo.acquireGroupLease(FIXTURE_GROUP_ID, "owner-test", 60_000, FIXTURE_NOW);
+    const request = await ctx.fixture.repo.insertLeaderRequest(FIXTURE_GROUP_ID, {
+      kind: "turn_error",
+      severity: "warn",
+      fingerprint: "fp-advisory",
+      dedupeOpenKey: "req:advisory",
+      title: "组员回合失败",
+      payload: {},
+      now: FIXTURE_NOW,
+    });
+    if (request.status !== "created") throw new Error("expected created request");
+
+    await ctx.delivery.tickGroup(group, "owner-test");
+    expect(ctx.sends).toHaveLength(0);
+    const afterTick = (await ctx.fixture.repo.getRequest(request.requestId))!;
+    expect(afterTick.status).toBe("open");
+    expect(afterTick.batchKey).toBeNull();
+
+    const direct = await ctx.delivery.sendToMemberWithQuota({
+      group,
+      sessionId: FIXTURE_MEMBER,
+      content: "不应发出",
+      delivery: "queue",
+      commandId: "coord-send-advisory",
+      now: FIXTURE_NOW,
+    });
+    expect(direct.status).toBe("unavailable");
+    expect(ctx.sends).toHaveLength(0);
+    expect(ctx.resumes).toHaveLength(0);
+    const member = await ctx.fixture.repo.getMember(FIXTURE_GROUP_ID, FIXTURE_MEMBER);
+    expect(member?.lastCoordSentAt).toBeNull();
   });
 });

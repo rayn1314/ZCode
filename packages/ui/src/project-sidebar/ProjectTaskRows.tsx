@@ -4,6 +4,7 @@ import type { ProjectTask, ProjectSidebarProps } from "@/project-sidebar/contrac
 import { TaskGroupTaskMenu } from "@/project-sidebar/TaskGroupTaskMenu.js";
 import { TaskList } from "@/TaskList.js";
 import { Button } from "@/components/ui/button.js";
+import { ContextMenuItem } from "@/components/ui/context-menu.js";
 import { useProjectTaskActions } from "@/project-sidebar/useProjectTaskActions.js";
 import { ProjectTaskListContext } from "@/project-sidebar/ProjectTaskListContext.js";
 import { compareProjectTaskRows } from "@/project-sidebar/view.js";
@@ -28,6 +29,7 @@ export const ProjectTaskRow = memo(function Row({
   renameOnDoubleClick?: boolean;
 }) {
   const presentation = useContext(ProjectTaskListContext);
+  const { intl } = useZCodeIntl();
   const { remoteSessionId, rename, pin, archive, unread } = useProjectTaskActions(task, refresh);
   const workspaceKey = task.workspaceIdentity?.trim() || task.workspacePath;
   // 原因：每行订阅完整 activeTaskId 会让同工作区所有行随选择更新；只订阅自身选中态。
@@ -44,14 +46,41 @@ export const ProjectTaskRow = memo(function Row({
     () => presentation.onOpenTaskFiles?.(task, remoteSessionId ?? undefined),
     [presentation.onOpenTaskFiles, task, remoteSessionId],
   );
+  const roundtableMembership = presentation.roundtable?.groupByTaskId?.get(task.taskId);
+  const onReturnToRoundtable = presentation.roundtable?.onReturnToGroup;
   // 原因：内联 JSX 每次都会创建新引用，导致 TaskList 的 memo 比较失效。
-  const organizationActions = useMemo(() => <TaskGroupTaskMenu task={task} />, [task]);
+  const organizationActions = useMemo(
+    () => (
+      <>
+        {roundtableMembership ? (
+          <ContextMenuItem onSelect={() => onReturnToRoundtable?.(roundtableMembership.groupId)}>
+            {intl.formatMessage({ id: "roundtable.action.backToRoundtable" })}
+          </ContextMenuItem>
+        ) : null}
+        <TaskGroupTaskMenu task={task} />
+      </>
+    ),
+    [intl, onReturnToRoundtable, roundtableMembership, task],
+  );
+  const roundtableSelection = presentation.roundtable?.selection;
+  const selection = useMemo(
+    () =>
+      roundtableSelection?.active
+        ? {
+            active: true,
+            selectedTaskIds: roundtableSelection.selectedTaskIds,
+            onToggleTaskId: roundtableSelection.onToggleTaskId,
+          }
+        : undefined,
+    [roundtableSelection],
+  );
   // 项目身份详情只由项目入口承载；会话行使用任务卡，不复用项目详情。
   return (
     // 每行独立渲染 TaskList，外层留白避免选中和悬停背景粘连。
     <div className="py-px">
       <TaskList
         organizationActions={organizationActions}
+        selection={selection}
         workspacePath={task.workspacePath}
         workspaceIdentity={task.workspaceIdentity}
         remoteSessionId={remoteSessionId ?? undefined}

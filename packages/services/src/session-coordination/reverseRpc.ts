@@ -86,7 +86,7 @@ async function dispatch(
       throw new CoordinationError("disabled", "跨会话统筹总开关未启用");
     }
     const group = await service.repo.getGroupByLeader(callerSessionId);
-    if (!group || !group.enabled) {
+    if (!group || !group.enabled || group.status !== "active") {
       throw new CoordinationError("forbidden", "调用会话不是启用组的当前组长");
     }
     return dispatchTool(service, action, { group, callerSessionId, callId }, parsed.input);

@@ -69,6 +69,7 @@ import {
   IWindowProjectService,
   IWindowRemoteProjectService,
   IWindowProjectChangesService,
+  ISessionCoordinationService,
   type WindowProjectDirectoryServices,
   type IServiceAccessor,
 } from "@zcode/services";
@@ -103,6 +104,8 @@ export class RemoteServiceAccess implements IServiceAccessor {
   // 经 RPC 一定能拿到（main host 始终注册此 descriptor；非 macOS / 未启用时方法返回 available:false）。
   readonly cuaPermissionService: ICuaPermissionService;
   readonly conversationShareService: IConversationShareService;
+  /** 圆桌工作台人类管理面；Host 已注册该频道，旧 Host 缺频道时调用失败，由 UI 按能力降级。 */
+  readonly sessionCoordinationService: ISessionCoordinationService;
   readonly botsService: IBotsService;
   readonly fileWatcherService: IFileWatcherService;
   readonly oauthService: IOAuthService;
@@ -254,6 +257,9 @@ export class RemoteServiceAccess implements IServiceAccessor {
     );
     this.conversationShareService = ProxyChannel.toService<IConversationShareService>(
       channelClient.getChannel(IConversationShareService.channelName),
+    );
+    this.sessionCoordinationService = ProxyChannel.toService<ISessionCoordinationService>(
+      channelClient.getChannel(ISessionCoordinationService.channelName),
     );
     this.botsService = ProxyChannel.toService<IBotsService>(
       channelClient.getChannel(IBotsService.channelName),

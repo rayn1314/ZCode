@@ -18,6 +18,8 @@ export const projectSidebarModule = {
     "task-row-hover",
     // 主导航挂 nav.primary 插槽组件（docs/plugins/extension-host.md §16.4）。
     "extension-slots",
+    // 会话列表上方的圆桌工作台区、多选草稿与「回到圆桌」行菜单。
+    "roundtable",
   ],
   provides: ["project-sidebar"],
   publicEntrypoints: [

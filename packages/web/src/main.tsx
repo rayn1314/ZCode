@@ -695,6 +695,10 @@ export function createHomeOnlyWebRemoteControlServices(): RootServices {
     conversationShareService: createUnsupportedHomeOnlyService<
       RootServices["conversationShareService"]
     >("conversationShareService"),
+    // 圆桌工作台的人类管理面同样只在已连接的 Host attachment 上可用；Web 首页明确报不可用。
+    sessionCoordinationService: createUnsupportedHomeOnlyService<
+      NonNullable<RootServices["sessionCoordinationService"]>
+    >("sessionCoordinationService"),
     promptAttachmentTransferService: createEmptyHomeOnlyService<
       RootServices["promptAttachmentTransferService"]
     >({

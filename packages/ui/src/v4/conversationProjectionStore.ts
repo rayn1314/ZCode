@@ -56,6 +56,12 @@ const TRANSIENT_CONNECT_RETRY_DELAYS_MS = [250, 1_000, 3_000] as const;
 export const SUBSCRIPTION_RUNTIME_RECYCLED = "fault.subscription.runtimeRecycledReconnectFailed";
 
 /**
+ * 缺少本地项目归属时打开/创建会话抛出的内部错误 code（见 remoteWorkspaceController / useRootWorkspaceActions）。
+ * 订阅失败时该 code 会落到 lastError，直接展示就是一串内部标识，需要翻译成可读文案。
+ */
+export const SUBSCRIPTION_REMOTE_PROJECT_REQUIRED = "project.remote-project-required";
+
+/**
  * 把订阅终态 `lastError` 转成给用户看的文字。认得的 code 翻译成当前语言；
  * 其余（底层错误原文、其它 fault code）保持原样，便于反馈和排查时对上日志。
  */
@@ -65,6 +71,9 @@ export function formatConversationSubscriptionError(
 ): string {
   if (lastError === SUBSCRIPTION_RUNTIME_RECYCLED) {
     return intl.formatMessage({ id: "chat.error.runtimeRecycledReconnectFailed" });
+  }
+  if (lastError === SUBSCRIPTION_REMOTE_PROJECT_REQUIRED) {
+    return intl.formatMessage({ id: "chat.error.remoteProjectRequired" });
   }
   return lastError;
 }

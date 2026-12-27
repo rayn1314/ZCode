@@ -224,3 +224,13 @@ export const coordinationTools: readonly ToolEntry[] = definitions.map(createEnt
 export const COORD_TOOL_NAMES: ReadonlySet<string> = new Set(
   coordinationTools.map((entry) => entry.metadata.name),
 );
+
+/**
+ * advisory 组（A 阶段仅提供建议）禁用的派发/改成员类写工具。
+ * 只用于工具展示过滤与组长护栏纵深防御，最终安全边界仍在 Host 事务校验。
+ */
+export const COORD_ADVISORY_FORBIDDEN_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "CoordSendMember",
+  "CoordRetryMember",
+  "CoordUpdateMember",
+]);

@@ -63,6 +63,16 @@ import { useTabStoreApi } from "@/store/TabStoreProvider.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import { useZCodeStore } from "@/store/StoreProvider.js";
 import { useCodingPlanUpgradeDialog } from "@/settings/CodingPlanUpgradeDialogProvider.js";
+import {
+  buildRoundtableMemberGroupIndex,
+  collectRoundtableLeaderSessionIds,
+  RoundtableSidebarSection,
+  selectRoundtableGroup,
+  startRoundtableSelection,
+  stopRoundtableSelection,
+  toggleRoundtableSelectionTask,
+  useRoundtableWorkspaceUi,
+} from "@/roundtable/index.js";
 export { attachRemoteProjectWorkspace } from "@/project-sidebar/remote-navigation.js";
 export { useRemoteWorkspaceConnectionGate } from "@/project-sidebar/useRemoteWorkspaceConnectionGate.js";
 export { resolveEntryProject } from "@/project-sidebar/view.js";
@@ -96,6 +106,76 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
     finishReveal,
   } = useProjectDirectory();
   const { tree, pin } = useProjectPinIntent(authoritativeTree);
+  const roundtableWorkspaceKey = props.workspaceIdentity?.trim() || props.workspacePath;
+  const roundtableUi = useRoundtableWorkspaceUi(roundtableWorkspaceKey);
+  const roundtableLeaderSessionIds = useMemo(
+    () => collectRoundtableLeaderSessionIds(roundtableUi.groups),
+    [roundtableUi.groups],
+  );
+  // 绑定中的统筹只列在圆桌区，普通会话列表继续保留成员。
+  const visibleTree = useMemo(
+    () =>
+      roundtableLeaderSessionIds.size === 0
+        ? tree
+        : {
+            ...tree,
+            tasks: tree.tasks.filter((task) => !roundtableLeaderSessionIds.has(task.taskId)),
+          },
+    [roundtableLeaderSessionIds, tree],
+  );
+  const visibleAuthoritativeTree = useMemo(
+    () =>
+      roundtableLeaderSessionIds.size === 0
+        ? authoritativeTree
+        : {
+            ...authoritativeTree,
+            tasks: authoritativeTree.tasks.filter(
+              (task) => !roundtableLeaderSessionIds.has(task.taskId),
+            ),
+          },
+    [authoritativeTree, roundtableLeaderSessionIds],
+  );
+  const roundtableGroupByTaskId = useMemo(
+    () => buildRoundtableMemberGroupIndex(roundtableUi.groups, roundtableUi.snapshots),
+    [roundtableUi.groups, roundtableUi.snapshots],
+  );
+  const onSelectRoundtable = props.onSelectRoundtable;
+  const handleSelectRoundtable = useCallback(
+    (groupId: string) => {
+      selectRoundtableGroup(roundtableWorkspaceKey, groupId);
+      onSelectRoundtable?.(groupId);
+    },
+    [onSelectRoundtable, roundtableWorkspaceKey],
+  );
+  const roundtableSelection = useMemo(
+    () =>
+      roundtableUi.selection.active
+        ? {
+            active: true,
+            selectedTaskIds: new Set(roundtableUi.selection.selectedTaskIds),
+            onToggleTaskId: (taskId: string) =>
+              toggleRoundtableSelectionTask(roundtableWorkspaceKey, taskId),
+          }
+        : undefined,
+    [roundtableUi.selection.active, roundtableUi.selection.selectedTaskIds, roundtableWorkspaceKey],
+  );
+  const roundtableTaskContext = useMemo(
+    () => ({
+      selection: roundtableSelection,
+      groupByTaskId: roundtableGroupByTaskId,
+      onReturnToGroup: handleSelectRoundtable,
+    }),
+    [handleSelectRoundtable, roundtableGroupByTaskId, roundtableSelection],
+  );
+  const roundtableCapabilityReady =
+    roundtableUi.capabilityState === "ready" && !roundtableUi.disconnected;
+  const handleToggleRoundtableSelection = useCallback(() => {
+    if (roundtableUi.selection.active) {
+      stopRoundtableSelection(roundtableWorkspaceKey);
+    } else {
+      startRoundtableSelection(roundtableWorkspaceKey);
+    }
+  }, [roundtableUi.selection.active, roundtableWorkspaceKey]);
   const remoteSync = useProjectRemoteSync(directory);
   const diagnostics = useProjectConnectionDiagnostics(directory, props, hostReadErrors);
   const navigateToTask = useProjectTaskNavigation(props, tree, remoteService);
@@ -218,6 +298,7 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
       onPin: pin,
       onOpenTaskFiles: openTaskFiles,
       onOpenAutomations: props.onOpenAutomations,
+      roundtable: roundtableTaskContext,
     }),
     [
       reveal,
@@ -228,6 +309,7 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
       mobileActiveTaskKey,
       pin,
       openTaskFiles,
+      roundtableTaskContext,
     ],
   );
   const msg = (id: string) => intl.formatMessage({ id: `project.${id}` });
@@ -280,9 +362,9 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
       diagnostics={diagnostics.get(project.hostId)}
       expanded={preferences.isExpanded(project)}
       onExpandedChange={preferences.setExpanded}
-      hasUnread={projectHasUnread(authoritativeTree, project)}
+      hasUnread={projectHasUnread(visibleAuthoritativeTree, project)}
       availability={availability.get(projectKey(project))}
-      tasks={selectProjectRows(tree, {
+      tasks={selectProjectRows(visibleTree, {
         kind: "project",
         projectId: project.id,
         hostId: project.hostId,
@@ -340,11 +422,23 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
                 data-testid="sidebar-task-list-region"
                 className="flex min-h-0 flex-1 flex-col border-t border-border/50 pt-3 [anchor-name:--sidebar-task-list-divider]"
               >
+                <RoundtableSidebarSection
+                  workspacePath={props.workspacePath}
+                  workspaceIdentity={props.workspaceIdentity}
+                  workspaceRemoteSessionId={props.workspaceRemoteSessionId}
+                  tasks={tree.tasks}
+                  services={props.services}
+                  onSelectRoundtable={handleSelectRoundtable}
+                />
                 <ProjectSidebarListHeader
                   onOpenCommandCenter={props.onOpenCommandCenter}
                   view={view}
                   onViewChange={setView}
                   groupedActionsRef={setGroupedToolbar}
+                  roundtableSelectionActive={roundtableUi.selection.active}
+                  onToggleRoundtableSelection={
+                    roundtableCapabilityReady ? handleToggleRoundtableSelection : undefined
+                  }
                 />
                 {/* 原因：仅设 overflow-y:auto 会让拖拽位移打开水平滚动；列表始终只允许纵向滚动。 */}
                 {/* 原因：项目侧栏迁移后普通滚动容器遗漏边缘渐隐；复用统一 mask，随实际滚动边界更新。 */}
@@ -358,7 +452,7 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
                         <>
                           <ProjectTaskRows
                             kind="pinned"
-                            tasks={selectProjectRows(tree, { kind: "pinned" })}
+                            tasks={selectProjectRows(visibleTree, { kind: "pinned" })}
                             onSelect={onSelectTask}
                             refresh={refresh}
                           />
@@ -368,7 +462,7 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
                             onReorder={reorder}
                           />
                           <ProjectSections
-                            tree={tree}
+                            tree={visibleTree}
                             projects={projects}
                             directory={directory}
                             renderProject={renderProject}
@@ -389,12 +483,12 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
                         <>
                           <ProjectTaskRows
                             kind="pinned"
-                            tasks={selectProjectRows(tree, { kind: "pinned" })}
+                            tasks={selectProjectRows(visibleTree, { kind: "pinned" })}
                             onSelect={onSelectTask}
                             refresh={refresh}
                           />
                           <TaskGroupedView
-                            tasks={tree.tasks}
+                            tasks={visibleTree.tasks}
                             onSelect={onSelectTask}
                             refresh={refresh}
                             scrollRef={scrollRef}
@@ -412,9 +506,10 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
                         <ProjectTaskRows
                           key={view}
                           kind={view}
-                          tasks={selectProjectRows(view === "unread" ? authoritativeTree : tree, {
-                            kind: view,
-                          })}
+                          tasks={selectProjectRows(
+                            view === "unread" ? visibleAuthoritativeTree : visibleTree,
+                            { kind: view },
+                          )}
                           onSelect={onSelectTask}
                           refresh={refresh}
                         />

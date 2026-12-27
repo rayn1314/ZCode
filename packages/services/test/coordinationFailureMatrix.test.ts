@@ -79,6 +79,7 @@ async function seedGroup(ctx: MatrixContext): Promise<void> {
     workspaceKey: "ws-key",
     workspacePath: FIXTURE_WORKSPACE,
     leaderSessionId: FIXTURE_LEADER,
+    mode: "delegated",
     now: ctx.now.value,
   });
   await ctx.fixture.repo.acquireGroupLease(FIXTURE_GROUP_ID, "owner-matrix", 60_000, ctx.now.value);
@@ -341,11 +342,15 @@ describe("归属校验与 CoordReadMember 固定 argv git 探针", () => {
     };
 
     await expect(
-      service.createGroup({ ...base, leaderSessionId: "sess-archived" }),
+      service.createGroup({ ...base, goal: "收口", leaderSessionId: "sess-archived" }),
     ).rejects.toMatchObject({ code: "invalid_input" });
     expect(await fixture.repo.listGroups()).toEqual([]);
 
-    const created = await service.createGroup({ ...base, leaderSessionId: "sess-pinned-1" });
+    const created = await service.createGroup({
+      ...base,
+      goal: "收口",
+      leaderSessionId: "sess-pinned-1",
+    });
     const groupId = created.group.groupId;
     await expect(
       service.upsertMember({ groupId, sessionId: "sess-archived" }),
@@ -366,9 +371,11 @@ describe("归属校验与 CoordReadMember 固定 argv git 探针", () => {
     const reassigned = await service.reassignLeader({ groupId, leaderSessionId: "sess-pinned-3" });
     expect(reassigned.leaderSessionId).toBe("sess-pinned-3");
     for (const call of listTaskMetas.mock.calls) {
-      expect(call[0]).toMatchObject({ includeDeleted: false, archived: false });
       expect(call[0]).not.toHaveProperty("pinned");
       expect(call[0]).not.toHaveProperty("provider");
+      if (call[0].archived === false) {
+        expect(call[0]).toMatchObject({ includeDeleted: false, archived: false });
+      }
     }
   });
 
@@ -398,6 +405,7 @@ describe("归属校验与 CoordReadMember 固定 argv git 探针", () => {
       workspaceKey: identity,
       workspacePath: FIXTURE_WORKSPACE,
       workspaceIdentity: identity,
+      goal: "远端收口",
       leaderSessionId: "sess-pinned-remote",
     });
     expect(created.group.workspaceIdentity).toBe(identity);

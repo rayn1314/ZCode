@@ -36,7 +36,7 @@ import type {
 import { inboxRowToCard } from "#src/session-coordination/delivery.js";
 
 const CHARTER_SUMMARY =
-  "专责组长协调组：程序过滤并聚合组员事件，只把离散事实通过知会/处置请求送来；组长通过 Coord* 按钮处理，不直接写代码。";
+  "专责组长协调组：程序过滤并聚合组员事件，只把离散事实通过知会/处置请求送来；组长通过 Coord* 按钮处理，不直接写代码。当前仅提供建议（A 阶段）：只能只读查看、回执与升级人类，不能向成员派发消息或修改成员状态。";
 const AUTHORIZATION_SUMMARY =
   "组长禁止 Bash/写文件/原生跨会话工具，只读文件访问限本组登记工作区且不含凭证与 .git；越界授权只能 CoordEscalateHuman 请求人类。";
 
@@ -75,6 +75,16 @@ export interface CoordinationToolCallContext {
 
 function truncate(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+/** A 阶段 advisory 组只允许只读查看、回执与升级人类；写成员/派发消息一律拒绝。 */
+function assertGroupNotAdvisory(group: CoordinationGroupRow, action: string): void {
+  if (group.mode === "advisory") {
+    throw new CoordinationError(
+      "forbidden",
+      `当前圆桌仅提供建议（A 阶段）：不能${action}，只能只读查看、回执与升级人类`,
+    );
+  }
 }
 
 function parsePending(raw: string | null):
@@ -193,6 +203,7 @@ export class CoordinationToolService {
         enabled: group.enabled,
         workspacePath: group.workspacePath,
         ...(group.workspaceIdentity ? { workspaceIdentity: group.workspaceIdentity } : {}),
+        advisoryOnly: group.mode === "advisory",
         charterSummary: CHARTER_SUMMARY,
         authorizationSummary: AUTHORIZATION_SUMMARY,
       },
@@ -303,6 +314,7 @@ export class CoordinationToolService {
     ctx: CoordinationToolCallContext,
     input: CoordSendMemberInput,
   ): Promise<CoordSendMemberOutput> {
+    assertGroupNotAdvisory(ctx.group, "向成员派发消息");
     if (input.sessionId === ctx.group.leaderSessionId) {
       throw new CoordinationError("forbidden", "不能给组长自己发组员消息");
     }
@@ -338,6 +350,7 @@ export class CoordinationToolService {
     ctx: CoordinationToolCallContext,
     input: CoordRetryMemberInput,
   ): Promise<CoordSendMemberOutput> {
+    assertGroupNotAdvisory(ctx.group, "向成员派发消息或触发恢复");
     if (input.sessionId === ctx.group.leaderSessionId) {
       throw new CoordinationError("forbidden", "不能对组长自己执行恢复");
     }
@@ -391,6 +404,7 @@ export class CoordinationToolService {
     ctx: CoordinationToolCallContext,
     input: CoordUpdateMemberInput,
   ): Promise<CoordUpdateMemberOutput> {
+    assertGroupNotAdvisory(ctx.group, "修改成员状态");
     if (input.sessionId === ctx.group.leaderSessionId) {
       throw new CoordinationError("forbidden", "不能把组长改成组员元数据");
     }
@@ -471,24 +485,31 @@ export function createCoordinationBridgeHandlers(options: {
     async resolve(callerSessionId) {
       if (!options.coordinationEnabled()) return { enabled: false, isLeader: false };
       const group = await options.repo.getGroupByLeader(callerSessionId);
-      if (!group || !group.enabled) return { enabled: true, isLeader: false };
+      // enabled 且 status='active' 才算组长；已结束组不再激活组长工具。
+      if (!group || !group.enabled || group.status !== "active") {
+        return { enabled: true, isLeader: false };
+      }
       const members = await options.repo.listMembers(group.groupId);
       const roots = new Set<string>();
       roots.add(group.workspacePath);
       for (const member of members) {
         if (member.worktreePath) roots.add(member.worktreePath);
       }
+      const advisoryOnly = group.mode === "advisory";
       return {
         enabled: true,
         isLeader: true,
         groupId: group.groupId,
         allowedRoots: [...roots],
+        advisoryOnly,
       };
     },
     async drainInbox(callerSessionId, limit) {
       if (!options.coordinationEnabled()) return { groupId: null, cards: [], remainingUnread: 0 };
       const group = await options.repo.getGroupByLeader(callerSessionId);
-      if (!group || !group.enabled) return { groupId: null, cards: [], remainingUnread: 0 };
+      if (!group || !group.enabled || group.status !== "active") {
+        return { groupId: null, cards: [], remainingUnread: 0 };
+      }
       const bounded = Math.min(Math.max(Math.trunc(limit), 1), 20);
       const result = await options.repo.drainInbox(group.groupId, bounded, callerSessionId, now());
       const cards: CoordinationInboxCard[] = result.cards.map(inboxRowToCard);

@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COORDINATION_CLIENT_ID } from "@zcode/shared";
 import {
@@ -9,6 +13,7 @@ import {
   type SessionsIndexTopicFrame,
 } from "@zcode/shared/zcode-protocol-v4";
 import {
+  assertCoordinationGroupEnabled,
   CoordinationDeliveryEngine,
   leaderBatchCommandId,
   leaderReminderCommandId,
@@ -18,7 +23,12 @@ import {
   createHumanCoordinationService,
   type SessionWorkspaceLookupDeps,
 } from "../src/session-coordination/human-service.js";
+import { operationHash } from "../src/session-coordination/human-public.js";
 import { createSessionCoordinationRuntime } from "../src/session-coordination/runtime.js";
+import {
+  CoordinationToolService,
+  createCoordinationBridgeHandlers,
+} from "../src/session-coordination/tool-service.js";
 import { createCoordinationWatcher } from "../src/session-coordination/watcher.js";
 import {
   createCoordinationFixture,
@@ -182,6 +192,7 @@ async function seedGroup(
     workspacePath: FIXTURE_WORKSPACE,
     leaderSessionId: leader,
     policy,
+    mode: "delegated",
     now: FIXTURE_NOW,
   });
   await f.repo.upsertMember(FIXTURE_GROUP_ID, { sessionId: FIXTURE_MEMBER }, FIXTURE_NOW);
@@ -727,5 +738,762 @@ describe("统筹集成：提醒、超时找人、deferred 到期与 fingerprint 
     });
     expect(humanSecond.created).toBe(true);
     expect(humanSecond.requestId).not.toBe(humanFirst.requestId);
+  });
+});
+
+function makeSessionSummary(
+  sessionId: string,
+  overrides: Partial<SessionSummary> = {},
+): SessionSummary {
+  return {
+    sessionId,
+    workspaceId: FIXTURE_WORKSPACE,
+    title: sessionId,
+    phase: "running",
+    sessionEnded: false,
+    hasBackgroundWork: false,
+    lastActivityAt: FIXTURE_NOW,
+    createdAt: FIXTURE_NOW,
+    ...overrides,
+  };
+}
+
+interface ServiceHarnessOptions {
+  f: CoordinationTestFixture;
+  activeSessions: Set<string>;
+  enabled?: boolean;
+  runtimeAvailable?: () => boolean;
+  createTask?: ReturnType<typeof vi.fn>;
+  agent?: { sendConversationCommandV4: ReturnType<typeof vi.fn> };
+  getSessionSummary?: (
+    group: { workspacePath: string; workspaceIdentity: string | null },
+    sessionId: string,
+  ) => SessionSummary | null | undefined;
+  sessionExists?: (
+    group: { workspacePath: string; workspaceIdentity: string | null },
+    sessionId: string,
+  ) => Promise<boolean>;
+  now?: { value: number };
+}
+
+function createServiceHarness(options: ServiceHarnessOptions) {
+  const listTaskMetas = vi.fn(
+    async (params: {
+      workspacePath?: string;
+      workspaceIdentity?: string;
+      archived?: boolean;
+      includeDeleted?: boolean;
+    }) => {
+      if (!params.workspacePath) return [];
+      if (params.archived === true) return [];
+      return [...options.activeSessions].map((taskId) => ({
+        taskId,
+        workspacePath: params.workspacePath,
+        ...(params.workspaceIdentity ? { workspaceIdentity: params.workspaceIdentity } : {}),
+      }));
+    },
+  );
+  const listDeletedTaskIds = vi.fn(async () => [] as string[]);
+  const service = createHumanCoordinationService({
+    repo: options.f.repo,
+    ownership: {
+      taskIndexRepo: { listTaskMetas } as never,
+      zcodeTaskService: { listDeletedTaskIds } as never,
+    } as SessionWorkspaceLookupDeps,
+    coordinationEnabled: options.enabled ?? true,
+    runtimeAvailable: options.runtimeAvailable ?? (() => true),
+    ...(options.createTask ? { createTask: options.createTask as never } : {}),
+    ...(options.agent ? { agent: options.agent as never } : {}),
+    ...(options.getSessionSummary ? { getSessionSummary: options.getSessionSummary } : {}),
+    ...(options.sessionExists ? { sessionExists: options.sessionExists } : {}),
+    now: () => options.now?.value ?? FIXTURE_NOW,
+  });
+  return { service, listTaskMetas, listDeletedTaskIds };
+}
+
+describe("圆桌工作台 A 阶段（Host/services 侧 RT01–RT05）", () => {
+  afterEach(async () => {
+    await stack?.dispose();
+    stack = undefined;
+    fixture?.close();
+    fixture = undefined;
+  });
+
+  it("RT01：开关关闭/后台缺失不建组不建会话；goal/member 必填；新桌一律 advisory", async () => {
+    fixture = createCoordinationFixture();
+    const activeSessions = new Set(["sess-leader-existing"]);
+    const createTask = vi.fn(async () => ({ taskId: "sess-created" }));
+    const disabled = createServiceHarness({
+      f: fixture,
+      activeSessions,
+      enabled: false,
+      runtimeAvailable: () => true,
+      createTask,
+    });
+    await expect(
+      disabled.service.createGroup({
+        title: "圆桌",
+        workspaceKey: "ws",
+        workspacePath: FIXTURE_WORKSPACE,
+        goal: "目标",
+        leaderSessionId: "sess-leader-existing",
+      }),
+    ).rejects.toMatchObject({ code: "disabled" });
+    expect(await fixture.repo.listGroups()).toEqual([]);
+    expect(createTask).not.toHaveBeenCalled();
+    expect(await disabled.service.getCapabilities({})).toEqual({
+      protocolVersion: 1,
+      coordinationEnabled: false,
+      runtimeAvailable: true,
+      advisoryOnly: true,
+    });
+
+    const unavailable = createServiceHarness({
+      f: fixture,
+      activeSessions,
+      enabled: true,
+      runtimeAvailable: () => false,
+      createTask,
+    });
+    await expect(
+      unavailable.service.createGroup({
+        title: "圆桌",
+        workspaceKey: "ws",
+        workspacePath: FIXTURE_WORKSPACE,
+        goal: "目标",
+      }),
+    ).rejects.toMatchObject({ code: "unavailable" });
+    expect(await fixture.repo.listGroups()).toEqual([]);
+    expect(createTask).not.toHaveBeenCalled();
+    expect(await unavailable.service.getCapabilities({})).toEqual({
+      protocolVersion: 1,
+      coordinationEnabled: true,
+      runtimeAvailable: false,
+      advisoryOnly: true,
+    });
+
+    const ready = createServiceHarness({ f: fixture, activeSessions, createTask });
+    await expect(
+      ready.service.createGroup({
+        title: "空桌",
+        workspaceKey: "ws",
+        workspacePath: FIXTURE_WORKSPACE,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(await fixture.repo.listGroups()).toEqual([]);
+
+    // 无 agent 时章程投递失败只降级 leaderState，不回滚组。
+    const created = await ready.service.createGroup({
+      title: "圆桌",
+      workspaceKey: "ws",
+      workspacePath: FIXTURE_WORKSPACE,
+      goal: "目标",
+    });
+    expect(created.group).toMatchObject({ status: "active", mode: "advisory" });
+    expect(created.leaderState).toBe("not_ready");
+    expect(created.group.leaderState).toBe("not_ready");
+    expect(created.leaderSessionId).toBe("sess-created");
+    expect(createTask).toHaveBeenCalledTimes(1);
+    expect(await fixture.repo.listGroups()).toHaveLength(1);
+
+    // 总开关关闭后，增长/改任类写入口同样被拒；清理类动作（改名）仍可用。
+    await expect(
+      disabled.service.addMembers({
+        groupId: created.group.groupId,
+        sessionIds: ["sess-leader-existing"],
+      }),
+    ).rejects.toMatchObject({ code: "disabled" });
+    await expect(
+      disabled.service.retryLeaderInit({ groupId: created.group.groupId }),
+    ).rejects.toMatchObject({ code: "disabled" });
+    await expect(
+      disabled.service.updateGroup({ groupId: created.group.groupId, enabled: true }),
+    ).rejects.toMatchObject({ code: "disabled" });
+    await expect(
+      disabled.service.updateGroup({ groupId: created.group.groupId, title: "仅改名" }),
+    ).resolves.toMatchObject({ group: { title: "仅改名" } });
+  });
+
+  it("RT01：章程拒绝→not_ready→retryLeaderInit→ready，不新建会话；绑定已有组长也校验忙碌并发送章程", async () => {
+    fixture = createCoordinationFixture();
+    const activeSessions = new Set(["sess-existing"]);
+    const createTask = vi.fn(async () => ({ taskId: "sess-created" }));
+    const agent = {
+      sendConversationCommandV4: vi
+        .fn()
+        .mockResolvedValueOnce({ status: "rejected", reasonCode: "proto.busy" })
+        .mockResolvedValueOnce({ status: "accepted" }),
+    };
+    const harness = createServiceHarness({
+      f: fixture,
+      activeSessions,
+      createTask,
+      agent,
+    });
+    const created = await harness.service.createGroup({
+      title: "圆桌",
+      workspaceKey: "ws",
+      workspacePath: FIXTURE_WORKSPACE,
+      goal: "目标",
+    });
+    expect(created.leaderState).toBe("not_ready");
+    expect(created.group.leaderState).toBe("not_ready");
+    expect((await fixture.repo.getGroup(created.group.groupId))?.leaderStateReason).toBe(
+      "proto.busy",
+    );
+    expect(createTask).toHaveBeenCalledTimes(1);
+    expect(agent.sendConversationCommandV4).toHaveBeenCalledTimes(1);
+    const firstEnvelope = agent.sendConversationCommandV4.mock.calls[0]![0]
+      .envelope as EnvelopeLike;
+    expect(firstEnvelope.payload.text).toContain("当前仅提供建议（A 阶段）");
+    expect(firstEnvelope.payload.text).not.toContain("CoordSendMember");
+    expect(firstEnvelope.payload.text).not.toContain("CoordRetryMember");
+
+    const retried = await harness.service.retryLeaderInit({ groupId: created.group.groupId });
+    expect(retried.leaderState).toBe("ready");
+    expect(retried.group.leaderState).toBe("ready");
+    expect(createTask).toHaveBeenCalledTimes(1);
+    expect(agent.sendConversationCommandV4).toHaveBeenCalledTimes(2);
+    const secondEnvelope = agent.sendConversationCommandV4.mock.calls[1]![0]
+      .envelope as EnvelopeLike;
+    expect(secondEnvelope.commandId).toBe(firstEnvelope.commandId);
+
+    const audits = fixture.db
+      .prepare(
+        `SELECT tool_name, result_code FROM coord_decisions WHERE group_id = ? ORDER BY created_at ASC`,
+      )
+      .all(created.group.groupId) as Array<{ tool_name: string; result_code: string }>;
+    expect(audits.map((row) => row.tool_name)).toEqual(["createGroup", "retryLeaderInit"]);
+    expect(audits[1]?.result_code).toBe("ready");
+
+    // 绑定已有组长：忙碌时 conflict 且不建组；空闲时发送章程并 ready。
+    const busyHarness = createServiceHarness({
+      f: fixture,
+      activeSessions,
+      agent,
+      getSessionSummary: (_group, sessionId) =>
+        sessionId === "sess-existing" ? makeSessionSummary(sessionId, { phase: "running" }) : null,
+    });
+    await expect(
+      busyHarness.service.createGroup({
+        title: "绑定忙碌组长",
+        workspaceKey: "ws",
+        workspacePath: FIXTURE_WORKSPACE,
+        goal: "目标",
+        leaderSessionId: "sess-existing",
+      }),
+    ).rejects.toMatchObject({ code: "conflict" });
+    expect(await fixture.repo.listGroups()).toHaveLength(1);
+
+    agent.sendConversationCommandV4.mockResolvedValue({ status: "accepted" });
+    const idleHarness = createServiceHarness({
+      f: fixture,
+      activeSessions,
+      agent,
+      getSessionSummary: (_group, sessionId) =>
+        sessionId === "sess-existing"
+          ? makeSessionSummary(sessionId, { phase: "completedSuccess", lastOutcome: "completed" })
+          : null,
+    });
+    const bound = await idleHarness.service.createGroup({
+      title: "绑定空闲组长",
+      workspaceKey: "ws",
+      workspacePath: FIXTURE_WORKSPACE,
+      goal: "目标",
+      leaderSessionId: "sess-existing",
+    });
+    expect(bound.leaderSessionId).toBe("sess-existing");
+    expect(bound.leaderState).toBe("ready");
+    expect(agent.sendConversationCommandV4).toHaveBeenCalledTimes(3);
+  });
+
+  it("RT01：同 operationId 重试无重复组/会话；不同参数 conflict；失败重试复用已建组长", async () => {
+    fixture = createCoordinationFixture();
+    let createdLeaderCount = 0;
+    const createTask = vi.fn(async () => {
+      createdLeaderCount += 1;
+      return { taskId: `sess-op-leader-${createdLeaderCount}` };
+    });
+    const agent = {
+      sendConversationCommandV4: vi.fn(async () => ({ status: "accepted" })),
+    };
+    const { service } = createServiceHarness({
+      f: fixture,
+      activeSessions: new Set(),
+      createTask,
+      agent,
+    });
+    const input = {
+      title: "幂等桌",
+      workspaceKey: "ws",
+      workspacePath: FIXTURE_WORKSPACE,
+      goal: "目标",
+      operationId: "op-create-1",
+    };
+    const first = await service.createGroup(input);
+    const second = await service.createGroup(input);
+    expect(second.group.groupId).toBe(first.group.groupId);
+    expect(second.leaderSessionId).toBe(first.leaderSessionId);
+    expect(createTask).toHaveBeenCalledTimes(1);
+    expect(agent.sendConversationCommandV4).toHaveBeenCalledTimes(1);
+    expect(await fixture.repo.listGroups()).toHaveLength(1);
+    const op = await service.getOperation({ operationId: "op-create-1" });
+    expect(op).toMatchObject({
+      operationId: "op-create-1",
+      kind: "create_group",
+      status: "completed",
+      groupId: first.group.groupId,
+    });
+    expect((op.result as { group: { groupId: string } }).group.groupId).toBe(first.group.groupId);
+    await expect(service.createGroup({ ...input, goal: "另一个目标" })).rejects.toMatchObject({
+      code: "conflict",
+    });
+
+    // 模拟已创建组长并写入操作记录后崩溃（组未落库）：重试复用同一组长，绝不重复建人。
+    let failOnce = true;
+    const originalCreateGroup = fixture.repo.createGroup.bind(fixture.repo);
+    fixture.repo.createGroup = (async (...args: Parameters<typeof originalCreateGroup>) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error("simulated crash");
+      }
+      return originalCreateGroup(...args);
+    }) as typeof fixture.repo.createGroup;
+    const crashInput = {
+      title: "崩溃重试",
+      workspaceKey: "ws",
+      workspacePath: FIXTURE_WORKSPACE,
+      goal: "目标2",
+      operationId: "op-create-crash",
+    };
+    await expect(service.createGroup(crashInput)).rejects.toThrow("simulated crash");
+    const failedOp = await service.getOperation({ operationId: "op-create-crash" });
+    expect(failedOp.status).toBe("failed");
+    expect(failedOp.result).toMatchObject({ error: { code: "internal_error" } });
+    const resumed = await service.createGroup(crashInput);
+    expect(resumed.leaderSessionId).toBe("sess-op-leader-2");
+    expect(resumed.leaderSessionId).not.toBe(first.leaderSessionId);
+    expect(createTask).toHaveBeenCalledTimes(2);
+    expect(await fixture.repo.listGroups()).toHaveLength(2);
+  });
+
+  it("RT01：同 operationId 正在进行中时并发重试被拒且不重复建组长；租约过期后才允许接管", async () => {
+    fixture = createCoordinationFixture();
+    const nowRef = { value: FIXTURE_NOW };
+    const createTask = vi.fn(async () => ({ taskId: "sess-pending-leader" }));
+    const agent = { sendConversationCommandV4: vi.fn(async () => ({ status: "accepted" })) };
+    const { service } = createServiceHarness({
+      f: fixture,
+      activeSessions: new Set(),
+      createTask,
+      agent,
+      now: nowRef,
+    });
+    const input = {
+      title: "并发幂等桌",
+      workspaceKey: "ws",
+      workspacePath: FIXTURE_WORKSPACE,
+      goal: "目标",
+      operationId: "op-create-busy",
+    };
+    const requestHash = operationHash("create_group", {
+      title: input.title,
+      workspaceKey: input.workspaceKey,
+      workspacePath: input.workspacePath,
+      workspaceIdentity: null,
+      leaderSessionId: null,
+      goal: input.goal,
+      memberSessionIds: [],
+      modelSelection: null,
+      mode: null,
+      policy: null,
+      rationale: null,
+    });
+    await fixture.repo.createPendingOperation({
+      operationId: "op-create-busy",
+      kind: "create_group",
+      requestHash,
+      claimOwner: "other-executor",
+      claimExpiresAt: FIXTURE_NOW + 1_000,
+      now: FIXTURE_NOW,
+    });
+    // 另一执行者认领租约未过期：并发重试被拒，不创建组长/组。
+    await expect(service.createGroup(input)).rejects.toMatchObject({ code: "conflict" });
+    expect(createTask).not.toHaveBeenCalled();
+    expect(await fixture.repo.listGroups()).toHaveLength(0);
+    // 租约过期视为执行者崩溃：重试接管同一操作并只建一个组长。
+    nowRef.value = FIXTURE_NOW + 1_001;
+    const resumed = await service.createGroup(input);
+    expect(resumed.leaderSessionId).toBe("sess-pending-leader");
+    expect(createTask).toHaveBeenCalledTimes(1);
+    expect(await fixture.repo.listGroups()).toHaveLength(1);
+    expect((await service.getOperation({ operationId: "op-create-busy" })).status).toBe(
+      "completed",
+    );
+  });
+
+  it("RT02：addMembers 逐项校验，一桌占用与组长不能兼组员；重复操作幂等", async () => {
+    fixture = createCoordinationFixture();
+    const activeSessions = new Set([
+      "sess-leader-main",
+      "sess-member-ok",
+      "sess-member-other",
+      "sess-leader-other",
+    ]);
+    const { service } = createServiceHarness({ f: fixture, activeSessions });
+    await fixture.repo.createGroup({
+      groupId: "g-other",
+      title: "另一桌",
+      workspaceKey: "ws",
+      workspacePath: FIXTURE_WORKSPACE,
+      leaderSessionId: "sess-leader-other",
+      now: FIXTURE_NOW,
+    });
+    await fixture.repo.upsertMember("g-other", { sessionId: "sess-member-other" }, FIXTURE_NOW);
+    const created = await service.createGroup({
+      title: "主桌",
+      workspaceKey: "ws",
+      workspacePath: FIXTURE_WORKSPACE,
+      goal: "目标",
+      leaderSessionId: "sess-leader-main",
+    });
+    const groupId = created.group.groupId;
+    const request = {
+      groupId,
+      sessionIds: [
+        "sess-member-ok",
+        "sess-member-other",
+        "sess-leader-other",
+        "sess-leader-main",
+        "sess-ghost",
+        "sess-member-ok",
+      ],
+      operationId: "op-add-1",
+    };
+    const result = await service.addMembers(request);
+    expect(result.added.map((member) => member.sessionId)).toEqual(["sess-member-ok"]);
+    const rejectedBySession = new Map(
+      result.rejectedMembers.map((member) => [member.sessionId, member.code]),
+    );
+    expect(rejectedBySession.get("sess-member-other")).toBe("already_in_group");
+    expect(rejectedBySession.get("sess-leader-other")).toBe("is_leader");
+    expect(rejectedBySession.get("sess-leader-main")).toBe("is_leader");
+    expect(rejectedBySession.get("sess-ghost")).toBe("not_found");
+    expect(
+      result.rejectedMembers.filter((member) => member.sessionId === "sess-member-ok"),
+    ).toHaveLength(1);
+    expect(
+      result.rejectedMembers.find((member) => member.sessionId === "sess-member-ok")?.code,
+    ).toBe("already_in_group");
+
+    const replay = await service.addMembers(request);
+    expect(replay).toEqual(result);
+    expect(await fixture.repo.listMembers(groupId)).toHaveLength(1);
+
+    const again = await service.addMembers({ groupId, sessionIds: ["sess-member-ok"] });
+    expect(again.added).toEqual([]);
+    expect(again.rejectedMembers[0]).toMatchObject({
+      sessionId: "sess-member-ok",
+      code: "already_in_group",
+    });
+  });
+
+  it("RT03/RT04：snapshot 投影人类升级/待处理交互/leader.missing；endGroup 只读保留且幂等", async () => {
+    fixture = createCoordinationFixture();
+    const activeSessions = new Set(["sess-leader-main", "sess-member-ok"]);
+    const summaries = new Map<string, SessionSummary>();
+    let leaderExists = true;
+    const { service } = createServiceHarness({
+      f: fixture,
+      activeSessions,
+      getSessionSummary: (_group, sessionId) => summaries.get(sessionId) ?? null,
+      sessionExists: async (_group, sessionId) =>
+        sessionId === "sess-leader-main" ? leaderExists : true,
+    });
+    const created = await service.createGroup({
+      title: "主桌",
+      workspaceKey: "ws",
+      workspacePath: FIXTURE_WORKSPACE,
+      goal: "目标",
+      leaderSessionId: "sess-leader-main",
+    });
+    const groupId = created.group.groupId;
+    await service.addMembers({ groupId, sessionIds: ["sess-member-ok"] });
+    summaries.set(
+      "sess-leader-main",
+      makeSessionSummary("sess-leader-main", {
+        phase: "completedSuccess",
+        lastOutcome: "completed",
+        lastAssistantPreview: "已收口",
+      }),
+    );
+    summaries.set(
+      "sess-member-ok",
+      makeSessionSummary("sess-member-ok", {
+        phase: "running",
+        pendingInteractionSummary: { permissionCount: 1, userInputCount: 1 },
+        pendingInteraction: { interactionId: "int-1", kind: "permission", toolName: "Bash" },
+      }),
+    );
+    await fixture.repo.updateMemberObservation(
+      groupId,
+      "sess-member-ok",
+      {
+        pendingSummaryJson: JSON.stringify({
+          permissionCount: 1,
+          userInputCount: 1,
+          reason: "等待批准命令",
+        }),
+      },
+      FIXTURE_NOW,
+    );
+    const openHuman = await fixture.repo.insertHumanRequest(groupId, {
+      kind: "permission_wait",
+      dedupeOpenKey: "k-open",
+      title: "待处理",
+      payload: {},
+      now: FIXTURE_NOW,
+    });
+    const closedHuman = await fixture.repo.insertHumanRequest(groupId, {
+      kind: "user_input_wait",
+      dedupeOpenKey: "k-closed",
+      title: "已处理",
+      payload: {},
+      now: FIXTURE_NOW,
+    });
+    await fixture.repo.closeHumanRequest(closedHuman.requestId, "已处理", FIXTURE_NOW + 1);
+
+    const snapshot = await service.getRoundtableSnapshot({ groupId });
+    expect(snapshot.advisoryOnly).toBe(true);
+    expect(snapshot.group).toMatchObject({
+      groupId,
+      mode: "advisory",
+      status: "active",
+      leaderState: "not_ready",
+    });
+    expect(snapshot.members.find((member) => member.sessionId === "sess-member-ok")).toMatchObject({
+      pendingPermissionCount: 1,
+      pendingUserInputCount: 1,
+    });
+    expect(snapshot.pendingInteractions).toEqual([
+      expect.objectContaining({
+        sessionId: "sess-member-ok",
+        permissionCount: 1,
+        userInputCount: 1,
+        interactionId: "int-1",
+        kind: "permission",
+        toolName: "Bash",
+        pendingReason: "等待批准命令",
+      }),
+    ]);
+    expect(snapshot.humanRequests.map((request) => request.requestId)).toEqual([
+      openHuman.requestId,
+    ]);
+    expect(snapshot.leader).toMatchObject({
+      sessionId: "sess-leader-main",
+      state: "not_ready",
+      missing: false,
+      phase: "completedSuccess",
+      lastAssistantPreview: "已收口",
+    });
+    leaderExists = false;
+    expect((await service.getRoundtableSnapshot({ groupId })).leader.missing).toBe(true);
+
+    const ended = await service.endGroup({ groupId, operationId: "op-end-1", rationale: "收工" });
+    expect(ended.group).toMatchObject({ status: "ended", enabled: false });
+    expect((await fixture.repo.getGroup(groupId))?.endedAt).toBe(FIXTURE_NOW);
+    expect(await fixture.repo.listEnabledGroups()).toEqual([]);
+    expect(await fixture.repo.listGroups()).toHaveLength(1);
+    expect(await fixture.repo.listMembers(groupId)).toHaveLength(1);
+    expect(await fixture.repo.listRequests({ groupId })).toHaveLength(2);
+
+    const endReplay = await service.endGroup({
+      groupId,
+      operationId: "op-end-1",
+      rationale: "收工",
+    });
+    expect(endReplay.group.status).toBe("ended");
+    expect((await service.endGroup({ groupId })).group.status).toBe("ended");
+    expect((await service.getOperation({ operationId: "op-end-1" })).status).toBe("completed");
+
+    await expect(
+      service.addMembers({ groupId, sessionIds: ["sess-leader-main"] }),
+    ).rejects.toMatchObject({ code: "disabled" });
+    await expect(service.retryLeaderInit({ groupId })).rejects.toMatchObject({ code: "disabled" });
+    await expect(
+      service.upsertMember({ groupId, sessionId: "sess-member-ok", worktreePath: null }),
+    ).rejects.toMatchObject({ code: "disabled" });
+    await expect(service.deleteGroup({ groupId })).rejects.toMatchObject({ code: "disabled" });
+    await expect(
+      service.closeHumanRequest({ requestId: openHuman.requestId, rationale: "迟到的处理" }),
+    ).rejects.toMatchObject({ code: "disabled" });
+    expect((await service.getRoundtableSnapshot({ groupId })).group.status).toBe("ended");
+    const audits = fixture.db
+      .prepare(`SELECT tool_name FROM coord_decisions WHERE group_id = ?`)
+      .all(groupId) as Array<{ tool_name: string }>;
+    expect(audits.some((row) => row.tool_name === "endGroup")).toBe(true);
+  });
+
+  it("RT05：getGroupFileChanges 按实际工作树分组，区分 shared/not_git/read_failed 且不伪造零变更", async () => {
+    fixture = createCoordinationFixture();
+    const root = mkdtempSync(path.join(os.tmpdir(), "zcode-coord-files-"));
+    const sharedDir = path.join(root, "shared");
+    const otherDir = path.join(root, "other");
+    const nonGitDir = path.join(root, "nongit");
+    const missingDir = path.join(root, "missing");
+    mkdirSync(sharedDir);
+    mkdirSync(otherDir);
+    mkdirSync(nonGitDir);
+    const git = (dir: string, args: string[]) => {
+      execFileSync("git", ["-C", dir, ...args], { stdio: "ignore" });
+    };
+    try {
+      for (const dir of [sharedDir, otherDir]) {
+        git(dir, ["init", "-q"]);
+        git(dir, ["config", "user.email", "test@example.com"]);
+        git(dir, ["config", "user.name", "Test"]);
+        writeFileSync(path.join(dir, "tracked.txt"), "one\n");
+        git(dir, ["add", "."]);
+        git(dir, ["commit", "-q", "-m", "init"]);
+      }
+      appendFileSync(path.join(sharedDir, "tracked.txt"), "two\n");
+      writeFileSync(path.join(sharedDir, "untracked.txt"), "hello\n");
+      writeFileSync(path.join(sharedDir, "staged.txt"), "staged\n");
+      git(sharedDir, ["add", "staged.txt"]);
+      appendFileSync(path.join(otherDir, "tracked.txt"), "other\n");
+
+      const activeSessions = new Set([
+        "sess-leader",
+        "sess-member-shared",
+        "sess-member-other",
+        "sess-member-nongit",
+        "sess-member-missing",
+      ]);
+      const { service } = createServiceHarness({ f: fixture, activeSessions });
+      const created = await service.createGroup({
+        title: "文件桌",
+        workspaceKey: "ws",
+        workspacePath: sharedDir,
+        goal: "看文件",
+        leaderSessionId: "sess-leader",
+      });
+      const groupId = created.group.groupId;
+      await fixture.repo.upsertMember(groupId, { sessionId: "sess-member-shared" }, FIXTURE_NOW);
+      await fixture.repo.upsertMember(
+        groupId,
+        { sessionId: "sess-member-other", worktreePath: otherDir },
+        FIXTURE_NOW,
+      );
+      await fixture.repo.upsertMember(
+        groupId,
+        { sessionId: "sess-member-nongit", worktreePath: nonGitDir },
+        FIXTURE_NOW,
+      );
+      await fixture.repo.upsertMember(
+        groupId,
+        { sessionId: "sess-member-missing", worktreePath: missingDir },
+        FIXTURE_NOW,
+      );
+
+      const result = await service.getGroupFileChanges({ groupId });
+      expect(result.worktrees[0]?.worktreePath).toBe(sharedDir);
+      const shared = result.worktrees.find((entry) => entry.worktreePath === sharedDir)!;
+      expect(shared).toMatchObject({
+        shared: true,
+        available: true,
+        sessionIds: ["sess-member-shared"],
+      });
+      expect(shared.files.find((file) => file.path === "tracked.txt")).toMatchObject({
+        status: "M",
+        added: 1,
+        removed: 0,
+      });
+      const untracked = shared.files.find((file) => file.path === "untracked.txt")!;
+      expect(untracked.status).toBe("??");
+      expect(untracked.added).toBeUndefined();
+      expect(shared.files.find((file) => file.path === "staged.txt")).toMatchObject({
+        status: "A",
+        added: 1,
+        removed: 0,
+      });
+      const other = result.worktrees.find((entry) => entry.worktreePath === otherDir)!;
+      expect(other).toMatchObject({
+        shared: false,
+        available: true,
+        sessionIds: ["sess-member-other"],
+      });
+      expect(other.files.find((file) => file.path === "tracked.txt")).toMatchObject({
+        status: "M",
+        added: 1,
+        removed: 0,
+      });
+      const nonGit = result.worktrees.find((entry) => entry.worktreePath === nonGitDir)!;
+      expect(nonGit).toMatchObject({ available: false, unavailableReason: "not_git", files: [] });
+      const missing = result.worktrees.find((entry) => entry.worktreePath === missingDir)!;
+      expect(missing).toMatchObject({
+        available: false,
+        unavailableReason: "read_failed",
+        files: [],
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("advisory 组：send/retry/update 工具拒绝，overview/bridge 标记 advisoryOnly；结束组不再激活组长", async () => {
+    fixture = createCoordinationFixture();
+    const group = await fixture.repo.createGroup({
+      groupId: FIXTURE_GROUP_ID,
+      title: "建议桌",
+      workspaceKey: "ws",
+      workspacePath: FIXTURE_WORKSPACE,
+      leaderSessionId: FIXTURE_LEADER,
+      now: FIXTURE_NOW,
+    });
+    await fixture.repo.upsertMember(FIXTURE_GROUP_ID, { sessionId: FIXTURE_MEMBER }, FIXTURE_NOW);
+    const sendSpy = vi.fn();
+    const tool = new CoordinationToolService({
+      repo: fixture.repo,
+      delivery: { sendToMemberWithQuota: sendSpy } as never,
+      human: { escalateHuman: vi.fn() } as never,
+      coordinationEnabled: () => true,
+      now: () => FIXTURE_NOW,
+    });
+    const ctx = { group, callerSessionId: FIXTURE_LEADER, callId: "call-1" };
+    await expect(
+      tool.sendMember(ctx, { sessionId: FIXTURE_MEMBER, content: "hi", rationale: "测试" }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    await expect(
+      tool.retryMember(ctx, { sessionId: FIXTURE_MEMBER, rationale: "测试" }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    await expect(
+      tool.updateMember(ctx, {
+        sessionId: FIXTURE_MEMBER,
+        enabled: false,
+        rationale: "测试",
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    expect(sendSpy).not.toHaveBeenCalled();
+    const overview = await tool.getOverview(ctx);
+    expect(overview.group.advisoryOnly).toBe(true);
+    const bridge = createCoordinationBridgeHandlers({
+      repo: fixture.repo,
+      coordinationEnabled: () => true,
+      now: () => FIXTURE_NOW,
+    });
+    expect(await bridge.resolve(FIXTURE_LEADER)).toMatchObject({
+      enabled: true,
+      isLeader: true,
+      groupId: FIXTURE_GROUP_ID,
+      advisoryOnly: true,
+    });
+    expect(await bridge.drainInbox(FIXTURE_LEADER, 5)).toMatchObject({
+      groupId: FIXTURE_GROUP_ID,
+    });
+    await fixture.repo.endGroup(FIXTURE_GROUP_ID, FIXTURE_NOW + 1);
+    const ended = (await fixture.repo.getGroup(FIXTURE_GROUP_ID))!;
+    expect(await bridge.resolve(FIXTURE_LEADER)).toMatchObject({ enabled: true, isLeader: false });
+    expect(await bridge.drainInbox(FIXTURE_LEADER, 5)).toMatchObject({ groupId: null, cards: [] });
+    expect(() => assertCoordinationGroupEnabled(ended)).toThrowError(/已结束/);
   });
 });

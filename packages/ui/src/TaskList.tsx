@@ -55,8 +55,14 @@ export const TaskList = memo(function TaskList({
   onOpenFileTree,
   organizationActions,
   renameOnDoubleClick = true,
+  selection,
 }: {
   organizationActions?: React.ReactNode;
+  selection?: {
+    active: boolean;
+    selectedTaskIds: ReadonlySet<string>;
+    onToggleTaskId: (taskId: string) => void;
+  };
   workspacePath: string;
   remoteSessionId?: string;
   workspaceIdentity?: string;
@@ -103,12 +109,14 @@ export const TaskList = memo(function TaskList({
   const onSetTaskPinnedRef = useRef(onSetTaskPinned);
   const onArchiveTaskRef = useRef(onArchiveTask);
   const onSetTaskUnreadRef = useRef(onSetTaskUnread);
+  const selectionRef = useRef(selection);
   pendingArchiveTaskIdRef.current = pendingArchiveTaskId;
   renamingTaskIdRef.current = renamingTaskId;
   onSelectTaskRef.current = onSelectTask;
   onSetTaskPinnedRef.current = onSetTaskPinned;
   onArchiveTaskRef.current = onArchiveTask;
   onSetTaskUnreadRef.current = onSetTaskUnread;
+  selectionRef.current = selection;
   const handleCancelArchiveConfirm = useCallback(() => {
     setPendingArchiveTaskId(null);
   }, []);
@@ -119,6 +127,11 @@ export const TaskList = memo(function TaskList({
   }, []);
 
   const handleSelectTaskItem = useCallback((taskId: string) => {
+    const currentSelection = selectionRef.current;
+    if (currentSelection?.active) {
+      currentSelection.onToggleTaskId(taskId);
+      return;
+    }
     onSelectTaskRef.current(taskId);
   }, []);
   const handleOpenTaskContextMenu = useCallback((taskId: string) => {
@@ -398,6 +411,8 @@ export const TaskList = memo(function TaskList({
           actionsDisabled={Boolean(readOnlyReason)}
           actionsDisabledReason={readOnlyReason}
           renameOnDoubleClick={renameOnDoubleClick}
+          selectionMode={Boolean(selection?.active)}
+          isSelected={Boolean(selection?.active && selection.selectedTaskIds.has(task.taskId))}
           intl={intl}
         />
         {/* 子代理子区块与行同级：放进 MemoTaskItem 的 `<li>` 会落进行自己的 bg-selected

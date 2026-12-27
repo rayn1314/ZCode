@@ -12,6 +12,12 @@ const INBOX_DRAIN_LIMIT = 20;
 const INBOX_DRAIN_THROTTLE_MS = 15_000;
 const INBOX_CARD_MAX_CHARS = 1_500;
 const INBOX_CONTEXT_MAX_CHARS = 16_000;
+const ADVISORY_MODE_NOTICE = [
+  "<coordination-mode>",
+  "当前圆桌为「仅提供建议」模式：你只能只读查看（CoordGetOverview / CoordReadInbox / CoordReadMember）、回执处置请求（CoordAckRequest）与升级人类（CoordEscalateHuman），不能向成员派发消息、重试或修改成员状态。",
+  "请用建议和需要用户决定的事项沟通，不要承诺尚未开放的按钮或自动调度能力。",
+  "</coordination-mode>",
+].join("\n");
 
 function truncate(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, Math.max(0, max - 1))}…`;
@@ -52,6 +58,8 @@ export function createCoordinationLeaderInboxHooks(
   coordination: CoordinationClientPort,
 ): HookRegistration[] {
   let lastDrainAt = 0;
+  // 同一组在 advisory 模式下只提示一次，避免每次自然活动重复堆叠；换组、撤权或退出 advisory 后复位。
+  let advisoryNoticedGroupId: string | null = null;
   const callback: HookRegistration["callback"] = async (input: HookInput) => {
     let state;
     try {
@@ -59,40 +67,55 @@ export function createCoordinationLeaderInboxHooks(
     } catch {
       return undefined;
     }
-    if (!state.enabled || !state.isLeader || !state.groupId) return undefined;
+    if (!state.enabled || !state.isLeader || !state.groupId) {
+      advisoryNoticedGroupId = null;
+      return undefined;
+    }
+    const advisoryOnly = state.advisoryOnly === true;
+    if (!advisoryOnly) advisoryNoticedGroupId = null;
+    const groupId = state.groupId;
     const force = input.hookEventName === HookEventName.UserPromptSubmit;
-    if (!force && Date.now() - lastDrainAt < INBOX_DRAIN_THROTTLE_MS) return undefined;
-    let drained;
-    try {
-      drained = await coordination.bridge.drainInbox(INBOX_DRAIN_LIMIT);
-    } catch {
-      return undefined;
-    }
-    if (!drained.groupId || drained.cards.length === 0) return undefined;
-    lastDrainAt = Date.now();
-    const groupId = drained.groupId;
-    try {
-      const additionalContext = formatCoordinationInbox(
-        drained.cards,
-        drained.remainingUnread,
-      );
-      return {
-        hookSpecificOutput: {
-          hookEventName: input.hookEventName,
-          additionalContext,
-        },
-      } satisfies HookJSONOutput;
-    } catch {
+    const throttled = !force && Date.now() - lastDrainAt < INBOX_DRAIN_THROTTLE_MS;
+    const advisoryNotice =
+      advisoryOnly && advisoryNoticedGroupId !== groupId ? ADVISORY_MODE_NOTICE : undefined;
+    // 节流窗口内若无待发模式提示就保持静默；有提示时只发提示，不额外 drain。
+    if (throttled && !advisoryNotice) return undefined;
+
+    let inboxContext: string | undefined;
+    if (!throttled) {
+      let drained;
       try {
-        await coordination.bridge.restoreInbox(
-          groupId,
-          drained.cards.map((card) => card.inboxId),
-        );
+        drained = await coordination.bridge.drainInbox(INBOX_DRAIN_LIMIT);
       } catch {
-        // 回滚失败也不阻断组长干活；卡在库中仍可由 CoordReadInbox 读到。
+        drained = undefined;
       }
-      return undefined;
+      if (drained?.groupId && drained.cards.length > 0) {
+        lastDrainAt = Date.now();
+        const drainedGroupId = drained.groupId;
+        try {
+          inboxContext = formatCoordinationInbox(drained.cards, drained.remainingUnread);
+        } catch {
+          try {
+            await coordination.bridge.restoreInbox(
+              drainedGroupId,
+              drained.cards.map((card) => card.inboxId),
+            );
+          } catch {
+            // 回滚失败也不阻断组长干活；卡在库中仍可由 CoordReadInbox 读到。
+          }
+          return undefined;
+        }
+      }
     }
+    if (!advisoryNotice && !inboxContext) return undefined;
+    if (advisoryNotice) advisoryNoticedGroupId = groupId;
+    const additionalContext = [advisoryNotice, inboxContext].filter(Boolean).join("\n\n");
+    return {
+      hookSpecificOutput: {
+        hookEventName: input.hookEventName,
+        additionalContext,
+      },
+    } satisfies HookJSONOutput;
   };
 
   return INBOX_EVENTS.map((event) => ({
@@ -137,12 +160,13 @@ export function createCoordinationLeaderGuardHooks(
     } catch (error) {
       if (coordination.bridge.leaderMemory.kind === "nonLeader") return undefined;
       if (coordination.bridge.leaderMemory.kind === "unknown") throw error;
-      // 已知 leader：Host 失联期间继续按本地缓存的 allowedRealRoots 拦截非白名单工具。
+      // 已知 leader：Host 失联期间继续按本地缓存的 allowedRealRoots 与 advisory 模式拦截。
       const decision = evaluateLeaderToolPolicy(
         input.toolName,
         input.toolInput,
         coordination.bridge.leaderMemory.allowedRealRoots,
         input.cwd,
+        coordination.stateCache.advisoryOnly === true,
       );
       return decision.decision === "allow" ? undefined : denyOutput(input, decision.reason);
     }
@@ -152,6 +176,8 @@ export function createCoordinationLeaderGuardHooks(
       input.toolInput,
       coordination.bridge.leaderMemory.allowedRealRoots,
       input.cwd,
+      // resolve 成功后 stateCache 已同步最新模式；这里现读，避免用 resolve 之前的快照。
+      coordination.stateCache.advisoryOnly === true,
     );
     return decision.decision === "allow" ? undefined : denyOutput(input, decision.reason);
   };

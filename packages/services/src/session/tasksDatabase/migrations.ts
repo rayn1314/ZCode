@@ -26,6 +26,10 @@ import {
   SOURCE_SERVER_SCHEMA_CHECKSUM_INPUT,
 } from "#src/session/tasksDatabase/source-server-schema-v5.js";
 import { COORDINATION_SCHEMA_SQL } from "#src/session/tasksDatabase/coordination-schema-v12.js";
+import {
+  applyCoordinationRoundtableAMigration,
+  COORDINATION_ROUNDTABLE_A_CHECKSUM_INPUT,
+} from "#src/session/tasksDatabase/coordination-schema-v13.js";
 
 // 冻结的建表/触发器 SQL：迁移一旦发布就不能再变，写法与 TASK_GROUP_ADMISSIONS_SQL 一致。
 // 逐条 prepare 执行（等价于整段 exec，但避免把多语句模板当成可拼接命令的形态）。
@@ -229,6 +233,14 @@ const definitions = [
     ],
     checksumInput: [COORDINATION_SCHEMA_SQL],
     apply: (db: DatabaseSync) => db.exec(COORDINATION_SCHEMA_SQL),
+  },
+  {
+    // 圆桌工作台 A 阶段：组状态/模式/组长就绪度/目标/结束时间 + 操作幂等表。
+    // 新列用 PRAGMA table_info 判存在后 ALTER，老库首次打开即补齐且重复执行无副作用。
+    id: "0013_session_coordination_roundtable_a",
+    touchedTables: ["coord_groups", "coord_operations"],
+    checksumInput: COORDINATION_ROUNDTABLE_A_CHECKSUM_INPUT,
+    apply: applyCoordinationRoundtableAMigration,
   },
 ] as const;
 /**

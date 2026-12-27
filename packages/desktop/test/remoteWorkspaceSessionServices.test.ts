@@ -19,6 +19,7 @@ function makeServices(id: string): IServiceAccessor {
     zcodeTaskService: { id, service: "zcode-task" },
     zcodeSessionService: { id, service: "zcode-session" },
     conversationShareService: { id, service: "conversation-share" },
+    sessionCoordinationService: { id, service: "session-coordination" },
     fileWatcherService: { id, service: "fileWatcher" },
     skillsService: { id, service: "skills" },
     skillSyncService: { id, service: "skill-sync" },
@@ -57,6 +58,8 @@ describe("buildRemoteWorkspaceSessionServices", () => {
     expect(merged.zcodeTaskService).toBe(remoteServices.zcodeTaskService);
     expect(merged.zcodeSessionService).toBe(remoteServices.zcodeSessionService);
     expect(merged.conversationShareService).toBe(remoteServices.conversationShareService);
+    // 圆桌工作台事实属于项目所在 Host：远端工作区必须用远端统筹服务，不能回落到本机 base。
+    expect(merged.sessionCoordinationService).toBe(remoteServices.sessionCoordinationService);
     expect(merged.fileWatcherService).toBe(remoteServices.fileWatcherService);
     // Provider/Model View 属于目标 Remote Environment；不能随 ...baseServices 回落到本地。
     expect(merged.modelSelectionService).toBe(remoteServices.modelSelectionService);
@@ -90,6 +93,7 @@ describe("buildRemoteWorkspaceSessionServices", () => {
 
     expect(merged.fileService).toBe(remoteServices.fileService);
     expect(merged.zcodeTaskService).toBe(remoteServices.zcodeTaskService);
+    expect(merged.sessionCoordinationService).toBe(remoteServices.sessionCoordinationService);
     expect(merged.promptAttachmentTransferService).toBe(
       remoteServices.promptAttachmentTransferService,
     );
@@ -98,6 +102,17 @@ describe("buildRemoteWorkspaceSessionServices", () => {
     expect(merged.oauthService).toBe(remoteServices.oauthService);
     expect(merged.clientScenesService).toBe(remoteServices.clientScenesService);
     expect(merged.broadcastService).toBe(remoteServices.broadcastService);
+  });
+
+  it("does not fall back to local coordination when a remote workspace lacks the channel", () => {
+    const baseServices = makeServices("base");
+    const remoteServices = makeServices("remote");
+    delete (remoteServices as { sessionCoordinationService?: unknown }).sessionCoordinationService;
+
+    const merged = buildRemoteWorkspaceSessionServices(baseServices, remoteServices);
+
+    // 旧远端缺通道时应让 UI 降级，不能静默使用本机 Host 的统筹数据。
+    expect(merged.sessionCoordinationService).toBeUndefined();
   });
 
   // Bug 回归（2026-11-01 用户反馈 WSL 项目打开用量账本报「无法读取用量统计」）：

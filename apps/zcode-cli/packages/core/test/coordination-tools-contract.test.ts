@@ -11,6 +11,7 @@ import type {
   CoordinationTrustedContext,
 } from "@zcode/shared";
 import {
+  COORD_ADVISORY_FORBIDDEN_TOOL_NAMES,
   COORD_TOOL_NAMES,
   CoordinationToolError,
   coordinationTools,
@@ -109,6 +110,14 @@ test("B7 8 个 Coord* entry 契约：io:input 投影、严格 schema、权限与
     [...COORD_TOOL_NAMES].sort(),
     Object.keys(ACTION_BY_TOOL).sort(),
   );
+  // A 阶段 advisory 禁用集合：只含三个派发/改成员写工具，且必须属于 8 个 Coord* 工具。
+  assert.deepEqual(
+    [...COORD_ADVISORY_FORBIDDEN_TOOL_NAMES].sort(),
+    ["CoordRetryMember", "CoordSendMember", "CoordUpdateMember"],
+  );
+  for (const name of COORD_ADVISORY_FORBIDDEN_TOOL_NAMES) {
+    assert.equal(COORD_TOOL_NAMES.has(name), true, `${name} 必须属于 Coord* 工具集合`);
+  }
 
   for (const entry of coordinationTools) {
     const name = entry.metadata.name;

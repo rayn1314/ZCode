@@ -1431,6 +1431,8 @@ export class TaskIndexRepo {
     pinned?: boolean;
     archived?: boolean;
     includeDeleted?: boolean;
+    /** 资格校验排查跨工作区归属时需要看到尚未落首轮索引的会话行；默认保持只列已落首轮索引。 */
+    includeNoFirstTurn?: boolean;
   }): Promise<ZCodeTaskMeta[]> {
     await this.ensureReady();
     // listTaskMetas 支持不传 workspacePath 查询全部任务，但 workspaceKey 只接受必填路径。
@@ -1468,7 +1470,7 @@ export class TaskIndexRepo {
           meta_json, cli_title, cli_title_source, cli_created_at, cli_updated_at, cli_last_outcome, cli_deleted, handoff_pending, root_path, worktree_root
         FROM tasks
         WHERE (@workspace_key IS NULL OR workspace_key = @workspace_key)
-          AND cli_created_at IS NOT NULL
+          AND (@include_no_first_turn = 1 OR cli_created_at IS NOT NULL)
           AND (@include_deleted = 1 OR (deleted = 0 AND coalesce(cli_deleted,0) = 0))
           -- Bugfix: ZCode Agent 列表只接受当前 glm provider；Claude Code 导入也属于非 glm 历史数据。
           AND (@provider IS NULL OR provider = @provider)
@@ -1479,6 +1481,7 @@ export class TaskIndexRepo {
       .all({
         workspace_key: targetWorkspaceKey,
         include_deleted: params.includeDeleted ? 1 : 0,
+        include_no_first_turn: params.includeNoFirstTurn ? 1 : 0,
         provider: params.provider ?? null,
         pinned: typeof params.pinned === "boolean" ? (params.pinned ? 1 : 0) : null,
         archived: typeof params.archived === "boolean" ? (params.archived ? 1 : 0) : null,

@@ -84,6 +84,31 @@ describe("RemoteServiceAccess optional channels", () => {
     expect(IInstructionsService.channelName).toBe("instructions");
     expect(services.instructionsService).toBeDefined();
   });
+  it("creates the session coordination proxy so the roundtable UI reaches the owning host", async () => {
+    const requested: string[] = [];
+    const call = vi.fn(async () => ({
+      protocolVersion: 1,
+      coordinationEnabled: true,
+      runtimeAvailable: true,
+      advisoryOnly: true,
+    }));
+    const services = new RemoteServiceAccess({
+      getChannel: (name) => {
+        requested.push(name);
+        return { call, listen: vi.fn() } as IChannel;
+      },
+    });
+
+    expect(requested).toContain("session-coordination");
+    expect(services.sessionCoordinationService).toBeDefined();
+    await expect(services.sessionCoordinationService.getCapabilities({})).resolves.toEqual({
+      protocolVersion: 1,
+      coordinationEnabled: true,
+      runtimeAvailable: true,
+      advisoryOnly: true,
+    });
+    expect(call.mock.calls[0]?.slice(0, 2)).toEqual(["getCapabilities", [{}]]);
+  });
   it("creates the identity data migration proxy so the settings page can reach the local host", () => {
     const channelNames: string[] = [];
     const channel: IChannel = {

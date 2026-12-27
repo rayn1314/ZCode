@@ -37,6 +37,7 @@ export {
 
 // Accessor
 export type { IServiceAccessor } from "./accessor.js";
+export { ISessionCoordinationService } from "./session-coordination/contract.js";
 export {
   ConversationShareServiceError,
   createUnsupportedConversationShareService,

@@ -5,6 +5,11 @@ import {
   resolveCoordinationPolicy,
   type CoordinationPolicy,
 } from "#src/session-coordination/policy.js";
+import type {
+  CoordinationGroupMode,
+  CoordinationGroupStatus,
+  CoordinationLeaderState,
+} from "#src/session-coordination/contract.js";
 
 export const EPISODE_WINDOW_MS = 10 * 60_000;
 export const DELIVERED_INBOX_READ_WINDOW_MS = 60 * 60_000;
@@ -28,8 +33,35 @@ export interface CoordinationGroupRow {
   policy: CoordinationPolicy;
   execOwnerToken: string | null;
   execHeartbeatAt: number | null;
+  status: CoordinationGroupStatus;
+  mode: CoordinationGroupMode;
+  leaderState: CoordinationLeaderState;
+  leaderStateReason: string | null;
+  goal: string | null;
+  endedAt: number | null;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface CoordinationOperationRow {
+  operationId: string;
+  groupId: string | null;
+  leaderSessionId: string | null;
+  kind: string;
+  requestHash: string;
+  status: "pending" | "completed" | "failed";
+  resultJson: string | null;
+  /** 当前执行认领者令牌与租约到期时间；空/过期表示可被同编号重试接管。 */
+  claimOwner: string | null;
+  claimExpiresAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PendingSummarySnapshot {
+  permissionCount: number;
+  userInputCount: number;
+  reason?: string;
 }
 
 export interface CoordinationMemberRow {
@@ -210,9 +242,57 @@ export function mapGroup(row: Record<string, unknown>): CoordinationGroupRow {
     policy: resolveCoordinationPolicy(policyJson),
     execOwnerToken: row.exec_owner_token ? String(row.exec_owner_token) : null,
     execHeartbeatAt: row.exec_heartbeat_at == null ? null : Number(row.exec_heartbeat_at),
+    // 老库升级瞬间或旧测试直接插表时可能缺新列，按 A 阶段默认值兜底。
+    status: (row.status ? String(row.status) : "active") as CoordinationGroupStatus,
+    mode: (row.mode ? String(row.mode) : "advisory") as CoordinationGroupMode,
+    leaderState: (row.leader_state
+      ? String(row.leader_state)
+      : "not_ready") as CoordinationLeaderState,
+    leaderStateReason: row.leader_state_reason ? String(row.leader_state_reason) : null,
+    goal: row.goal ? String(row.goal) : null,
+    endedAt: row.ended_at == null ? null : Number(row.ended_at),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };
+}
+
+export function mapOperation(row: Record<string, unknown>): CoordinationOperationRow {
+  return {
+    operationId: String(row.operation_id),
+    groupId: row.group_id ? String(row.group_id) : null,
+    leaderSessionId: row.leader_session_id ? String(row.leader_session_id) : null,
+    kind: String(row.kind),
+    requestHash: String(row.request_hash),
+    status: String(row.status) as CoordinationOperationRow["status"],
+    resultJson: row.result_json ? String(row.result_json) : null,
+    claimOwner: row.claim_owner ? String(row.claim_owner) : null,
+    claimExpiresAt: row.claim_expires_at == null ? null : Number(row.claim_expires_at),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+/** 解析成员持久化的待处理摘要（权限/提问计数与原因）；损坏 JSON 按无待处理处理。 */
+export function parsePendingSummaryJson(
+  raw: string | null | undefined,
+): PendingSummarySnapshot | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object") return null;
+    const permissionCount = Number(parsed.permissionCount ?? 0);
+    const userInputCount = Number(parsed.userInputCount ?? 0);
+    if (!Number.isFinite(permissionCount) || !Number.isFinite(userInputCount)) return null;
+    const reason =
+      typeof parsed.reason === "string" && parsed.reason.length > 0 ? parsed.reason : undefined;
+    return {
+      permissionCount: Math.max(0, permissionCount),
+      userInputCount: Math.max(0, userInputCount),
+      ...(reason ? { reason } : {}),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function mapMember(row: Record<string, unknown>): CoordinationMemberRow {

@@ -1,0 +1,243 @@
+import { useMemo, useState } from "react";
+import { Plus, X } from "lucide-react";
+import { Button } from "@/components/ui/button.js";
+import { useOptionalPlatform } from "@/hooks/usePlatform.js";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { useZCodeStoreWithDefault } from "@/store/StoreProvider.js";
+import type {
+  CoordinationGroupPublic,
+  CoordinationMemberPublic,
+  CoordinationRoundtableSnapshot,
+  CoordinationWorktreeFile,
+  RoundtableCapabilityView,
+  RoundtableServiceAccessor,
+  RoundtableSessionOption,
+} from "./contract.js";
+import { buildPendingItems, sortRoundtableMembers } from "./pure.js";
+import { requestRoundtableRefresh } from "./useRoundtableProjectSync.js";
+import { useRoundtableGroupFileChanges } from "./useGroupFileChanges.js";
+import { RoundtablePendingList } from "./RoundtablePendingList.js";
+import { RoundtableMemberList } from "./RoundtableMemberList.js";
+import { RoundtableFileChanges } from "./RoundtableFileChanges.js";
+import { RoundtableFileDiffDialog } from "./RoundtableFileDiffDialog.js";
+import { AddMembersDialog } from "./AddMembersDialog.js";
+import { RoundtableRemoveMemberDialog } from "./RoundtableDialogs.js";
+
+export function RoundtableDetailsPane({
+  workspaceKey,
+  workspacePath,
+  workspaceIdentity,
+  services,
+  group,
+  snapshot,
+  snapshotError,
+  tasks,
+  capability,
+  disconnected,
+  onOpenSession,
+  onPreviewMember,
+  onCloseDetails,
+}: {
+  workspaceKey: string;
+  workspacePath: string;
+  workspaceIdentity?: string;
+  services?: RoundtableServiceAccessor | null;
+  group: CoordinationGroupPublic;
+  snapshot?: CoordinationRoundtableSnapshot;
+  snapshotError?: string;
+  tasks: readonly RoundtableSessionOption[];
+  capability: RoundtableCapabilityView;
+  disconnected: boolean;
+  onOpenSession: (sessionId: string, interactionId?: string) => void;
+  onPreviewMember: (sessionId: string) => void;
+  onCloseDetails?: () => void;
+}) {
+  const { intl } = useZCodeIntl();
+  const platform = useOptionalPlatform();
+  const notificationEnabled = useZCodeStoreWithDefault((state) => state.notificationEnabled, true);
+  const [addDialogOpen, setAddDialogOpen] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<CoordinationMemberPublic | null>(null);
+  const [diffTarget, setDiffTarget] = useState<{
+    worktreePath: string;
+    file: CoordinationWorktreeFile;
+  } | null>(null);
+
+  const sessionTitleById = useMemo(
+    () => new Map(tasks.map((task) => [task.taskId, task.title || task.taskId])),
+    [tasks],
+  );
+  const pendingItems = useMemo(() => buildPendingItems(snapshot), [snapshot]);
+  const members = useMemo(
+    () => sortRoundtableMembers(snapshot?.members ?? [], snapshot?.pendingInteractions ?? []),
+    [snapshot?.members, snapshot?.pendingInteractions],
+  );
+  const fileChanges = useRoundtableGroupFileChanges({
+    services,
+    groupId: group.groupId,
+  });
+  const canManage = capability.canMutate && !disconnected && group.status === "active";
+  const initialLoading = !snapshot && !snapshotError;
+
+  const handleCloseRequest = async (requestId: string) => {
+    const service = services?.sessionCoordinationService;
+    if (!service) throw new Error("service unavailable");
+    try {
+      await service.closeHumanRequest({ requestId });
+    } finally {
+      // 无论成功还是过期/失效都重新拉快照，避免本地保留已失效项；不代答下一项。
+      requestRoundtableRefresh(workspaceKey);
+    }
+  };
+
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-col bg-background">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
+        <span className="min-w-0 flex-1 truncate text-ui-sm font-medium text-foreground">
+          {intl.formatMessage({ id: "roundtable.details.title" })}
+        </span>
+        {onCloseDetails ? (
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label={intl.formatMessage({ id: "roundtable.details.close" })}
+            onClick={onCloseDetails}
+          >
+            <X className="size-4" />
+          </Button>
+        ) : null}
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-3">
+        {snapshotError ? (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border px-2.5 py-1.5">
+            <span className="text-ui-sm text-danger">
+              {intl.formatMessage({ id: "roundtable.details.loadError" })}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => requestRoundtableRefresh(workspaceKey)}
+            >
+              {intl.formatMessage({ id: "roundtable.action.retry" })}
+            </Button>
+          </div>
+        ) : null}
+
+        {initialLoading ? (
+          <div className="flex flex-col gap-3" aria-hidden="true">
+            {[0, 1, 2].map((section) => (
+              <div key={section} className="flex flex-col gap-2">
+                <div className="h-4 w-24 animate-pulse rounded bg-surface" />
+                <div className="h-12 animate-pulse rounded-lg bg-surface" />
+                <div className="h-12 animate-pulse rounded-lg bg-surface" />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <>
+            <section className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-ui-sm font-medium text-foreground">
+                  {intl.formatMessage({ id: "roundtable.pending.heading" })}
+                </h3>
+                {pendingItems.length > 0 ? (
+                  <span className="rounded-full bg-primary px-1.5 py-0.5 text-ui-xs font-medium text-primary-foreground">
+                    {pendingItems.length}
+                  </span>
+                ) : null}
+              </div>
+              {pendingItems.length > 0 && (!notificationEnabled || !platform || disconnected) ? (
+                <p className="rounded-md bg-surface px-2 py-1 text-ui-xs text-foreground-subtle">
+                  {intl.formatMessage({ id: "roundtable.pending.inAppOnly" })}
+                </p>
+              ) : null}
+              <RoundtablePendingList
+                items={pendingItems}
+                sessionTitleById={sessionTitleById}
+                canCloseRequest={canManage}
+                onOpenSession={onOpenSession}
+                onCloseRequest={handleCloseRequest}
+              />
+            </section>
+
+            <section className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-ui-sm font-medium text-foreground">
+                  {intl.formatMessage({ id: "roundtable.member.heading" })}
+                </h3>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={!canManage}
+                  onClick={() => setAddDialogOpen(true)}
+                >
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  {intl.formatMessage({ id: "roundtable.member.add" })}
+                </Button>
+              </div>
+              <RoundtableMemberList
+                members={members}
+                pendingInteractions={snapshot?.pendingInteractions ?? []}
+                sessionTitleById={sessionTitleById}
+                canManage={canManage}
+                onPreview={onPreviewMember}
+                onAdd={() => setAddDialogOpen(true)}
+                onRemove={(member) => setRemoveTarget(member)}
+              />
+            </section>
+
+            <section className="flex flex-col gap-2">
+              <h3 className="text-ui-sm font-medium text-foreground">
+                {intl.formatMessage({ id: "roundtable.files.heading" })}
+              </h3>
+              <RoundtableFileChanges
+                state={fileChanges}
+                retry={fileChanges.retry}
+                sessionTitleById={sessionTitleById}
+                onOpenFile={(worktreePath, file) => setDiffTarget({ worktreePath, file })}
+              />
+            </section>
+          </>
+        )}
+      </div>
+
+      {addDialogOpen ? (
+        <AddMembersDialog
+          workspaceKey={workspaceKey}
+          workspacePath={workspacePath}
+          workspaceIdentity={workspaceIdentity}
+          services={services}
+          group={group}
+          snapshot={snapshot}
+          tasks={tasks}
+          onClose={() => setAddDialogOpen(false)}
+        />
+      ) : null}
+
+      {removeTarget ? (
+        <RoundtableRemoveMemberDialog
+          workspaceKey={workspaceKey}
+          services={services}
+          group={group}
+          member={removeTarget}
+          sessionName={
+            sessionTitleById.get(removeTarget.sessionId) ?? removeTarget.sessionId.slice(0, 8)
+          }
+          onClose={() => setRemoveTarget(null)}
+        />
+      ) : null}
+
+      {diffTarget ? (
+        <RoundtableFileDiffDialog
+          services={services}
+          worktreePath={diffTarget.worktreePath}
+          file={diffTarget.file}
+          onClose={() => setDiffTarget(null)}
+        />
+      ) : null}
+    </div>
+  );
+}

@@ -434,6 +434,8 @@ export interface SessionPaneProps {
    * 在外部再订阅同一个会话会多一份租约，所以由宿主把节点传进来、SessionPane 只负责摆位。
    */
   paneTopStrip?: ReactNode;
+  /** composer 上方的输入提示（如圆桌「发给统筹 / 发给某成员」），只影响展示。 */
+  composerNotice?: ReactNode;
   /** 主会话划词动作只投递到 Side Pane 当前激活的辅助 child。 */
   activeSelectionSideChatSessionId?: string | null;
   workspacePath: string;
@@ -691,6 +693,7 @@ export function SessionPane({
   shape = "interactive",
   allowWorkspaceFileRewind = false,
   paneTopStrip,
+  composerNotice,
   activeSelectionSideChatSessionId = null,
   workspacePath,
   workspaceIdentity,
@@ -5632,6 +5635,8 @@ export function SessionPane({
 
   const followupModeSyncKeyRef = useRef<string | null>(null);
   useEffect(() => {
+    // 只读观察（如圆桌成员预览）不得写跟进模式配置。
+    if (readOnly) return;
     const targetSessionId = sessionId ?? prewarmSessionId;
     if (!targetSessionId || !appFollowupMode || snapshotRevision === null) return;
     if (snapshotSessionId !== targetSessionId) return;
@@ -5653,6 +5658,7 @@ export function SessionPane({
     configCommandBarrier,
     dispatchConfigCas,
     prewarmSessionId,
+    readOnly,
     sessionId,
     snapshotFollowupMode,
     snapshotRevision,
@@ -6338,11 +6344,13 @@ export function SessionPane({
   const finishWorktreeHandoff = useZCodeSessionStore((store) => store.finishWorktreeHandoff);
   const timelineHasRows = (timelineRows?.totalCount ?? 0) > 0;
   useEffect(() => {
-    if (sessionId && (timelineHasRows || errored))
+    // 只读观察（如圆桌成员预览）不触发工作树交接等本地写入。
+    if (!readOnly && sessionId && (timelineHasRows || errored))
       finishWorktreeHandoff(workspacePath, sessionId, workspaceIdentity);
   }, [
     errored,
     finishWorktreeHandoff,
+    readOnly,
     sessionId,
     timelineHasRows,
     workspaceIdentity,
@@ -7126,7 +7134,7 @@ export function SessionPane({
   // 子组件返回 null 不会让 React 元素变成假值；用同一可见队列控制内容和阻塞态外层留白。
   const visibleQueue = pendingGuideProjection?.visibleQueue ?? snapshot?.queue;
   const queueNode =
-    sessionId && visibleQueue && visibleQueue.items.length > 0 ? (
+    !readOnly && sessionId && visibleQueue && visibleQueue.items.length > 0 ? (
       <ConversationQueuePanel
         key="conversation-queue"
         queue={visibleQueue}
@@ -7153,7 +7161,18 @@ export function SessionPane({
   const composerNode = readOnly ? null : (
     <ConversationComposer
       // 浮窗复用同一会话，只隐藏状态栏投影，不清理快照。
-      statusContent={showQuotaBanner || isFloatingPresentation ? null : statusCapsules}
+      statusContent={
+        showQuotaBanner || isFloatingPresentation ? null : composerNotice ? (
+          <>
+            <div className="pb-1 text-ui-sm text-foreground-subtle" data-composer-notice>
+              {composerNotice}
+            </div>
+            {statusCapsules}
+          </>
+        ) : (
+          statusCapsules
+        )
+      }
       queueContent={blockingInteractionId ? null : queueNode}
       key="conversation-composer"
       // Snapshot 仍服务用量、路由与运行态；工具栏的 mode/model 只读下方 Composer Draft。
@@ -7416,7 +7435,7 @@ export function SessionPane({
         onDismiss={quotaBanner.dismiss}
       />
       {runtimeExitBanner}
-      {recoverableCommand ? (
+      {!readOnly && recoverableCommand ? (
         <PendingCommandRecoveryBanner
           entry={recoverableCommand}
           onResend={
@@ -7427,7 +7446,7 @@ export function SessionPane({
       ) : null}
       {/* Bugfix: v4 权限/问答等待态只是 runtime 的阻塞交互，必须和 composer
           共享 timeline bottom dock；渲染在 SessionPane 外层会脱离主列宽度并挤占下半屏。 */}
-      {effectiveSessionId && snapshot?.sessionId === effectiveSessionId ? (
+      {!readOnly && effectiveSessionId && snapshot?.sessionId === effectiveSessionId ? (
         <V4InteractionDialogs
           key="conversation-interactions"
           resolveRecentScope={resolveRecentScope}
