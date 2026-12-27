@@ -269,6 +269,16 @@ export {
   type CoordinationLeaderWorkspaceManager,
 } from "#src/session-coordination/leader-workspace.js";
 export {
+  createLeaderCommandRunner,
+  type CoordinationLeaderCommandRunner,
+  type CoordinationLeaderCommandRunnerOptions,
+} from "#src/session-coordination/leader-command.js";
+export {
+  computeCoordinationCapabilities,
+  type CoordinationCapabilities as CoordinationExecutionCapabilities,
+  type CoordinationCapabilityInput,
+} from "#src/session-coordination/capabilities.js";
+export {
   approveCheckConfigForGroup,
   checkConfigPathForWorkspace,
   getCheckConfigStatusForGroup,

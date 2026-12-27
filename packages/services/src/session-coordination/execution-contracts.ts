@@ -264,6 +264,8 @@ export interface CoordinationWorkOrderRunRow {
   fencingToken: number | null;
   logBytes: number | null;
   resultCode: string | null;
+  /** D 阶段：隔离端口 runToken，processTreeExited=false 时用于事后复查进程树。 */
+  runToken: string | null;
 }
 
 export interface EnqueueWorkOrderStepInput {

@@ -1,4 +1,5 @@
 import type { CoordinationWorkOrderPublic } from "@zcode/shared";
+import { computeCoordinationCapabilities } from "#src/session-coordination/capabilities.js";
 import {
   getCapabilitiesInputSchema,
   getCheckConfigStatusInputSchema,
@@ -56,7 +57,10 @@ export function createHumanWorkOrders(ctx: HumanWorkOrderControlContext) {
     async getCapabilities(rawInput: unknown): Promise<CoordinationCapabilities> {
       parseInput(getCapabilitiesInputSchema, rawInput);
       const probe = await engine.probeExecution();
-      const executionAvailable = deps.coordinationEnabled && probe.available;
+      const executionAvailable = computeCoordinationCapabilities({
+        coordinationEnabled: deps.coordinationEnabled,
+        probe,
+      }).baseExecutionAvailable;
       return {
         protocolVersion: 1,
         coordinationEnabled: deps.coordinationEnabled,
@@ -99,7 +103,7 @@ export function createHumanWorkOrders(ctx: HumanWorkOrderControlContext) {
       await audit({
         groupId: group.groupId,
         toolName: "approveCheckConfig",
-        args: { version: input.version },
+        args: { groupId: group.groupId, workspaceKey: group.workspaceKey, version: input.version },
         rationale: input.rationale,
         resultCode: "ok",
         resultSummary: `批准检查配置版本 ${status.currentVersion ?? input.version}`,

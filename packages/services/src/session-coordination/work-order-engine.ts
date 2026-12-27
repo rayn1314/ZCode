@@ -14,6 +14,7 @@ import {
   type CoordinationWorkOrderStepPublic,
   type CoordinationWorkOrderStepStatus,
 } from "@zcode/shared";
+import { computeCoordinationCapabilities } from "#src/session-coordination/capabilities.js";
 import {
   approveCheckConfigForGroup,
   getCheckConfigStatusForGroup,
@@ -273,7 +274,11 @@ export class CoordinationWorkOrderEngine {
     group: CoordinationGroupRow,
     probe: CoordinationIsolationProbe,
   ): boolean {
-    return this.options.coordinationEnabled() && probe.available && group.mode === "delegated";
+    return computeCoordinationCapabilities({
+      coordinationEnabled: this.options.coordinationEnabled(),
+      probe,
+      group,
+    }).groupExecutionAvailable;
   }
 
   async isExecutionAvailable(group: CoordinationGroupRow): Promise<boolean> {
@@ -285,6 +290,13 @@ export class CoordinationWorkOrderEngine {
     group: CoordinationGroupRow,
   ): Promise<CoordinationLeaderWorkspaceRow> {
     return this.workspaceManager.ensureLeaderWorkspace(group);
+  }
+
+  async refreshLeaderWorkspace(
+    group: CoordinationGroupRow,
+    options?: { expectedBaseCommit?: string },
+  ): Promise<{ workspace: CoordinationLeaderWorkspaceRow; previousBaseCommit: string | null }> {
+    return this.workspaceManager.refreshLeaderWorkspace(group, options);
   }
 
   // ── 检查配置与执行状态投影 ──
@@ -310,7 +322,11 @@ export class CoordinationWorkOrderEngine {
 
   async getExecutionStatus(group: CoordinationGroupRow): Promise<CoordinationExecutionStatus> {
     const probe = await this.probeExecution();
-    const isolationAvailable = this.isExecutionAvailableWithProbe(group, probe);
+    const isolationAvailable = computeCoordinationCapabilities({
+      coordinationEnabled: this.options.coordinationEnabled(),
+      probe,
+      group,
+    }).groupExecutionAvailable;
     const [checkStatus, workspace] = await Promise.all([
       this.getCheckConfigStatusForGroup(group),
       this.repo.getLeaderWorkspace(group.groupId),
@@ -318,7 +334,12 @@ export class CoordinationWorkOrderEngine {
     // 受管副本记录明确缺失时，快照投影按不可用降级并只报 no_leader_workspace：
     // 这样 UI 的「工作副本尚未就绪」提示在真实 Host 输出下可达，不再与 isolation_unavailable 混在一起。
     const workspaceMissing = workspace?.status === "missing";
-    const available = isolationAvailable && !workspaceMissing;
+    const available = computeCoordinationCapabilities({
+      coordinationEnabled: this.options.coordinationEnabled(),
+      probe,
+      group,
+      workspaceMissing,
+    }).snapshotExecutionAvailable;
     const degradationReasons: CoordinationExecutionStatus["degradationReasons"] = [];
     if (!isolationAvailable) degradationReasons.push("isolation_unavailable");
     else if (workspaceMissing) degradationReasons.push("no_leader_workspace");
@@ -352,6 +373,7 @@ export class CoordinationWorkOrderEngine {
     leaderWorkspacePath?: string;
     checkConfigReady: boolean;
     workOrderAvailable: boolean;
+    leaderCommandViaHost: boolean;
   }> {
     const probe = await this.probeExecution();
     const available = this.isExecutionAvailableWithProbe(group, probe);
@@ -363,6 +385,7 @@ export class CoordinationWorkOrderEngine {
         ...(probe.kind ? { isolationKind: probe.kind } : {}),
         checkConfigReady,
         workOrderAvailable: false,
+        leaderCommandViaHost: false,
       };
     }
     if (mode === "leader") {
@@ -374,6 +397,7 @@ export class CoordinationWorkOrderEngine {
           leaderWorkspacePath: workspace.leaderWorkspacePath,
           checkConfigReady,
           workOrderAvailable: true,
+          leaderCommandViaHost: true,
         };
       } catch (error) {
         this.options.logger?.warn?.(
@@ -385,6 +409,7 @@ export class CoordinationWorkOrderEngine {
           ...(probe.kind ? { isolationKind: probe.kind } : {}),
           checkConfigReady,
           workOrderAvailable: false,
+          leaderCommandViaHost: false,
         };
       }
     }
@@ -393,6 +418,7 @@ export class CoordinationWorkOrderEngine {
       ...(probe.kind ? { isolationKind: probe.kind } : {}),
       checkConfigReady,
       workOrderAvailable: true,
+      leaderCommandViaHost: false,
     };
   }
 

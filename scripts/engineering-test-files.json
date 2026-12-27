@@ -243,6 +243,7 @@
   "packages/services/test/coordinationFailureMatrix.test.ts",
   "packages/services/test/coordination-roundtable-b.test.ts",
   "packages/services/test/coordination-roundtable-c.test.ts",
+  "packages/services/test/coordination-roundtable-d0.test.ts",
   "packages/shared/test/sessionSettledNotification.test.ts",
   "packages/ui/test/taskNotificationSettled.test.ts",
   "packages/services/test/reasoningTranslationService.test.ts",

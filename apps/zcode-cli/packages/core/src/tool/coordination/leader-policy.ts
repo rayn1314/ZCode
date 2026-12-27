@@ -18,6 +18,8 @@ export type LeaderToolPolicyDecision = { decision: "allow" } | { decision: "deny
 export interface LeaderToolExecutionPolicy {
   available: boolean;
   leaderWorkspaceRealPath?: string;
+  /** D 阶段握手：Host 支持组长命令经隔离端口执行；缺省 false 时拒绝组长 Bash。 */
+  leaderCommandViaHost?: boolean;
 }
 
 const READ_ONLY_PATH_TOOLS = new Set(["Read", "Grep", "Glob"]);
@@ -96,7 +98,24 @@ export function evaluateLeaderToolPolicy(
         ? execution.leaderWorkspaceRealPath
         : undefined;
     if (executionRoot && COORD_LEADER_EXECUTION_TOOL_NAMES.has(toolName)) {
-      if (toolName === "Bash") return { decision: "allow" };
+      if (toolName === "Bash") {
+        if (execution?.leaderCommandViaHost !== true) {
+          return deny(
+            "当前 Host 不支持经隔离端口执行组长命令，已拒绝 Bash；请更新 Host 或改用 CoordRequestWorkOrder。",
+          );
+        }
+        const input =
+          typeof toolInput === "object" && toolInput !== null
+            ? (toolInput as Record<string, unknown>)
+            : {};
+        if (input.run_in_background === true) {
+          return deny("受管副本内组长命令一律前台执行，不支持 run_in_background。");
+        }
+        if (input.dangerouslyDisableSandbox === true) {
+          return deny("受管副本内组长命令必须经隔离执行，不能关闭沙箱。");
+        }
+        return { decision: "allow" };
+      }
       const targets = extractWriteTargets(toolName, toolInput);
       if (!targets) {
         return deny("写入工具缺少有效目标路径，或补丁内容无法解析。");

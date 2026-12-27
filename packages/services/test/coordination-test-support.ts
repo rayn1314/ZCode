@@ -3,6 +3,7 @@ import { COORDINATION_SCHEMA_SQL } from "../src/session/tasksDatabase/coordinati
 import { applyCoordinationRoundtableAMigration } from "../src/session/tasksDatabase/coordination-schema-v13.js";
 import { applyCoordinationRoundtableBMigration } from "../src/session/tasksDatabase/coordination-schema-v14.js";
 import { applyCoordinationRoundtableCMigration } from "../src/session/tasksDatabase/coordination-schema-v15.js";
+import { applyCoordinationRoundtableDMigration } from "../src/session/tasksDatabase/coordination-schema-v16.js";
 import { CoordinationRepo } from "../src/session-coordination/repo.js";
 import type { TaskIndexRepo } from "../src/session/taskIndexRepo.js";
 
@@ -18,6 +19,7 @@ export function createCoordinationFixture(): CoordinationTestFixture {
   applyCoordinationRoundtableAMigration(db);
   applyCoordinationRoundtableBMigration(db);
   applyCoordinationRoundtableCMigration(db);
+  applyCoordinationRoundtableDMigration(db);
   const fake = {
     ensureReady: async () => undefined,
     getOrganizationDatabase: () => db,

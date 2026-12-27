@@ -11,8 +11,10 @@ import {
   type ExecutionPort,
   type ExecutionRequest,
   type ExecutionResult,
+  type ExecutionShellSelection,
   type FileSystemPort,
 } from "@zcode/contracts";
+import type { CoordBridgeRunLeaderCommandInput, CoordinationClientPort } from "@zcode/shared";
 import { bashHandler } from "../src/tool/handlers/bash.js";
 import { writeHandler } from "../src/tool/handlers/write.js";
 import { editHandler } from "../src/tool/handlers/edit.js";
@@ -182,7 +184,7 @@ test("C6 写入 handler 执行边界：存在受管副本根时以它为基准�
   }
 });
 
-test("C7 Bash handler 执行边界：存在受管副本根时 cwd 固定为副本，且不回写会话 cwd", async () => {
+test("C7 Bash handler 执行边界：存在受管副本根时经 Host 桥前台执行，且不回写会话 cwd", async () => {
   const base = mkdtempSync(join(tmpdir(), "zcode-coord-bash-"));
   try {
     const workspace = join(base, "workspace");
@@ -192,10 +194,12 @@ test("C7 Bash handler 执行边界：存在受管副本根时 cwd 固定为副�
     const realWorkspace = realpathSync(workspace);
     const copyRoot = realpathSync(copyRaw);
 
-    let captured: ExecutionRequest | undefined;
+    let localCalls = 0;
+    let localCaptured: ExecutionRequest | undefined;
     const executionPort: ExecutionPort = {
       async run(request) {
-        captured = request;
+        localCalls += 1;
+        localCaptured = request;
         const now = new Date();
         return {
           status: "completed",
@@ -212,23 +216,145 @@ test("C7 Bash handler 执行边界：存在受管副本根时 cwd 固定为副�
       },
     };
 
+    const bridgeCalls: Array<{
+      input: CoordBridgeRunLeaderCommandInput;
+      signal?: AbortSignal;
+    }> = [];
+    const coordination = {
+      stateCache: { leaderCommandViaHost: true },
+      bridge: {
+        async runLeaderCommand(
+          input: CoordBridgeRunLeaderCommandInput,
+          options?: { signal?: AbortSignal },
+        ) {
+          bridgeCalls.push({ input, signal: options?.signal });
+          return {
+            status: "exited" as const,
+            exitCode: 0,
+            stdout: "bridge-ok",
+            stderr: "",
+            processTreeExited: true,
+            startedAt: 1_000,
+            finishedAt: 1_050,
+          };
+        },
+      },
+    } as unknown as CoordinationClientPort;
+
+    const controller = new AbortController();
     const workingDirectories: string[] = [];
+    const output = await bashHandler(
+      { command: "pwd", timeout: 10 },
+      handlerContext({
+        workingDirectory: realWorkspace,
+        workspaceRoot: realWorkspace,
+        coordinationExecutionRoot: copyRoot,
+        coordination,
+        abortSignal: controller.signal,
+        executionPort,
+        setWorkingDirectory: (cwd) => {
+          workingDirectories.push(cwd);
+        },
+      }),
+    );
+    assert.equal(localCalls, 0, "受管副本内禁止回落到本地 ExecutionPort");
+    assert.equal(bridgeCalls.length, 1);
+    assert.deepEqual(bridgeCalls[0]?.input.argv, ["bash", "-c", "pwd"]);
+    assert.equal(bridgeCalls[0]?.input.cwd, ".");
+    assert.equal(bridgeCalls[0]?.input.timeoutMs, 1_000, "超时下限钳到 1s");
+    assert.equal(bridgeCalls[0]?.input.timeoutMs <= 3_600_000, true);
+    assert.equal(bridgeCalls[0]?.signal, controller.signal, "中止信号透传");
+    assert.equal(output.stdout.includes("bridge-ok"), true);
+    assert.deepEqual(workingDirectories, [], "受管副本执行不回写会话 cwd");
+
+    // legacy-shell 缺 path 时回落到 /bin/sh。
     await bashHandler(
       { command: "pwd" },
       handlerContext({
         workingDirectory: realWorkspace,
         workspaceRoot: realWorkspace,
         coordinationExecutionRoot: copyRoot,
+        coordination,
         executionPort,
-        setWorkingDirectory: (cwd) => {
-          workingDirectories.push(cwd);
-        },
+        bashShellSelection: {
+          dialect: "legacy-shell",
+          source: "auto",
+          display: { name: "sh" },
+        } as ExecutionShellSelection,
       }),
     );
-    assert.equal(captured?.cwd, copyRoot);
-    assert.deepEqual(workingDirectories, []);
+    assert.deepEqual(bridgeCalls[1]?.input.argv, ["/bin/sh", "-c", "pwd"]);
 
-    // 对照：没有受管副本根时沿用会话 cwd，并允许写回会话 cwd。
+    // 拒绝场景：后台、关沙箱、旧 Host 无握手、异构 shell、超长命令，全部在本地拦下且不发起桥调用。
+    const legacyCoordination = {
+      stateCache: { leaderCommandViaHost: false },
+      bridge: coordination.bridge,
+    } as unknown as CoordinationClientPort;
+    const rejectedCases: Array<{ input: unknown; context: Partial<ToolExecutionContext> }> = [
+      {
+        input: { command: "pwd", run_in_background: true },
+        context: { coordinationExecutionRoot: copyRoot, coordination },
+      },
+      {
+        input: { command: "pwd", dangerouslyDisableSandbox: true },
+        context: { coordinationExecutionRoot: copyRoot, coordination },
+      },
+      {
+        input: { command: "pwd" },
+        context: { coordinationExecutionRoot: copyRoot, coordination: legacyCoordination },
+      },
+      {
+        input: { command: "pwd" },
+        context: { coordinationExecutionRoot: copyRoot },
+      },
+      {
+        input: { command: "pwd" },
+        context: {
+          coordinationExecutionRoot: copyRoot,
+          coordination,
+          bashShellSelection: {
+            dialect: "cmd",
+            source: "auto",
+            display: { name: "cmd.exe" },
+          } as ExecutionShellSelection,
+        },
+      },
+      {
+        input: { command: "pwd" },
+        context: {
+          coordinationExecutionRoot: copyRoot,
+          coordination,
+          bashShellSelection: {
+            dialect: "git-bash",
+            source: "auto",
+            display: { name: "Git Bash" },
+          } as ExecutionShellSelection,
+        },
+      },
+      {
+        input: { command: "x".repeat(4_001) },
+        context: { coordinationExecutionRoot: copyRoot, coordination },
+      },
+    ];
+    const beforeRejected = bridgeCalls.length;
+    for (const rejected of rejectedCases) {
+      await assert.rejects(
+        bashHandler(
+          rejected.input,
+          handlerContext({
+            workingDirectory: realWorkspace,
+            workspaceRoot: realWorkspace,
+            executionPort,
+            ...rejected.context,
+          }),
+        ),
+        isPermissionDeniedError,
+      );
+    }
+    assert.equal(bridgeCalls.length, beforeRejected);
+    assert.equal(localCalls, 0);
+
+    // 对照：没有受管副本根时沿用本地 ExecutionPort 与会话 cwd，并允许写回会话 cwd。
     await bashHandler(
       { command: "pwd" },
       handlerContext({
@@ -240,7 +366,7 @@ test("C7 Bash handler 执行边界：存在受管副本根时 cwd 固定为副�
         },
       }),
     );
-    assert.equal(captured?.cwd, realWorkspace);
+    assert.equal(localCaptured?.cwd, realWorkspace);
     // 会话 cwd 边界策略照旧：命令落在工作区外时 reset 回 workspaceRoot。
     assert.deepEqual(workingDirectories, [realWorkspace]);
   } finally {

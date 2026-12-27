@@ -693,7 +693,12 @@ describe("圆桌工作台 C 阶段（Host/services 侧）", () => {
       cwd: leaderWorkspacePath,
       denyNetwork: true,
     });
-    expect(runInput.allowedRoots).toEqual(expect.arrayContaining([leaderWorkspacePath, h.tempDir]));
+    // D0 H2：只把受管副本与本次运行的独立临时目录加入可写面，不再开放整个系统临时目录。
+    expect(runInput.allowedRoots).toHaveLength(2);
+    expect(runInput.allowedRoots).toContain(leaderWorkspacePath);
+    const runTempDir = runInput.allowedRoots.find((root) => root !== leaderWorkspacePath)!;
+    expect(runTempDir).not.toBe(h.tempDir);
+    expect(runTempDir.startsWith(path.join(h.tempDir, "coordination", "work-orders"))).toBe(true);
     expect(resourceLeaseCount(h)).toBe(0);
 
     // 失败分类：非零退出、spawn 失败、超时、exit 78 无原因、解析器不支持。

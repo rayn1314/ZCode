@@ -95,6 +95,7 @@ async function dispatch(
   callerSessionId: string,
   callId: string,
   parsed: { input: unknown; method: string },
+  signal: AbortSignal,
 ): Promise<unknown> {
   if (isToolAction(action)) {
     if (!service.coordinationEnabled()) {
@@ -121,6 +122,11 @@ async function dispatch(
       const input = parsed.input as { sessionId: string; commandId: string };
       return service.bridgeHandlers.checkDelegation(callerSessionId, input);
     }
+    case "bridgeRunLeaderCommand":
+      return service.bridgeHandlers.runLeaderCommand(callerSessionId, parsed.input as never, {
+        callId,
+        signal,
+      });
   }
 }
 
@@ -214,6 +220,7 @@ export function createCoordinationReverseRpc(options: {
             parsed.data.callerSessionId,
             parsed.data.callId,
             { input: parsed.data.input, method: entry.method },
+            controller.signal,
           );
           if (controller.signal.aborted) return;
           binding.assertCurrent();

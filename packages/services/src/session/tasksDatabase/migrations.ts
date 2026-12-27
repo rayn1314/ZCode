@@ -38,6 +38,10 @@ import {
   applyCoordinationRoundtableCMigration,
   COORDINATION_ROUNDTABLE_C_CHECKSUM_INPUT,
 } from "#src/session/tasksDatabase/coordination-schema-v15.js";
+import {
+  applyCoordinationRoundtableDMigration,
+  COORDINATION_ROUNDTABLE_D_CHECKSUM_INPUT,
+} from "#src/session/tasksDatabase/coordination-schema-v16.js";
 
 // 冻结的建表/触发器 SQL：迁移一旦发布就不能再变，写法与 TASK_GROUP_ADMISSIONS_SQL 一致。
 // 逐条 prepare 执行（等价于整段 exec，但避免把多语句模板当成可拼接命令的形态）。
@@ -268,6 +272,13 @@ const definitions = [
     ],
     checksumInput: COORDINATION_ROUNDTABLE_C_CHECKSUM_INPUT,
     apply: applyCoordinationRoundtableCMigration,
+  },
+  {
+    // 圆桌工作台 D 阶段 D0：工单运行记录绑定隔离端口 runToken。
+    id: "0016_session_coordination_roundtable_d",
+    touchedTables: ["coord_work_order_runs"],
+    checksumInput: COORDINATION_ROUNDTABLE_D_CHECKSUM_INPUT,
+    apply: applyCoordinationRoundtableDMigration,
   },
 ] as const;
 /**

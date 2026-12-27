@@ -518,7 +518,47 @@ export const coordGetWorkOrderResultSchema = z.strictObject({
 });
 export type CoordGetWorkOrderOutput = z.infer<typeof coordGetWorkOrderResultSchema>;
 
-// ── 内部桥 action（固定 4 个，数量不随阶段变化） ──
+// ── D 阶段：组长命令经 Host 隔离端口执行（G1/G4） ──
+/** CLI 按会话 shell 选择构造好 argv；Host 解析受管副本内 cwd 并走隔离端口，一律前台。 */
+export const coordBridgeRunLeaderCommandInputSchema = z.strictObject({
+  argv: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(4000)
+        .refine((item) => !item.includes("\0"), "argv 参数不能包含 NUL 字符"),
+    )
+    .min(1)
+    .max(50),
+  /** 相对受管副本根的 cwd；缺省 "."；Host 仍做副本内解析与 realpath 校验。 */
+  cwd: z
+    .string()
+    .min(1)
+    .max(4096)
+    .refine(isSafeRelativeWorkOrderCwd, "cwd 必须是受管副本内的相对路径")
+    .optional(),
+  timeoutMs: z.number().int().min(1000).max(3_600_000),
+});
+export type CoordBridgeRunLeaderCommandInput = z.infer<
+  typeof coordBridgeRunLeaderCommandInputSchema
+>;
+
+export const coordBridgeRunLeaderCommandResultSchema = z.strictObject({
+  status: z.enum(["exited", "timed_out", "cancelled", "spawn_failed"]),
+  exitCode: z.number().int().nullable(),
+  signal: z.string().nullable().optional(),
+  stdout: z.string(),
+  stderr: z.string(),
+  processTreeExited: z.boolean(),
+  startedAt: z.number(),
+  finishedAt: z.number(),
+});
+export type CoordBridgeRunLeaderCommandOutput = z.infer<
+  typeof coordBridgeRunLeaderCommandResultSchema
+>;
+
+// ── 内部桥 action（5 个：resolve / inbox drain / inbox restore / delegation check / run leader command） ──
 export const coordBridgeResolveInputSchema = z.strictObject({});
 export const coordBridgeResolveResultSchema = z.strictObject({
   enabled: z.boolean(),
@@ -538,6 +578,8 @@ export const coordBridgeResolveResultSchema = z.strictObject({
       leaderWorkspacePath: z.string().optional(),
       checkConfigReady: z.boolean().optional(),
       workOrderAvailable: z.boolean().optional(),
+      /** D 阶段握手：Host 支持组长命令经隔离端口执行；旧 Host 缺字段按 false（CLI 拒绝 Bash）。 */
+      leaderCommandViaHost: z.boolean().optional(),
     })
     .optional(),
   /** C 阶段成员委派轮写入边界：隔离可用为 isolated，否则 read_only；非成员不下发。 */
@@ -636,12 +678,19 @@ export interface CoordinationIsolationRunResult {
   processTreeExited: boolean;
   startedAt: number;
   finishedAt: number;
+  /** D 阶段：端口在 run 开始时生成；processTreeExited=false 时 Host 落库用于 reconcile。 */
+  runToken?: string;
 }
+
+/** D 阶段：进程树再对账结果；无法确认时为 unknown，由 Host 按既有取消/TTL 语义收口。 */
+export type CoordinationIsolationReconcileResult = "exited" | "still_running" | "unknown";
 
 /** 隔离执行端口：probe 探测当前平台能力，run 在隔离边界内执行单条 argv。 */
 export interface CoordinationExecutionIsolationPort {
   probe(): Promise<CoordinationIsolationProbe>;
   run(input: CoordinationIsolationRunInput): Promise<CoordinationIsolationRunResult>;
+  /** D 阶段可选：按 runToken 复查未确认退出的进程树；端口无法复查时省略。 */
+  reconcile?(input: { runToken: string }): Promise<CoordinationIsolationReconcileResult>;
 }
 
 /** 资源准入申请输入：pool 为资源池名（默认 heavy），ownerToken 为执行器实例标识。 */
@@ -675,7 +724,8 @@ export interface CoordinationResourceLeaseRef {
 
 /** 资源准入端口：coord_resources 槽位的唯一写入边界；默认本地实现，可注入外部 lane 管理器。 */
 export interface CoordinationResourceAdmissionPort {
-  probe(): Promise<CoordinationResourceProbeResult>;
+  /** 传入 groupId 时按该组策略容量返回；不传时返回默认池容量（仅作默认展示）。 */
+  probe(input?: { groupId?: string }): Promise<CoordinationResourceProbeResult>;
   acquire(input: CoordinationResourceAcquireInput): Promise<CoordinationResourceAcquireResult>;
   /** 按 slot + fencingToken 条件释放槽位；fencing 不匹配时静默不生效。 */
   release(input: CoordinationResourceLeaseRef): Promise<void>;

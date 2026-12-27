@@ -6,6 +6,8 @@ import {
   type CoordBridgeInboxDrainOutput,
   type CoordBridgeInboxRestoreOutput,
   type CoordBridgeResolveOutput,
+  type CoordBridgeRunLeaderCommandInput,
+  type CoordBridgeRunLeaderCommandOutput,
   type CoordinationBridgeClient,
   type CoordinationClientPort,
   type CoordinationControlMethods,
@@ -79,6 +81,8 @@ export function createAppCoordinationBridge(
     // C 阶段 fail-closed：成员执行边界初始即只读，只有成功解析明确返回 isolated 才放开；
     // 首次 resolve 失败、旧 Host 缺字段或非成员都保持在只读，协调委派轮不会因未定义而放行。
     memberExecution: "read_only",
+    // D 阶段握手：旧 Host 缺字段按 false，拒绝/隐藏组长 Bash。
+    leaderCommandViaHost: false,
     updatedAt: 0,
   };
   const leaderMemory: LeaderMemory = { kind: "unknown", allowedRealRoots: [] };
@@ -101,6 +105,14 @@ export function createAppCoordinationBridge(
    */
   function failClosedMemberExecution(): void {
     stateCache.memberExecution = "read_only";
+    // H5：resolve 失联/过期时执行能力同步回落不可用，下一次成功解析再恢复；只读根仍按缓存保留。
+    stateCache.executionAvailable = false;
+    stateCache.leaderCommandViaHost = false;
+    stateCache.leaderWorkspacePath = undefined;
+    stateCache.leaderWorkspaceRealPath = undefined;
+    stateCache.checkConfigReady = false;
+    stateCache.workOrderAvailable = false;
+    leaderMemory.leaderWorkspaceRealPath = undefined;
   }
 
   function applySuccess(next: CoordBridgeResolveOutput): void {
@@ -139,6 +151,7 @@ export function createAppCoordinationBridge(
       leaderWorkspaceRealPath,
       checkConfigReady: execution?.checkConfigReady === true,
       workOrderAvailable: execution?.workOrderAvailable === true,
+      leaderCommandViaHost: execution?.leaderCommandViaHost === true,
       memberExecution: next.memberExecution === "isolated" ? "isolated" : "read_only",
       updatedAt: Date.now(),
     });
@@ -305,11 +318,33 @@ export function createAppCoordinationBridge(
     getWorkOrder: (trusted, input) => callTool("getWorkOrder", trusted, input),
   };
 
+  /** D 阶段：组长命令经 Host 隔离端口执行；超时按命令超时加 30s 余量，透传中止信号。 */
+  async function runLeaderCommand(
+    input: CoordBridgeRunLeaderCommandInput,
+    runOptions?: { signal?: AbortSignal },
+  ): Promise<CoordBridgeRunLeaderCommandOutput> {
+    const endpoint = coordinationProtocol.bridgeRunLeaderCommand;
+    const params = endpoint.params.parse({
+      callerSessionId: options.sessionId,
+      callId: `bridge:${crypto.randomUUID()}`,
+      input,
+    });
+    const result = endpoint.result.parse(
+      await options.requestClient<unknown>(endpoint.method, params, endpoint.result, {
+        signal: runOptions?.signal,
+        timeoutMs: input.timeoutMs + 30_000,
+      }),
+    );
+    if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
+    return result.result;
+  }
+
   const bridge: CoordinationBridgeClient = {
     resolve,
     drainInbox,
     restoreInbox,
     checkDelegation,
+    runLeaderCommand,
     leaderMemory,
   };
 

@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { mkdir, rm } from "node:fs/promises";
 import os from "node:os";
+import path from "node:path";
 import type {
   CoordinationExecutionIsolationPort,
+  CoordinationIsolationReconcileResult,
   CoordinationIsolationRunResult,
   CoordinationResourceAdmissionPort,
   CoordinationResourceLeaseRef,
@@ -21,6 +24,12 @@ import type {
 } from "#src/session-coordination/repo.js";
 import type { CoordinationWorkOrderEngine } from "#src/session-coordination/work-order-engine.js";
 import { summaryJson, writeWorkOrderStepLog } from "#src/session-coordination/work-order-logs.js";
+import {
+  classifyWorkOrderStepOutcome,
+  effectiveTimeoutMsForStep,
+  parseWorkOrderStepArgv,
+  resultParserForStep,
+} from "#src/session-coordination/work-order-step-settlement.js";
 
 const DEFAULT_LEASE_TTL_MS = 60_000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
@@ -42,6 +51,15 @@ export interface CoordinationWorkOrderRuntimeOptions {
   };
 }
 
+interface PendingUnconfirmedRun {
+  runResult: CoordinationIsolationRunResult;
+  order: CoordinationWorkOrderRow;
+  run: CoordinationWorkOrderRunRow;
+  argv: string[];
+  cwd: string;
+  leaseRef: CoordinationResourceLeaseRef;
+}
+
 interface ActiveExecution {
   workOrderId: string;
   groupId: string;
@@ -51,6 +69,9 @@ interface ActiveExecution {
   leaseRef?: CoordinationResourceLeaseRef;
   heartbeatTimer?: ReturnType<typeof setInterval>;
   promise?: Promise<void>;
+  pendingRun?: PendingUnconfirmedRun;
+  runToken?: string;
+  tempDir?: string;
 }
 
 export interface CoordinationWorkOrderRuntime {
@@ -70,60 +91,6 @@ function raceTickSettle(promise: Promise<void>, ms = TICK_SETTLE_WAIT_MS): Promi
     const timer = setTimeout(finish, ms);
     promise.then(finish, finish);
   });
-}
-
-function parseParams(row: CoordinationWorkOrderRow): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(row.paramsJson) as unknown;
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
-function effectiveTimeoutMsForStep(
-  row: CoordinationWorkOrderRow,
-  stepIndex: number,
-  group: CoordinationGroupRow,
-): number {
-  const policy = resolveCoordinationPolicy(JSON.stringify(group.policy));
-  const params = parseParams(row);
-  if (row.kind === "check") {
-    const steps = Array.isArray(params.steps) ? params.steps : [];
-    const step = steps[stepIndex] as Record<string, unknown> | undefined;
-    const configured =
-      typeof step?.timeoutMs === "number" && Number.isFinite(step.timeoutMs)
-        ? step.timeoutMs
-        : policy.workOrderStepTimeoutMs;
-    return Math.max(1, Math.min(configured, policy.workOrderStepTimeoutMs));
-  }
-  const requested =
-    typeof params.timeoutMs === "number" && Number.isFinite(params.timeoutMs)
-      ? params.timeoutMs
-      : policy.workOrderStepTimeoutMs;
-  return Math.max(1, Math.min(requested, policy.workOrderStepTimeoutMs));
-}
-
-function resultParserForStep(row: CoordinationWorkOrderRow, stepIndex: number): string {
-  if (row.kind !== "check") return "exit_code";
-  const params = parseParams(row);
-  const steps = Array.isArray(params.steps) ? params.steps : [];
-  const step = steps[stepIndex] as Record<string, unknown> | undefined;
-  return typeof step?.resultParser === "string" && step.resultParser.length > 0
-    ? step.resultParser
-    : "exit_code";
-}
-
-function parseArgv(run: CoordinationWorkOrderRunRow): string[] {
-  try {
-    const parsed = JSON.parse(run.argvJson) as unknown;
-    if (Array.isArray(parsed) && parsed.every((item) => typeof item === "string")) {
-      return parsed as string[];
-    }
-  } catch {
-    // 非法 argv_json 交给执行阶段按 spawn_failed 处理。
-  }
-  return [];
 }
 
 /**
@@ -165,10 +132,141 @@ export function createWorkOrderRuntime(
     entry.heartbeatTimer = timer;
   }
 
+  async function cleanupEntryTempDir(entry: ActiveExecution): Promise<void> {
+    if (!entry.tempDir) return;
+    const dir = entry.tempDir;
+    entry.tempDir = undefined;
+    try {
+      await rm(dir, { recursive: true, force: true });
+    } catch (error) {
+      options.logger?.warn?.("统筹：清理工单步骤临时目录失败", error);
+    }
+  }
+
   function cleanupEntry(entry: ActiveExecution): void {
     stopHeartbeat(entry);
     if (active.get(entry.workOrderId) === entry) active.delete(entry.workOrderId);
     options.engine.unregisterExecution(entry.workOrderId);
+    void cleanupEntryTempDir(entry);
+  }
+
+  /**
+   * 释放步骤租约（带 fencing）并按统一口径写日志与步骤/工单终态。
+   * 返回是否应继续推进后续步骤（结算已应用且分类判定还有剩余步骤）。
+   */
+  async function completeStepFromResult(input: {
+    entry: ActiveExecution;
+    order: CoordinationWorkOrderRow;
+    run: CoordinationWorkOrderRunRow;
+    argv: string[];
+    cwd: string;
+    leaseRef: CoordinationResourceLeaseRef;
+    runResult: CoordinationIsolationRunResult;
+    cancelled: boolean;
+    at: number;
+  }): Promise<boolean> {
+    const { entry, order, run, argv, cwd, leaseRef, runResult, cancelled, at } = input;
+    try {
+      await admission()?.release(leaseRef);
+    } catch (error) {
+      options.logger?.warn?.("统筹：释放工单资源租约失败", error);
+    }
+    if (entry.leaseRef === leaseRef) entry.leaseRef = undefined;
+    const parser = resultParserForStep(order, run.stepIndex);
+    const runs = await options.repo.listWorkOrderRuns(order.workOrderId);
+    const hasRemainingSteps = runs.some(
+      (item) => item.stepIndex > run.stepIndex && item.status !== "succeeded",
+    );
+    const outcome = classifyWorkOrderStepOutcome({
+      runResult,
+      parser,
+      cancelled,
+      kind: order.kind,
+      hasRemainingSteps,
+      at,
+    });
+    const log = await writeWorkOrderStepLog({
+      row: order,
+      run,
+      argv,
+      cwd,
+      result: runResult,
+      finalStatus: outcome.status,
+      resultCode: outcome.resultCode,
+      engineLogRoot: options.engine.workOrderLogRoot,
+      logger: options.logger,
+    });
+    const result = await options.repo.completeWorkOrderStep({
+      workOrderId: order.workOrderId,
+      runId: run.runId,
+      status: outcome.status,
+      at,
+      exitCode: runResult.exitCode,
+      resultCode: outcome.resultCode,
+      logPath: log.logPath,
+      logBytes: log.logBytes,
+      summaryJson: summaryJson(outcome.summary),
+      // 结算必须带本步骤租约的 fencing token，租约被回收后的迟到结果由仓储层丢弃。
+      fencingToken: leaseRef.fencingToken,
+      ...(outcome.workOrder ? { workOrder: outcome.workOrder } : {}),
+    });
+    await cleanupEntryTempDir(entry);
+    return result.applied && outcome.continueNext === true;
+  }
+
+  async function reconcileUnconfirmed(
+    group: CoordinationGroupRow,
+    entry: ActiveExecution,
+    at: number,
+  ): Promise<void> {
+    if (!entry.unconfirmed) return;
+    const port = isolation();
+    const pending = entry.pendingRun;
+    const runToken = entry.runToken ?? pending?.runResult.runToken;
+    if (!port?.reconcile || !runToken || !pending) return;
+    let verdict: CoordinationIsolationReconcileResult = "unknown";
+    try {
+      verdict = await port.reconcile({ runToken });
+    } catch (error) {
+      options.logger?.warn?.("统筹：复查隔离执行进程树失败", error);
+      return;
+    }
+    if (verdict !== "exited") return;
+    stopHeartbeat(entry);
+    entry.unconfirmed = false;
+    entry.pendingRun = undefined;
+    entry.runToken = undefined;
+    const cancelled = entry.cancelRequested || pending.runResult.status === "cancelled";
+    let shouldContinue = false;
+    try {
+      shouldContinue = await completeStepFromResult({
+        entry,
+        order: pending.order,
+        run: pending.run,
+        argv: pending.argv,
+        cwd: pending.cwd,
+        leaseRef: pending.leaseRef,
+        runResult: pending.runResult,
+        cancelled,
+        at,
+      });
+    } catch (error) {
+      options.logger?.warn?.("统筹：复查确认退出后结算步骤失败", error);
+      await options.repo.markWorkOrderNeedsReview({
+        workOrderId: entry.workOrderId,
+        at,
+        waitingReason: "orphaned_run",
+        summary: "复查确认进程树退出后结算失败，等待人工核实",
+        lease: pending.leaseRef,
+      });
+      cleanupEntry(entry);
+      return;
+    }
+    if (shouldContinue && !disposed && !entry.cancelRequested) {
+      await raceTickSettle(runEntry(group, entry));
+      return;
+    }
+    cleanupEntry(entry);
   }
 
   /** 全部步骤已成功（崩溃/重启恢复）时补写工单成功终态；不改步骤状态，也不做环境探测。 */
@@ -229,7 +327,42 @@ export function createWorkOrderRuntime(
     entry.cancelRequested = true;
     entry.abort.abort();
     if (!entry.unconfirmed) return;
-    // port 曾返回 processTreeExited=false：不释放租约，转 needs_review 并停止续租等待回收。
+    // 先复查一次进程树：明确已退出则按取消正常收口并释放租约，否则维持原语义等待 TTL。
+    const port = isolation();
+    const pending = entry.pendingRun;
+    const runToken = entry.runToken ?? pending?.runResult.runToken;
+    if (port?.reconcile && runToken && pending) {
+      let verdict: CoordinationIsolationReconcileResult = "unknown";
+      try {
+        verdict = await port.reconcile({ runToken });
+      } catch (error) {
+        options.logger?.warn?.("统筹：取消前复查隔离执行进程树失败", error);
+      }
+      if (verdict === "exited") {
+        stopHeartbeat(entry);
+        entry.unconfirmed = false;
+        entry.pendingRun = undefined;
+        entry.runToken = undefined;
+        try {
+          await completeStepFromResult({
+            entry,
+            order: pending.order,
+            run: pending.run,
+            argv: pending.argv,
+            cwd: pending.cwd,
+            leaseRef: pending.leaseRef,
+            runResult: pending.runResult,
+            cancelled: true,
+            at: now(),
+          });
+        } catch (error) {
+          options.logger?.warn?.("统筹：取消时复查确认退出后结算失败", error);
+        }
+        cleanupEntry(entry);
+        return;
+      }
+    }
+    // port 曾返回 processTreeExited=false 且无法确认退出：不释放租约，转 needs_review 并停止续租等待回收。
     stopHeartbeat(entry);
     await options.repo.markWorkOrderNeedsReview({
       workOrderId: entry.workOrderId,
@@ -449,8 +582,21 @@ export function createWorkOrderRuntime(
       }
       startHeartbeat(entry, leaseRef);
 
-      const argv = parseArgv(currentRun);
+      const argv = parseWorkOrderStepArgv(currentRun);
       const cwd = currentRun.cwd ?? workspace.leaderWorkspacePath;
+      const runTempDir = path.join(
+        tempRoot,
+        "coordination",
+        "work-orders",
+        workOrderId,
+        `${currentRun.stepIndex}-${randomUUID().slice(0, 8)}`,
+      );
+      try {
+        await mkdir(runTempDir, { recursive: true });
+        entry.tempDir = runTempDir;
+      } catch (error) {
+        options.logger?.warn?.("统筹：创建工单步骤临时目录失败", error);
+      }
       let runResult: CoordinationIsolationRunResult;
       try {
         if (argv.length === 0) {
@@ -459,7 +605,7 @@ export function createWorkOrderRuntime(
         runResult = await isolationPort.run({
           argv,
           cwd,
-          allowedRoots: [workspace.leaderWorkspacePath, tempRoot],
+          allowedRoots: [workspace.leaderWorkspacePath, runTempDir],
           denyNetwork: true,
           timeoutMs,
           signal: entry.abort.signal,
@@ -480,194 +626,69 @@ export function createWorkOrderRuntime(
       }
 
       if (runResult.processTreeExited !== true) {
-        // 进程树未确认结束：保持租约与步骤 running，下一次 tick 续心跳等待。
+        // 进程树未确认结束：保持租约与步骤 running，下一次 tick 续心跳并尝试 reconcile 复查。
         entry.unconfirmed = true;
+        entry.pendingRun = { runResult, order: currentRow, run: currentRun, argv, cwd, leaseRef };
+        const runToken = runResult.runToken;
+        if (runToken) {
+          entry.runToken = runToken;
+          try {
+            await options.repo.setWorkOrderRunToken({
+              workOrderId,
+              runId: currentRun.runId,
+              runToken,
+            });
+          } catch (error) {
+            options.logger?.warn?.("统筹：落库工单步骤 runToken 失败", error);
+          }
+        }
         return;
       }
 
-      // 释放租约（带 fencing 条件）后再写步骤终态与日志。
-      try {
-        await admissionPort.release(leaseRef);
-      } catch (error) {
-        options.logger?.warn?.("统筹：释放工单资源租约失败", error);
-      }
-      entry.leaseRef = undefined;
-      const at = now();
-      const parser = resultParserForStep(currentRow, currentRun.stepIndex);
       const cancelled = entry.cancelRequested || runResult.status === "cancelled";
-
-      const finishStep = async (input: {
-        status: string;
-        resultCode: string | null;
-        summary: string;
-        workOrder?: {
-          status: string;
-          waitingReason: string | null;
-          resultJson: string | null;
-          finishedAt: number | null;
-        };
-      }): Promise<boolean> => {
-        const log = await writeWorkOrderStepLog({
-          row: currentRow,
-          run: currentRun,
-          argv,
-          cwd,
-          result: runResult,
-          finalStatus: input.status,
-          resultCode: input.resultCode,
-          engineLogRoot: options.engine.workOrderLogRoot,
-          logger: options.logger,
-        });
-        const result = await options.repo.completeWorkOrderStep({
-          workOrderId,
-          runId: currentRun.runId,
-          status: input.status,
-          at,
-          exitCode: runResult.exitCode,
-          resultCode: input.resultCode,
-          logPath: log.logPath,
-          logBytes: log.logBytes,
-          summaryJson: summaryJson(input.summary),
-          // 结算必须带本步骤租约的 fencing token，租约被回收后的迟到结果由仓储层丢弃。
-          fencingToken: leaseRef.fencingToken,
-          ...(input.workOrder ? { workOrder: input.workOrder } : {}),
-        });
-        return result.applied;
-      };
-
-      if (cancelled) {
-        await finishStep({
-          status: "cancelled",
-          resultCode: "cancelled",
-          summary: "步骤已取消",
-          workOrder: {
-            status: "cancelled",
-            waitingReason: null,
-            resultJson: JSON.stringify({ resultCode: "cancelled" }),
-            finishedAt: at,
-          },
-        });
-        return;
-      }
-      if (runResult.status === "timed_out") {
-        await finishStep({
-          status: "needs_review",
-          resultCode: "timed_out",
-          summary: "步骤超时，不再自动重试",
-          workOrder: {
-            status: "needs_review",
-            waitingReason: "timed_out",
-            resultJson: JSON.stringify({ resultCode: "timed_out" }),
-            finishedAt: at,
-          },
-        });
-        return;
-      }
-      if (runResult.status === "spawn_failed") {
-        await finishStep({
-          status: "failed",
-          resultCode: "spawn_failed",
-          summary: "执行进程启动失败",
-          workOrder: {
-            status: "failed",
-            waitingReason: null,
-            resultJson: JSON.stringify({ resultCode: "spawn_failed" }),
-            finishedAt: at,
-          },
-        });
-        return;
-      }
-      if (parser !== "exit_code") {
-        await finishStep({
-          status: "needs_review",
-          resultCode: "parser_unsupported",
-          summary: `结果解析器未实现：${parser}`,
-          workOrder: {
-            status: "needs_review",
-            waitingReason: "parser_unsupported",
-            resultJson: JSON.stringify({ resultCode: "parser_unsupported" }),
-            finishedAt: at,
-          },
-        });
-        return;
-      }
-
-      if (runResult.exitCode === 0) {
-        const remaining = runs.filter(
-          (run) => run.stepIndex > currentRun.stepIndex && run.status !== "succeeded",
-        );
-        if (remaining.length === 0) {
-          await finishStep({
-            status: "succeeded",
-            resultCode: null,
-            summary: "退出码 0",
-            workOrder: {
-              status: "succeeded",
-              waitingReason: null,
-              resultJson: JSON.stringify({
-                evidenceKind: currentRow.kind === "check" ? "check_passed" : "diagnostic",
-              }),
-              finishedAt: at,
-            },
-          });
-          return;
-        }
-        const applied = await finishStep({
-          status: "succeeded",
-          resultCode: null,
-          summary: "退出码 0",
-        });
-        // 结算已被租约回收/终态/fencing 失配丢弃时不得继续推进下一步，否则会用旧执行器结果驱动新状态。
-        if (!applied) return;
-        continue;
-      }
-
-      if (runResult.exitCode === 78) {
-        const rejectedExplicitly =
-          runResult.stdout.includes("resource_rejected") ||
-          runResult.stderr.includes("resource_rejected");
-        if (rejectedExplicitly) {
-          await finishStep({
-            status: "waiting_resource",
-            resultCode: "resource_rejected",
-            summary: "退出码 78：明确资源拒绝，等待下一次 tick 重新准入",
-            workOrder: {
-              status: "waiting_resource",
-              waitingReason: "resource_rejected",
-              resultJson: JSON.stringify({ resultCode: "resource_rejected" }),
-              finishedAt: null,
-            },
-          });
-          return;
-        }
-        await finishStep({
-          status: "needs_review",
-          resultCode: "exit_78_unknown",
-          summary: "退出码 78 但无明确拒绝原因，不重试",
-          workOrder: {
-            status: "needs_review",
-            waitingReason: "exit_78_unknown",
-            resultJson: JSON.stringify({ resultCode: "exit_78_unknown" }),
-            finishedAt: at,
-          },
-        });
-        return;
-      }
-
-      const workOrderResultCode = currentRow.kind === "check" ? "check_failed" : "exit_nonzero";
-      await finishStep({
-        status: "failed",
-        resultCode: "exit_nonzero",
-        summary: `退出码 ${runResult.exitCode === null ? "null" : String(runResult.exitCode)}`,
-        workOrder: {
-          status: "failed",
-          waitingReason: null,
-          resultJson: JSON.stringify({ resultCode: workOrderResultCode }),
-          finishedAt: at,
-        },
+      const shouldContinue = await completeStepFromResult({
+        entry,
+        order: currentRow,
+        run: currentRun,
+        argv,
+        cwd,
+        leaseRef,
+        runResult,
+        cancelled,
+        at: now(),
       });
+      // 结算已被租约回收/终态/fencing 失配丢弃或步骤已收口时不继续推进。
+      if (shouldContinue) continue;
       return;
     }
+  }
+
+  function runEntry(group: CoordinationGroupRow, entry: ActiveExecution): Promise<void> {
+    const promise = executeWorkOrder(group, entry.workOrderId, entry)
+      .catch((error) => {
+        options.logger?.warn?.("统筹：工单执行异常", {
+          workOrderId: entry.workOrderId,
+          error,
+        });
+        return options.repo
+          .markWorkOrderNeedsReview({
+            workOrderId: entry.workOrderId,
+            at: now(),
+            waitingReason: "orphaned_run",
+            summary: "工单执行异常中断，等待人工核实",
+            ...(entry.leaseRef ? { lease: entry.leaseRef } : {}),
+          })
+          .then(() => undefined);
+      })
+      .finally(() => {
+        if (entry.unconfirmed) {
+          // 保持 active 以便后续 tick 续心跳并响应取消。
+          return;
+        }
+        cleanupEntry(entry);
+      });
+    entry.promise = promise;
+    return promise;
   }
 
   function startWorkOrder(
@@ -687,29 +708,7 @@ export function createWorkOrderRuntime(
         options.logger?.warn?.("统筹：取消工单执行失败", error);
       });
     });
-    entry.promise = executeWorkOrder(group, row.workOrderId, entry)
-      .catch((error) => {
-        options.logger?.warn?.("统筹：工单执行异常", {
-          workOrderId: row.workOrderId,
-          error,
-        });
-        return options.repo
-          .markWorkOrderNeedsReview({
-            workOrderId: row.workOrderId,
-            at: now(),
-            waitingReason: "orphaned_run",
-            summary: "工单执行异常中断，等待人工核实",
-            ...(entry.leaseRef ? { lease: entry.leaseRef } : {}),
-          })
-          .then(() => undefined);
-      })
-      .finally(() => {
-        if (entry.unconfirmed) {
-          // 保持 active 以便后续 tick 续心跳并响应取消。
-          return;
-        }
-        cleanupEntry(entry);
-      });
+    void runEntry(group, entry);
     return entry;
   }
 
@@ -724,6 +723,13 @@ export function createWorkOrderRuntime(
       const admissionPort = admission();
       const isolationPort = isolation();
       if (!admissionPort || !isolationPort) return;
+
+      // 先复查未确认条目：明确退出即结算并释放租约（取消请求按 cancelled 收口），再做心跳与租约回收。
+      for (const entry of Array.from(active.values())) {
+        if (entry.groupId !== current.groupId) continue;
+        if (!entry.unconfirmed) continue;
+        await reconcileUnconfirmed(current, entry, at);
+      }
 
       // 续心跳：覆盖仍在执行或等待进程树确认的租约。
       for (const entry of active.values()) {
@@ -781,6 +787,7 @@ export function createWorkOrderRuntime(
         stopHeartbeat(entry);
         entry.abort.abort();
         options.engine.unregisterExecution(entry.workOrderId);
+        void cleanupEntryTempDir(entry);
       }
       active.clear();
     },

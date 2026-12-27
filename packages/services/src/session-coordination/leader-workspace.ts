@@ -103,6 +103,10 @@ export interface CoordinationLeaderWorkspaceManagerOptions {
 export interface CoordinationLeaderWorkspaceManager {
   getLeaderWorkspace(groupId: string): Promise<CoordinationLeaderWorkspaceRow | null>;
   ensureLeaderWorkspace(group: CoordinationGroupRow): Promise<CoordinationLeaderWorkspaceRow>;
+  refreshLeaderWorkspace(
+    group: CoordinationGroupRow,
+    options?: { expectedBaseCommit?: string },
+  ): Promise<{ workspace: CoordinationLeaderWorkspaceRow; previousBaseCommit: string | null }>;
 }
 
 /** 每桌独立 git clone 副本的唯一创建者；同一 group 并发请求共享同一次克隆。 */
@@ -110,46 +114,59 @@ export function createLeaderWorkspaceManager(
   options: CoordinationLeaderWorkspaceManagerOptions,
 ): CoordinationLeaderWorkspaceManager {
   const now = options.now ?? (() => Date.now());
-  const inFlight = new Map<string, Promise<CoordinationLeaderWorkspaceRow>>();
+  const inFlight = new Map<string, Promise<unknown>>();
 
-  async function ensureInternal(
+  function runShared<T>(groupId: string, work: () => Promise<T>): Promise<T> {
+    const existingFlight = inFlight.get(groupId);
+    if (existingFlight) return existingFlight as Promise<T>;
+    const flight = work().finally(() => {
+      if (inFlight.get(groupId) === flight) inFlight.delete(groupId);
+    });
+    inFlight.set(groupId, flight);
+    return flight;
+  }
+
+  async function resolveSourceRepo(
     group: CoordinationGroupRow,
-  ): Promise<CoordinationLeaderWorkspaceRow> {
-    const root = options.leaderWorkspaceRoot?.trim();
-    if (!root) {
-      throw new CoordinationError("unavailable", "当前环境未开启隔离执行，只能协调");
-    }
-    const { groupDir, workspacePath } = leaderWorkspacePathFor(root, group.groupId);
-    const existing = await options.repo.getLeaderWorkspace(group.groupId);
-    const directoryExists = await pathExists(workspacePath);
-    if (
-      existing &&
-      existing.status === "ready" &&
-      existing.leaderWorkspacePath === workspacePath &&
-      directoryExists
-    ) {
-      return existing;
-    }
-    if (existing && !directoryExists) {
-      await options.repo.setLeaderWorkspaceStatus(group.groupId, "missing", now());
-    }
-
-    let repoRoot: string;
-    let baseCommit: string;
+    expectedBaseCommit?: string,
+  ): Promise<{ repoRoot: string; baseCommit: string }> {
     try {
       const inside = (
         await runGit(["-C", group.workspacePath, "rev-parse", "--is-inside-work-tree"])
       ).trim();
       if (inside !== "true") throw new Error("not a git work tree");
-      repoRoot = (await runGit(["-C", group.workspacePath, "rev-parse", "--show-toplevel"])).trim();
-      baseCommit = (await runGit(["-C", group.workspacePath, "rev-parse", "HEAD"])).trim();
+      const repoRoot = (
+        await runGit(["-C", group.workspacePath, "rev-parse", "--show-toplevel"])
+      ).trim();
+      const baseCommit = expectedBaseCommit
+        ? (
+            await runGit([
+              "-C",
+              group.workspacePath,
+              "rev-parse",
+              "--verify",
+              `${expectedBaseCommit}^{commit}`,
+            ])
+          ).trim()
+        : (await runGit(["-C", group.workspacePath, "rev-parse", "HEAD"])).trim();
+      return { repoRoot, baseCommit };
     } catch {
       throw new CoordinationError(
         "unavailable",
         "项目工作区不是可读取的 Git 仓库，不能创建受管副本",
       );
     }
+  }
 
+  async function cloneAtCommit(input: {
+    group: CoordinationGroupRow;
+    groupDir: string;
+    workspacePath: string;
+    repoRoot: string;
+    baseCommit: string;
+    failureMessage: string;
+  }): Promise<CoordinationLeaderWorkspaceRow> {
+    const { group, groupDir, workspacePath, repoRoot, baseCommit } = input;
     try {
       await mkdir(groupDir, { recursive: true });
       // 半成品目录先清理，保证失败后不留下可被误用的副本。
@@ -202,22 +219,87 @@ export function createLeaderWorkspaceManager(
       } catch {
         // 清理残留失败不覆盖原始错误。
       }
-      throw new CoordinationError("unavailable", "创建受管副本失败，请检查项目仓库状态后重试");
+      throw new CoordinationError("unavailable", input.failureMessage);
     }
+  }
+
+  async function ensureInternal(
+    group: CoordinationGroupRow,
+  ): Promise<CoordinationLeaderWorkspaceRow> {
+    const root = options.leaderWorkspaceRoot?.trim();
+    if (!root) {
+      throw new CoordinationError("unavailable", "当前环境未开启隔离执行，只能协调");
+    }
+    const { groupDir, workspacePath } = leaderWorkspacePathFor(root, group.groupId);
+    const existing = await options.repo.getLeaderWorkspace(group.groupId);
+    const directoryExists = await pathExists(workspacePath);
+    if (
+      existing &&
+      existing.status === "ready" &&
+      existing.leaderWorkspacePath === workspacePath &&
+      directoryExists
+    ) {
+      return existing;
+    }
+    if (existing && !directoryExists) {
+      await options.repo.setLeaderWorkspaceStatus(group.groupId, "missing", now());
+    }
+    const { repoRoot, baseCommit } = await resolveSourceRepo(group);
+    return cloneAtCommit({
+      group,
+      groupDir,
+      workspacePath,
+      repoRoot,
+      baseCommit,
+      failureMessage: "创建受管副本失败，请检查项目仓库状态后重试",
+    });
+  }
+
+  async function refreshInternal(
+    group: CoordinationGroupRow,
+    refreshOptions?: { expectedBaseCommit?: string },
+  ): Promise<{ workspace: CoordinationLeaderWorkspaceRow; previousBaseCommit: string | null }> {
+    const root = options.leaderWorkspaceRoot?.trim();
+    if (!root) {
+      throw new CoordinationError("unavailable", "当前环境未开启隔离执行，只能协调");
+    }
+    const { groupDir, workspacePath } = leaderWorkspacePathFor(root, group.groupId);
+    const { repoRoot, baseCommit } = await resolveSourceRepo(
+      group,
+      refreshOptions?.expectedBaseCommit,
+    );
+    const existing = await options.repo.getLeaderWorkspace(group.groupId);
+    const previousBaseCommit = existing?.baseCommit ?? null;
+    if (
+      existing &&
+      existing.status === "ready" &&
+      existing.leaderWorkspacePath === workspacePath &&
+      existing.baseCommit === baseCommit &&
+      (await pathExists(workspacePath))
+    ) {
+      return { workspace: existing, previousBaseCommit };
+    }
+    // 失败时 upsert 不会执行，旧记录保持原样；半成品目录由 cloneAtCommit 清理。
+    const workspace = await cloneAtCommit({
+      group,
+      groupDir,
+      workspacePath,
+      repoRoot,
+      baseCommit,
+      failureMessage: "刷新受管副本失败，请检查项目仓库状态后重试",
+    });
+    return { workspace, previousBaseCommit };
   }
 
   return {
     getLeaderWorkspace(groupId) {
       return options.repo.getLeaderWorkspace(groupId);
     },
-    async ensureLeaderWorkspace(group) {
-      const existingFlight = inFlight.get(group.groupId);
-      if (existingFlight) return existingFlight;
-      const flight = ensureInternal(group).finally(() => {
-        if (inFlight.get(group.groupId) === flight) inFlight.delete(group.groupId);
-      });
-      inFlight.set(group.groupId, flight);
-      return flight;
+    ensureLeaderWorkspace(group) {
+      return runShared(group.groupId, () => ensureInternal(group));
+    },
+    refreshLeaderWorkspace(group, refreshOptions) {
+      return runShared(group.groupId, () => refreshInternal(group, refreshOptions));
     },
   };
 }

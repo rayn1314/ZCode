@@ -146,6 +146,7 @@ function leaderExecutionPolicy(coordination: CoordinationClientPort): LeaderTool
     ...(coordination.stateCache.leaderWorkspaceRealPath
       ? { leaderWorkspaceRealPath: coordination.stateCache.leaderWorkspaceRealPath }
       : {}),
+    leaderCommandViaHost: coordination.stateCache.leaderCommandViaHost === true,
   };
 }
 

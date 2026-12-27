@@ -33,6 +33,8 @@ import {
   coordGetWorkOrderResultSchema,
   coordBridgeDelegationCheckInputSchema,
   coordBridgeDelegationCheckResultSchema,
+  coordBridgeRunLeaderCommandInputSchema,
+  coordBridgeRunLeaderCommandResultSchema,
   method,
 } from "./schemas.js";
 import type {
@@ -41,6 +43,8 @@ import type {
   CoordBridgeInboxRestoreOutput,
   CoordBridgeDelegationCheckInput,
   CoordBridgeDelegationCheckOutput,
+  CoordBridgeRunLeaderCommandInput,
+  CoordBridgeRunLeaderCommandOutput,
 } from "./schemas.js";
 import type { CoordinationControlMethods, CoordinationTrustedContext } from "./control-methods.js";
 
@@ -51,7 +55,7 @@ export type {
   CoordinationTrustedContext,
 } from "./control-methods.js";
 
-/** 封闭的 17 个 entry：C 阶段 = 13 个模型工具 action + 4 个内部桥 action。 */
+/** 封闭的 18 个 entry：D 阶段 = 13 个模型工具 action + 5 个内部桥 action。 */
 export const coordinationProtocol = {
   getOverview: method("getOverview", coordGetOverviewInputSchema, coordGetOverviewResultSchema),
   readInbox: method("readInbox", coordReadInboxInputSchema, coordReadInboxResultSchema),
@@ -94,16 +98,29 @@ export const coordinationProtocol = {
     coordBridgeDelegationCheckInputSchema,
     coordBridgeDelegationCheckResultSchema,
   ),
+  bridgeRunLeaderCommand: method(
+    "bridgeRunLeaderCommand",
+    coordBridgeRunLeaderCommandInputSchema,
+    coordBridgeRunLeaderCommandResultSchema,
+  ),
 } as const;
 
 export type CoordinationAction = keyof typeof coordinationProtocol;
 export type CoordinationToolAction = Exclude<
   CoordinationAction,
-  "bridgeResolve" | "bridgeInboxDrain" | "bridgeInboxRestore" | "bridgeDelegationCheck"
+  | "bridgeResolve"
+  | "bridgeInboxDrain"
+  | "bridgeInboxRestore"
+  | "bridgeDelegationCheck"
+  | "bridgeRunLeaderCommand"
 >;
 export type CoordinationBridgeAction = Extract<
   CoordinationAction,
-  "bridgeResolve" | "bridgeInboxDrain" | "bridgeInboxRestore" | "bridgeDelegationCheck"
+  | "bridgeResolve"
+  | "bridgeInboxDrain"
+  | "bridgeInboxRestore"
+  | "bridgeDelegationCheck"
+  | "bridgeRunLeaderCommand"
 >;
 
 export type CoordinationRpcParams<A extends CoordinationAction> = z.infer<
@@ -146,6 +163,8 @@ export interface LeaderStateCache {
   workOrderAvailable?: boolean;
   /** C 阶段：成员委派轮写入边界（隔离不可用为 read_only；非成员不下发）。 */
   memberExecution?: "read_only" | "isolated";
+  /** D 阶段握手：Host 支持组长命令经隔离端口执行；旧 Host 缺省按 false（拒绝/隐藏组长 Bash）。 */
+  leaderCommandViaHost?: boolean;
   updatedAt: number;
 }
 
@@ -156,6 +175,10 @@ export interface CoordinationBridgeClient {
   checkDelegation(
     input: CoordBridgeDelegationCheckInput,
   ): Promise<CoordBridgeDelegationCheckOutput>;
+  runLeaderCommand(
+    input: CoordBridgeRunLeaderCommandInput,
+    options?: { signal?: AbortSignal },
+  ): Promise<CoordBridgeRunLeaderCommandOutput>;
   readonly leaderMemory: LeaderMemory;
 }
 

@@ -1,4 +1,5 @@
 import { spawn, execFile, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { access } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -335,6 +336,13 @@ export function createPlatformIsolationPort(
   const platform = options.platform ?? process.platform;
   const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const now = options.now ?? (() => Date.now());
+  const isGroupAlive = options.isGroupAlive ?? isPosixProcessGroupAlive;
+  const resolveOwnership =
+    options.processTreeDeps?.resolveGroupOwnership ??
+    ((pgid: number, exitedAtMs: number) =>
+      resolveProcessGroupOwnership(pgid, exitedAtMs, platform, options.logger));
+  // processTreeExited=false 的执行登记，供 reconcile 事后复查进程组；确认结束或判定复用后移除。
+  const unexitedRuns = new Map<string, { pgid: number; exitedAtMs?: number }>();
 
   return {
     async probe() {
@@ -343,8 +351,26 @@ export function createPlatformIsolationPort(
       return { available: false, reason: "no_platform_isolation" };
     },
 
+    async reconcile(input) {
+      const entry = unexitedRuns.get(input.runToken);
+      if (!entry) return "unknown";
+      if (platform === "win32" || !isGroupAlive(entry.pgid)) {
+        unexitedRuns.delete(input.runToken);
+        return "exited";
+      }
+      if (entry.exitedAtMs === undefined) return "unknown";
+      const ownership = resolveOwnership(entry.pgid, entry.exitedAtMs);
+      if (ownership === "owned") return "still_running";
+      if (ownership === "reused") {
+        unexitedRuns.delete(input.runToken);
+        return "exited";
+      }
+      return "unknown";
+    },
+
     async run(input) {
       const startedAt = now();
+      const runToken = randomUUID();
       const kind = platformKind(platform);
       if (!kind) {
         return {
@@ -356,6 +382,7 @@ export function createPlatformIsolationPort(
           processTreeExited: true,
           startedAt,
           finishedAt: now(),
+          runToken,
         };
       }
       if (input.signal?.aborted) {
@@ -368,6 +395,7 @@ export function createPlatformIsolationPort(
           processTreeExited: true,
           startedAt,
           finishedAt: now(),
+          runToken,
         };
       }
 
@@ -397,6 +425,7 @@ export function createPlatformIsolationPort(
           processTreeExited: true,
           startedAt,
           finishedAt: now(),
+          runToken,
         };
       }
 
@@ -497,6 +526,9 @@ export function createPlatformIsolationPort(
             );
           }
         }
+        if (!processTreeExited && child.pid && platform !== "win32") {
+          unexitedRuns.set(runToken, { pgid: child.pid, exitedAtMs: exitObservedAtMs });
+        }
         return {
           status: first === "timeout" ? "timed_out" : "cancelled",
           exitCode: child.exitCode ?? null,
@@ -506,6 +538,7 @@ export function createPlatformIsolationPort(
           processTreeExited,
           startedAt,
           finishedAt: now(),
+          runToken,
         };
       }
 
@@ -519,20 +552,25 @@ export function createPlatformIsolationPort(
           processTreeExited: true,
           startedAt,
           finishedAt: now(),
+          runToken,
         };
       }
 
       // 正常退出也要探测进程组是否仍有残留：sandbox-exec 等无 PID namespace 的场景
       // 根进程退出不代表整棵进程树结束，仍存活则先校验归属再终止并复查决定 processTreeExited。
+      const exitedAtMs = exitObservedAtMs ?? now();
       const processTreeExited = await finalizeExitedProcessTree(
         {
           platform,
           child,
-          exitedAtMs: exitObservedAtMs ?? now(),
+          exitedAtMs,
           ...(options.logger ? { logger: options.logger } : {}),
         },
         options.processTreeDeps,
       );
+      if (!processTreeExited && child.pid && platform !== "win32") {
+        unexitedRuns.set(runToken, { pgid: child.pid, exitedAtMs });
+      }
       return {
         status: "exited",
         exitCode: first.code,
@@ -542,6 +580,7 @@ export function createPlatformIsolationPort(
         processTreeExited,
         startedAt,
         finishedAt: now(),
+        runToken,
       };
     },
   };

@@ -1,4 +1,5 @@
 import { SEARCH_PLUGINS_TOOL_NAME, SUGGEST_PLUGIN_INSTALL_TOOL_NAME } from "@zcode/contracts";
+import { isAllowedInReadOnlyCoordinationDelegation } from "../../tool/coordination/member-boundary.js";
 import {
   COORD_ADVISORY_FORBIDDEN_TOOL_NAMES,
   COORD_LEADER_EXECUTION_TOOL_NAMES,
@@ -18,7 +19,24 @@ export function getTurnTools(runtime: AgentRuntimeInternal, state: RegularTurnLo
   const disallowed = buildTurnDisallowedTools(runtime, state);
   if (state.automationCreateLimitReached) return [];
   const tools = runtime.getTools(state.model);
-  return disallowed ? tools.filter((tool) => !disallowed.has(tool.name)) : tools;
+  const coordinationState = runtime.coordinationLeaderStateCache;
+  // H1：成员只读委派轮与 call-runner 用同一判定源（explicit capability + fail-closed），
+  // 只保留 Coord* 与显式声明只读委派能力的工具，避免模型看到必然被拒的按钮。
+  const memberReadOnlyTurn =
+    state.coordinationDelegationTurn === true &&
+    coordinationState?.isLeader !== true &&
+    coordinationState?.memberExecution !== "isolated";
+  return tools.filter((tool) => {
+    if (disallowed?.has(tool.name)) return false;
+    if (
+      memberReadOnlyTurn &&
+      !COORD_TOOL_NAMES.has(tool.name) &&
+      !isAllowedInReadOnlyCoordinationDelegation(runtime.getToolRegistry().getMetadata(tool.name))
+    ) {
+      return false;
+    }
+    return true;
+  });
 }
 
 function buildTurnDisallowedTools(
@@ -46,6 +64,9 @@ function buildTurnDisallowedTools(
       for (const toolName of COORD_LEADER_EXECUTION_TOOL_NAMES) {
         tools.add(toolName);
       }
+    } else if (runtime.coordinationLeaderStateCache.leaderCommandViaHost !== true) {
+      // D 阶段握手：旧 Host 不支持组长命令经隔离端口执行时只隐藏 Bash，Write/Edit/ApplyPatch 仍受副本护栏约束。
+      tools.add("Bash");
     }
   }
   // 同一 runtime 上可交替收到新端与旧端输入；端口存在只表示可执行，不代表本轮可以曝光卡片。

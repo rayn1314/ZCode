@@ -107,6 +107,17 @@ function createMutableBridge(input: {
       async checkDelegation() {
         return { allowed: true };
       },
+      async runLeaderCommand() {
+        return {
+          status: "exited" as const,
+          exitCode: 0,
+          stdout: "ok",
+          stderr: "",
+          processTreeExited: true,
+          startedAt: 1,
+          finishedAt: 2,
+        };
+      },
     },
   };
   return { leaderMemory, port, resolveCalls, stateCache };
@@ -857,7 +868,11 @@ test("C1 组长执行边界：执行可用时允许受管副本内 Bash/写工�
     );
 
     const roots = [realWorkspace];
-    const execution = { available: true, leaderWorkspaceRealPath: copyRoot };
+    const execution = {
+      available: true,
+      leaderWorkspaceRealPath: copyRoot,
+      leaderCommandViaHost: true,
+    };
 
     assert.equal(
       evaluateLeaderToolPolicy(
@@ -1059,12 +1074,50 @@ test("C1 组长执行边界：执行可用时允许受管副本内 Bash/写工�
       ).decision,
       "deny",
     );
+    // D 阶段握手：旧 Host 未声明 leaderCommandViaHost 时只拒 Bash，写工具仍按副本规则放行。
+    const legacyHost = { available: true, leaderWorkspaceRealPath: copyRoot };
+    const legacyBash = evaluateLeaderToolPolicy(
+      "Bash",
+      { command: "pnpm typecheck" },
+      roots,
+      realWorkspace,
+      false,
+      legacyHost,
+    );
+    assert.equal(legacyBash.decision, "deny");
+    assert.match(
+      legacyBash.decision === "deny" ? legacyBash.reason : "",
+      /当前 Host 不支持经隔离端口执行组长命令/,
+    );
+    assert.equal(
+      evaluateLeaderToolPolicy(
+        "Write",
+        { file_path: "src/new-file.ts" },
+        roots,
+        realWorkspace,
+        false,
+        legacyHost,
+      ).decision,
+      "allow",
+    );
+    // 受管副本内 Bash 只允许前台、不能关闭沙箱。
+    for (const forbiddenInput of [
+      { command: "pnpm typecheck", run_in_background: true },
+      { command: "pnpm typecheck", dangerouslyDisableSandbox: true },
+    ]) {
+      assert.equal(
+        evaluateLeaderToolPolicy("Bash", forbiddenInput, roots, realWorkspace, false, execution)
+          .decision,
+        "deny",
+        JSON.stringify(forbiddenInput),
+      );
+    }
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
 });
 
-test("C2 PreToolUse 护栏接入 stateCache 执行能力：可用时放行，失联沿用缓存，复位后回退拒绝", async () => {
+test("C2 PreToolUse 护栏接入 stateCache 执行能力：可用时放行，握手缺失拒 Bash，能力回落拒绝", async () => {
   const base = mkdtempSync(join(tmpdir(), "zcode-coord-exec-hook-"));
   try {
     const workspace = join(base, "workspace");
@@ -1080,6 +1133,7 @@ test("C2 PreToolUse 护栏接入 stateCache 执行能力：可用时放行，失
 
     const bridge = createMutableBridge({ kind: "leader", allowedRealRoots: [realWorkspace] });
     bridge.stateCache.executionAvailable = true;
+    bridge.stateCache.leaderCommandViaHost = true;
     bridge.stateCache.leaderWorkspaceRealPath = copyRoot;
     const runner = guardRunner(bridge.port);
 
@@ -1117,18 +1171,24 @@ test("C2 PreToolUse 护栏接入 stateCache 执行能力：可用时放行，失
       undefined,
     );
 
-    // Host 失联：已知 leader 继续按状态缓存里的执行能力与副本根判定。
-    bridge.port.bridge.resolve = async () => {
-      throw new Error("host unreachable");
-    };
+    // 旧 Host 未握手：Bash 拒，写工具仍按受管副本规则放行。
+    bridge.stateCache.leaderCommandViaHost = false;
     assert.equal(
       (await runner.run(preToolInput("Bash", { command: "pnpm typecheck" }, realWorkspace)))
         .permissionBehavior,
+      "deny",
+    );
+    assert.equal(
+      (await runner.run(preToolInput("Write", { file_path: "src/new.ts" }, realWorkspace)))
+        .permissionBehavior,
       undefined,
     );
+    bridge.stateCache.leaderCommandViaHost = true;
 
-    // 复位为不可用后立即回退拒绝。
+    // H5：resolve 失败时 bootstrap 桥会把执行能力整体回落不可用（见 bootstrap 桥测试），
+    // 护栏在 stateCache 回落态下立即拒绝命令与写工具。
     bridge.stateCache.executionAvailable = false;
+    bridge.stateCache.leaderCommandViaHost = false;
     assert.equal(
       (await runner.run(preToolInput("Bash", { command: "pnpm typecheck" }, realWorkspace)))
         .permissionBehavior,
@@ -1183,11 +1243,20 @@ test("C3 工具可见性：组长执行不可用时隐藏执行/写工具，可�
   assert.equal(unavailable.includes("CoordGetWorkOrder"), true);
 
   const available = getTurnTools(
-    runtimeWith({ ...baseCache, executionAvailable: true }),
+    runtimeWith({ ...baseCache, executionAvailable: true, leaderCommandViaHost: true }),
     turnState,
   ).map((tool) => tool.name);
   for (const name of ["Bash", "Write", "Edit", "ApplyPatch"]) {
     assert.equal(available.includes(name), true, `${name} 执行可用应可见`);
+  }
+  // D 阶段握手：旧 Host 未声明 leaderCommandViaHost 时只隐藏 Bash，写工具继续可见。
+  const legacyHost = getTurnTools(
+    runtimeWith({ ...baseCache, executionAvailable: true }),
+    turnState,
+  ).map((tool) => tool.name);
+  assert.equal(legacyHost.includes("Bash"), false);
+  for (const name of ["Write", "Edit", "ApplyPatch", "Read"]) {
+    assert.equal(legacyHost.includes(name), true, `${name} 旧 Host 仍应可见`);
   }
 
   const nonLeader = getTurnTools(runtimeWith({ ...baseCache, isLeader: false }), turnState).map(
@@ -1248,6 +1317,7 @@ test("C4 权限模式与组长执行边界叠加：plan 仍拒写/命令，guard
 
     const leaderPort = createMutableBridge({ kind: "leader", allowedRealRoots: [root] }).port;
     leaderPort.stateCache.executionAvailable = true;
+    leaderPort.stateCache.leaderCommandViaHost = true;
     leaderPort.stateCache.leaderWorkspaceRealPath = root;
 
     for (const mode of ["plan", "build", "edit", "guarded", "yolo"] as const) {
@@ -1503,6 +1573,7 @@ test("C5c 组长协调来源轮不被成员只读边界误伤：执行可用时 
     // 成员只读边界必须排除组长身份（isLeader !== true），组长仍由组长护栏与受管副本约束。
     const leaderBridge = createMutableBridge({ kind: "leader", allowedRealRoots: [root] });
     leaderBridge.stateCache.executionAvailable = true;
+    leaderBridge.stateCache.leaderCommandViaHost = true;
     leaderBridge.stateCache.leaderWorkspaceRealPath = root;
     leaderBridge.stateCache.memberExecution = "read_only";
     const leaderExecutor = createExecutorFor(leaderBridge.port);
@@ -1591,10 +1662,7 @@ test("C5b 成员只读边界按能力拒绝真实 registry 的 Agent/Task/SendMe
     assert.equal(taskOutputToolEntry.metadata.coordinationCapabilities?.readOnlyDelegation, false);
     assert.equal(mcpEntry.metadata.readOnly, true);
     assert.equal(mcpEntry.metadata.needsApproval, true);
-    assert.equal(
-      agentToolEntry.metadata.coordinationCapabilities?.spawnsExecutionSession,
-      true,
-    );
+    assert.equal(agentToolEntry.metadata.coordinationCapabilities?.spawnsExecutionSession, true);
     assert.equal(
       sendMessageToolEntry.metadata.coordinationCapabilities?.spawnsExecutionSession,
       true,

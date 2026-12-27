@@ -6,6 +6,8 @@ import type {
   CoordBridgeInboxDrainOutput,
   CoordBridgeInboxRestoreOutput,
   CoordBridgeResolveOutput,
+  CoordBridgeRunLeaderCommandInput,
+  CoordBridgeRunLeaderCommandOutput,
   CoordCreateMemberInput,
   CoordCreateMemberOutput,
   CoordDelegateInput,
@@ -47,6 +49,7 @@ import type {
   CoordinationRepo,
 } from "#src/session-coordination/repo.js";
 import { inboxRowToCard } from "#src/session-coordination/delivery.js";
+import type { CoordinationLeaderCommandRunner } from "#src/session-coordination/leader-command.js";
 import type { CoordinationWorkOrderEngine } from "#src/session-coordination/work-order-engine.js";
 import { createWorkOrderToolHandlers } from "#src/session-coordination/work-order-tools.js";
 
@@ -455,6 +458,11 @@ export interface CoordinationBridgeHandlers {
     callerSessionId: string,
     input: CoordBridgeDelegationCheckInput,
   ): Promise<CoordBridgeDelegationCheckOutput>;
+  runLeaderCommand(
+    callerSessionId: string,
+    input: CoordBridgeRunLeaderCommandInput,
+    options: { callId: string; signal?: AbortSignal },
+  ): Promise<CoordBridgeRunLeaderCommandOutput>;
 }
 
 export function createCoordinationBridgeHandlers(options: {
@@ -462,6 +470,8 @@ export function createCoordinationBridgeHandlers(options: {
   coordinationEnabled: () => boolean;
   /** C 阶段工单引擎：提供执行可用性探测、受管副本路径与成员写入边界。 */
   workOrderEngine?: CoordinationWorkOrderEngine;
+  /** D 阶段组长命令执行器：缺省时桥命令按隔离不可用 fail-closed。 */
+  leaderCommandRunner?: CoordinationLeaderCommandRunner;
   now?: () => number;
 }): CoordinationBridgeHandlers {
   const now = options.now ?? (() => Date.now());
@@ -545,6 +555,12 @@ export function createCoordinationBridgeHandlers(options: {
     },
     async checkDelegation(_callerSessionId, input) {
       return evaluateDelegationGuard(options.repo, input);
+    },
+    async runLeaderCommand(callerSessionId, input, runOptions) {
+      if (!options.leaderCommandRunner) {
+        throw new CoordinationError("unavailable", "当前环境未开启隔离执行，只能协调");
+      }
+      return options.leaderCommandRunner.run(callerSessionId, input, runOptions);
     },
   };
 }

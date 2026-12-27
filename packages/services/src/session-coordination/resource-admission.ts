@@ -41,7 +41,12 @@ export function createLocalResourceAdmissionPort(
   const pools = options.pools ?? { ...DEFAULT_COORDINATION_POLICY.resourcePools };
 
   return {
-    async probe(): Promise<CoordinationResourceProbeResult> {
+    async probe(input): Promise<CoordinationResourceProbeResult> {
+      if (input?.groupId) {
+        const group = await options.repo.getGroup(input.groupId);
+        const policy = resolveCoordinationPolicy(group ? JSON.stringify(group.policy) : null);
+        return { available: true, pools: { ...(policy.resourcePools as Record<string, number>) } };
+      }
       return { available: true, pools: { ...pools } };
     },
 

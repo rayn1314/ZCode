@@ -45,6 +45,7 @@ import {
   createCoordinationBridgeHandlers,
   createCoordinationWatcher,
   createHumanCoordinationService,
+  createLeaderCommandRunner,
   createLocalResourceAdmissionPort,
   createPlatformIsolationPort,
   createSessionCoordinationRuntime,
@@ -3380,10 +3381,19 @@ export function createLocalServices(options: {
     probeWorktree: (worktreePath) => probeMemberWorktree({ worktreePath }),
     logger: coordinationLogger,
   });
+  const coordinationLeaderCommandRunner = createLeaderCommandRunner({
+    repo: coordinationRepo,
+    coordinationEnabled: () => coordinationEnabled,
+    engine: coordinationWorkOrderEngine,
+    executionIsolation: coordinationExecutionIsolation,
+    resourceAdmission: coordinationResourceAdmission,
+    logger: coordinationLogger,
+  });
   const coordinationBridgeHandlers = createCoordinationBridgeHandlers({
     repo: coordinationRepo,
     coordinationEnabled: () => coordinationEnabled,
     workOrderEngine: coordinationWorkOrderEngine,
+    leaderCommandRunner: coordinationLeaderCommandRunner,
   });
   coordinationReverseRpcService = {
     repo: coordinationRepo,

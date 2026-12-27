@@ -299,6 +299,7 @@ describe("协调桥 resolve 并发与换班语义", () => {
           leaderWorkspacePath: copyDir,
           checkConfigReady: true,
           workOrderAvailable: true,
+          leaderCommandViaHost: true,
         },
         memberExecution: "read_only",
       };
@@ -313,6 +314,7 @@ describe("协调桥 resolve 并发与换班语义", () => {
       expect(bridge.stateCache.leaderWorkspaceRealPath).toBe(realCopy);
       expect(bridge.stateCache.checkConfigReady).toBe(true);
       expect(bridge.stateCache.workOrderAvailable).toBe(true);
+      expect(bridge.stateCache.leaderCommandViaHost).toBe(true);
       expect(bridge.stateCache.memberExecution).toBe("read_only");
       expect(bridge.bridge.leaderMemory.leaderWorkspaceRealPath).toBe(realCopy);
 
@@ -335,6 +337,7 @@ describe("协调桥 resolve 并发与换班语义", () => {
       expect(bridge.stateCache.leaderWorkspaceRealPath).toBeUndefined();
       expect(bridge.stateCache.checkConfigReady).toBe(false);
       expect(bridge.stateCache.workOrderAvailable).toBe(false);
+      expect(bridge.stateCache.leaderCommandViaHost).toBe(false);
       expect(bridge.stateCache.memberExecution).toBe("isolated");
       expect(bridge.bridge.leaderMemory.leaderWorkspaceRealPath).toBeUndefined();
 
@@ -347,6 +350,7 @@ describe("协调桥 resolve 并发与换班语义", () => {
       expect(bridge.stateCache.leaderWorkspaceRealPath).toBeUndefined();
       expect(bridge.stateCache.checkConfigReady).toBe(false);
       expect(bridge.stateCache.workOrderAvailable).toBe(false);
+      expect(bridge.stateCache.leaderCommandViaHost).toBe(false);
       expect(bridge.stateCache.memberExecution).toBe("read_only");
     } finally {
       rmSync(copyDir, { recursive: true, force: true });
@@ -371,10 +375,15 @@ describe("协调桥 resolve 并发与换班语义", () => {
       await bridge.bridge.resolve(true);
       expect(bridge.stateCache.memberExecution).toBe("isolated");
 
-      // 本轮 resolve 失败：立即按非 isolated fail-closed，且旧快照被丢弃。
+      // 本轮 resolve 失败：立即按非 isolated fail-closed，且旧快照被丢弃；
+      // H5 同时让执行能力与握手回落不可用。
       unreachable = true;
       await expect(bridge.bridge.resolve(true)).rejects.toThrow("host unreachable");
       expect(bridge.stateCache.memberExecution).toBe("read_only");
+      expect(bridge.stateCache.executionAvailable).toBe(false);
+      expect(bridge.stateCache.leaderCommandViaHost).toBe(false);
+      expect(bridge.stateCache.leaderWorkspacePath).toBeUndefined();
+      expect(bridge.stateCache.leaderWorkspaceRealPath).toBeUndefined();
       await expect(bridge.bridge.resolve(false)).rejects.toThrow("host unreachable");
       expect(bridge.stateCache.memberExecution).toBe("read_only");
 
@@ -396,5 +405,63 @@ describe("协调桥 resolve 并发与换班语义", () => {
     } finally {
       nowSpy.mockRestore();
     }
+  });
+
+  it("D 阶段组长命令桥：走 bridgeRunLeaderCommand、超时加 30s 余量并透传中止信号，错误码带前缀抛出", async () => {
+    const calls: Array<{
+      method: string;
+      params: Record<string, unknown>;
+      options: Record<string, unknown> | undefined;
+    }> = [];
+    let response: unknown = okResult({
+      status: "exited",
+      exitCode: 0,
+      stdout: "ok",
+      stderr: "",
+      processTreeExited: true,
+      startedAt: 1000,
+      finishedAt: 1010,
+    });
+    const requestClient = vi.fn(
+      async (
+        method: string,
+        params: unknown,
+        _result: unknown,
+        options?: Record<string, unknown>,
+      ) => {
+        calls.push({ method, params: params as Record<string, unknown>, options });
+        return response;
+      },
+    );
+    const bridge = createAppCoordinationBridge({
+      requestClient: requestClient as never,
+      sessionId: "sess-root",
+      workspacePath: "/tmp/ws",
+    });
+    const controller = new AbortController();
+    const result = await bridge.bridge.runLeaderCommand(
+      { argv: ["bash", "-c", "pwd"], cwd: ".", timeoutMs: 2_000 },
+      { signal: controller.signal },
+    );
+    expect(result.stdout).toBe("ok");
+    expect(calls[0]?.method).toBe(coordinationProtocol.bridgeRunLeaderCommand.method);
+    expect(calls[0]?.params).toMatchObject({
+      callerSessionId: "sess-root",
+      input: { argv: ["bash", "-c", "pwd"], cwd: ".", timeoutMs: 2_000 },
+    });
+    expect(String(calls[0]?.params.callId)).toMatch(/^bridge:/);
+    expect(calls[0]?.options).toMatchObject({
+      timeoutMs: 32_000,
+      signal: controller.signal,
+    });
+
+    response = { ok: false, error: { code: "conflict", message: "设备资源池忙碌" } };
+    await expect(
+      bridge.bridge.runLeaderCommand({
+        argv: ["bash", "-c", "pwd"],
+        cwd: ".",
+        timeoutMs: 2_000,
+      }),
+    ).rejects.toThrow("conflict: 设备资源池忙碌");
   });
 });
