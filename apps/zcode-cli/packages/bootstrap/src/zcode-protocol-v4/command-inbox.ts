@@ -14,6 +14,7 @@ import {
   ROW_TARGETING_COMMANDS,
   parseCommandEnvelope,
 } from "@zcode/shared/zcode-protocol-v4";
+import { COORDINATION_CLIENT_ID } from "@zcode/shared";
 
 /** guard 裁决结果：拒绝（撤 optimistic）或 noop（晚到者静默收口，§6.3）。 */
 export type GuardDecision =
@@ -35,6 +36,11 @@ function isHostDeferredFork(envelope: CommandEnvelope): boolean {
 export interface CommandInboxHost {
   /** 幂等查询完成后、持有 session admission 时准备冷会话，不另设接受队列。 */
   prepareDecision?(envelope: CommandEnvelope): Promise<void>;
+  /**
+   * B 阶段异步准入复核（prepareDecision 之后、decide 之前）：统筹来源的迟到命令由
+   * Host 复核委派是否仍有效；拒绝时走既有 rejected 路径，不改变 revision/logEpoch 语义。
+   */
+  guardAsync?(envelope: CommandEnvelope): Promise<GuardDecision>;
 
   /** 会话当前 revision；未知会话返回 null（createSession 用 null sessionId）。 */
   getRevision(sessionId: string): number | null;
@@ -234,7 +240,10 @@ export class CommandInbox {
         }
 
         await this.host.prepareDecision?.(envelope);
-        const decision = this.decide(envelope);
+        // 异步复核在 prepareDecision 之后、decide 之前执行；调用失败对统筹来源 fail-closed，
+        // 非统筹来源保持放行，避免把既有输入通道因复核故障一并阻断。
+        const asyncGuard = await this.runGuardAsync(envelope);
+        const decision = this.decide(envelope, asyncGuard);
         if (decision.kind === "ack") {
           if (decision.remember)
             this.rememberSettled(bucketKey, envelope.commandId, {
@@ -454,8 +463,23 @@ export class CommandInbox {
     return null;
   }
 
+  private async runGuardAsync(envelope: CommandEnvelope): Promise<GuardDecision> {
+    if (!this.host.guardAsync) return { verdict: "allow" };
+    try {
+      return await this.host.guardAsync(envelope);
+    } catch (error) {
+      if (envelope.clientId !== COORDINATION_CLIENT_ID) return { verdict: "allow" };
+      return {
+        verdict: "reject",
+        reasonCode: "guard.coordinationUnavailable",
+        message: error instanceof Error ? error.message : "统筹委派复核不可用",
+      };
+    }
+  }
+
   private decide(
     envelope: CommandEnvelope,
+    asyncGuard: GuardDecision = { verdict: "allow" },
   ): { kind: "execute"; ack: CommandAck } | { kind: "ack"; ack: CommandAck; remember: boolean } {
     const revision = envelope.sessionId === null ? 0 : this.host.getRevision(envelope.sessionId);
     if (revision === null || (envelope.type !== "createSession" && envelope.sessionId === null)) {
@@ -544,47 +568,48 @@ export class CommandInbox {
       };
     }
 
-    const decision = this.host.guard?.(envelope) ?? {
-      verdict: "allow" as const,
-    };
-    if (decision.verdict === "stale") {
-      return {
-        kind: "ack",
-        remember: false,
-        ack: {
-          commandId: envelope.commandId,
-          status: "stale",
-          reasonCode: decision.reasonCode,
-          message: decision.message,
-          revisionAtDecision: revision,
-        },
-      };
-    }
-    if (decision.verdict === "reject") {
-      return {
-        kind: "ack",
-        remember: false,
-        ack: {
-          commandId: envelope.commandId,
-          status: "rejected",
-          reasonCode: decision.reasonCode,
-          message: decision.message,
-          revisionAtDecision: revision,
-        },
-      };
-    }
-    if (decision.verdict === "noop") {
-      return {
-        kind: "ack",
-        remember: true,
-        ack: {
-          commandId: envelope.commandId,
-          status: "noop",
-          reasonCode: decision.reasonCode,
-          revisionAtDecision: revision,
-          result: decision.result,
-        },
-      };
+    const syncGuard = this.host.guard?.(envelope) ?? { verdict: "allow" as const };
+    // 同步 guard 与异步复核共用同一套 ACK 裁决语义：stale/reject 不记 settled，noop 记 settled。
+    for (const decision of [syncGuard, asyncGuard]) {
+      if (decision.verdict === "stale") {
+        return {
+          kind: "ack",
+          remember: false,
+          ack: {
+            commandId: envelope.commandId,
+            status: "stale",
+            reasonCode: decision.reasonCode,
+            message: decision.message,
+            revisionAtDecision: revision,
+          },
+        };
+      }
+      if (decision.verdict === "reject") {
+        return {
+          kind: "ack",
+          remember: false,
+          ack: {
+            commandId: envelope.commandId,
+            status: "rejected",
+            reasonCode: decision.reasonCode,
+            message: decision.message,
+            revisionAtDecision: revision,
+          },
+        };
+      }
+      if (decision.verdict === "noop") {
+        return {
+          kind: "ack",
+          remember: true,
+          ack: {
+            commandId: envelope.commandId,
+            status: "noop",
+            reasonCode: decision.reasonCode,
+            revisionAtDecision: revision,
+            result: decision.result,
+          },
+        };
+      }
     }
     return {
       kind: "execute",

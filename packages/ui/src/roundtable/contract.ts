@@ -15,15 +15,24 @@ export type RoundtableCoordinationService = NonNullable<
   IServiceAccessor["sessionCoordinationService"]
 >;
 
-export type CoordinationGroupPublic = Awaited<
+type RoundtableGroupDerived = Awaited<
   ReturnType<RoundtableCoordinationService["listGroups"]>
 >["groups"][number];
+type RoundtableCapabilitiesDerived = Awaited<
+  ReturnType<RoundtableCoordinationService["getCapabilities"]>
+>;
+type RoundtableSnapshotDerived = Awaited<
+  ReturnType<RoundtableCoordinationService["getRoundtableSnapshot"]>
+>;
+type RoundtableMemberDerived = RoundtableSnapshotDerived["members"][number];
+
+/** 组公开投影（含 B 阶段暂停态 paused / pausedAt / authVersion，全部经服务类型推导）。 */
+export type CoordinationGroupPublic = RoundtableGroupDerived;
 export type CoordinationGroupStatus = CoordinationGroupPublic["status"];
 export type CoordinationGroupMode = CoordinationGroupPublic["mode"];
 export type CoordinationLeaderState = CoordinationGroupPublic["leaderState"];
-export type CoordinationCapabilities = Awaited<
-  ReturnType<RoundtableCoordinationService["getCapabilities"]>
->;
+/** 能力握手：delegationAvailable 为可选，旧 Host 缺字段按 false 处理。 */
+export type CoordinationCapabilities = RoundtableCapabilitiesDerived;
 export type CoordinationCreateGroupResult = Awaited<
   ReturnType<RoundtableCoordinationService["createGroup"]>
 >;
@@ -32,10 +41,14 @@ export type AddMembersResult = Awaited<ReturnType<RoundtableCoordinationService[
 export type CoordinationOperationPublic = Awaited<
   ReturnType<RoundtableCoordinationService["getOperation"]>
 >;
-export type CoordinationRoundtableSnapshot = Awaited<
-  ReturnType<RoundtableCoordinationService["getRoundtableSnapshot"]>
->;
-export type CoordinationMemberPublic = CoordinationRoundtableSnapshot["members"][number];
+
+/** B 阶段委派公开投影（快照 delegations，按 created_at 升序）。 */
+export type CoordinationDelegationPublic = RoundtableSnapshotDerived["delegations"][number];
+export type CoordinationDelegationStatus = CoordinationDelegationPublic["status"];
+export type CoordinationDelegationKind = CoordinationDelegationPublic["kind"];
+/** 成员公开投影（含 B 阶段 origin / state / controlMode / disabledBy）。 */
+export type CoordinationMemberPublic = RoundtableMemberDerived;
+export type CoordinationRoundtableSnapshot = RoundtableSnapshotDerived;
 export type CoordinationRequestPublic = CoordinationRoundtableSnapshot["humanRequests"][number];
 export type CoordinationPendingInteraction =
   CoordinationRoundtableSnapshot["pendingInteractions"][number];
@@ -62,8 +75,35 @@ export interface RoundtableCapabilityView {
   /** 允许对已有桌做写操作（加人、移出、换统筹、结束、关闭请求等）。 */
   canMutate: boolean;
   advisoryOnly: boolean;
+  /** B 阶段能力握手：当前 Host 支持委派/暂停/接管/停止（旧 Host 为 false）。 */
+  delegationAvailable: boolean;
   /** 不可用原因对应的 i18n key；可用时为 null。 */
   reasonId: string | null;
+}
+
+/** B 阶段人类控制入口（暂停/恢复调度、接管/交还成员、停止本桌工作）。 */
+export type RoundtableDelegationControlService = RoundtableCoordinationService;
+
+/**
+ * 取 B 阶段控制服务：旧 Host 未实现这些方法时返回 null，
+ * 界面据此隐藏暂停/接管/停止入口，而不是点击后报错。
+ */
+export function getRoundtableDelegationControlService(
+  services?: IServiceAccessor | null,
+): RoundtableDelegationControlService | null {
+  const service = services?.sessionCoordinationService;
+  if (!service) return null;
+  const candidate = service as Partial<RoundtableCoordinationService>;
+  if (
+    typeof candidate.pauseGroup !== "function" ||
+    typeof candidate.resumeGroup !== "function" ||
+    typeof candidate.takeoverMember !== "function" ||
+    typeof candidate.releaseMember !== "function" ||
+    typeof candidate.stopGroupWork !== "function"
+  ) {
+    return null;
+  }
+  return service;
 }
 
 /** 侧栏 / 弹窗共用的会话选项最小形状（ProjectTask 与 ZCodeTaskMeta 均可满足）。 */

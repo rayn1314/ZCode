@@ -10,6 +10,8 @@ import {
   mapMember,
   nowOf,
   type CoordinationGroupRow,
+  type CoordinationMemberControlMode,
+  type CoordinationMemberDisabledBy,
   type CoordinationMemberRow,
   type PreDeductMemberSendResult,
   type UpsertMemberInput,
@@ -43,7 +45,8 @@ export class CoordinationGroupsBase extends CoordinationOperationsBase {
     const policyOverrides = validateCoordinationPolicy(input.policy ?? {});
     const groupId = input.groupId ?? `group_${randomUUID()}`;
     const status = input.status ?? "active";
-    const mode = input.mode ?? "advisory";
+    // B 阶段：新桌默认 delegated（可委派）；存量 advisory 组保持原值不扩权。
+    const mode = input.mode ?? "delegated";
     const leaderState = input.leaderState ?? "not_ready";
     return this.transaction(db, () => {
       const existing = db
@@ -130,8 +133,10 @@ export class CoordinationGroupsBase extends CoordinationOperationsBase {
     return this.transaction(db, () => {
       const current = this.getGroupInTx(db, groupId);
       if (!current) throw new CoordinationError("not_found", "组不存在");
+      // 结束时递增组授权版本，使所有旧委派在 Host 与 CLI 两侧同时失效。
       db.prepare(
         `UPDATE coord_groups SET status = 'ended', enabled = 0,
+           auth_version = auth_version + 1,
            ended_at = COALESCE(ended_at, ?), updated_at = ?
          WHERE group_id = ?`,
       ).run(at, at, groupId);
@@ -198,16 +203,53 @@ export class CoordinationGroupsBase extends CoordinationOperationsBase {
         patch.policy === undefined
           ? current.policyJson
           : JSON.stringify(validateCoordinationPolicy(patch.policy));
+      const nextEnabled = patch.enabled ?? current.enabled;
+      // 仅改名不撤权；停用/启用状态变化或策略收紧时递增授权版本，旧委派随之失效。
+      const bumpAuthVersion =
+        nextEnabled !== current.enabled ||
+        (patch.policy !== undefined && policyJson !== current.policyJson);
       db.prepare(
-        `UPDATE coord_groups SET title = ?, enabled = ?, policy_json = ?, updated_at = ?
+        `UPDATE coord_groups SET title = ?, enabled = ?, policy_json = ?,
+           auth_version = auth_version + ?, updated_at = ?
          WHERE group_id = ?`,
       ).run(
         patch.title ?? current.title,
-        (patch.enabled ?? current.enabled) ? 1 : 0,
+        nextEnabled ? 1 : 0,
         policyJson,
+        bumpAuthVersion ? 1 : 0,
         at,
         groupId,
       );
+      return this.getGroupInTx(db, groupId)!;
+    });
+  }
+
+  /** B 阶段暂停/恢复调度：只改暂停态，不递增授权版本（版本管撤权，暂停只管新派发与依赖推进）。 */
+  async setGroupPaused(
+    groupId: string,
+    paused: boolean,
+    reason: string | null,
+    now?: number,
+  ): Promise<CoordinationGroupRow> {
+    const db = await this.db();
+    const at = nowOf(now);
+    return this.transaction(db, () => {
+      const current = this.getGroupInTx(db, groupId);
+      if (!current) throw new CoordinationError("not_found", "组不存在");
+      if (paused) {
+        // 幂等：已暂停时不覆盖原 paused_at。
+        if (current.pausedAt === null) {
+          db.prepare(
+            `UPDATE coord_groups SET paused_at = ?, pause_reason = ?, updated_at = ?
+             WHERE group_id = ?`,
+          ).run(at, reason, at, groupId);
+        }
+      } else if (current.pausedAt !== null) {
+        db.prepare(
+          `UPDATE coord_groups SET paused_at = NULL, pause_reason = NULL, updated_at = ?
+           WHERE group_id = ?`,
+        ).run(at, groupId);
+      }
       return this.getGroupInTx(db, groupId)!;
     });
   }
@@ -248,10 +290,12 @@ export class CoordinationGroupsBase extends CoordinationOperationsBase {
           "conflict",
           "该会话已经是另一个进行中圆桌的组长；请先结束另一组或换一个会话",
         );
-      // 换人后旧就绪态不能沿用：先复位 not_ready，由调用方发送章程后再更新。
+      // 换人后旧就绪态不能沿用：先复位 not_ready，由调用方发送章程后再更新；
+      // 同时递增组授权版本，旧组长名下委派全部失效（调用方随后撤回/停止）。
       db.prepare(
         `UPDATE coord_groups SET leader_session_id = ?, leader_state = 'not_ready',
-           leader_state_reason = NULL, updated_at = ? WHERE group_id = ?`,
+           leader_state_reason = NULL, auth_version = auth_version + 1, updated_at = ?
+         WHERE group_id = ?`,
       ).run(leaderSessionId, at, groupId);
       // 仅清组长侧未发出的批次；target='human' 行绝不动。deferred 行也清旧批键，防换班后把旧
       // command_id 发给新组长（回放开旧 ACK）。
@@ -368,10 +412,13 @@ export class CoordinationGroupsBase extends CoordinationOperationsBase {
     return this.transaction(db, () => {
       const existing = this.getMemberInTx(db, groupId, input.sessionId);
       if (!existing) {
+        const state = input.state ?? "active";
+        const enabled = input.enabled ?? true;
         db.prepare(
           `INSERT INTO coord_members(group_id, session_id, batch_label, branch_name, worktree_path,
-             owned_paths_json, notify_on_complete, enabled, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             owned_paths_json, notify_on_complete, enabled, origin, state, control_mode,
+             member_auth_version, disabled_by, reserved_at, registered_at, taken_over_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
         ).run(
           groupId,
           input.sessionId,
@@ -380,14 +427,45 @@ export class CoordinationGroupsBase extends CoordinationOperationsBase {
           input.worktreePath ?? null,
           input.ownedPaths ? JSON.stringify(input.ownedPaths) : null,
           (input.notifyOnComplete ?? true) ? 1 : 0,
-          (input.enabled ?? true) ? 1 : 0,
+          enabled ? 1 : 0,
+          input.origin ?? "human",
+          state,
+          input.controlMode ?? "auto",
+          input.disabledBy !== undefined ? input.disabledBy : enabled ? null : "human",
+          input.reservedAt ?? null,
+          input.registeredAt !== undefined ? input.registeredAt : state === "active" ? at : null,
+          input.takenOverAt ?? null,
           at,
         );
       } else {
+        const nextEnabled = input.enabled ?? existing.enabled;
+        const nextState = input.state ?? existing.state;
+        const nextControlMode = input.controlMode ?? existing.controlMode;
+        const nextDisabledBy =
+          input.disabledBy !== undefined
+            ? input.disabledBy
+            : nextEnabled !== existing.enabled
+              ? nextEnabled
+                ? null
+                : "human"
+              : existing.disabledBy;
+        // 启用状态/控制态/预留态变化都算授权变化：递增成员版本，旧委派随之失效。
+        const bump =
+          nextEnabled !== existing.enabled ||
+          nextControlMode !== existing.controlMode ||
+          nextState !== existing.state;
+        const nextRegisteredAt =
+          input.registeredAt !== undefined
+            ? input.registeredAt
+            : nextState === "active" && existing.state === "reserved"
+              ? at
+              : existing.registeredAt;
         db.prepare(
           `UPDATE coord_members SET
              batch_label = ?, branch_name = ?, worktree_path = ?, owned_paths_json = ?,
-             notify_on_complete = ?, enabled = ?, updated_at = ?
+             notify_on_complete = ?, enabled = ?, origin = ?, state = ?, control_mode = ?,
+             member_auth_version = ?, disabled_by = ?, reserved_at = ?, registered_at = ?,
+             taken_over_at = ?, updated_at = ?
            WHERE group_id = ? AND session_id = ?`,
         ).run(
           input.batchLabel !== undefined ? input.batchLabel : existing.batchLabel,
@@ -401,7 +479,15 @@ export class CoordinationGroupsBase extends CoordinationOperationsBase {
               ? JSON.stringify(existing.ownedPaths)
               : null,
           (input.notifyOnComplete ?? existing.notifyOnComplete) ? 1 : 0,
-          (input.enabled ?? existing.enabled) ? 1 : 0,
+          nextEnabled ? 1 : 0,
+          input.origin ?? existing.origin,
+          nextState,
+          nextControlMode,
+          existing.memberAuthVersion + (bump ? 1 : 0),
+          nextDisabledBy,
+          input.reservedAt !== undefined ? input.reservedAt : existing.reservedAt,
+          nextRegisteredAt,
+          input.takenOverAt !== undefined ? input.takenOverAt : existing.takenOverAt,
           at,
           groupId,
           input.sessionId,
@@ -409,6 +495,91 @@ export class CoordinationGroupsBase extends CoordinationOperationsBase {
       }
       return this.getMemberInTx(db, groupId, input.sessionId)!;
     });
+  }
+
+  /** B 阶段：预留成员首轮索引可见后转 active，并只写一次 registered_at。 */
+  async activateReservedMember(
+    groupId: string,
+    sessionId: string,
+    now?: number,
+  ): Promise<CoordinationMemberRow | null> {
+    const db = await this.db();
+    const at = nowOf(now);
+    return this.transaction(db, () => {
+      const existing = this.getMemberInTx(db, groupId, sessionId);
+      if (!existing || existing.state !== "reserved") return null;
+      db.prepare(
+        `UPDATE coord_members SET state = 'active', registered_at = COALESCE(registered_at, ?),
+           updated_at = ? WHERE group_id = ? AND session_id = ?`,
+      ).run(at, at, groupId, sessionId);
+      return this.getMemberInTx(db, groupId, sessionId);
+    });
+  }
+
+  /** B 阶段：接管/交还/收口修改成员控制态与禁用来源，可按需递增成员版本。 */
+  async updateMemberControl(
+    groupId: string,
+    sessionId: string,
+    patch: {
+      controlMode?: CoordinationMemberControlMode;
+      takenOverAt?: number | null;
+      disabledBy?: CoordinationMemberDisabledBy | null;
+      enabled?: boolean;
+      bumpAuthVersion?: boolean;
+    },
+    now?: number,
+  ): Promise<CoordinationMemberRow> {
+    const db = await this.db();
+    const at = nowOf(now);
+    return this.transaction(db, () => {
+      const existing = this.getMemberInTx(db, groupId, sessionId);
+      if (!existing) throw new CoordinationError("not_found", "组员不在本组");
+      const nextControlMode = patch.controlMode ?? existing.controlMode;
+      const nextEnabled = patch.enabled ?? existing.enabled;
+      const nextDisabledBy =
+        patch.disabledBy !== undefined ? patch.disabledBy : existing.disabledBy;
+      const bump = patch.bumpAuthVersion === true;
+      db.prepare(
+        `UPDATE coord_members SET control_mode = ?, taken_over_at = ?, disabled_by = ?,
+           enabled = ?, member_auth_version = ?, updated_at = ?
+         WHERE group_id = ? AND session_id = ?`,
+      ).run(
+        nextControlMode,
+        patch.takenOverAt !== undefined ? patch.takenOverAt : existing.takenOverAt,
+        nextDisabledBy,
+        nextEnabled ? 1 : 0,
+        existing.memberAuthVersion + (bump ? 1 : 0),
+        at,
+        groupId,
+        sessionId,
+      );
+      return this.getMemberInTx(db, groupId, sessionId)!;
+    });
+  }
+
+  /**
+   * 按成员会话查活跃组成员身份：供 bridgeDelegationCheck 判断「无委派记录的统筹命令」
+   * 是否仍属于某活跃组成员，以及是否被暂停/接管/停用。
+   */
+  async findActiveMembership(sessionId: string): Promise<{
+    group: CoordinationGroupRow;
+    member: CoordinationMemberRow;
+  } | null> {
+    const db = await this.db();
+    const row = db
+      .prepare(
+        `SELECT g.group_id AS member_group_id FROM coord_members m
+         JOIN coord_groups g ON g.group_id = m.group_id
+         WHERE m.session_id = ? AND g.enabled = 1 AND g.status = 'active'
+         ORDER BY g.created_at ASC LIMIT 1`,
+      )
+      .get(sessionId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    const groupId = String(row.member_group_id);
+    const group = this.getGroupInTx(db, groupId);
+    const member = this.getMemberInTx(db, groupId, sessionId);
+    if (!group || !member) return null;
+    return { group, member };
   }
 
   async removeMember(groupId: string, sessionId: string): Promise<boolean> {
@@ -422,7 +593,13 @@ export class CoordinationGroupsBase extends CoordinationOperationsBase {
   async updateMemberMetadata(
     groupId: string,
     sessionId: string,
-    patch: { enabled?: boolean; batchLabel?: string; notifyOnComplete?: boolean },
+    patch: {
+      enabled?: boolean;
+      batchLabel?: string;
+      notifyOnComplete?: boolean;
+      disabledBy?: CoordinationMemberDisabledBy | null;
+      bumpAuthVersion?: boolean;
+    },
     now?: number,
   ): Promise<CoordinationMemberRow> {
     const db = await this.db();
@@ -430,13 +607,27 @@ export class CoordinationGroupsBase extends CoordinationOperationsBase {
     return this.transaction(db, () => {
       const existing = this.getMemberInTx(db, groupId, sessionId);
       if (!existing) throw new CoordinationError("not_found", "组员不在本组");
+      const nextEnabled = patch.enabled ?? existing.enabled;
+      const enabledChanged = nextEnabled !== existing.enabled;
+      const nextDisabledBy =
+        patch.disabledBy !== undefined
+          ? patch.disabledBy
+          : enabledChanged
+            ? nextEnabled
+              ? null
+              : existing.disabledBy
+            : existing.disabledBy;
+      const bump = patch.bumpAuthVersion === true || enabledChanged;
       db.prepare(
-        `UPDATE coord_members SET batch_label = ?, notify_on_complete = ?, enabled = ?, updated_at = ?
+        `UPDATE coord_members SET batch_label = ?, notify_on_complete = ?, enabled = ?,
+           disabled_by = ?, member_auth_version = ?, updated_at = ?
          WHERE group_id = ? AND session_id = ?`,
       ).run(
         patch.batchLabel !== undefined ? patch.batchLabel : existing.batchLabel,
         (patch.notifyOnComplete ?? existing.notifyOnComplete) ? 1 : 0,
-        (patch.enabled ?? existing.enabled) ? 1 : 0,
+        nextEnabled ? 1 : 0,
+        nextDisabledBy,
+        existing.memberAuthVersion + (bump ? 1 : 0),
         at,
         groupId,
         sessionId,
@@ -447,8 +638,10 @@ export class CoordinationGroupsBase extends CoordinationOperationsBase {
 
   async disableMember(groupId: string, sessionId: string, now?: number): Promise<void> {
     const db = await this.db();
+    // 会话不存在时停用成员：同时递增成员版本，避免旧委派继续被放行。
     db.prepare(
-      `UPDATE coord_members SET enabled = 0, updated_at = ? WHERE group_id = ? AND session_id = ?`,
+      `UPDATE coord_members SET enabled = 0, member_auth_version = member_auth_version + 1,
+         updated_at = ? WHERE group_id = ? AND session_id = ?`,
     ).run(nowOf(now), groupId, sessionId);
   }
 

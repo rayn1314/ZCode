@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { coordinationProtocol } from "@zcode/shared";
 import { createAppCoordinationBridge, coordinationForRuntime } from "../src/session-coordination/index.js";
 
 function bridgeWith(handler: (method: string, params: unknown, result: unknown) => unknown) {
@@ -114,5 +115,108 @@ describe("协调桥 resolve 并发与换班语义", () => {
     await bridge.bridge.resolve(true);
     expect(bridge.stateCache.isLeader).toBe(false);
     expect(bridge.stateCache.advisoryOnly).toBe(false);
+  });
+
+  it("B 阶段控制面：createMember / delegate / stopMember 映射 sessionCoord/* 反向 RPC", async () => {
+    const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const { bridge } = bridgeWith((method, params) => {
+      calls.push({ method, params: params as Record<string, unknown> });
+      if (method === coordinationProtocol.createMember.method) {
+        return okResult({
+          sessionId: "sess-new-member",
+          state: "reserved",
+          delegationId: "del-create-1",
+          commandId: "coord-member-1",
+        });
+      }
+      if (method === coordinationProtocol.delegate.method) {
+        return okResult({
+          delegationId: "del-assign-1",
+          status: "sent",
+          attempt: 1,
+          commandId: "coord-deleg-1",
+        });
+      }
+      if (method === coordinationProtocol.stopMember.method) {
+        return okResult({ results: [{ delegationId: "del-assign-1", status: "stopped" }] });
+      }
+      throw new Error(`unexpected method: ${method}`);
+    });
+    const trusted = { ...bridge.context(), toolCallId: "call-b-1" };
+    const created = await bridge.control.createMember(trusted, {
+      rationale: "目标需要独立调研",
+      brief: "调研并发写入落点",
+    });
+    expect(created.sessionId).toBe("sess-new-member");
+    const delegated = await bridge.control.delegate(trusted, {
+      rationale: "把调研交给评审",
+      sessionId: "sess-new-member",
+      task: "复核结论",
+    });
+    expect(delegated).toMatchObject({ delegationId: "del-assign-1", status: "sent", attempt: 1 });
+    const stopped = await bridge.control.stopMember(trusted, {
+      rationale: "任务取消",
+      sessionId: "sess-new-member",
+    });
+    expect(stopped.results).toEqual([{ delegationId: "del-assign-1", status: "stopped" }]);
+    expect(calls.map((call) => call.method)).toEqual([
+      "sessionCoord/createMember",
+      "sessionCoord/delegate",
+      "sessionCoord/stopMember",
+    ]);
+    expect(calls[0]?.params).toMatchObject({
+      callerSessionId: "sess-root",
+      callId: "call-b-1",
+      input: { brief: "调研并发写入落点", rationale: "目标需要独立调研" },
+    });
+  });
+
+  it("bridgeDelegationCheck 透传 callerSessionId 与内部 callId，resolve 同步 delegationGuard/paused", async () => {
+    const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    let resolveResult: Record<string, unknown> = {
+      enabled: true,
+      isLeader: true,
+      groupId: "g-1",
+      allowedRoots: ["/tmp/ws"],
+      delegationGuard: true,
+      paused: true,
+    };
+    const { bridge } = bridgeWith((method, params) => {
+      calls.push({ method, params: params as Record<string, unknown> });
+      if (method === coordinationProtocol.bridgeResolve.method) return okResult(resolveResult);
+      if (method === coordinationProtocol.bridgeDelegationCheck.method) {
+        return okResult({ allowed: false, reasonCode: "guard.coordinationRevoked", message: "已撤权" });
+      }
+      throw new Error(`unexpected method: ${method}`);
+    });
+
+    await bridge.bridge.resolve(true);
+    expect(bridge.stateCache.delegationGuard).toBe(true);
+    expect(bridge.stateCache.paused).toBe(true);
+
+    const checked = await bridge.bridge.checkDelegation({
+      sessionId: "sess-member",
+      commandId: "coord-deleg-1",
+    });
+    expect(checked).toEqual({
+      allowed: false,
+      reasonCode: "guard.coordinationRevoked",
+      message: "已撤权",
+    });
+    const checkCall = calls.find(
+      (call) => call.method === coordinationProtocol.bridgeDelegationCheck.method,
+    );
+    expect(checkCall?.params.callerSessionId).toBe("sess-root");
+    expect(String(checkCall?.params.callId)).toMatch(/^bridge:/);
+    expect(checkCall?.params.input).toEqual({
+      sessionId: "sess-member",
+      commandId: "coord-deleg-1",
+    });
+
+    // 旧 Host 不返回 delegationGuard/paused：整体复位为 false，避免残留能力位。
+    resolveResult = { enabled: true, isLeader: false };
+    await bridge.bridge.resolve(true);
+    expect(bridge.stateCache.delegationGuard).toBe(false);
+    expect(bridge.stateCache.paused).toBe(false);
   });
 });

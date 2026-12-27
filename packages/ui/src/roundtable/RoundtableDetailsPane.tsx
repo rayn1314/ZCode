@@ -13,11 +13,15 @@ import type {
   RoundtableServiceAccessor,
   RoundtableSessionOption,
 } from "./contract.js";
-import { buildPendingItems, sortRoundtableMembers } from "./pure.js";
+import { buildPendingItems, buildRoundtableProgress, sortRoundtableMembers } from "./pure.js";
+import { resolveRoundtableErrorDetail } from "./errorIds.js";
 import { requestRoundtableRefresh } from "./useRoundtableProjectSync.js";
 import { useRoundtableGroupFileChanges } from "./useGroupFileChanges.js";
 import { RoundtablePendingList } from "./RoundtablePendingList.js";
-import { RoundtableMemberList } from "./RoundtableMemberList.js";
+import {
+  RoundtableMemberList,
+  type RoundtableMemberActionPending,
+} from "./RoundtableMemberList.js";
 import { RoundtableFileChanges } from "./RoundtableFileChanges.js";
 import { RoundtableFileDiffDialog } from "./RoundtableFileDiffDialog.js";
 import { AddMembersDialog } from "./AddMembersDialog.js";
@@ -34,8 +38,13 @@ export function RoundtableDetailsPane({
   tasks,
   capability,
   disconnected,
+  canControlDelegation,
+  memberActionPending,
   onOpenSession,
   onPreviewMember,
+  onTakeoverMember,
+  onReleaseMember,
+  onStopMember,
   onCloseDetails,
 }: {
   workspaceKey: string;
@@ -48,8 +57,14 @@ export function RoundtableDetailsPane({
   tasks: readonly RoundtableSessionOption[];
   capability: RoundtableCapabilityView;
   disconnected: boolean;
+  /** B 阶段接管/交还/停止入口可用（能力握手 + 活跃桌 + 非 advisory + 未断线）。 */
+  canControlDelegation: boolean;
+  memberActionPending: RoundtableMemberActionPending | null;
   onOpenSession: (sessionId: string, interactionId?: string) => void;
   onPreviewMember: (sessionId: string) => void;
+  onTakeoverMember: (member: CoordinationMemberPublic) => void;
+  onReleaseMember: (member: CoordinationMemberPublic) => void;
+  onStopMember: (member: CoordinationMemberPublic) => void;
   onCloseDetails?: () => void;
 }) {
   const { intl } = useZCodeIntl();
@@ -71,6 +86,18 @@ export function RoundtableDetailsPane({
     () => sortRoundtableMembers(snapshot?.members ?? [], snapshot?.pendingInteractions ?? []),
     [snapshot?.members, snapshot?.pendingInteractions],
   );
+  const progress = useMemo(() => buildRoundtableProgress(snapshot), [snapshot]);
+  const delegations = snapshot?.delegations ?? [];
+  const advisoryOnly = snapshot?.advisoryOnly ?? group.mode === "advisory";
+  // advisory 组保持 A 阶段隐藏进度；delegated 组无委派时压成一行「暂无委派」。
+  const showProgress = !advisoryOnly || delegations.length > 0;
+  const nextSessionName = progress.next
+    ? (sessionTitleById.get(progress.next.sessionId) ?? progress.next.sessionId.slice(0, 8))
+    : null;
+  const failureReason = progress.lastFailure
+    ? (resolveRoundtableErrorDetail(intl, progress.lastFailure.errorText) ??
+      intl.formatMessage({ id: "roundtable.progress.failureFallback" }))
+    : null;
   const fileChanges = useRoundtableGroupFileChanges({
     services,
     groupId: group.groupId,
@@ -162,6 +189,72 @@ export function RoundtableDetailsPane({
               />
             </section>
 
+            {showProgress ? (
+              <section className="flex flex-col gap-2" data-roundtable-progress>
+                <h3 className="text-ui-sm font-medium text-foreground">
+                  {intl.formatMessage({ id: "roundtable.progress.heading" })}
+                </h3>
+                {progress.hasDelegations ? (
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded bg-surface px-1.5 py-0.5 text-ui-sm font-medium text-foreground">
+                        {intl.formatMessage(
+                          { id: "roundtable.progress.delivered" },
+                          { delivered: progress.delivered, total: progress.total },
+                        )}
+                      </span>
+                      {progress.running > 0 ? (
+                        <span className="rounded bg-primary/10 px-1.5 py-0.5 text-ui-xs text-primary">
+                          {intl.formatMessage(
+                            { id: "roundtable.progress.running" },
+                            { count: progress.running },
+                          )}
+                        </span>
+                      ) : null}
+                      {progress.pending > 0 ? (
+                        <span className="rounded bg-surface px-1.5 py-0.5 text-ui-xs text-foreground-subtle">
+                          {intl.formatMessage(
+                            { id: "roundtable.progress.pending" },
+                            { count: progress.pending },
+                          )}
+                        </span>
+                      ) : null}
+                      {progress.blocked > 0 ? (
+                        <span className="rounded bg-warning/15 px-1.5 py-0.5 text-ui-xs text-warning">
+                          {intl.formatMessage(
+                            { id: "roundtable.progress.blocked" },
+                            { count: progress.blocked },
+                          )}
+                        </span>
+                      ) : null}
+                    </div>
+                    {progress.next && nextSessionName ? (
+                      <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-foreground-subtle">
+                        <span className="text-foreground">
+                          {intl.formatMessage({ id: "roundtable.progress.next" })}
+                        </span>
+                        <span className="min-w-0 truncate" title={nextSessionName}>
+                          {nextSessionName}
+                        </span>
+                        <span>· {intl.formatMessage({ id: progress.next.kindId })}</span>
+                        <span>· {intl.formatMessage({ id: progress.next.statusId })}</span>
+                      </p>
+                    ) : null}
+                    {progress.lastFailure && failureReason ? (
+                      <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-danger">
+                        <span>{intl.formatMessage({ id: "roundtable.progress.lastFailure" })}</span>
+                        <span className="min-w-0 break-words">· {failureReason}</span>
+                      </p>
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="text-ui-sm text-foreground-subtle">
+                    {intl.formatMessage({ id: "roundtable.progress.empty" })}
+                  </p>
+                )}
+              </section>
+            ) : null}
+
             <section className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-ui-sm font-medium text-foreground">
@@ -181,11 +274,18 @@ export function RoundtableDetailsPane({
               <RoundtableMemberList
                 members={members}
                 pendingInteractions={snapshot?.pendingInteractions ?? []}
+                delegations={delegations}
                 sessionTitleById={sessionTitleById}
                 canManage={canManage}
+                canControlDelegation={canControlDelegation}
+                memberActionPending={memberActionPending}
                 onPreview={onPreviewMember}
+                onOpenSession={(sessionId) => onOpenSession(sessionId)}
                 onAdd={() => setAddDialogOpen(true)}
                 onRemove={(member) => setRemoveTarget(member)}
+                onTakeover={onTakeoverMember}
+                onRelease={onReleaseMember}
+                onStop={onStopMember}
               />
             </section>
 

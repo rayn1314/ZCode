@@ -35,6 +35,7 @@ import { walkStorageRoot } from "./storage/adapters/fsWalker.js";
 export { createLegacySingleRootProjectService } from "#src/project/index.js";
 import { createAppControlService } from "#src/app-control/index.js";
 import {
+  CoordinationDelegationEngine,
   CoordinationDeliveryEngine,
   CoordinationRepo,
   CoordinationToolService,
@@ -44,11 +45,16 @@ import {
   createCoordinationWatcher,
   createHumanCoordinationService,
   createSessionCoordinationRuntime,
+  isSessionMissingError,
   probeMemberWorktree,
+  type CoordinationGroupRow,
   type CoordinationReverseRpcService,
+  type CoordinationRuntimeSnapshotLike,
   type CoordinationToolSummaryView,
   type SessionCoordinationRuntime,
+  type SessionWorkspaceOwnershipDeps,
 } from "#src/session-coordination/index.js";
+import { readBotGroupRuntimeSnapshot } from "#src/zcode-agent/groupRuntimeSnapshot.js";
 import {
   createAppControlDiscoveryDirectory,
   type AppControlDiscoveryConnection,
@@ -3246,10 +3252,62 @@ export function createLocalServices(options: {
       return summary ? summary.phase === "running" || summary.phase === "prewarming" : undefined;
     },
   });
+  // B 阶段委派端口：首轮索引可见性（listTaskMetas 活跃查询即要求 cli_created_at）与成员运行快照。
+  const coordinationIsSessionIndexed = async (
+    group: Pick<CoordinationGroupRow, "workspacePath" | "workspaceIdentity">,
+    sessionId: string,
+  ): Promise<boolean> => {
+    const target = {
+      workspacePath: group.workspacePath,
+      ...(group.workspaceIdentity ? { workspaceIdentity: group.workspaceIdentity } : {}),
+    };
+    try {
+      const metas = await taskIndexRepo.listTaskMetas({
+        ...target,
+        includeDeleted: false,
+        archived: false,
+      });
+      return metas.some((meta) => meta.taskId === sessionId);
+    } catch (error) {
+      coordinationLogger.debug(undefined, "统筹：查询预留成员首轮索引可见性失败", error);
+      return false;
+    }
+  };
+  const coordinationReadSessionSnapshot = async (
+    group: Pick<CoordinationGroupRow, "workspacePath" | "workspaceIdentity">,
+    sessionId: string,
+  ): Promise<CoordinationRuntimeSnapshotLike | null> => {
+    const target = {
+      workspacePath: group.workspacePath,
+      ...(group.workspaceIdentity ? { workspaceIdentity: group.workspaceIdentity } : {}),
+      sessionId,
+    };
+    try {
+      const snapshot = await readBotGroupRuntimeSnapshot(zcodeAgentService, target);
+      return snapshot as unknown as CoordinationRuntimeSnapshotLike;
+    } catch (error) {
+      // 会话未运行/不存在视为未排队；其余读取失败向上抛出，由委派引擎记 unknown。
+      if (isSessionMissingError(error)) return null;
+      const message = error instanceof Error ? error.message : String(error);
+      if (/not.?resident|session.*not.*found|unknown session|no such session/i.test(message)) {
+        return null;
+      }
+      throw error;
+    }
+  };
+  const coordinationDelegationEngine = new CoordinationDelegationEngine({
+    repo: coordinationRepo,
+    delivery: coordinationDelivery,
+    agent: zcodeAgentService,
+    readSnapshot: coordinationReadSessionSnapshot,
+    isSessionIndexed: coordinationIsSessionIndexed,
+    logger: coordinationLogger,
+  });
   const coordinationToolService = new CoordinationToolService({
     repo: coordinationRepo,
     delivery: coordinationDelivery,
     human: coordinationHumanNotifier,
+    delegationEngine: coordinationDelegationEngine,
     coordinationEnabled: () => coordinationEnabled,
     getSummary: (_group, sessionId) => {
       const summary = coordinationWatcher.getSummary(
@@ -3294,29 +3352,34 @@ export function createLocalServices(options: {
     bridgeHandlers: coordinationBridgeHandlers,
     coordinationEnabled: () => coordinationEnabled,
   };
+  const coordinationOwnershipDeps: SessionWorkspaceOwnershipDeps = {
+    taskIndexRepo,
+    zcodeTaskService,
+    findActiveOccupancy: (sessionId) => coordinationRepo.findActiveOccupancy(sessionId),
+    // 辅助会话（子代理/工作流子会话/侧边问答）只存在于 sessions-index 的真实 sessionKind，
+    // tasks-index 只登记根会话；查询失败按普通根会话处理，不臆断拒绝。
+    lookupSessionKind: async (target, sessionId) => {
+      try {
+        const sessions = await zcodeAgentService.listSessions({
+          workspacePath: target.workspacePath,
+          ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
+          sessionIds: [sessionId],
+          runtimePolicy: "existing-only",
+        });
+        return sessions.find((session) => session.sessionId === sessionId)?.sessionKind;
+      } catch (error) {
+        coordinationLogger.debug(undefined, "统筹：查询会话类型失败，按普通根会话处理", error);
+        return undefined;
+      }
+    },
+  };
   const coordinationHumanService = createHumanCoordinationService({
     repo: coordinationRepo,
-    ownership: {
-      taskIndexRepo,
-      zcodeTaskService,
-      findActiveOccupancy: (sessionId) => coordinationRepo.findActiveOccupancy(sessionId),
-      // 辅助会话（子代理/工作流子会话/侧边问答）只存在于 sessions-index 的真实 sessionKind，
-      // tasks-index 只登记根会话；查询失败按普通根会话处理，不臆断拒绝。
-      lookupSessionKind: async (target, sessionId) => {
-        try {
-          const sessions = await zcodeAgentService.listSessions({
-            workspacePath: target.workspacePath,
-            ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
-            sessionIds: [sessionId],
-            runtimePolicy: "existing-only",
-          });
-          return sessions.find((session) => session.sessionId === sessionId)?.sessionKind;
-        } catch (error) {
-          coordinationLogger.debug(undefined, "统筹：查询会话类型失败，按普通根会话处理", error);
-          return undefined;
-        }
-      },
-    },
+    ownership: coordinationOwnershipDeps,
+    delivery: coordinationDelivery,
+    delegationEngine: coordinationDelegationEngine,
+    readSessionSnapshot: coordinationReadSessionSnapshot,
+    isSessionIndexed: coordinationIsSessionIndexed,
     coordinationEnabled,
     // 用闭包延迟读取：humanService 创建早于 coordinationRuntime 赋值。
     runtimeAvailable: () => coordinationRuntime?.isRunning() ?? false,
@@ -3363,6 +3426,11 @@ export function createLocalServices(options: {
     human: coordinationHumanNotifier,
     coordinationEnabled: () => coordinationEnabled,
     onDynamicTaskTerminalOutcome: (taskId) => zcodeTaskService.onDynamicTaskTerminalOutcome(taskId),
+    delegation: {
+      engine: coordinationDelegationEngine,
+      ownership: coordinationOwnershipDeps,
+      isSessionIndexed: coordinationIsSessionIndexed,
+    },
     logger: coordinationLogger,
   });
   const botsRepo = new BotsRepo();

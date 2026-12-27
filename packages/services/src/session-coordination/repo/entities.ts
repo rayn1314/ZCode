@@ -20,6 +20,10 @@ export const SEVERITY_RANK: Record<string, number> = { critical: 0, warn: 1, inf
 export type CoordinationSeverity = "info" | "warn" | "critical";
 export type CoordinationRequestTarget = "leader" | "human";
 export type CoordinationDeliveryStatus = "pending" | "sending" | "sent";
+export type CoordinationMemberOrigin = "human" | "leader";
+export type CoordinationMemberState = "reserved" | "active";
+export type CoordinationMemberControlMode = "auto" | "taking_over" | "human";
+export type CoordinationMemberDisabledBy = "human" | "leader";
 
 export interface CoordinationGroupRow {
   groupId: string;
@@ -38,6 +42,11 @@ export interface CoordinationGroupRow {
   leaderState: CoordinationLeaderState;
   leaderStateReason: string | null;
   goal: string | null;
+  /** B 阶段授权版本：换统筹/停用/收紧权限/结束时递增，旧委派随之失效。 */
+  authVersion: number;
+  /** B 阶段暂停调度时刻；非空即暂停中。 */
+  pausedAt: number | null;
+  pauseReason: string | null;
   endedAt: number | null;
   createdAt: number;
   updatedAt: number;
@@ -73,6 +82,14 @@ export interface CoordinationMemberRow {
   ownedPaths: string[];
   notifyOnComplete: boolean;
   enabled: boolean;
+  origin: CoordinationMemberOrigin;
+  state: CoordinationMemberState;
+  controlMode: CoordinationMemberControlMode;
+  memberAuthVersion: number;
+  disabledBy: CoordinationMemberDisabledBy | null;
+  reservedAt: number | null;
+  registeredAt: number | null;
+  takenOverAt: number | null;
   lastPhase: string | null;
   lastOutcome: string | null;
   lastPendingSummaryJson: string | null;
@@ -250,6 +267,10 @@ export function mapGroup(row: Record<string, unknown>): CoordinationGroupRow {
       : "not_ready") as CoordinationLeaderState,
     leaderStateReason: row.leader_state_reason ? String(row.leader_state_reason) : null,
     goal: row.goal ? String(row.goal) : null,
+    // B 阶段新列：老库升级瞬间缺列时按默认值兜底（auth_version=1、未暂停）。
+    authVersion: row.auth_version == null ? 1 : Number(row.auth_version),
+    pausedAt: row.paused_at == null ? null : Number(row.paused_at),
+    pauseReason: row.pause_reason ? String(row.pause_reason) : null,
     endedAt: row.ended_at == null ? null : Number(row.ended_at),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -305,6 +326,17 @@ export function mapMember(row: Record<string, unknown>): CoordinationMemberRow {
     ownedPaths: parseJson<string[]>(row.owned_paths_json ? String(row.owned_paths_json) : null, []),
     notifyOnComplete: Number(row.notify_on_complete ?? 1) === 1,
     enabled: Number(row.enabled ?? 1) === 1,
+    // B 阶段新列：缺省按人工登记、已活跃、自动控制、版本 1 兜底。
+    origin: (row.origin ? String(row.origin) : "human") as CoordinationMemberOrigin,
+    state: (row.state ? String(row.state) : "active") as CoordinationMemberState,
+    controlMode: (row.control_mode
+      ? String(row.control_mode)
+      : "auto") as CoordinationMemberControlMode,
+    memberAuthVersion: row.member_auth_version == null ? 1 : Number(row.member_auth_version),
+    disabledBy: row.disabled_by ? (String(row.disabled_by) as CoordinationMemberDisabledBy) : null,
+    reservedAt: row.reserved_at == null ? null : Number(row.reserved_at),
+    registeredAt: row.registered_at == null ? null : Number(row.registered_at),
+    takenOverAt: row.taken_over_at == null ? null : Number(row.taken_over_at),
     lastPhase: row.last_phase ? String(row.last_phase) : null,
     lastOutcome: row.last_outcome ? String(row.last_outcome) : null,
     lastPendingSummaryJson: row.last_pending_summary_json
@@ -442,6 +474,13 @@ export interface UpsertMemberInput {
   ownedPaths?: string[] | null;
   notifyOnComplete?: boolean;
   enabled?: boolean;
+  origin?: CoordinationMemberOrigin;
+  state?: CoordinationMemberState;
+  controlMode?: CoordinationMemberControlMode;
+  disabledBy?: CoordinationMemberDisabledBy | null;
+  reservedAt?: number | null;
+  registeredAt?: number | null;
+  takenOverAt?: number | null;
 }
 
 export interface InsertInboxCardInput {

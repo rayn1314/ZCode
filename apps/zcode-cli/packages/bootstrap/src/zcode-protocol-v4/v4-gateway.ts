@@ -43,6 +43,7 @@ import {
 } from "@zcode/contracts";
 import type { ZCodeWorkspaceRef } from "@zcode/shared";
 import {
+  COORDINATION_CLIENT_ID,
   extractMarkdownArtifactImageRefs,
   isOfficePreviewPayload,
   isTextLikePreviewPayload,
@@ -154,6 +155,7 @@ import {
   type ColdSessionResumeOutcome,
 } from "./cold-session-resume.js";
 import { CommandInbox } from "./command-inbox.js";
+import type { GuardDecision } from "./command-inbox.js";
 import {
   ConversationTopicPublisher,
   ProjectionPayloadTooLargeError,
@@ -392,6 +394,11 @@ export interface V4GatewayHost {
     envelope: CommandEnvelope,
     admission?: { admissionSeq: number; admittedAt: number; queueItemId: string },
   ): Promise<CommandResult | undefined>;
+  /**
+   * B 阶段统筹委派复核（CommandInbox 异步准入）：仅对 clientId=session-coordination 的
+   * sendText/createSession 调用；拒绝时按 guard.coordinationRevoked 等稳定原因码返回 rejected。
+   */
+  guardCoordinationCommand?(envelope: CommandEnvelope): Promise<GuardDecision>;
   /**
    * 命令 execute 超时收口：handler 可能仍挂在后台、finally 不会执行；回收该 commandId
    * 派生的前台提升租约（edit / send-now / queue-promotion），避免会话被永久判忙。幂等。
@@ -1010,6 +1017,11 @@ export class ConversationV4Gateway {
               sessionId: envelope.sessionId,
             });
           }
+        },
+        // B 阶段：统筹来源的迟到命令在准入前向 Host 复核委派是否仍有效；普通输入不参与。
+        guardAsync: async (envelope) => {
+          if (envelope.clientId !== COORDINATION_CLIENT_ID) return { verdict: "allow" };
+          return (await this.host.guardCoordinationCommand?.(envelope)) ?? { verdict: "allow" };
         },
         getRevision: (sessionId) => {
           if (

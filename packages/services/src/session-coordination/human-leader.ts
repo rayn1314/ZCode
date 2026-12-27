@@ -3,11 +3,12 @@ import { createHostCommandEnvelope } from "#src/zcode-agent/zcodeV4HostCommand.j
 import { CoordinationError } from "#src/session-coordination/errors.js";
 import {
   CHARTER_TIMEOUT_NOTE,
-  LEADER_CHARTER_PROMPT,
+  leaderCharterPrompt,
   type CoordinationGroupWorkspaceTarget,
   type HumanCoordinationServiceDeps,
   type SessionWorkspaceLookupDeps,
 } from "#src/session-coordination/human-public.js";
+import type { CoordinationGroupMode } from "#src/session-coordination/contract.js";
 import { evaluateMemberEligibility } from "#src/session-coordination/ownership.js";
 
 /** 组长生命周期相关逻辑：建会话、投递章程、占用与忙碌校验。 */
@@ -43,6 +44,7 @@ export function createLeaderHelpers(input: {
     workspaceIdentity: string | null;
     leaderSessionId: string | null;
     title: string;
+    mode: CoordinationGroupMode;
   }): Promise<{ accepted: boolean; reason?: string }> {
     if (!group.leaderSessionId) return { accepted: false, reason: "leader_missing" };
     if (!deps.agent) return { accepted: false, reason: "agent_unavailable" };
@@ -52,7 +54,7 @@ export function createLeaderHelpers(input: {
       commandId: `coord-charter-${group.groupId.slice(-24)}`,
       clientId: COORDINATION_CLIENT_ID,
       payload: {
-        text: `你是组「${group.title}」的专责组长。\n\n${LEADER_CHARTER_PROMPT}`,
+        text: `你是组「${group.title}」的专责组长。\n\n${leaderCharterPrompt(group.mode)}`,
         requestedDelivery: "queue",
       },
     });

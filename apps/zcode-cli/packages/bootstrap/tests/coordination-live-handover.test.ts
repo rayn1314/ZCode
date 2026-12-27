@@ -253,7 +253,7 @@ function createLiveHarness(
 }
 
 function expectAllCoordToolsVisible(toolNames: string[]): void {
-  expect(COORD_TOOL_NAMES.size).toBe(8);
+  expect(COORD_TOOL_NAMES.size).toBe(11);
   for (const name of COORD_TOOL_NAMES) expect(toolNames).toContain(name);
 }
 
@@ -298,7 +298,7 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
     }
   });
 
-  it("2. reassignLeader 指向 S：UserPromptSubmit 强制刷新后当轮 8 个 Coord* 可见、Bash/Edit 被拒、CoordSendMember 可用", async () => {
+  it("2. reassignLeader 指向 S：UserPromptSubmit 强制刷新后当轮 11 个 Coord* 可见、Bash/Edit 被拒、CoordSendMember 可用", async () => {
     const workspace = mkdtempSync(join(tmpdir(), "zcode-coord-live-"));
     try {
       const realWorkspace = realpathSync(workspace);

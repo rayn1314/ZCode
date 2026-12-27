@@ -98,6 +98,9 @@ function createMutableBridge(input: {
       async restoreInbox() {
         return { restored: 0 };
       },
+      async checkDelegation() {
+        return { allowed: true };
+      },
     },
   };
   return { leaderMemory, port, resolveCalls, stateCache };
@@ -246,7 +249,7 @@ test("A1 InMemoryHookRunner.run 真管线：leader 态拒所有非白名单工�
       assert.equal(result.preventContinuation, true);
     }
 
-    assert.equal(COORD_TOOL_NAMES.size, 8);
+    assert.equal(COORD_TOOL_NAMES.size, 11);
     for (const toolName of COORD_TOOL_NAMES) {
       assert.equal(
         (await runner.run(preToolInput(toolName, {}, root))).permissionBehavior,
@@ -503,11 +506,18 @@ test("A5 st 与 leaderMemory 不一致：局部 resolve 返回 isLeader:false �
   }
 });
 
-test("A7 advisory 模式：三个写工具被护栏拒绝，只读/回执/升级人类仍放行，恢复 delegated 后写工具放行", async () => {
+test("A7 advisory 模式：派发/建员/委派/停止写工具被护栏拒绝，只读/回执/升级人类仍放行，恢复 delegated 后放行", async () => {
   const root = mkdtempSync(join(tmpdir(), "zcode-coord-advisory-"));
   try {
     writeFileSync(join(root, "ok.txt"), "hello");
-    const writeTools = ["CoordSendMember", "CoordRetryMember", "CoordUpdateMember"];
+    const writeTools = [
+      "CoordSendMember",
+      "CoordRetryMember",
+      "CoordUpdateMember",
+      "CoordCreateMember",
+      "CoordDelegate",
+      "CoordStopMember",
+    ];
     const allowedCoordTools = [
       "CoordGetOverview",
       "CoordReadInbox",

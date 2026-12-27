@@ -10,8 +10,14 @@ import {
   type CoordinationStreamRecoveryBlockedSignal,
   type CoordinationSummarySnapshot,
 } from "#src/session-coordination/classifier.js";
+import {
+  createDelegationRuntime,
+  type CoordinationDelegationRuntime,
+} from "#src/session-coordination/delegation-runtime.js";
+import type { CoordinationDelegationEngine } from "#src/session-coordination/delegation-engine.js";
 import type { CoordinationDeliveryEngine } from "#src/session-coordination/delivery.js";
 import type { HumanEscalationNotifier } from "#src/session-coordination/escalation.js";
+import type { SessionWorkspaceOwnershipDeps } from "#src/session-coordination/ownership.js";
 import type {
   CoordinationGroupRow,
   CoordinationMemberRow,
@@ -73,6 +79,12 @@ export interface SessionCoordinationRuntimeOptions {
   deliveryTickMs?: number;
   /** 测试可关闭自动定时器，只手动调用 tickOnce/renewOnce。 */
   autoTimers?: boolean;
+  /** B 阶段委派运行时依赖：引擎、预留成员资格校验与索引可见性端口。 */
+  delegation?: {
+    engine: CoordinationDelegationEngine;
+    ownership?: SessionWorkspaceOwnershipDeps;
+    isSessionIndexed?: (group: CoordinationGroupRow, sessionId: string) => Promise<boolean>;
+  };
 }
 
 export interface SessionCoordinationRuntime {
@@ -122,6 +134,30 @@ export function createSessionCoordinationRuntime(
   const retryByMember = new Map<string, CoordinationModelRetrySignal>();
   const memberByGroup = new Map<string, Map<string, CoordinationMemberRow>>();
   const leaderSubscriptions = new Map<string, { dispose(): void }>();
+  const delegationRuntime: CoordinationDelegationRuntime | undefined = options.delegation
+    ? createDelegationRuntime({
+        repo: options.repo,
+        engine: options.delegation.engine,
+        ...(options.delegation.ownership ? { ownership: options.delegation.ownership } : {}),
+        ...(options.delegation.isSessionIndexed
+          ? { isSessionIndexed: options.delegation.isSessionIndexed }
+          : {}),
+        getSummary: (group, sessionId) =>
+          options.watcher.getSummary(
+            {
+              workspacePath: group.workspacePath,
+              ...(group.workspaceIdentity ? { workspaceIdentity: group.workspaceIdentity } : {}),
+            },
+            sessionId,
+          ) ?? null,
+        ...(options.onDynamicTaskTerminalOutcome
+          ? { onDynamicTaskTerminalOutcome: options.onDynamicTaskTerminalOutcome }
+          : {}),
+        isLeaseHeld: (groupId) =>
+          options.repo.isGroupLeaseHeld(groupId, ownerToken, leaseTtlMs, now()),
+        ...(logger ? { logger } : {}),
+      })
+    : undefined;
   let deliveryTimer: ReturnType<typeof setInterval> | null = null;
   let renewTimer: ReturnType<typeof setInterval> | null = null;
   let started = false;
@@ -587,6 +623,7 @@ export function createSessionCoordinationRuntime(
       if (!ownedGroups.has(group.groupId)) continue;
       await refreshMemberCache(group);
       await syncLeaderTerminalSubscription(group);
+      await delegationRuntime?.syncSubscriptions(group);
       for (const member of memberByGroup.get(group.groupId)?.values() ?? []) {
         await pollMemberEvents(group, member);
         // E2：重试持续的时钟推进不依赖新事件，每 tick 补评一次。
@@ -624,6 +661,7 @@ export function createSessionCoordinationRuntime(
         await evaluatePendingWait(group, member, at);
       }
       await options.delivery.tickGroup(group, ownerToken);
+      await delegationRuntime?.tickGroup(group, at);
     }
   }
 
@@ -700,6 +738,7 @@ export function createSessionCoordinationRuntime(
         }
       }
       leaderSubscriptions.clear();
+      delegationRuntime?.dispose();
       for (const groupId of ownedGroups) {
         try {
           await options.repo.releaseGroupLease(groupId, ownerToken);

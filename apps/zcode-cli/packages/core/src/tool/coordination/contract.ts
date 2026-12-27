@@ -8,15 +8,18 @@ import type { ToolExecutionContext } from "../types.js";
 
 export type { LeaderToolPolicyDecision } from "./leader-policy.js";
 
-/** 8 个 Coord* 模型工具名；与 CoordinationControlMethods 的 8 个方法一一对应。 */
+/** 11 个 Coord* 模型工具名；与 CoordinationControlMethods 的 11 个方法一一对应。 */
 export type CoordinationToolName =
   | "CoordAckRequest"
+  | "CoordCreateMember"
+  | "CoordDelegate"
   | "CoordEscalateHuman"
   | "CoordGetOverview"
   | "CoordReadInbox"
   | "CoordReadMember"
   | "CoordRetryMember"
   | "CoordSendMember"
+  | "CoordStopMember"
   | "CoordUpdateMember";
 
 /** 工具 handler 从可信执行上下文解析出的协调桥；子代理或无桥上下文直接拒绝。 */

@@ -2,19 +2,23 @@ import { z } from "zod";
 import { ServiceChannels } from "@zcode/shared";
 import { createServiceDescriptor } from "#src/descriptors.js";
 import {
+  coordinationDelegationPublicSchema,
   coordinationGroupPublicSchema,
   coordinationLeaderStateSchema,
   coordinationMemberPublicSchema,
   coordinationRejectedMemberSchema,
+  type CoordinationDelegationPublic,
   type CoordinationGroupPublic,
   type CoordinationLeaderState,
   type CoordinationMemberPublic,
   type CoordinationRejectedMember,
   type CoordinationRequestPublic,
 } from "./public-schemas.js";
+import type { ISessionCoordinationControlService } from "./human-control-contracts.js";
 import type { ISessionCoordinationQueryService } from "./roundtable-query.js";
 
 export {
+  coordinationDelegationPublicSchema,
   coordinationGroupModeSchema,
   coordinationGroupPublicSchema,
   coordinationGroupStatusSchema,
@@ -22,6 +26,7 @@ export {
   coordinationMemberPublicSchema,
   coordinationRejectedMemberSchema,
   coordinationRequestPublicSchema,
+  type CoordinationDelegationPublic,
   type CoordinationGroupMode,
   type CoordinationGroupPublic,
   type CoordinationGroupStatus,
@@ -164,8 +169,21 @@ export const closeHumanRequestInputSchema = z.strictObject({
   rationale: z.string().trim().max(500).optional(),
 });
 
-/** 写/管理面（10 个方法）：建桌、成员、组长初始化与结束；只读投影见 ISessionCoordinationQueryService。 */
-export interface ISessionCoordinationCommandService {
+export {
+  coordinationStopWorkResultSchema,
+  pauseGroupInputSchema,
+  releaseMemberInputSchema,
+  resumeGroupInputSchema,
+  stopGroupWorkInputSchema,
+  takeoverMemberInputSchema,
+  type CoordinationStopWorkResult,
+} from "./human-control-contracts.js";
+
+/**
+ * 写/管理面（基础 10 个方法 + 继承的 5 个 B 阶段管理方法，共 15 个）：
+ * 建桌、成员、组长初始化、结束、暂停/恢复、接管/交还、停止工作；只读投影见 ISessionCoordinationQueryService。
+ */
+export interface ISessionCoordinationCommandService extends ISessionCoordinationControlService {
   createGroup(
     input: z.infer<typeof createGroupInputSchema>,
   ): Promise<CoordinationCreateGroupResult>;

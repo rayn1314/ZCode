@@ -4884,7 +4884,7 @@ export const zcodeProtocolMethods = {
   // browser-use 反向请求由 agent 发起，host 转给 main 中的 CDP executor。
   interactionBrowserList: "interaction/browserList",
   interactionBrowserExecute: "interaction/browserExecute",
-  // 组长协调 11 条反向 RPC（8 工具 action + 3 bridge action）。
+  // 组长协调 15 条反向 RPC（B 阶段：11 工具 action + 4 bridge action）。
   sessionCoordGetOverview: coordinationProtocol.getOverview.method,
   sessionCoordReadInbox: coordinationProtocol.readInbox.method,
   sessionCoordReadMember: coordinationProtocol.readMember.method,
@@ -4893,9 +4893,13 @@ export const zcodeProtocolMethods = {
   sessionCoordRetryMember: coordinationProtocol.retryMember.method,
   sessionCoordUpdateMember: coordinationProtocol.updateMember.method,
   sessionCoordEscalateHuman: coordinationProtocol.escalateHuman.method,
+  sessionCoordCreateMember: coordinationProtocol.createMember.method,
+  sessionCoordDelegate: coordinationProtocol.delegate.method,
+  sessionCoordStopMember: coordinationProtocol.stopMember.method,
   sessionCoordBridgeResolve: coordinationProtocol.bridgeResolve.method,
   sessionCoordBridgeInboxDrain: coordinationProtocol.bridgeInboxDrain.method,
   sessionCoordBridgeInboxRestore: coordinationProtocol.bridgeInboxRestore.method,
+  sessionCoordBridgeDelegationCheck: coordinationProtocol.bridgeDelegationCheck.method,
 } as const;
 
 export type ZCodeProtocolMethod = (typeof zcodeProtocolMethods)[keyof typeof zcodeProtocolMethods];

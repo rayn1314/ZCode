@@ -14,31 +14,7 @@ import type {
   CoordinationRoundtableSnapshot,
   RoundtableCapabilityView,
 } from "./contract.js";
-
-function resolveStatusLabel(params: {
-  group: CoordinationGroupPublic;
-  snapshot?: CoordinationRoundtableSnapshot;
-  capability: RoundtableCapabilityView;
-  leaderMissing: boolean;
-  leaderNotReady: boolean;
-  formatMessage: (descriptor: { id: string }) => string;
-}): { label: string; tone: "default" | "warning" | "muted" | "advisory" } {
-  const { group, snapshot, capability, leaderMissing, leaderNotReady, formatMessage } = params;
-  if (group.status === "ended") {
-    return { label: formatMessage({ id: "roundtable.status.ended" }), tone: "muted" };
-  }
-  if (leaderMissing) {
-    return { label: formatMessage({ id: "roundtable.status.leaderMissing" }), tone: "warning" };
-  }
-  if (leaderNotReady) {
-    return { label: formatMessage({ id: "roundtable.status.leaderNotReady" }), tone: "warning" };
-  }
-  const advisory = snapshot?.advisoryOnly ?? capability.advisoryOnly ?? group.mode === "advisory";
-  if (advisory) {
-    return { label: formatMessage({ id: "roundtable.status.advisory" }), tone: "advisory" };
-  }
-  return { label: formatMessage({ id: "roundtable.status.active" }), tone: "default" };
-}
+import { resolveRoundtableHeaderControls, resolveRoundtableHeaderStatusView } from "./pure.js";
 
 export function RoundtableHeader({
   group,
@@ -46,13 +22,16 @@ export function RoundtableHeader({
   pendingCount,
   detailsOpen,
   capability,
+  disconnected,
   leaderMissing,
   leaderNotReady,
   actionsDisabled,
+  pausePending,
   isMobile,
   reserveWindowControls,
   windowsWindowControlsRightPaddingPx,
   onToggleDetails,
+  onTogglePause,
   onRename,
   onReassign,
   onEnd,
@@ -62,26 +41,41 @@ export function RoundtableHeader({
   pendingCount: number;
   detailsOpen: boolean;
   capability: RoundtableCapabilityView;
+  disconnected: boolean;
   leaderMissing: boolean;
   leaderNotReady: boolean;
   actionsDisabled: boolean;
+  /** 暂停/恢复提交中的动作；null 表示空闲。 */
+  pausePending: "pause" | "resume" | null;
   isMobile: boolean;
   reserveWindowControls?: boolean;
   windowsWindowControlsRightPaddingPx?: number;
   onToggleDetails: () => void;
+  onTogglePause: () => void;
   onRename: () => void;
   onReassign: () => void;
   onEnd: () => void;
 }) {
   const { intl } = useZCodeIntl();
-  const status = resolveStatusLabel({
+  const status = resolveRoundtableHeaderStatusView({
     group,
     snapshot,
     capability,
     leaderMissing,
     leaderNotReady,
-    formatMessage: intl.formatMessage,
   });
+  const controls = resolveRoundtableHeaderControls({
+    capabilities: capability.capabilities,
+    group,
+    snapshot,
+    disconnected,
+  });
+  // 能力未就绪（关闭/后台不可用/读取失败）时不展示失效的暂停/恢复按钮。
+  const showPauseToggle = controls.canTogglePause && capability.canMutate;
+  const statusLabel = intl.formatMessage(
+    { id: status.labelId },
+    status.count !== undefined ? { count: status.count } : undefined,
+  );
 
   const toneClass =
     status.tone === "warning"
@@ -96,6 +90,15 @@ export function RoundtableHeader({
     pendingCount > 0
       ? intl.formatMessage({ id: "roundtable.header.pendingAction" }, { count: pendingCount })
       : intl.formatMessage({ id: "roundtable.details.toggle" });
+
+  const pauseLabel =
+    pausePending === "pause"
+      ? intl.formatMessage({ id: "roundtable.action.pausing" })
+      : pausePending === "resume"
+        ? intl.formatMessage({ id: "roundtable.action.resuming" })
+        : controls.paused
+          ? intl.formatMessage({ id: "roundtable.action.resumeScheduling" })
+          : intl.formatMessage({ id: "roundtable.action.pauseScheduling" });
 
   return (
     <div
@@ -116,7 +119,7 @@ export function RoundtableHeader({
         <span
           className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-ui-xs font-medium", toneClass)}
         >
-          {status.label}
+          {statusLabel}
         </span>
         {group.goal ? (
           <span
@@ -129,6 +132,18 @@ export function RoundtableHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-1 [app-region:no-drag]">
+        {showPauseToggle ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="default"
+            disabled={pausePending !== null}
+            aria-busy={pausePending !== null}
+            onClick={onTogglePause}
+          >
+            {pauseLabel}
+          </Button>
+        ) : null}
         {isMobile ? (
           <Button type="button" size="sm" variant="outline" onClick={onToggleDetails}>
             {intl.formatMessage({ id: "roundtable.header.mobileDetails" }, { count: pendingCount })}

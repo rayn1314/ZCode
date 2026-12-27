@@ -1,4 +1,4 @@
-import { CoordinationBatchesBase } from "#src/session-coordination/repo/batches.js";
+import { CoordinationDelegationsBase } from "#src/session-coordination/repo/delegations.js";
 
 export {
   coordinationFingerprint,
@@ -10,7 +10,11 @@ export {
   type CoordinationDeliveryStatus,
   type CoordinationGroupRow,
   type CoordinationInboxRow,
+  type CoordinationMemberControlMode,
+  type CoordinationMemberDisabledBy,
+  type CoordinationMemberOrigin,
   type CoordinationMemberRow,
+  type CoordinationMemberState,
   type CoordinationOperationRow,
   type CoordinationRecipeRow,
   type CoordinationRequestRow,
@@ -27,6 +31,17 @@ export {
   type PreDeductMemberSendResult,
   type UpsertMemberInput,
 } from "#src/session-coordination/repo/entities.js";
+export {
+  mapDelegation,
+  type CoordinationDelegationRow,
+  type CreateDelegationInput,
+  type DelegationStopState,
+  type DelegationStoppedBy,
+  type DelegationWithdrawState,
+  type NewDelegationInput,
+  type ReserveLeaderMemberInput,
+  type UpdateDelegationPatch,
+} from "#src/session-coordination/repo/delegations.js";
 
 /** 统筹域唯一 SQL 写者：按职责继承链组合，公开方法与旧单类完全一致。 */
-export class CoordinationRepo extends CoordinationBatchesBase {}
+export class CoordinationRepo extends CoordinationDelegationsBase {}

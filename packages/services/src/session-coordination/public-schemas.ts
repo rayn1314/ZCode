@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  coordinationDelegationKindSchema,
+  coordinationDelegationRequirementSchema,
+  coordinationDelegationStatusSchema,
+} from "@zcode/shared";
 
 export const coordinationGroupStatusSchema = z.enum(["active", "ended"]);
 export type CoordinationGroupStatus = z.infer<typeof coordinationGroupStatusSchema>;
@@ -40,6 +45,11 @@ export const coordinationGroupPublicSchema = z.strictObject({
   goal: z.string().optional(),
   leaderSessionId: z.string().nullable(),
   policy: z.record(z.string(), z.unknown()),
+  /** B 阶段暂停调度态：暂停期间禁止新派发与依赖推进。 */
+  paused: z.boolean(),
+  pausedAt: z.number().optional(),
+  /** 组授权版本：换统筹/停用/收紧权限/结束时递增，旧委派随之失效。 */
+  authVersion: z.number().int().positive(),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -59,8 +69,39 @@ export const coordinationMemberPublicSchema = z.strictObject({
   lastSeenAt: z.number().optional(),
   pendingPermissionCount: z.number().int().nonnegative().optional(),
   pendingUserInputCount: z.number().int().nonnegative().optional(),
+  /** B 阶段：成员来源（人类登记 / 统筹新建）。 */
+  origin: z.enum(["human", "leader"]),
+  /** B 阶段：预留（会话已请求创建、首轮索引尚未可见）或已登记。 */
+  state: z.enum(["reserved", "active"]),
+  /** B 阶段：控制态（统筹自动 / 接管中 / 人类负责）。 */
+  controlMode: z.enum(["auto", "taking_over", "human"]),
+  takenOverAt: z.number().optional(),
+  disabledBy: z.enum(["human", "leader"]).optional(),
 });
 export type CoordinationMemberPublic = z.infer<typeof coordinationMemberPublicSchema>;
+
+/** B 阶段委派公开投影：字段与共享协议 delegationViewSchema 对齐。 */
+export const coordinationDelegationPublicSchema = z.strictObject({
+  delegationId: z.string(),
+  sessionId: z.string(),
+  kind: coordinationDelegationKindSchema,
+  status: coordinationDelegationStatusSchema,
+  attempt: z.number().int().positive(),
+  dependsOn: z.array(z.string()),
+  contentPreview: z.string().optional(),
+  requirement: coordinationDelegationRequirementSchema.optional(),
+  error: z.string().optional(),
+  withdrawState: z.enum(["not_queued", "withdrawn", "in_flight", "unknown"]).optional(),
+  stopState: z.enum(["requested", "confirmed", "not_matched"]).optional(),
+  stoppedBy: z.enum(["human", "leader", "system"]).optional(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  acceptedAt: z.number().optional(),
+  startedAt: z.number().optional(),
+  deliveredAt: z.number().optional(),
+  finishedAt: z.number().optional(),
+});
+export type CoordinationDelegationPublic = z.infer<typeof coordinationDelegationPublicSchema>;
 
 export const coordinationRequestPublicSchema = z.strictObject({
   requestId: z.string(),

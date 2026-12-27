@@ -8,6 +8,56 @@ export const COORDINATION_SUBSCRIBER_SCOPE = "session-coordination";
 export const COORDINATION_CLIENT_ID = "session-coordination";
 export const COORDINATION_COMMAND_PREFIX = "coord-";
 export const COORDINATION_SEND_COMMAND_PREFIX = "coord-send-";
+export const COORDINATION_MEMBER_COMMAND_PREFIX = "coord-member-";
+export const COORDINATION_DELEGATE_COMMAND_PREFIX = "coord-deleg-";
+export const COORDINATION_GOAL_COMMAND_PREFIX = "coord-goal-";
+
+/** 委派类型与状态：B 阶段委派事实的唯一枚举，Host 持久化与 CLI 展示共用。 */
+export const coordinationDelegationKindSchema = z.enum(["create", "assign", "followup", "retry"]);
+export type CoordinationDelegationKind = z.infer<typeof coordinationDelegationKindSchema>;
+export const coordinationDelegationStatusSchema = z.enum([
+  "pending",
+  "accepted",
+  "running",
+  "stopping",
+  "delivered",
+  "failed",
+  "interrupted",
+  "stopped",
+  "withdrawn",
+  "cancelled",
+  "blocked",
+]);
+export type CoordinationDelegationStatus = z.infer<typeof coordinationDelegationStatusSchema>;
+export const coordinationDelegationRequirementSchema = z.strictObject({
+  kind: z.enum(["code", "research", "review"]),
+  summary: z.string().max(500).optional(),
+});
+export type CoordinationDelegationRequirement = z.infer<
+  typeof coordinationDelegationRequirementSchema
+>;
+
+export const delegationViewSchema = z.strictObject({
+  delegationId: z.string(),
+  sessionId: z.string(),
+  kind: coordinationDelegationKindSchema,
+  status: coordinationDelegationStatusSchema,
+  attempt: z.number().int().positive(),
+  dependsOn: z.array(z.string()),
+  contentPreview: z.string().optional(),
+  requirement: coordinationDelegationRequirementSchema.optional(),
+  error: z.string().optional(),
+  withdrawState: z.enum(["not_queued", "withdrawn", "in_flight", "unknown"]).optional(),
+  stopState: z.enum(["requested", "confirmed", "not_matched"]).optional(),
+  stoppedBy: z.enum(["human", "leader", "system"]).optional(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  acceptedAt: z.number().optional(),
+  startedAt: z.number().optional(),
+  deliveredAt: z.number().optional(),
+  finishedAt: z.number().optional(),
+});
+export type CoordinationDelegationView = z.infer<typeof delegationViewSchema>;
 
 export const coordinationSeveritySchema = z.enum(["info", "warn", "critical"]);
 export type CoordinationSeverity = z.infer<typeof coordinationSeveritySchema>;
@@ -45,6 +95,11 @@ const memberViewSchema = z.strictObject({
   pendingInteractionSummary: coordinationPendingInteractionSummarySchema.optional(),
   activeWorkOrderCount: z.number().int().nonnegative(),
   lastSeenAt: z.number().optional(),
+  /** B 阶段成员来源/预留态/控制态（旧 Host 不返回时缺省视为 active/auto）。 */
+  origin: z.enum(["human", "leader"]).optional(),
+  state: z.enum(["reserved", "active"]).optional(),
+  controlMode: z.enum(["auto", "taking_over", "human"]).optional(),
+  takenOverAt: z.number().optional(),
 });
 
 // ── 只读工具（P1：3 个） ──
@@ -59,9 +114,15 @@ export const coordGetOverviewResultSchema = z.strictObject({
     workspaceIdentity: z.string().optional(),
     /** A 阶段仅建议模式：组长只可读、回执与升级人类，不能派发成员。 */
     advisoryOnly: z.boolean().optional(),
+    /** B 阶段暂停调度：暂停期间禁止新派发与依赖推进。 */
+    paused: z.boolean().optional(),
+    pausedAt: z.number().optional(),
+    authVersion: z.number().int().positive().optional(),
     charterSummary: z.string(),
     authorizationSummary: z.string(),
   }),
+  /** 当前桌委派列表（B 阶段；旧 Host 不返回）。 */
+  delegations: z.array(delegationViewSchema).optional(),
   recipes: z.array(
     z.strictObject({
       recipeId: z.string(),
@@ -129,6 +190,8 @@ export const coordReadMemberResultSchema = z.strictObject({
       status: z.string(),
     }),
   ),
+  /** 该成员最近的委派记录（B 阶段；旧 Host 不返回）。 */
+  delegations: z.array(delegationViewSchema).optional(),
   git: z
     .strictObject({
       statusShort: z.string(),
@@ -220,7 +283,61 @@ export const coordEscalateHumanResultSchema = z.strictObject({
 export type CoordEscalateHumanInput = z.infer<typeof coordEscalateHumanInputSchema>;
 export type CoordEscalateHumanOutput = z.infer<typeof coordEscalateHumanResultSchema>;
 
-// ── 内部桥 action（固定 3 个，数量不随阶段变化） ──
+// ── B 阶段写工具：自主建员、委派、停止本桌委派 ──
+export const coordCreateMemberInputSchema = z.strictObject({
+  rationale: rationaleSchema,
+  brief: z.string().trim().min(1).max(4000),
+  title: z.string().trim().min(1).max(100).optional(),
+  batchLabel: z.string().max(100).optional(),
+  modelSelection: z.unknown().optional(),
+  mode: z.string().max(64).optional(),
+  operationId: z.string().trim().min(1).max(200).optional(),
+});
+export const coordCreateMemberResultSchema = z.strictObject({
+  sessionId: z.string(),
+  state: z.enum(["reserved", "active"]),
+  delegationId: z.string().optional(),
+  commandId: z.string().optional(),
+  title: z.string().optional(),
+});
+export type CoordCreateMemberInput = z.infer<typeof coordCreateMemberInputSchema>;
+export type CoordCreateMemberOutput = z.infer<typeof coordCreateMemberResultSchema>;
+
+export const coordDelegateInputSchema = z.strictObject({
+  rationale: rationaleSchema,
+  sessionId: z.string().min(1).max(4096),
+  task: z.string().trim().min(1).max(4000),
+  kind: z.enum(["assign", "followup", "retry"]).optional(),
+  dependsOn: z.array(z.string().min(1).max(200)).max(20).optional(),
+  requirement: coordinationDelegationRequirementSchema.optional(),
+  batchLabel: z.string().max(100).optional(),
+});
+export const coordDelegateResultSchema = z.strictObject({
+  delegationId: z.string(),
+  status: z.enum(["sent", "pending", "rate_limited", "unavailable"]),
+  attempt: z.number().int().positive(),
+  commandId: z.string().optional(),
+});
+export type CoordDelegateInput = z.infer<typeof coordDelegateInputSchema>;
+export type CoordDelegateOutput = z.infer<typeof coordDelegateResultSchema>;
+
+export const coordStopMemberInputSchema = z.strictObject({
+  rationale: rationaleSchema,
+  sessionId: z.string().min(1).max(4096),
+  delegationId: z.string().min(1).max(200).optional(),
+});
+export const coordStopMemberResultSchema = z.strictObject({
+  results: z.array(
+    z.strictObject({
+      delegationId: z.string(),
+      status: z.string(),
+    }),
+  ),
+});
+export type CoordStopMemberInput = z.infer<typeof coordStopMemberInputSchema>;
+export type CoordStopMemberOutput = z.infer<typeof coordStopMemberResultSchema>;
+
+// ── 内部桥 action（固定 4 个，数量不随阶段变化） ──
 export const coordBridgeResolveInputSchema = z.strictObject({});
 export const coordBridgeResolveResultSchema = z.strictObject({
   enabled: z.boolean(),
@@ -229,8 +346,27 @@ export const coordBridgeResolveResultSchema = z.strictObject({
   allowedRoots: z.array(z.string()).optional(),
   /** advisory 组：CLI 隐藏/拒绝派发类工具，仅保留只读、回执与升级人类。 */
   advisoryOnly: z.boolean().optional(),
+  /** B 阶段 Host 能力：true 时 CLI 对统筹来源输入执行队列/准入复核。 */
+  delegationGuard: z.boolean().optional(),
+  paused: z.boolean().optional(),
 });
 export type CoordBridgeResolveOutput = z.infer<typeof coordBridgeResolveResultSchema>;
+
+/** B 阶段委派复核桥：CLI 在准入与队列提升前向 Host 核对委派是否仍有效。 */
+export const coordBridgeDelegationCheckInputSchema = z.strictObject({
+  sessionId: z.string().min(1).max(4096),
+  commandId: z.string().min(1).max(4096),
+});
+export const coordBridgeDelegationCheckResultSchema = z.strictObject({
+  allowed: z.boolean(),
+  reasonCode: z.string().optional(),
+  message: z.string().optional(),
+  delegationId: z.string().optional(),
+});
+export type CoordBridgeDelegationCheckInput = z.infer<typeof coordBridgeDelegationCheckInputSchema>;
+export type CoordBridgeDelegationCheckOutput = z.infer<
+  typeof coordBridgeDelegationCheckResultSchema
+>;
 
 export const coordBridgeInboxDrainInputSchema = z.strictObject({
   limit: z.number().int().min(1).max(20),

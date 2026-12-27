@@ -28,6 +28,7 @@ import type {
   ConversationRowTarget,
 } from "@zcode/shared/zcode-protocol-v4";
 import type { ZCodeApp } from "../../app/types.js";
+import type { GuardDecision } from "../command-inbox.js";
 import type { V4InteractionRegistry } from "../interaction-registry.js";
 import type {
   ConversationEditTarget,
@@ -99,6 +100,14 @@ export interface V4CommandCoreHost {
   /** 会话查找（同一注册表对象引用；不存在返回 undefined → handler 拒绝）。 */
   getRecord(sessionId: string): V4SessionRecordView | undefined;
   logger?: V4CommandLogger;
+  /**
+   * B 阶段统筹委派复核（队列提升/引导前）：仅对 clientId=session-coordination 的队列项调用，
+   * 由 Host 判定委派是否仍有效；返回 reject 时 handler 移除该项并抛出可判别错误。
+   */
+  checkCoordinationDelegation?(
+    sessionId: string,
+    commandId: string,
+  ): Promise<GuardDecision>;
 
   // ── v4 原生能力（非过渡钩子）────────────────────────────────
   /** queue 项完整权威 intent；sendQueuedNow 禁止退化成 text-only 重发。 */

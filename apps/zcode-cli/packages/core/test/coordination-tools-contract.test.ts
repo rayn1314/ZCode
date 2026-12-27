@@ -28,6 +28,9 @@ const ACTION_BY_TOOL: Record<string, string> = {
   CoordRetryMember: "retryMember",
   CoordUpdateMember: "updateMember",
   CoordEscalateHuman: "escalateHuman",
+  CoordCreateMember: "createMember",
+  CoordDelegate: "delegate",
+  CoordStopMember: "stopMember",
 };
 
 const READ_TOOLS = new Set(["CoordGetOverview", "CoordReadInbox", "CoordReadMember"]);
@@ -49,6 +52,13 @@ const MINIMAL_VALID_INPUT: Record<string, Record<string, unknown>> = {
     summary: "需要放宽配额",
     recommendation: "请批准",
   },
+  CoordCreateMember: { rationale: "目标需要独立调研", brief: "调研并发写入的落点与风险" },
+  CoordDelegate: {
+    rationale: "把调研结论交给评审",
+    sessionId: "sess_member",
+    task: "复核调研结论并列出遗漏",
+  },
+  CoordStopMember: { rationale: "任务已取消", sessionId: "sess_member" },
 };
 
 const OPTIONAL_FIELDS: Record<string, readonly string[]> = {
@@ -57,6 +67,9 @@ const OPTIONAL_FIELDS: Record<string, readonly string[]> = {
   CoordRetryMember: ["instruction"],
   CoordUpdateMember: ["enabled", "batchLabel", "notifyOnComplete"],
   CoordEscalateHuman: ["urgent"],
+  CoordCreateMember: ["title", "batchLabel", "modelSelection", "mode", "operationId"],
+  CoordDelegate: ["kind", "dependsOn", "requirement", "batchLabel"],
+  CoordStopMember: ["delegationId"],
 };
 
 function jsonSchemaOf(entry: ToolEntry): Record<string, unknown> {
@@ -99,21 +112,29 @@ function makeCoordination(): CoordinationClientPort {
       async resolve() { return { enabled: true, isLeader: true }; },
       async drainInbox() { return { groupId: null, cards: [], remainingUnread: 0 }; },
       async restoreInbox() { return { restored: 0 }; },
+      async checkDelegation() { return { allowed: true }; },
     },
     stateCache: { isLeader: true, allowedRoots: [], allowedRealRoots: [], updatedAt: 1 },
   };
 }
 
-test("B7 8 个 Coord* entry 契约：io:input 投影、严格 schema、权限与只读/写 flags", () => {
-  assert.equal(coordinationTools.length, 8);
+test("B7 11 个 Coord* entry 契约：io:input 投影、严格 schema、权限与只读/写 flags", () => {
+  assert.equal(coordinationTools.length, 11);
   assert.deepEqual(
     [...COORD_TOOL_NAMES].sort(),
     Object.keys(ACTION_BY_TOOL).sort(),
   );
-  // A 阶段 advisory 禁用集合：只含三个派发/改成员写工具，且必须属于 8 个 Coord* 工具。
+  // advisory 禁用集合：派发/改成员类写工具 + B 阶段建员/委派/停止，且必须属于 11 个 Coord* 工具。
   assert.deepEqual(
     [...COORD_ADVISORY_FORBIDDEN_TOOL_NAMES].sort(),
-    ["CoordRetryMember", "CoordSendMember", "CoordUpdateMember"],
+    [
+      "CoordCreateMember",
+      "CoordDelegate",
+      "CoordRetryMember",
+      "CoordSendMember",
+      "CoordStopMember",
+      "CoordUpdateMember",
+    ],
   );
   for (const name of COORD_ADVISORY_FORBIDDEN_TOOL_NAMES) {
     assert.equal(COORD_TOOL_NAMES.has(name), true, `${name} 必须属于 Coord* 工具集合`);

@@ -1,6 +1,8 @@
 import { realpathSync } from "node:fs";
 import {
   coordinationProtocol,
+  type CoordBridgeDelegationCheckInput,
+  type CoordBridgeDelegationCheckOutput,
   type CoordBridgeInboxDrainOutput,
   type CoordBridgeInboxRestoreOutput,
   type CoordBridgeResolveOutput,
@@ -29,6 +31,7 @@ const CONTROL_TIMEOUT_MS = 30_000;
 const BRIDGE_RESOLVE_TIMEOUT_MS = 3_000;
 const BRIDGE_DRAIN_TIMEOUT_MS = 3_000;
 const BRIDGE_RESTORE_TIMEOUT_MS = 1_500;
+const BRIDGE_DELEGATION_CHECK_TIMEOUT_MS = 3_000;
 const RESOLVE_CACHE_TTL_MS = 2_000;
 
 /** 根会话过滤：与 sessionControlForRuntime 同款条件；子代理永不注入协调桥。 */
@@ -66,6 +69,9 @@ export function createAppCoordinationBridge(
     allowedRoots: [],
     allowedRealRoots: [],
     advisoryOnly: false,
+    // B 阶段：Host 支持委派复核时才由 resolve 置真；缺省 false 表示旧 Host 不启用队列/准入复核。
+    delegationGuard: false,
+    paused: false,
     updatedAt: 0,
   };
   const leaderMemory: LeaderMemory = { kind: "unknown", allowedRealRoots: [] };
@@ -101,6 +107,9 @@ export function createAppCoordinationBridge(
       // 修复原因：advisory 模式必须跟随每次成功的身份解析整体改写，换班/撤权/关组后
       // 不能残留旧模式，否则工具可见性与护栏会继续按过期能力放行或拒绝。
       advisoryOnly: isLeader && next.advisoryOnly === true,
+      // B 阶段 Host 能力与组暂停态同样随每次成功解析整体改写；旧 Host 缺字段按 false 处理。
+      delegationGuard: next.delegationGuard === true,
+      paused: next.paused === true,
       updatedAt: Date.now(),
     });
     leaderMemory.kind = isLeader ? "leader" : "nonLeader";
@@ -154,14 +163,14 @@ export function createAppCoordinationBridge(
   }
 
   async function request<T>(input: {
-    action: "bridgeInboxDrain" | "bridgeInboxRestore";
+    action: "bridgeInboxDrain" | "bridgeInboxRestore" | "bridgeDelegationCheck";
     paramsInput: unknown;
     timeoutMs: number;
   }): Promise<T> {
     const endpoint = coordinationProtocol[input.action];
     const params = endpoint.params.parse({
       callerSessionId: options.sessionId,
-      callId: crypto.randomUUID(),
+      callId: `bridge:${crypto.randomUUID()}`,
       input: input.paramsInput,
     });
     const result = endpoint.result.parse(
@@ -189,6 +198,17 @@ export function createAppCoordinationBridge(
       action: "bridgeInboxRestore",
       paramsInput: { groupId, inboxIds },
       timeoutMs: BRIDGE_RESTORE_TIMEOUT_MS,
+    });
+  }
+
+  /** B 阶段：准入/队列提升前向 Host 核对委派是否仍有效（唯一权威在 Host）。 */
+  async function checkDelegation(
+    input: CoordBridgeDelegationCheckInput,
+  ): Promise<CoordBridgeDelegationCheckOutput> {
+    return request<CoordBridgeDelegationCheckOutput>({
+      action: "bridgeDelegationCheck",
+      paramsInput: input,
+      timeoutMs: BRIDGE_DELEGATION_CHECK_TIMEOUT_MS,
     });
   }
 
@@ -234,12 +254,16 @@ export function createAppCoordinationBridge(
     retryMember: (trusted, input) => callTool("retryMember", trusted, input),
     updateMember: (trusted, input) => callTool("updateMember", trusted, input),
     escalateHuman: (trusted, input) => callTool("escalateHuman", trusted, input),
+    createMember: (trusted, input) => callTool("createMember", trusted, input),
+    delegate: (trusted, input) => callTool("delegate", trusted, input),
+    stopMember: (trusted, input) => callTool("stopMember", trusted, input),
   };
 
   const bridge: CoordinationBridgeClient = {
     resolve,
     drainInbox,
     restoreInbox,
+    checkDelegation,
     leaderMemory,
   };
 

@@ -71,6 +71,10 @@ export function AddMembersDialog({
   const operationIdRef = useRef<string | null>(null);
   const operationSignatureRef = useRef("");
   const displayErrorDetail = resolveRoundtableErrorDetail(intl, errorDetail);
+  const errorBase = errorId ? intl.formatMessage({ id: errorId }) : null;
+  // 错误原文与基础文案是同一句（如 quota_exceeded）时不重复拼接。
+  const dedupedErrorDetail =
+    displayErrorDetail && displayErrorDetail !== errorBase ? displayErrorDetail : null;
 
   const excludedIds = useMemo(() => {
     const excluded = new Set<string>(collectRoundtableLeaderSessionIds(ui.groups));
@@ -246,11 +250,11 @@ export function AddMembersDialog({
           ) : null}
           {errorId ? (
             <p role="alert" className="text-ui-sm text-danger">
-              {intl.formatMessage({ id: errorId })}
+              {errorBase}
               {unresolved
                 ? ` · ${intl.formatMessage({ id: "roundtable.operation.unresolvedHint" })}`
-                : displayErrorDetail
-                  ? ` · ${displayErrorDetail}`
+                : dedupedErrorDetail
+                  ? ` · ${dedupedErrorDetail}`
                   : ""}
             </p>
           ) : null}

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { resolveStoredWorkspaceDirectories, workspaceRefWithCwd } from "./workspace.js";
 import { SessionLifecycleError } from "../session-lifecycle/index.js";
 import { closeSessionRuntime, getSessionLifecycle } from "./session-residency.js";
-import { isReadonlyAgentSessionKind } from "@zcode/shared";
+import { COORDINATION_CLIENT_ID, isReadonlyAgentSessionKind } from "@zcode/shared";
 import { readBackgroundBashOutputFromOwner } from "./background-work-owner.js";
 // v4 网关 binder。
 // 定位：ConversationV4Gateway 是域无关的通道运行时，本文件把它绑到协议服务器上下文：
@@ -19,6 +19,7 @@ import { readBackgroundBashOutputFromOwner } from "./background-work-owner.js";
 import {
   isConversationRealUserTurnStarter,
   parseRemoteWorkspaceIdentity,
+  type CoordinationClientPort,
   type ZCodeSessionContextUsage,
   type ZCodeWorkspaceRef,
 } from "@zcode/shared";
@@ -40,6 +41,7 @@ import { V4CommandExecutor } from "../zcode-protocol-v4/commands/executor.js";
 import { commandForegroundPromotionLeaseIds } from "../zcode-protocol-v4/commands/input-admission.js";
 import { resolveEditedInput } from "../zcode-protocol-v4/commands/input-intent.js";
 import {
+  V4CoordinationDelegationRevokedError,
   V4QueueItemEditLockedError,
   V4QueuePromotionLeaseUnavailableError,
 } from "../zcode-protocol-v4/commands/handlers/queue.js";
@@ -63,6 +65,7 @@ import type {
 } from "../zcode-protocol-v4/product-projection.js";
 import { PersistentCommandIndex } from "../zcode-protocol-v4/persistent-command-index.js";
 import { queueItemIdForCommand } from "../zcode-protocol-v4/command-inbox.js";
+import type { GuardDecision } from "../zcode-protocol-v4/command-inbox.js";
 import { resolveStableForkTargetFromTranscript } from "../zcode-protocol-v4/stable-fork-target.js";
 import { shouldAutoDrainV4QueueHead } from "../zcode-protocol-v4/queue-auto-drain.js";
 import { persistAssistantFeedback } from "../zcode-protocol-v4/assistant-feedback-persistence.js";
@@ -787,6 +790,93 @@ export function createConversationV4Gateway(
   // Highspeed 执行材料含临时凭据：只按 session/sourceCommandId 驻留内存，绝不进入
   // TurnSteerQueued、snapshot 或 transcript。CLI 重启后缺失时队列提升自动走原模型。
   const queuedTurnExecutions = new Map<string, Map<string, V4QueuedTurnExecution>>();
+  /**
+   * 进程内是否存在已启用 B 阶段委派复核的协调桥（Host 支持 delegationGuard）。
+   * 目标会话无桥时用它区分「旧 Host 不启用复核」与「新 Host 下无法确认，必须 fail-closed」。
+   */
+  const hasDelegationGuardEnabled = (): boolean => {
+    for (const record of context.sessions.values()) {
+      if (record.coordination?.stateCache.delegationGuard === true) return true;
+    }
+    return false;
+  };
+  /**
+   * B 阶段统筹委派复核（CommandInbox 准入与队列提升共用）：
+   * - 只对 clientId=session-coordination 的调用方生效；
+   * - 目标会话存在协调桥且 stateCache.delegationGuard=true 时向 Host 调 bridgeDelegationCheck；
+   * - createSession 目标会话尚未建立时回退到组长会话（firstInput.source.sessionId）的桥；
+   * - 无桥且进程内存在启用复核的桥 → fail-closed guard.coordinationUnavailable；否则视为旧 Host 放行。
+   */
+  const checkCoordinationDelegation = async (input: {
+    sessionId: string;
+    commandId: string;
+    leaderSessionId?: string;
+  }): Promise<GuardDecision> => {
+    const resolveClient = (): CoordinationClientPort | undefined => {
+      const direct = context.sessions.get(input.sessionId)?.coordination;
+      if (direct) return direct;
+      if (input.leaderSessionId) {
+        return context.sessions.get(input.leaderSessionId)?.coordination;
+      }
+      return undefined;
+    };
+    const coordination = resolveClient();
+    if (!coordination) {
+      if (!hasDelegationGuardEnabled()) return { verdict: "allow" };
+      return {
+        verdict: "reject",
+        reasonCode: "guard.coordinationUnavailable",
+        message: "无法核对统筹委派：当前会话没有可用的协调桥。",
+      };
+    }
+    // 旧 Host 不返回 delegationGuard（false）：维持原有准入行为，不误拒普通/旧链路输入。
+    if (coordination.stateCache.delegationGuard !== true) return { verdict: "allow" };
+    try {
+      const result = await coordination.bridge.checkDelegation({
+        sessionId: input.sessionId,
+        commandId: input.commandId,
+      });
+      if (result.allowed) return { verdict: "allow" };
+      return {
+        verdict: "reject",
+        reasonCode: result.reasonCode ?? "guard.coordinationRevoked",
+        message: result.message ?? "统筹委派已失效，旧委派不会执行。",
+      };
+    } catch (error) {
+      return {
+        verdict: "reject",
+        reasonCode: "guard.coordinationUnavailable",
+        message: error instanceof Error ? error.message : "统筹委派复核失败。",
+      };
+    }
+  };
+  /** CommandInbox 异步准入复核入口：仅统筹来源的 sendText / createSession 需要复核。 */
+  const guardCoordinationCommand = async (envelope: CommandEnvelope): Promise<GuardDecision> => {
+    if (envelope.clientId !== COORDINATION_CLIENT_ID) return { verdict: "allow" };
+    if (envelope.type === "sendText") {
+      if (!envelope.sessionId) return { verdict: "allow" };
+      return checkCoordinationDelegation({
+        sessionId: envelope.sessionId,
+        commandId: envelope.commandId,
+      });
+    }
+    if (envelope.type === "createSession") {
+      const payload = envelope.payload as {
+        sessionId?: string;
+        firstInput?: { source?: { kind?: string; sessionId?: string } };
+      };
+      // 预留 id 缺失时没有可核对的目标，按旧路径跳过。
+      if (!payload.sessionId) return { verdict: "allow" };
+      const source = payload.firstInput?.source;
+      const leaderSessionId = source?.kind === "session" ? source.sessionId : undefined;
+      return checkCoordinationDelegation({
+        sessionId: payload.sessionId,
+        commandId: envelope.commandId,
+        ...(leaderSessionId ? { leaderSessionId } : {}),
+      });
+    }
+    return { verdict: "allow" };
+  };
   const evaluateAutoDrainV4QueueIfReady = async (
     record: ZCodeProtocolSessionRecord,
   ): Promise<void> => {
@@ -852,6 +942,18 @@ export function createConversationV4Gateway(
         { autoDrainPromotion: true },
       );
     } catch (error) {
+      if (error instanceof V4CoordinationDelegationRevokedError) {
+        // 撤权后的旧统筹委派已由 handler 移除：记录后重新评估下一条，
+        // 不暂停 autoDrain、不改动人工队列顺序。
+        context.logger?.warn("v4 auto-drain dropped revoked coordination queue item", {
+          error: error.message,
+          queueItemId: head.queueItemId,
+          reasonCode: error.reasonCode,
+          sessionId: record.app.sessionId,
+        });
+        scheduleAutoDrainRetry(record);
+        return;
+      }
       if (error instanceof V4QueuePromotionLeaseUnavailableError) {
         // precheck 与 handler 之间可能新入队 notification；idle-only 是最终原子判据。
         scheduleAutoDrainRetry(record);
@@ -935,6 +1037,9 @@ export function createConversationV4Gateway(
       info: (message, fields) => context.logger?.info(message, fields),
       warn: (message, fields) => context.logger?.warn(message, fields),
     },
+    // B 阶段：sendQueuedNow / guideQueueItem 在提升或引导统筹来源队列项前复核委派有效性。
+    checkCoordinationDelegation: (sessionId, commandId) =>
+      checkCoordinationDelegation({ sessionId, commandId }),
     // v4 原生能力（非过渡钩子）：sendQueuedNow 必须读取 v4 投影里的完整 intent。
     // 命令执行时 context.v4Gateway 已由 server 注入（createConversationV4Gateway
     // 返回值回填），这里惰性取用避免构造期自引用。
@@ -2196,6 +2301,8 @@ export function createConversationV4Gateway(
       nativeExecutor.supports(envelope.type)
         ? nativeExecutor.execute(envelope, admission)
         : Promise.reject(new V4CommandNotImplementedError(envelope.type)),
+    // B 阶段：CommandInbox 异步准入复核（仅 clientId=session-coordination 的命令会进入）。
+    guardCoordinationCommand,
     releaseCommandForegroundLeases: (sessionId, commandId) => {
       const record = context.sessions.get(sessionId);
       if (!record) return;

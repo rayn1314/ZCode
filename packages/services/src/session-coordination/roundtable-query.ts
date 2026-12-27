@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { CoordinationInboxCard } from "@zcode/shared";
 import {
+  coordinationDelegationPublicSchema,
   coordinationGroupPublicSchema,
   coordinationLeaderStateSchema,
   coordinationMemberPublicSchema,
@@ -18,8 +19,10 @@ export const coordinationCapabilitiesSchema = z.strictObject({
   coordinationEnabled: z.boolean(),
   /** 当前 Host 的后台协调循环是否已启动（standalone-server 或桌面 desktop-local Window Host）。 */
   runtimeAvailable: z.boolean(),
-  /** A 阶段恒为 true：新桌仅提供建议，不自动向成员派发文本。 */
+  /** B 阶段恒为 false：新桌默认 delegated，不再强制仅建议。 */
   advisoryOnly: z.boolean(),
+  /** B 阶段 Host 能力：支持自主建员、委派、依赖推进与停止。旧 Host 缺省按 false。 */
+  delegationAvailable: z.boolean().optional(),
 });
 export type CoordinationCapabilities = z.infer<typeof coordinationCapabilitiesSchema>;
 
@@ -69,6 +72,8 @@ export const coordinationRoundtableSnapshotSchema = z.strictObject({
   leader: coordinationLeaderSnapshotSchema,
   humanRequests: z.array(coordinationRequestPublicSchema),
   pendingInteractions: z.array(coordinationPendingInteractionSchema),
+  /** B 阶段：本桌全部委派（按 created_at 升序）。 */
+  delegations: z.array(coordinationDelegationPublicSchema),
   advisoryOnly: z.boolean(),
 });
 export type CoordinationRoundtableSnapshot = z.infer<typeof coordinationRoundtableSnapshotSchema>;

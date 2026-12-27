@@ -76,6 +76,9 @@ function makeInboxBridge(overrides: {
           ? overrides.restoreInbox(groupId, inboxIds)
           : { restored: inboxIds.length };
       },
+      async checkDelegation() {
+        return { allowed: true };
+      },
     },
     stateCache: { isLeader: true, allowedRoots: [], allowedRealRoots: [], updatedAt: 1 },
   };

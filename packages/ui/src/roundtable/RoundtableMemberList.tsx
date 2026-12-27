@@ -4,32 +4,75 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
+import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import type { CoordinationMemberPublic, CoordinationPendingInteraction } from "./contract.js";
+import type {
+  CoordinationDelegationPublic,
+  CoordinationMemberPublic,
+  CoordinationPendingInteraction,
+} from "./contract.js";
 import {
   getMemberPendingCount,
   getMemberShortLabel,
+  resolveRoundtableMemberActions,
+  resolveRoundtableMemberBadgeIds,
   resolveRoundtableMemberStatusId,
 } from "./pure.js";
+
+export type RoundtableMemberAction = "takeover" | "release" | "stop";
+
+export interface RoundtableMemberActionPending {
+  sessionId: string;
+  action: RoundtableMemberAction;
+}
+
+/** 徽标配色：接管中/已停用用警示色，你在负责用主色，准备中用弱化色。 */
+function memberBadgeToneClass(badgeId: string): string {
+  switch (badgeId) {
+    case "roundtable.member.badge.takingOver":
+    case "roundtable.member.badge.disabled":
+      return "bg-warning/15 text-warning";
+    case "roundtable.member.badge.human":
+      return "bg-primary/10 text-primary";
+    default:
+      return "bg-surface text-foreground-subtle";
+  }
+}
 
 export function RoundtableMemberList({
   members,
   pendingInteractions,
+  delegations,
   sessionTitleById,
   canManage,
+  canControlDelegation,
+  memberActionPending,
   onPreview,
+  onOpenSession,
   onAdd,
   onRemove,
+  onTakeover,
+  onRelease,
+  onStop,
 }: {
   members: readonly CoordinationMemberPublic[];
   pendingInteractions: readonly CoordinationPendingInteraction[];
+  delegations: readonly CoordinationDelegationPublic[];
   sessionTitleById: ReadonlyMap<string, string>;
   canManage: boolean;
+  /** B 阶段委派控制入口（能力握手 + 活跃桌 + 非 advisory + 未断线）。 */
+  canControlDelegation: boolean;
+  memberActionPending: RoundtableMemberActionPending | null;
   onPreview: (sessionId: string) => void;
+  onOpenSession: (sessionId: string) => void;
   onAdd: () => void;
   onRemove: (member: CoordinationMemberPublic) => void;
+  onTakeover: (member: CoordinationMemberPublic) => void;
+  onRelease: (member: CoordinationMemberPublic) => void;
+  onStop: (member: CoordinationMemberPublic) => void;
 }) {
   const { intl } = useZCodeIntl();
 
@@ -49,6 +92,8 @@ export function RoundtableMemberList({
     );
   }
 
+  const anyActionPending = memberActionPending !== null;
+
   return (
     <ul className="flex flex-col gap-1">
       {members.map((member) => {
@@ -57,6 +102,24 @@ export function RoundtableMemberList({
         const pending = getMemberPendingCount(member, pendingInteractions);
         const hasPending = pending.permissionCount + pending.userInputCount > 0;
         const statusText = intl.formatMessage({ id: resolveRoundtableMemberStatusId(member) });
+        const badgeIds = resolveRoundtableMemberBadgeIds(member);
+        const memberDelegations = delegations.filter(
+          (delegation) => delegation.sessionId === member.sessionId,
+        );
+        const actions = resolveRoundtableMemberActions({
+          member,
+          delegations: memberDelegations,
+          canControlDelegation,
+        });
+        const pendingAction =
+          memberActionPending?.sessionId === member.sessionId ? memberActionPending.action : null;
+        const hasControlMenu =
+          actions.takingOver ||
+          actions.canRelease ||
+          actions.canTakeover ||
+          actions.canStop ||
+          actions.openSession;
+
         return (
           <li
             key={member.sessionId}
@@ -83,7 +146,23 @@ export function RoundtableMemberList({
                   </span>
                 ) : null}
               </span>
-              <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-foreground-subtle">
+              <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-ui-sm text-foreground-subtle">
+                {badgeIds.map((badgeId) => (
+                  <span
+                    key={badgeId}
+                    className={cn(
+                      "rounded px-1.5 py-0.5 text-ui-xs",
+                      memberBadgeToneClass(badgeId),
+                    )}
+                  >
+                    {intl.formatMessage({ id: badgeId })}
+                  </span>
+                ))}
+                {actions.stopPending ? (
+                  <span className="rounded bg-warning/15 px-1.5 py-0.5 text-ui-xs text-warning">
+                    {intl.formatMessage({ id: "roundtable.delegation.status.stopping" })}
+                  </span>
+                ) : null}
                 {hasPending ? (
                   <>
                     {pending.permissionCount > 0 ? (
@@ -104,7 +183,9 @@ export function RoundtableMemberList({
                     ) : null}
                   </>
                 ) : null}
-                <span className="min-w-0 truncate">{statusText}</span>
+                {member.state === "reserved" ? null : (
+                  <span className="min-w-0 truncate">{statusText}</span>
+                )}
               </span>
             </button>
             <DropdownMenu>
@@ -119,6 +200,51 @@ export function RoundtableMemberList({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {canControlDelegation && hasControlMenu ? (
+                  <>
+                    {actions.takingOver ? (
+                      <DropdownMenuItem disabled>
+                        {intl.formatMessage({ id: "roundtable.member.action.takingOver" })}
+                      </DropdownMenuItem>
+                    ) : actions.canRelease ? (
+                      <DropdownMenuItem
+                        disabled={anyActionPending}
+                        onSelect={() => onRelease(member)}
+                      >
+                        {pendingAction === "release"
+                          ? intl.formatMessage({ id: "roundtable.member.action.releasing" })
+                          : intl.formatMessage({ id: "roundtable.member.action.release" })}
+                      </DropdownMenuItem>
+                    ) : actions.canTakeover ? (
+                      <DropdownMenuItem
+                        disabled={anyActionPending}
+                        onSelect={() => onTakeover(member)}
+                      >
+                        {pendingAction === "takeover"
+                          ? intl.formatMessage({ id: "roundtable.member.action.takingOver" })
+                          : intl.formatMessage({ id: "roundtable.member.action.takeover" })}
+                      </DropdownMenuItem>
+                    ) : null}
+                    {actions.canStop ? (
+                      <DropdownMenuItem
+                        disabled={anyActionPending || actions.stopPending}
+                        onSelect={() => onStop(member)}
+                      >
+                        {actions.stopPending
+                          ? intl.formatMessage({ id: "roundtable.member.action.stopped" })
+                          : pendingAction === "stop"
+                            ? intl.formatMessage({ id: "roundtable.member.action.stopping" })
+                            : intl.formatMessage({ id: "roundtable.member.action.stop" })}
+                      </DropdownMenuItem>
+                    ) : null}
+                    {actions.openSession ? (
+                      <DropdownMenuItem onSelect={() => onOpenSession(member.sessionId)}>
+                        {intl.formatMessage({ id: "roundtable.member.action.openSession" })}
+                      </DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuSeparator />
+                  </>
+                ) : null}
                 <DropdownMenuItem disabled={!canManage} onSelect={() => onRemove(member)}>
                   {intl.formatMessage({ id: "roundtable.member.remove" })}
                 </DropdownMenuItem>

@@ -7,14 +7,15 @@ import type {
   CommandEnvelope,
   CommandPayloadMap,
   CommandResult,
+  QueueItem,
 } from "@zcode/shared/zcode-protocol-v4";
-import { isHighspeedProviderId } from "@zcode/shared";
+import { COORDINATION_CLIENT_ID, isHighspeedProviderId } from "@zcode/shared";
 import { createModelExecutionContext } from "../../../session-execution/index.js";
 import { mapAttachmentRefsToTurnAttachments } from "../attachment-refs.js";
 import { inputIntentMetadataFromQueueItem } from "../input-intent.js";
 import { startPromptTurn, turnBackgroundAttributionOf } from "../prompt-turn.js";
 import { requireRecord } from "../record-access.js";
-import type { V4CommandCoreHost } from "../types.js";
+import type { V4CommandCoreHost, V4SessionRecordView } from "../types.js";
 import {
   applyGoalCommand,
   parseGoalObjectiveFromCommandText,
@@ -88,6 +89,47 @@ export class V4QueueEditLockLostError extends Error {
     super(`v4 queue edit lock is no longer held: ${queueItemId}`);
     this.name = "V4QueueEditLockLostError";
   }
+}
+
+/** 统筹委派撤权后旧队列项被拒并移除（B 阶段 RT07）：自动续跑据此重评下一条，不暂停队列。 */
+export class V4CoordinationDelegationRevokedError extends Error {
+  readonly reasonCode: string;
+  constructor(queueItemId: string, reasonCode = "guard.coordinationRevoked", message?: string) {
+    super(message ?? `v4 coordination delegation revoked: ${queueItemId}`);
+    this.name = "V4CoordinationDelegationRevokedError";
+    this.reasonCode = reasonCode;
+  }
+}
+
+/**
+ * 统筹来源队列项在提升/引导前复核：仅 clientId=session-coordination 时向 Host 核对委派有效性。
+ * 失效时先移除该项（不改 autoDrain、不动其他人工队列项），再抛出可判别错误供调用方分流。
+ */
+async function assertCoordinationQueueItemValid(
+  host: V4CommandCoreHost,
+  record: V4SessionRecordView,
+  queueItem: QueueItem,
+): Promise<void> {
+  if (queueItem.clientId !== COORDINATION_CLIENT_ID) return;
+  const decision = await host.checkCoordinationDelegation?.(
+    record.app.sessionId,
+    queueItem.sourceCommandId,
+  );
+  // 仅 reject 会阻断；allow/stale/noop 不视为撤权（Host checkDelegation 只返回 allow/reject）。
+  if (!decision || decision.verdict !== "reject") return;
+  const reasonCode = decision.reasonCode ?? "guard.coordinationRevoked";
+  const removed = await record.app.removeQueueItem(queueItem.queueItemId, {
+    reason: "user_removed",
+    traceContext: record.traceContext,
+  });
+  host.deleteQueuedTurnExecution?.(record.app.sessionId, queueItem.sourceCommandId);
+  host.logger?.warn?.("v4 coordination queue item removed after delegation revoked", {
+    queueItemId: queueItem.queueItemId,
+    reasonCode,
+    removed,
+    sessionId: record.app.sessionId,
+  });
+  throw new V4CoordinationDelegationRevokedError(queueItem.queueItemId, reasonCode, decision.message);
 }
 
 export class V4QueuePromotionLeaseUnavailableError extends Error {
@@ -324,6 +366,8 @@ async function sendQueuedNow(
     if (queueItem === null) {
       throw new V4QueueItemTextUnavailableError(payload.queueItemId);
     }
+    // 撤权后的旧统筹委派不能出队执行：在 reserve/加锁/抢占之前复核，失效即移除该项。
+    await assertCoordinationQueueItemValid(host, record, queueItem);
     const acquirePromotionLease = (mode: "after-current" | "idle-only"): void => {
       const leaseResult = record.app.runtime.acquireForegroundPromotionLease({
         leaseId: foregroundPromotionLeaseId,
@@ -529,6 +573,8 @@ async function guideQueueItem(
   if (queueItem === null) {
     throw new V4CommandNoopError("queue.itemMissing");
   }
+  // 引导前同样复核统筹委派：撤权项直接移除并拒绝，不影响其它队列项。
+  await assertCoordinationQueueItemValid(host, record, queueItem);
   // guide 只支持 text-only 普通输入：compact/goal 是 typed maintenance intent；
   // 附件项会被行内 drain 拒绝后回落 queue——UI 按钮已禁用，这里仍 fail-fast。
   if (queueItem.kind !== "sendText" || queueItem.attachments.length > 0) {

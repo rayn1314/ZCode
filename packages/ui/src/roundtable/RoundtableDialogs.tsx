@@ -16,13 +16,17 @@ import type {
   RoundtableServiceAccessor,
   RoundtableSessionOption,
 } from "./contract.js";
-import { filterAddableSessionOptions, formatRoundtableErrorCode } from "./pure.js";
+import { filterAddableSessionOptions } from "./pure.js";
 import {
   createRoundtableOperationId,
   RoundtableOperationError,
   runRoundtableOperation,
 } from "./operations.js";
-import { resolveRoundtableErrorDetail, resolveRoundtableOperationErrorId } from "./errorIds.js";
+import {
+  formatRoundtableOperationError,
+  resolveRoundtableErrorDetail,
+  resolveRoundtableOperationErrorId,
+} from "./errorIds.js";
 import { requestRoundtableRefresh } from "./useRoundtableProjectSync.js";
 import { setRoundtableDirectReplySession, setRoundtablePreviewSession } from "./store.js";
 import { RoundtableSessionPicker } from "./RoundtableSessionPicker.js";
@@ -39,13 +43,7 @@ function useSimpleMutation() {
       await action();
       onSuccess();
     } catch (caught) {
-      const code = formatRoundtableErrorCode(caught);
-      const base = intl.formatMessage({ id: resolveRoundtableOperationErrorId(code) });
-      const detail = resolveRoundtableErrorDetail(
-        intl,
-        caught instanceof Error ? caught.message : null,
-      );
-      setError(detail ? `${base} · ${detail}` : base);
+      setError(formatRoundtableOperationError(intl, caught));
     } finally {
       setSubmitting(false);
     }
@@ -244,6 +242,10 @@ export function RoundtableEndDialog({
   const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const operationIdRef = useRef<string | null>(null);
   const displayErrorDetail = resolveRoundtableErrorDetail(intl, errorDetail);
+  const errorBase = errorId ? intl.formatMessage({ id: errorId }) : null;
+  // 错误原文与基础文案是同一句（如 quota_exceeded）时不重复拼接。
+  const dedupedErrorDetail =
+    displayErrorDetail && displayErrorDetail !== errorBase ? displayErrorDetail : null;
 
   const handleSubmit = async () => {
     if (submitting) return;
@@ -302,11 +304,11 @@ export function RoundtableEndDialog({
         </p>
         {errorId ? (
           <p role="alert" className="text-ui-sm text-danger">
-            {intl.formatMessage({ id: errorId })}
+            {errorBase}
             {unresolved
               ? ` · ${intl.formatMessage({ id: "roundtable.operation.unresolvedHint" })}`
-              : displayErrorDetail
-                ? ` · ${displayErrorDetail}`
+              : dedupedErrorDetail
+                ? ` · ${dedupedErrorDetail}`
                 : ""}
           </p>
         ) : null}

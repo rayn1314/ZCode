@@ -238,6 +238,8 @@ describe("CoordinationDeliveryEngine：批次不可变、双通道隔离与配�
       workspaceKey: "ws-key",
       workspacePath: FIXTURE_WORKSPACE,
       leaderSessionId: FIXTURE_LEADER,
+      // 新桌默认 delegated；该用例显式构造存量 advisory 组验证 A 语义仍保留。
+      mode: "advisory",
       now: FIXTURE_NOW,
     });
     expect(group.mode).toBe("advisory");

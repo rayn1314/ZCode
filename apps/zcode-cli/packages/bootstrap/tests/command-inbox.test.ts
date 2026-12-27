@@ -244,6 +244,58 @@ describe("CommandInbox ACK 裁决", () => {
     expect(rejected.ack.status).toBe("rejected");
     expect(rejected.ack.reasonCode).toBe("guard.latestQueryEditOnly");
   });
+
+  it("guardAsync 拒绝迟到旧统筹命令（guard.coordinationRevoked），普通输入不受影响", async () => {
+    const guardAsync = vi.fn(async (env: CommandEnvelope) =>
+      env.clientId === "session-coordination"
+        ? {
+            verdict: "reject" as const,
+            reasonCode: "guard.coordinationRevoked",
+            message: "委派已失效",
+          }
+        : { verdict: "allow" as const },
+    );
+    const inbox = new CommandInbox(makeHost({ guardAsync }));
+    const rejected = await inbox.handle(
+      envelope({ commandId: "coord-old", clientId: "session-coordination" }),
+    );
+    expect(rejected.kind).toBe("ack");
+    if (rejected.kind === "ack") {
+      expect(rejected.ack).toMatchObject({
+        status: "rejected",
+        reasonCode: "guard.coordinationRevoked",
+        message: "委派已失效",
+        revisionAtDecision: 7,
+      });
+    }
+    const normal = await inbox.handle(envelope({ commandId: "user-normal", clientId: "client-a" }));
+    expect(normal.kind).toBe("execute");
+    if (normal.kind === "execute") normal.settle({ status: "accepted" });
+    expect(guardAsync).toHaveBeenCalledTimes(2);
+  });
+
+  it("guardAsync 抛错对统筹来源 fail-closed 为 guard.coordinationUnavailable，非统筹来源放行", async () => {
+    const inbox = new CommandInbox(
+      makeHost({
+        guardAsync: async () => {
+          throw new Error("bridge down");
+        },
+      }),
+    );
+    const rejected = await inbox.handle(
+      envelope({ commandId: "coord-throw", clientId: "session-coordination" }),
+    );
+    expect(rejected.kind).toBe("ack");
+    if (rejected.kind === "ack") {
+      expect(rejected.ack).toMatchObject({
+        status: "rejected",
+        reasonCode: "guard.coordinationUnavailable",
+      });
+    }
+    const normal = await inbox.handle(envelope({ commandId: "user-normal-2", clientId: "client-a" }));
+    expect(normal.kind).toBe("execute");
+    if (normal.kind === "execute") normal.settle({ status: "accepted" });
+  });
 });
 
 describe("CommandInbox 幂等（§6.2/§6.3）", () => {

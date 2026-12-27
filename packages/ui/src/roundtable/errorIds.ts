@@ -1,4 +1,5 @@
 import type { IntlInstance } from "@/i18n/IntlProvider.js";
+import { formatRoundtableErrorCode } from "./pure.js";
 
 /**
  * 底层错误消息（内部错误码 / i18n key）-> 可读文案 key。
@@ -7,6 +8,7 @@ import type { IntlInstance } from "@/i18n/IntlProvider.js";
  */
 const KNOWN_ERROR_MESSAGE_IDS: Record<string, string> = {
   "project.remote-project-required": "chat.error.remoteProjectRequired",
+  quota_exceeded: "roundtable.error.quotaExceeded",
 };
 
 /** 形如内部错误码 / 点分 key 的纯 ASCII 标识，不应直接展示给用户。 */
@@ -45,6 +47,8 @@ export function resolveRoundtableOperationErrorId(code: string | null | undefine
       return "roundtable.error.forbidden";
     case "not_found":
       return "roundtable.error.notFound";
+    case "quota_exceeded":
+      return "roundtable.error.quotaExceeded";
     case "timeout":
       return "roundtable.error.timeout";
     case "failed":
@@ -52,4 +56,21 @@ export function resolveRoundtableOperationErrorId(code: string | null | undefine
     default:
       return "roundtable.error.unknown";
   }
+}
+
+/**
+ * 组合「错误码基础文案 + 可读补充说明」，并去重相同文案
+ * （例如 quota_exceeded 的错误原文就是 code 时，不再重复拼接同一句翻译）。
+ */
+export function formatRoundtableOperationError(
+  intl: Pick<IntlInstance, "formatMessage">,
+  error: unknown,
+): string {
+  const code = formatRoundtableErrorCode(error);
+  const base = intl.formatMessage({ id: resolveRoundtableOperationErrorId(code) });
+  const detail = resolveRoundtableErrorDetail(
+    intl,
+    error instanceof Error ? error.message : typeof error === "string" ? error : null,
+  );
+  return detail && detail !== base ? `${base} · ${detail}` : base;
 }

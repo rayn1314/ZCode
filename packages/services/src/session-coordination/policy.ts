@@ -17,6 +17,10 @@ export interface CoordinationPolicy {
   modelRetryStallMs: number;
   deferredMaxMs: number;
   batchResendFailureEscalateMs: number;
+  /** B 阶段：单桌成员总数上限（含预留与人工成员）；默认 8，只能收紧。 */
+  maxMembers: number;
+  /** B 阶段：统筹自主新建（origin='leader'）成员数上限；默认 4，只能收紧。 */
+  maxAutoCreatedMembers: number;
 }
 
 export const DEFAULT_COORDINATION_POLICY: CoordinationPolicy = {
@@ -35,6 +39,8 @@ export const DEFAULT_COORDINATION_POLICY: CoordinationPolicy = {
   modelRetryStallMs: 5 * 60_000,
   deferredMaxMs: 2 * 60 * 60_000,
   batchResendFailureEscalateMs: 5 * 60_000,
+  maxMembers: 8,
+  maxAutoCreatedMembers: 4,
 };
 
 const nonNegativeInt = z.number().int().nonnegative();
@@ -111,6 +117,13 @@ export const coordinationPolicyOverridesSchema = z.strictObject({
   batchResendFailureEscalateMs: nonNegativeInt
     .min(60_000)
     .max(DEFAULT_COORDINATION_POLICY.batchResendFailureEscalateMs)
+    .optional(),
+  maxMembers: z.number().int().min(1).max(DEFAULT_COORDINATION_POLICY.maxMembers).optional(),
+  maxAutoCreatedMembers: z
+    .number()
+    .int()
+    .min(0)
+    .max(DEFAULT_COORDINATION_POLICY.maxAutoCreatedMembers)
     .optional(),
 });
 export type CoordinationPolicyOverrides = z.infer<typeof coordinationPolicyOverridesSchema>;

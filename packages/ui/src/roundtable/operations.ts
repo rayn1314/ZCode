@@ -23,6 +23,7 @@ const DEFINITE_ERROR_CODES = new Set([
   "workspace_mismatch",
   "already_in_group",
   "is_leader",
+  "quota_exceeded",
 ]);
 
 export class RoundtableOperationError extends Error {

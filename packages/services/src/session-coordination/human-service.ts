@@ -33,8 +33,10 @@ import {
   type CoordinationRejectedMember,
   type ISessionCoordinationService,
 } from "#src/session-coordination/contract.js";
+import { CoordinationDelegationEngine } from "#src/session-coordination/delegation-engine.js";
 import { inboxRowToCard } from "#src/session-coordination/delivery.js";
 import { CoordinationError } from "#src/session-coordination/errors.js";
+import { createHumanControl } from "#src/session-coordination/human-control.js";
 import { createLeaderHelpers } from "#src/session-coordination/human-leader.js";
 import { createOperationLedger } from "#src/session-coordination/human-operations.js";
 import {
@@ -62,6 +64,9 @@ import {
 
 export {
   LEADER_CHARTER_PROMPT,
+  LEADER_CHARTER_PROMPT_ADVISORY,
+  LEADER_CHARTER_PROMPT_DELEGATED,
+  leaderCharterPrompt,
   groupToPublic,
   memberToPublic,
   requestToPublic,
@@ -126,6 +131,30 @@ export function createHumanCoordinationService(
     return projectMemberToPublic(deps, group, row, summary);
   }
 
+  // B 阶段：委派引擎与人类控制面共享同一实例；node.ts 可注入已装配端口的引擎。
+  const delegationEngine =
+    deps.delegationEngine ??
+    new CoordinationDelegationEngine({
+      repo: deps.repo,
+      ...(deps.delivery ? { delivery: deps.delivery } : {}),
+      ...(deps.agent ? { agent: deps.agent } : {}),
+      ...(deps.readSessionSnapshot ? { readSnapshot: deps.readSessionSnapshot } : {}),
+      ...(deps.isSessionIndexed ? { isSessionIndexed: deps.isSessionIndexed } : {}),
+      ...(deps.logger ? { logger: deps.logger } : {}),
+      now,
+    });
+  const control = createHumanControl({
+    repo: deps.repo,
+    deps,
+    now,
+    engine: delegationEngine,
+    beginOperation,
+    completeOperation,
+    failOperation,
+    audit,
+    memberToPublicForGroup: (group, row) => memberToPublicForGroup(group, row),
+  });
+
   async function addMembersInternal(
     group: CoordinationGroupRow,
     sessionIds: string[],
@@ -180,7 +209,9 @@ export function createHumanCoordinationService(
         protocolVersion: 1,
         coordinationEnabled: deps.coordinationEnabled,
         runtimeAvailable: isRuntimeAvailable(),
-        advisoryOnly: true,
+        // B 阶段：新桌默认 delegated，Host 支持自主建员/委派/依赖/停止。
+        advisoryOnly: false,
+        delegationAvailable: true,
       } satisfies CoordinationCapabilities;
     },
 
@@ -267,8 +298,8 @@ export function createHumanCoordinationService(
             workspaceIdentity: input.workspaceIdentity ?? null,
             leaderSessionId,
             policy: input.policy,
-            // A 阶段新桌一律 advisory：仅给建议，不向成员自动派发文本。
-            mode: "advisory",
+            // B 阶段：新桌默认 delegated（可委派）；存量 advisory 组不自动扩权。
+            mode: "delegated",
             status: "active",
             leaderState: "not_ready",
             goal: goal ?? null,
@@ -293,6 +324,8 @@ export function createHumanCoordinationService(
           charter.accepted ? null : (charter.reason ?? "charter_not_accepted"),
           now(),
         );
+        // 章程接纳后交付目标与 B 阶段工作指引；章程未接纳不发目标。
+        if (charter.accepted) await control.sendGoalAfterCharter(updatedGroup);
 
         const memberOutcome = await addMembersInternal(updatedGroup, memberSessionIds, {
           treatExistingInGroupAsAdded: operation.resumed,
@@ -417,6 +450,8 @@ export function createHumanCoordinationService(
         let updated = existing;
         if (existing.status !== "ended") {
           updated = await deps.repo.endGroup(existing.groupId, now());
+          // 结束递增版本后撤回/停止全部非终态委派（旧轮不自动续跑）。
+          await control.revokeForEnd(updated);
           await audit({
             groupId: updated.groupId,
             toolName: "endGroup",
@@ -487,6 +522,8 @@ export function createHumanCoordinationService(
         },
         now(),
       );
+      // 仅改名不撤权；停用/启用变化或策略收紧递增版本并撤回旧委派。
+      await control.revokeForUpdateGroup(current, group);
       await audit({
         groupId: group.groupId,
         toolName: "updateGroup",
@@ -518,7 +555,10 @@ export function createHumanCoordinationService(
           mode: input.mode,
         });
       }
+      const oldLeaderSessionId = current.leaderSessionId;
       const group = await deps.repo.reassignLeader(input.groupId, leaderSessionId, now());
+      // 换统筹：递增版本并撤回/停止旧组长名下非终态委派，再向新组长发送章程与目标摘要。
+      if (oldLeaderSessionId) await control.revokeForReassign(group, oldLeaderSessionId);
       // 绑定已有或新建组长都要发送章程并更新就绪态；失败只降级 not_ready，不回滚换人。
       const charter = await sendCharter(group);
       const leaderState: CoordinationLeaderState = charter.accepted ? "ready" : "not_ready";
@@ -528,6 +568,7 @@ export function createHumanCoordinationService(
         charter.accepted ? null : (charter.reason ?? "charter_not_accepted"),
         now(),
       );
+      if (charter.accepted) await control.sendReassignGoal(updated, leaderSessionId);
       await audit({
         groupId: input.groupId,
         toolName: "reassignLeader",
@@ -612,9 +653,17 @@ export function createHumanCoordinationService(
             ? { notifyOnComplete: input.notifyOnComplete }
             : {}),
           ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+          // 人类显式启停：停用归因 human（统筹不能自行恢复），启用清空归因。
+          ...(input.enabled === false
+            ? { disabledBy: "human" as const }
+            : input.enabled === true
+              ? { disabledBy: null }
+              : {}),
         },
         now(),
       );
+      // 人类停用成员：递增版本并撤回/停止其委派；启用时版本已递增，旧委派不复活。
+      await control.revokeForUpsertMember(group, member, existingMember?.enabled ?? true);
       await audit({
         groupId: group.groupId,
         toolName: "upsertMember",
@@ -633,6 +682,8 @@ export function createHumanCoordinationService(
       if (group.status === "ended" || !group.enabled) {
         throw new CoordinationError("disabled", "圆桌已结束或已停用，不能移除成员");
       }
+      // 删除前撤回/停止该成员非终态委派并保留委派历史；依赖未交付的后续委派置 blocked。
+      await control.revokeForRemoveMember(group, input.sessionId);
       const removed = await deps.repo.removeMember(input.groupId, input.sessionId);
       if (removed) {
         await audit({
@@ -737,5 +788,12 @@ export function createHumanCoordinationService(
       });
       return { request: requestToPublic(row) };
     },
+
+    // B 阶段人类管理面（实现集中在 human-control.ts，保持本文件行数受控）。
+    pauseGroup: (rawInput) => control.pauseGroup(rawInput),
+    resumeGroup: (rawInput) => control.resumeGroup(rawInput),
+    takeoverMember: (rawInput) => control.takeoverMember(rawInput),
+    releaseMember: (rawInput) => control.releaseMember(rawInput),
+    stopGroupWork: (rawInput) => control.stopGroupWork(rawInput),
   };
 }

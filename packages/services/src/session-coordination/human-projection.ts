@@ -6,6 +6,7 @@ import type {
   CoordinationRoundtableSnapshot,
   CoordinationWorktreeChanges,
 } from "#src/session-coordination/contract.js";
+import { delegationToView } from "#src/session-coordination/delegation-contracts.js";
 import { probeWorktreeChanges } from "#src/session-coordination/git-probes.js";
 import {
   groupToPublic,
@@ -49,7 +50,7 @@ export async function buildRoundtableSnapshot(input: {
   group: CoordinationGroupRow;
 }): Promise<CoordinationRoundtableSnapshot> {
   const { repo, deps, group } = input;
-  const [memberRows, humanRequestRows] = await Promise.all([
+  const [memberRows, humanRequestRows, delegationRows] = await Promise.all([
     repo.listMembers(group.groupId),
     repo.listRequests({
       groupId: group.groupId,
@@ -57,6 +58,7 @@ export async function buildRoundtableSnapshot(input: {
       status: "open",
       limit: 200,
     }),
+    repo.listDelegations(group.groupId),
   ]);
   const summaryOf = (sessionId: string): SessionSummary | null =>
     deps.getSessionSummary?.(group, sessionId) ?? null;
@@ -129,6 +131,7 @@ export async function buildRoundtableSnapshot(input: {
     leader,
     humanRequests: humanRequestRows.map(requestToPublic),
     pendingInteractions,
+    delegations: delegationRows.map(delegationToView),
     advisoryOnly: group.mode === "advisory",
   };
 }

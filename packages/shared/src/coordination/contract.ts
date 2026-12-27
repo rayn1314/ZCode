@@ -21,6 +21,14 @@ import {
   coordBridgeInboxDrainResultSchema,
   coordBridgeInboxRestoreInputSchema,
   coordBridgeInboxRestoreResultSchema,
+  coordCreateMemberInputSchema,
+  coordCreateMemberResultSchema,
+  coordDelegateInputSchema,
+  coordDelegateResultSchema,
+  coordStopMemberInputSchema,
+  coordStopMemberResultSchema,
+  coordBridgeDelegationCheckInputSchema,
+  coordBridgeDelegationCheckResultSchema,
   method,
 } from "./schemas.js";
 import type {
@@ -39,14 +47,22 @@ import type {
   CoordUpdateMemberOutput,
   CoordEscalateHumanInput,
   CoordEscalateHumanOutput,
+  CoordCreateMemberInput,
+  CoordCreateMemberOutput,
+  CoordDelegateInput,
+  CoordDelegateOutput,
+  CoordStopMemberInput,
+  CoordStopMemberOutput,
   CoordBridgeResolveOutput,
   CoordBridgeInboxDrainOutput,
   CoordBridgeInboxRestoreOutput,
+  CoordBridgeDelegationCheckInput,
+  CoordBridgeDelegationCheckOutput,
 } from "./schemas.js";
 
 export * from "./schemas.js";
 
-/** 封闭的 11 个 entry：P1 = 8 个模型工具 action + 3 个内部桥 action。 */
+/** 封闭的 15 个 entry：B 阶段 = 11 个模型工具 action + 4 个内部桥 action。 */
 export const coordinationProtocol = {
   getOverview: method("getOverview", coordGetOverviewInputSchema, coordGetOverviewResultSchema),
   readInbox: method("readInbox", coordReadInboxInputSchema, coordReadInboxResultSchema),
@@ -60,6 +76,9 @@ export const coordinationProtocol = {
     coordEscalateHumanInputSchema,
     coordEscalateHumanResultSchema,
   ),
+  createMember: method("createMember", coordCreateMemberInputSchema, coordCreateMemberResultSchema),
+  delegate: method("delegate", coordDelegateInputSchema, coordDelegateResultSchema),
+  stopMember: method("stopMember", coordStopMemberInputSchema, coordStopMemberResultSchema),
   bridgeResolve: method(
     "bridgeResolve",
     coordBridgeResolveInputSchema,
@@ -75,16 +94,21 @@ export const coordinationProtocol = {
     coordBridgeInboxRestoreInputSchema,
     coordBridgeInboxRestoreResultSchema,
   ),
+  bridgeDelegationCheck: method(
+    "bridgeDelegationCheck",
+    coordBridgeDelegationCheckInputSchema,
+    coordBridgeDelegationCheckResultSchema,
+  ),
 } as const;
 
 export type CoordinationAction = keyof typeof coordinationProtocol;
 export type CoordinationToolAction = Exclude<
   CoordinationAction,
-  "bridgeResolve" | "bridgeInboxDrain" | "bridgeInboxRestore"
+  "bridgeResolve" | "bridgeInboxDrain" | "bridgeInboxRestore" | "bridgeDelegationCheck"
 >;
 export type CoordinationBridgeAction = Extract<
   CoordinationAction,
-  "bridgeResolve" | "bridgeInboxDrain" | "bridgeInboxRestore"
+  "bridgeResolve" | "bridgeInboxDrain" | "bridgeInboxRestore" | "bridgeDelegationCheck"
 >;
 
 export type CoordinationRpcParams<A extends CoordinationAction> = z.infer<
@@ -147,6 +171,18 @@ export interface CoordinationControlMethods {
     trusted: CoordinationTrustedContext,
     input: CoordEscalateHumanInput,
   ): Promise<CoordEscalateHumanOutput>;
+  createMember(
+    trusted: CoordinationTrustedContext,
+    input: CoordCreateMemberInput,
+  ): Promise<CoordCreateMemberOutput>;
+  delegate(
+    trusted: CoordinationTrustedContext,
+    input: CoordDelegateInput,
+  ): Promise<CoordDelegateOutput>;
+  stopMember(
+    trusted: CoordinationTrustedContext,
+    input: CoordStopMemberInput,
+  ): Promise<CoordStopMemberOutput>;
 }
 
 export type LeaderMemoryKind = "unknown" | "leader" | "nonLeader";
@@ -164,6 +200,9 @@ export interface LeaderStateCache {
   allowedRealRoots: string[];
   /** advisory 组（A 阶段仅提供建议）：隐藏/拒绝派发类工具，仅保留只读、回执与升级人类。 */
   advisoryOnly?: boolean;
+  /** B 阶段：Host 支持委派复核时 CLI 才对统筹来源输入执行准入/队列提升前检查。 */
+  delegationGuard?: boolean;
+  paused?: boolean;
   updatedAt: number;
 }
 
@@ -171,6 +210,9 @@ export interface CoordinationBridgeClient {
   resolve(forceRefresh?: boolean): Promise<CoordBridgeResolveOutput>;
   drainInbox(limit?: number): Promise<CoordBridgeInboxDrainOutput>;
   restoreInbox(groupId: string, inboxIds: string[]): Promise<CoordBridgeInboxRestoreOutput>;
+  checkDelegation(
+    input: CoordBridgeDelegationCheckInput,
+  ): Promise<CoordBridgeDelegationCheckOutput>;
   readonly leaderMemory: LeaderMemory;
 }
 

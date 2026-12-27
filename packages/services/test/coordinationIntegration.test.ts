@@ -845,7 +845,8 @@ describe("圆桌工作台 A 阶段（Host/services 侧 RT01–RT05）", () => {
       protocolVersion: 1,
       coordinationEnabled: false,
       runtimeAvailable: true,
-      advisoryOnly: true,
+      advisoryOnly: false,
+      delegationAvailable: true,
     });
 
     const unavailable = createServiceHarness({
@@ -869,7 +870,8 @@ describe("圆桌工作台 A 阶段（Host/services 侧 RT01–RT05）", () => {
       protocolVersion: 1,
       coordinationEnabled: true,
       runtimeAvailable: false,
-      advisoryOnly: true,
+      advisoryOnly: false,
+      delegationAvailable: true,
     });
 
     const ready = createServiceHarness({ f: fixture, activeSessions, createTask });
@@ -889,7 +891,8 @@ describe("圆桌工作台 A 阶段（Host/services 侧 RT01–RT05）", () => {
       workspacePath: FIXTURE_WORKSPACE,
       goal: "目标",
     });
-    expect(created.group).toMatchObject({ status: "active", mode: "advisory" });
+    // B 阶段：新桌默认 delegated（可委派），存量 advisory 组不自动扩权。
+    expect(created.group).toMatchObject({ status: "active", mode: "delegated" });
     expect(created.leaderState).toBe("not_ready");
     expect(created.group.leaderState).toBe("not_ready");
     expect(created.leaderSessionId).toBe("sess-created");
@@ -945,9 +948,11 @@ describe("圆桌工作台 A 阶段（Host/services 侧 RT01–RT05）", () => {
     expect(agent.sendConversationCommandV4).toHaveBeenCalledTimes(1);
     const firstEnvelope = agent.sendConversationCommandV4.mock.calls[0]![0]
       .envelope as EnvelopeLike;
-    expect(firstEnvelope.payload.text).toContain("当前仅提供建议（A 阶段）");
-    expect(firstEnvelope.payload.text).not.toContain("CoordSendMember");
-    expect(firstEnvelope.payload.text).not.toContain("CoordRetryMember");
+    // 新桌 delegated：章程说明建员/委派/停止/暂停边界，不再声明仅建议。
+    expect(firstEnvelope.payload.text).toContain("CoordCreateMember");
+    expect(firstEnvelope.payload.text).toContain("CoordDelegate");
+    expect(firstEnvelope.payload.text).toContain("CoordStopMember");
+    expect(firstEnvelope.payload.text).not.toContain("当前仅提供建议（A 阶段）");
 
     const retried = await harness.service.retryLeaderInit({ groupId: created.group.groupId });
     expect(retried.leaderState).toBe("ready");
@@ -1004,7 +1009,11 @@ describe("圆桌工作台 A 阶段（Host/services 侧 RT01–RT05）", () => {
     });
     expect(bound.leaderSessionId).toBe("sess-existing");
     expect(bound.leaderState).toBe("ready");
-    expect(agent.sendConversationCommandV4).toHaveBeenCalledTimes(3);
+    // 章程 + 目标交付各一条（retried 2 条 + bound 2 条）。
+    expect(agent.sendConversationCommandV4).toHaveBeenCalledTimes(4);
+    const goalEnvelope = agent.sendConversationCommandV4.mock.calls[3]![0].envelope as EnvelopeLike;
+    expect(goalEnvelope.commandId).toBe(`coord-goal-${bound.group.groupId}`);
+    expect(goalEnvelope.payload.text).toContain("圆桌目标：目标");
   });
 
   it("RT01：同 operationId 重试无重复组/会话；不同参数 conflict；失败重试复用已建组长", async () => {
@@ -1035,7 +1044,12 @@ describe("圆桌工作台 A 阶段（Host/services 侧 RT01–RT05）", () => {
     expect(second.group.groupId).toBe(first.group.groupId);
     expect(second.leaderSessionId).toBe(first.leaderSessionId);
     expect(createTask).toHaveBeenCalledTimes(1);
-    expect(agent.sendConversationCommandV4).toHaveBeenCalledTimes(1);
+    // 首次建桌：章程 + 目标交付；operationId 重放不再发送。
+    expect(agent.sendConversationCommandV4).toHaveBeenCalledTimes(2);
+    const replayCalls = agent.sendConversationCommandV4.mock.calls.map(
+      (call) => (call[0].envelope as EnvelopeLike).commandId,
+    );
+    expect(replayCalls[1]).toBe(`coord-goal-${first.group.groupId}`);
     expect(await fixture.repo.listGroups()).toHaveLength(1);
     const op = await service.getOperation({ operationId: "op-create-1" });
     expect(op).toMatchObject({
@@ -1264,13 +1278,16 @@ describe("圆桌工作台 A 阶段（Host/services 侧 RT01–RT05）", () => {
     await fixture.repo.closeHumanRequest(closedHuman.requestId, "已处理", FIXTURE_NOW + 1);
 
     const snapshot = await service.getRoundtableSnapshot({ groupId });
-    expect(snapshot.advisoryOnly).toBe(true);
+    expect(snapshot.advisoryOnly).toBe(false);
     expect(snapshot.group).toMatchObject({
       groupId,
-      mode: "advisory",
+      mode: "delegated",
       status: "active",
       leaderState: "not_ready",
+      paused: false,
+      authVersion: 1,
     });
+    expect(snapshot.delegations).toEqual([]);
     expect(snapshot.members.find((member) => member.sessionId === "sess-member-ok")).toMatchObject({
       pendingPermissionCount: 1,
       pendingUserInputCount: 1,
@@ -1448,6 +1465,8 @@ describe("圆桌工作台 A 阶段（Host/services 侧 RT01–RT05）", () => {
       workspaceKey: "ws",
       workspacePath: FIXTURE_WORKSPACE,
       leaderSessionId: FIXTURE_LEADER,
+      // 显式构造存量 advisory 组，验证 A 语义（只读/拒绝写工具）继续保留。
+      mode: "advisory",
       now: FIXTURE_NOW,
     });
     await fixture.repo.upsertMember(FIXTURE_GROUP_ID, { sessionId: FIXTURE_MEMBER }, FIXTURE_NOW);

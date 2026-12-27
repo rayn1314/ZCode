@@ -2,6 +2,10 @@ import { z } from "zod";
 import {
   coordAckRequestInputSchema,
   coordAckRequestResultSchema,
+  coordCreateMemberInputSchema,
+  coordCreateMemberResultSchema,
+  coordDelegateInputSchema,
+  coordDelegateResultSchema,
   coordEscalateHumanInputSchema,
   coordEscalateHumanResultSchema,
   coordGetOverviewInputSchema,
@@ -13,6 +17,8 @@ import {
   coordRetryMemberInputSchema,
   coordSendMemberInputSchema,
   coordSendResultSchema,
+  coordStopMemberInputSchema,
+  coordStopMemberResultSchema,
   coordUpdateMemberInputSchema,
   coordUpdateMemberResultSchema,
   type CoordinationControlMethods,
@@ -145,6 +151,33 @@ const definitions: Definition[] = [
     input: coordEscalateHumanInputSchema,
     output: coordEscalateHumanResultSchema,
   },
+  {
+    name: "CoordCreateMember",
+    method: "createMember",
+    hint: "新建成员会话并自动入组",
+    description:
+      "按任务说明 brief 直接新建成员会话并自动加入本桌（clientId=session-coordination 创建并启动首轮），返回预留 sessionId 与创建委派编号。受成员数/自主建员限额约束，同一 operationId 重试不会重复建员；advisory 组不可用。",
+    input: coordCreateMemberInputSchema,
+    output: coordCreateMemberResultSchema,
+  },
+  {
+    name: "CoordDelegate",
+    method: "delegate",
+    hint: "向成员委派任务",
+    description:
+      "向本桌已就绪成员派发一条可追溯委派（assign/followup/retry），支持 dependsOn 依赖与交付要求。返回 delegationId、状态与命令编号；依赖未交付时先记为 pending，暂停/接管/换人/移出后旧委派不会执行。",
+    input: coordDelegateInputSchema,
+    output: coordDelegateResultSchema,
+  },
+  {
+    name: "CoordStopMember",
+    method: "stopMember",
+    hint: "停止成员当前委派",
+    description:
+      "停止本桌当前授权下归本桌派发的成员委派（可指定 delegationId）；运行中的轮次按真实执行编号精确停止，不误停新轮，停止后不会自动续跑。",
+    input: coordStopMemberInputSchema,
+    output: coordStopMemberResultSchema,
+  },
 ];
 
 function createEntry(definition: Definition): ToolEntry {
@@ -233,4 +266,8 @@ export const COORD_ADVISORY_FORBIDDEN_TOOL_NAMES: ReadonlySet<string> = new Set(
   "CoordSendMember",
   "CoordRetryMember",
   "CoordUpdateMember",
+  // B 阶段：advisory 组不能自主建员、委派或停止成员委派（delegated 组才允许）。
+  "CoordCreateMember",
+  "CoordDelegate",
+  "CoordStopMember",
 ]);

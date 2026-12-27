@@ -80,10 +80,6 @@ export function leaderReminderCommandId(groupId: string, batchKey: string): stri
   return `coord-${coordinationSha256(`${groupId}:${batchKey}:remind`).slice(0, 32)}`;
 }
 
-export function memberSendCommandId(callId: string): string {
-  return `coord-send-${coordinationSha256(callId).slice(0, 32)}`;
-}
-
 function truncate(text: string, max: number): string {
   if (text.length <= max) return text;
   return `${text.slice(0, Math.max(0, max - 1))}…`;
@@ -213,6 +209,8 @@ export interface SendMemberWithQuotaInput {
   content: string;
   delivery: "queue" | "guide";
   commandId: string;
+  /** 委派来源：统筹派发时标记发起会话，供 CLI/UI 识别跨会话来源。 */
+  source?: { kind: "session"; sessionId: string };
   now?: number;
 }
 
@@ -285,7 +283,11 @@ export class CoordinationDeliveryEngine {
       sessionId: input.sessionId,
       commandId: input.commandId,
       clientId: COORDINATION_CLIENT_ID,
-      payload: { text: input.content, requestedDelivery: input.delivery },
+      payload: {
+        text: input.content,
+        requestedDelivery: input.delivery,
+        ...(input.source ? { source: input.source } : {}),
+      },
     });
 
     for (let attempt = 0; attempt < 3; attempt += 1) {

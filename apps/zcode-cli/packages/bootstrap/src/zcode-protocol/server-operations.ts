@@ -4306,6 +4306,18 @@ async function createRecord(
   // automation-port 需要读取「本会话」的实时 model/mode/thought；record 在 app 之后才建。
   // 用可变持有者做惰性绑定：CronCreate 在 turn 中调用 create() 时 record 早已就绪。
   let ownSessionRecord: ZCodeProtocolSessionRecord | undefined;
+  // 组长协调桥：对所有符合条件的根会话无条件注入，身份由 Host 动态判定。
+  // 不依赖 appControlEnabled / spawn env，避免只开协调而未开 app control 的会话漏装护栏。
+  // 同一实例同时挂到 runtime 与 record，供工具执行与 CommandInbox/队列复核共用（单一来源）。
+  const coordination = coordinationForRuntime({ taskType })
+    ? createAppCoordinationBridge({
+        requestClient: context.requestClient.bind(context),
+        sessionId,
+        workspacePath: workspace.workspacePath,
+        workspaceIdentity: workspace.workspaceIdentity,
+        taskType,
+      })
+    : undefined;
   const app = await createWorkspaceZCodeApp(context, workspace, {
     env: context.deps.env,
     eventStore,
@@ -4392,19 +4404,7 @@ async function createRecord(
           }),
         }
       : {}),
-    // 组长协调桥：对所有符合条件的根会话无条件注入，身份由 Host 动态判定。
-    // 不依赖 appControlEnabled / spawn env，避免只开协调而未开 app control 的会话漏装护栏。
-    ...(coordinationForRuntime({ taskType })
-      ? {
-          coordination: createAppCoordinationBridge({
-            requestClient: context.requestClient.bind(context),
-            sessionId,
-            workspacePath: workspace.workspacePath,
-            workspaceIdentity: workspace.workspaceIdentity,
-            taskType,
-          }),
-        }
-      : {}),
+    ...(coordination ? { coordination } : {}),
     automationPort: createProtocolAutomationPort(context, () => ownSessionRecord),
     topicResourcePort: createProtocolTopicResourcePort(context),
     // 能力归属每条输入，不归属创建/恢复 record 的第一个连接。延迟目录初始化，旧端及 headless 不读插件存储。
@@ -4487,6 +4487,7 @@ async function createRecord(
     app,
     // 能力归属每条输入：Host 明确支持 app control 时才让会话具备它（server-types 注释）。
     appControlEnabled: startupPreferences.appControlEnabled === true,
+    ...(coordination ? { coordination } : {}),
     eventStore,
     ...(parentSessionId ? { parentSessionId } : {}),
     persistence: "persistence" in params ? (params.persistence ?? "immediate") : "immediate",
@@ -4514,6 +4515,8 @@ function createSessionRecordShell(
     app: ZCodeApp;
     /** Host 是否允许本会话被 app control 驱动（能力归属每条输入，见 SessionStartupPreferences）。 */
     appControlEnabled?: boolean;
+    /** 会话级协调桥（与注入 App 的同一实例），供 CommandInbox/队列提升复核读取。 */
+    coordination?: ZCodeProtocolSessionRecord["coordination"];
     eventStore: SessionEventStorePort;
     parentSessionId?: SessionId;
     persistence: ZCodeSessionPersistence;
@@ -4529,6 +4532,7 @@ function createSessionRecordShell(
   const record: ZCodeProtocolSessionRecord = {
     app: input.app,
     ...(input.appControlEnabled ? { appControlEnabled: true as const } : {}),
+    ...(input.coordination ? { coordination: input.coordination } : {}),
     createdAt: now,
     eventStore: input.eventStore,
     memoryEnabled: input.startupPreferences.memoryEnabled,

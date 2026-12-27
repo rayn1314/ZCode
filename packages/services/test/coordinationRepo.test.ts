@@ -299,10 +299,13 @@ describe("CoordinationRepo：唯一写者与事务不变量", () => {
     });
     expect(created).toMatchObject({
       status: "active",
-      mode: "advisory",
+      // B 阶段新桌默认 delegated；存量 advisory 组仍可显式创建并保持只读语义。
+      mode: "delegated",
       leaderState: "not_ready",
       goal: "把目标说清楚",
       endedAt: null,
+      authVersion: 1,
+      pausedAt: null,
     });
     const ready = await f.repo.updateLeaderState(FIXTURE_GROUP_ID, "ready", null, FIXTURE_NOW + 1);
     expect(ready.leaderState).toBe("ready");

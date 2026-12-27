@@ -96,6 +96,11 @@ export interface ZCodeProtocolToolInputTransmissionState {
 
 export interface ZCodeProtocolSessionRecord {
   app: ZCodeApp;
+  /**
+   * 会话级协调桥（B 阶段）：由 createRecord 与 App 注入链共用同一实例，
+   * 供 CommandInbox 准入复核与队列提升复核读取 stateCache / checkDelegation。
+   */
+  coordination?: import("@zcode/shared").CoordinationClientPort;
   appControlEnabled?: boolean;
   subagentRuntimeConfigEnabled?: boolean;
   memoryEnabled: boolean;

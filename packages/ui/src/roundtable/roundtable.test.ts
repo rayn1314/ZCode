@@ -2,21 +2,36 @@ import { describe, expect, it, vi } from "vitest";
 
 import type {
   CoordinationCapabilities,
+  CoordinationDelegationPublic,
   CoordinationGroupPublic,
+  CoordinationMemberPublic,
   CoordinationOperationPublic,
   CoordinationRoundtableSnapshot,
   CoordinationWorktreeChanges,
 } from "./contract.js";
-import { resolveRoundtableErrorDetail } from "./errorIds.js";
+import {
+  formatRoundtableOperationError,
+  resolveRoundtableErrorDetail,
+  resolveRoundtableOperationErrorId,
+} from "./errorIds.js";
 import { RoundtableOperationError, runRoundtableOperation } from "./operations.js";
 import {
   analyzeWorktreeChanges,
   buildPendingItems,
+  buildRoundtableProgress,
   deriveRoundtableTitle,
   filterAddableSessionOptions,
+  formatRoundtableErrorCode,
   resolveRoundtableCapabilityView,
+  resolveRoundtableDelegationKindId,
+  resolveRoundtableDelegationStatusId,
+  resolveRoundtableHeaderControls,
+  resolveRoundtableHeaderStatusView,
+  resolveRoundtableMemberActions,
+  resolveRoundtableMemberBadgeIds,
   resolveRoundtableMemberStatusId,
 } from "./pure.js";
+import zhCN from "../i18n/locales/zh-CN.js";
 
 function group(overrides: Partial<CoordinationGroupPublic> = {}): CoordinationGroupPublic {
   return {
@@ -27,6 +42,8 @@ function group(overrides: Partial<CoordinationGroupPublic> = {}): CoordinationGr
     enabled: true,
     status: "active",
     mode: "advisory",
+    paused: false,
+    authVersion: 1,
     leaderState: "ready",
     leaderSessionId: "leader-1",
     policy: {},
@@ -45,6 +62,7 @@ function snapshot(
     leader: { sessionId: "leader-1", state: "ready", missing: false },
     humanRequests: [],
     pendingInteractions: [],
+    delegations: [],
     advisoryOnly: true,
     ...overrides,
   };
@@ -56,6 +74,44 @@ const capabilities: CoordinationCapabilities = {
   runtimeAvailable: true,
   advisoryOnly: true,
 };
+
+const delegatedCapabilities: CoordinationCapabilities = {
+  protocolVersion: 1,
+  coordinationEnabled: true,
+  runtimeAvailable: true,
+  advisoryOnly: false,
+  delegationAvailable: true,
+};
+
+function member(overrides: Partial<CoordinationMemberPublic> = {}): CoordinationMemberPublic {
+  return {
+    groupId: "g1",
+    sessionId: "m1",
+    ownedPaths: [],
+    notifyOnComplete: false,
+    enabled: true,
+    origin: "human",
+    state: "active",
+    controlMode: "auto",
+    ...overrides,
+  };
+}
+
+function delegation(
+  overrides: Partial<CoordinationDelegationPublic> = {},
+): CoordinationDelegationPublic {
+  return {
+    delegationId: "d1",
+    sessionId: "m1",
+    kind: "assign",
+    status: "pending",
+    attempt: 1,
+    dependsOn: [],
+    createdAt: 100,
+    updatedAt: 100,
+    ...overrides,
+  };
+}
 
 function operation(overrides: Partial<CoordinationOperationPublic>): CoordinationOperationPublic {
   return {
@@ -346,6 +402,356 @@ describe("roundtable 文案映射", () => {
     expect(resolveRoundtableErrorDetail(intl, "internal_error")).toBeNull();
     expect(resolveRoundtableErrorDetail(intl, "   ")).toBeNull();
     expect(resolveRoundtableErrorDetail(intl, "连接已断开")).toBe("连接已断开");
+  });
+});
+
+describe("roundtable B 阶段头部控制", () => {
+  const delegatedGroup = group({ mode: "delegated", paused: false });
+
+  it("委派能力可用时显示暂停/恢复主按钮；advisory、结束、断线与旧 Host 隐藏", () => {
+    const canToggle = (overrides: Partial<Parameters<typeof resolveRoundtableHeaderControls>[0]>) =>
+      resolveRoundtableHeaderControls({
+        capabilities: delegatedCapabilities,
+        group: delegatedGroup,
+        snapshot: snapshot({ group: delegatedGroup, advisoryOnly: false }),
+        disconnected: false,
+        ...overrides,
+      }).canTogglePause;
+
+    expect(
+      resolveRoundtableCapabilityView({
+        state: "ready",
+        capabilities: delegatedCapabilities,
+        disconnected: false,
+      }).delegationAvailable,
+    ).toBe(true);
+    expect(
+      resolveRoundtableHeaderControls({
+        capabilities: delegatedCapabilities,
+        group: delegatedGroup,
+        snapshot: snapshot({ group: delegatedGroup, advisoryOnly: false }),
+        disconnected: false,
+      }),
+    ).toEqual({ canTogglePause: true, paused: false });
+
+    // advisory 快照（存量组只读提示）、已结束、断线、旧 Host 缺 delegationAvailable 都不显示
+    expect(
+      canToggle({ group: group({ mode: "advisory" }), snapshot: snapshot({ advisoryOnly: true }) }),
+    ).toBe(false);
+    const ended = group({ mode: "delegated", status: "ended" });
+    expect(
+      canToggle({ group: ended, snapshot: snapshot({ group: ended, advisoryOnly: false }) }),
+    ).toBe(false);
+    expect(canToggle({ disconnected: true })).toBe(false);
+    expect(canToggle({ capabilities })).toBe(false);
+  });
+
+  it("暂停态展示「已暂停 · 仍有 N 项运行」，无运行委派只显示已暂停", () => {
+    const capability = resolveRoundtableCapabilityView({
+      state: "ready",
+      capabilities: delegatedCapabilities,
+      disconnected: false,
+    });
+    const pausedGroup = group({ mode: "delegated", paused: true });
+    const base = {
+      group: pausedGroup,
+      capability,
+      leaderMissing: false,
+      leaderNotReady: false,
+    };
+
+    const paused = resolveRoundtableHeaderStatusView({
+      ...base,
+      snapshot: snapshot({ group: pausedGroup, advisoryOnly: false }),
+    });
+    expect(paused).toEqual({ labelId: "roundtable.status.paused", tone: "warning" });
+
+    const pausedWithRunning = resolveRoundtableHeaderStatusView({
+      ...base,
+      snapshot: snapshot({
+        group: pausedGroup,
+        advisoryOnly: false,
+        delegations: [
+          delegation({ delegationId: "d1", status: "running" }),
+          delegation({ delegationId: "d2", status: "stopping" }),
+          delegation({ delegationId: "d3", status: "delivered" }),
+        ],
+      }),
+    });
+    expect(pausedWithRunning.labelId).toBe("roundtable.status.pausedWithRunning");
+    expect(pausedWithRunning.count).toBe(2);
+    expect(zhCN["roundtable.status.pausedWithRunning"]?.replace("{count}", "2")).toBe(
+      "已暂停 · 仍有 2 项运行",
+    );
+    expect(zhCN["roundtable.status.paused"]).toBe("已暂停");
+    expect(
+      resolveRoundtableHeaderControls({
+        capabilities: delegatedCapabilities,
+        group: pausedGroup,
+        snapshot: snapshot({ group: pausedGroup, advisoryOnly: false }),
+        disconnected: false,
+      }),
+    ).toEqual({ canTogglePause: true, paused: true });
+  });
+});
+
+describe("roundtable B 阶段进度", () => {
+  const delegatedGroup = group({ mode: "delegated" });
+
+  it("按非 create 委派统计，reserved 成员不计入分母，并给出下一步与最近失败原因", () => {
+    const progress = buildRoundtableProgress(
+      snapshot({
+        group: delegatedGroup,
+        advisoryOnly: false,
+        members: [
+          member({ sessionId: "m1", state: "active" }),
+          member({ sessionId: "m-reserved", state: "reserved" }),
+        ],
+        delegations: [
+          delegation({
+            delegationId: "d-create",
+            sessionId: "m-reserved",
+            kind: "create",
+            status: "pending",
+            createdAt: 1,
+          }),
+          // reserved 成员即使出现非 create 委派也不计入进度
+          delegation({
+            delegationId: "d-reserved-assign",
+            sessionId: "m-reserved",
+            kind: "assign",
+            status: "running",
+            createdAt: 2,
+          }),
+          delegation({
+            delegationId: "d-delivered",
+            sessionId: "m1",
+            status: "delivered",
+            createdAt: 10,
+            updatedAt: 10,
+          }),
+          delegation({
+            delegationId: "d-failed",
+            sessionId: "m1",
+            kind: "followup",
+            status: "failed",
+            createdAt: 20,
+            updatedAt: 50,
+            error: "成员忙",
+          }),
+          delegation({
+            delegationId: "d-blocked",
+            sessionId: "m1",
+            status: "blocked",
+            createdAt: 30,
+            updatedAt: 30,
+          }),
+          delegation({
+            delegationId: "d-interrupted",
+            sessionId: "m1",
+            kind: "retry",
+            status: "interrupted",
+            createdAt: 40,
+            updatedAt: 40,
+          }),
+          delegation({
+            delegationId: "d-running",
+            sessionId: "m1",
+            status: "running",
+            createdAt: 60,
+            updatedAt: 60,
+          }),
+          delegation({
+            delegationId: "d-pending",
+            sessionId: "m1",
+            kind: "followup",
+            status: "pending",
+            createdAt: 5,
+            updatedAt: 5,
+          }),
+        ],
+      }),
+    );
+
+    expect(progress.hasDelegations).toBe(true);
+    expect(progress.total).toBe(6);
+    expect(progress.delivered).toBe(1);
+    expect(progress.running).toBe(1);
+    expect(progress.pending).toBe(1);
+    expect(progress.blocked).toBe(3);
+    expect(progress.next).toMatchObject({
+      delegationId: "d-pending",
+      sessionId: "m1",
+      kindId: "roundtable.delegation.kind.followup",
+      statusId: "roundtable.delegation.status.pending",
+    });
+    expect(progress.lastFailure).toMatchObject({
+      delegationId: "d-failed",
+      sessionId: "m1",
+      statusId: "roundtable.delegation.status.failed",
+      errorText: "成员忙",
+    });
+  });
+
+  it("没有委派时返回空进度", () => {
+    expect(
+      buildRoundtableProgress(
+        snapshot({ group: delegatedGroup, advisoryOnly: false, delegations: [] }),
+      ),
+    ).toMatchObject({
+      hasDelegations: false,
+      delivered: 0,
+      total: 0,
+      next: null,
+      lastFailure: null,
+    });
+  });
+});
+
+describe("roundtable B 阶段成员徽标与操作", () => {
+  it("成员状态徽标映射：准备中、接管中、你在负责、已停用", () => {
+    expect(resolveRoundtableMemberBadgeIds(member({ state: "reserved" }))).toEqual([
+      "roundtable.member.badge.reserved",
+    ]);
+    expect(resolveRoundtableMemberBadgeIds(member({ controlMode: "taking_over" }))).toEqual([
+      "roundtable.member.badge.takingOver",
+    ]);
+    expect(resolveRoundtableMemberBadgeIds(member({ controlMode: "human" }))).toEqual([
+      "roundtable.member.badge.human",
+    ]);
+    expect(resolveRoundtableMemberBadgeIds(member({ disabledBy: "human" }))).toEqual([
+      "roundtable.member.badge.disabled",
+    ]);
+    expect(
+      resolveRoundtableMemberBadgeIds(member({ controlMode: "human", disabledBy: "human" })),
+    ).toEqual(["roundtable.member.badge.human", "roundtable.member.badge.disabled"]);
+    expect(resolveRoundtableMemberBadgeIds(member())).toEqual([]);
+  });
+
+  it("接管/交还/停止按控制态与委派状态约束，advisory 组不显示接管、交还与停止", () => {
+    const auto = resolveRoundtableMemberActions({
+      member: member({ controlMode: "auto" }),
+      delegations: [delegation({ status: "running" })],
+      canControlDelegation: true,
+    });
+    expect(auto).toMatchObject({
+      canTakeover: true,
+      canRelease: false,
+      takingOver: false,
+      canStop: true,
+      stopPending: false,
+      openSession: false,
+    });
+
+    // 只有已交付委派时不能停止
+    expect(
+      resolveRoundtableMemberActions({
+        member: member(),
+        delegations: [delegation({ status: "delivered" })],
+        canControlDelegation: true,
+      }).canStop,
+    ).toBe(false);
+
+    // 委派已是 stopping：显示停止中且不可重复提交
+    const stopping = resolveRoundtableMemberActions({
+      member: member(),
+      delegations: [delegation({ status: "stopping" })],
+      canControlDelegation: true,
+    });
+    expect(stopping.stopPending).toBe(true);
+    expect(stopping.canStop).toBe(true);
+
+    // 接管中：不可重复接管或交还
+    const takingOver = resolveRoundtableMemberActions({
+      member: member({ controlMode: "taking_over" }),
+      delegations: [],
+      canControlDelegation: true,
+    });
+    expect(takingOver).toMatchObject({
+      takingOver: true,
+      canTakeover: false,
+      canRelease: false,
+    });
+
+    // 人工接管完成：可交还统筹并打开原会话
+    const human = resolveRoundtableMemberActions({
+      member: member({ controlMode: "human" }),
+      delegations: [],
+      canControlDelegation: true,
+    });
+    expect(human).toMatchObject({
+      canRelease: true,
+      openSession: true,
+      canTakeover: false,
+    });
+
+    // reserved 成员准备中，不提供接管
+    expect(
+      resolveRoundtableMemberActions({
+        member: member({ state: "reserved" }),
+        delegations: [],
+        canControlDelegation: true,
+      }).canTakeover,
+    ).toBe(false);
+
+    // advisory 组（或能力关闭/断线）不显示接管、交还与停止
+    const advisory = resolveRoundtableMemberActions({
+      member: member({ controlMode: "auto" }),
+      delegations: [delegation({ status: "running" })],
+      canControlDelegation: false,
+    });
+    expect(advisory).toMatchObject({
+      canTakeover: false,
+      canRelease: false,
+      takingOver: false,
+      canStop: false,
+    });
+  });
+});
+
+describe("roundtable B 阶段错误与委派文案", () => {
+  const intl = {
+    formatMessage: ({ id }: { id: string }) => `t:${id}`,
+  };
+
+  it("quota_exceeded 映射为可读文案且不重复拼接，未知 code 不暴露", () => {
+    expect(resolveRoundtableOperationErrorId("quota_exceeded")).toBe(
+      "roundtable.error.quotaExceeded",
+    );
+    expect(resolveRoundtableErrorDetail(intl, "quota_exceeded")).toBe(
+      "t:roundtable.error.quotaExceeded",
+    );
+    expect(formatRoundtableErrorCode({ code: "quota_exceeded" })).toBe("quota_exceeded");
+    expect(zhCN["roundtable.error.quotaExceeded"]).toBe("超出成员限额，请减少成员或调整上限");
+
+    const quotaError = Object.assign(new Error("quota_exceeded"), { code: "quota_exceeded" });
+    expect(formatRoundtableOperationError(intl, quotaError)).toBe(
+      "t:roundtable.error.quotaExceeded",
+    );
+
+    const conflictError = Object.assign(new Error("已暂停调度"), { code: "conflict" });
+    expect(formatRoundtableOperationError(intl, conflictError)).toBe(
+      "t:roundtable.error.conflict · 已暂停调度",
+    );
+    expect(resolveRoundtableErrorDetail(intl, "unknown_internal_code")).toBeNull();
+  });
+
+  it("委派状态与类型全部映射为 i18n key，未知值回退为通用文案", () => {
+    expect(resolveRoundtableDelegationStatusId("pending")).toBe(
+      "roundtable.delegation.status.pending",
+    );
+    expect(resolveRoundtableDelegationStatusId("running")).toBe(
+      "roundtable.delegation.status.running",
+    );
+    expect(resolveRoundtableDelegationStatusId("blocked")).toBe(
+      "roundtable.delegation.status.blocked",
+    );
+    expect(resolveRoundtableDelegationStatusId("some_internal_status")).toBe(
+      "roundtable.delegation.status.unknown",
+    );
+    expect(resolveRoundtableDelegationKindId("create")).toBe("roundtable.delegation.kind.create");
+    expect(resolveRoundtableDelegationKindId("assign")).toBe("roundtable.delegation.kind.assign");
+    expect(resolveRoundtableDelegationKindId(undefined)).toBe("roundtable.delegation.kind.unknown");
   });
 });
 

@@ -1,17 +1,27 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button.js";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog.js";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { SessionPane } from "@/v4/SessionPane.js";
 import { V4PaneConversationProvider } from "@/v4/V4ConversationContext.js";
-import type { RoundtableWorkspaceProps } from "./contract.js";
+import {
+  getRoundtableDelegationControlService,
+  type CoordinationMemberPublic,
+  type RoundtableWorkspaceProps,
+} from "./contract.js";
 import {
   buildPendingItems,
   formatRoundtableErrorCode,
+  isRoundtableDelegationControlAvailable,
   resolveRoundtableCapabilityView,
 } from "./pure.js";
-import { resolveRoundtableOperationErrorId } from "./errorIds.js";
+import { formatRoundtableOperationError, resolveRoundtableOperationErrorId } from "./errorIds.js";
+import {
+  createRoundtableOperationId,
+  RoundtableOperationError,
+  runRoundtableOperation,
+} from "./operations.js";
 import { requestRoundtableRefresh } from "./useRoundtableProjectSync.js";
 import { useRoundtableSessionOptions } from "./useRoundtableSessionOptions.js";
 import { useMediaQuery } from "./useMediaQuery.js";
@@ -25,6 +35,10 @@ import {
 import { RoundtableHeader } from "./RoundtableHeader.js";
 import { RoundtableDetailsPane } from "./RoundtableDetailsPane.js";
 import { RoundtableMemberPane } from "./RoundtableMemberPane.js";
+import type {
+  RoundtableMemberAction,
+  RoundtableMemberActionPending,
+} from "./RoundtableMemberList.js";
 import { RejectedMembersList } from "./RejectedMembersList.js";
 import {
   RoundtableEndDialog,
@@ -58,6 +72,16 @@ export function RoundtableWorkspace({
   const [rejectedExpanded, setRejectedExpanded] = useState(false);
   const [leaderActionPending, setLeaderActionPending] = useState(false);
   const [leaderActionErrorId, setLeaderActionErrorId] = useState<string | null>(null);
+  const [groupControlPending, setGroupControlPending] = useState<"pause" | "resume" | null>(null);
+  const [memberActionPending, setMemberActionPending] =
+    useState<RoundtableMemberActionPending | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
+  // 未确认结果的操作按同一 operationId 重试，避免超时/断线造成重复暂停或重复接管。
+  const groupControlOperationRef = useRef<{
+    action: "pause" | "resume";
+    operationId: string;
+  } | null>(null);
+  const memberOperationRef = useRef<{ key: string; operationId: string } | null>(null);
 
   const selectedGroupId = ui.selectedGroupId;
   useEffect(() => {
@@ -65,6 +89,11 @@ export function RoundtableWorkspace({
     setDialog(null);
     setRejectedExpanded(false);
     setLeaderActionErrorId(null);
+    setGroupControlPending(null);
+    setMemberActionPending(null);
+    setMutationError(null);
+    groupControlOperationRef.current = null;
+    memberOperationRef.current = null;
   }, [selectedGroupId]);
 
   const capability = useMemo(
@@ -144,6 +173,15 @@ export function RoundtableWorkspace({
   const ended = effectiveGroup.status === "ended";
   const canManage = capability.canMutate && !ended;
   const actionsDisabled = ended || !capability.canMutate;
+  // B 阶段接管/交还/停止入口：能力握手 + 活跃桌 + 非 advisory + 未断线。
+  const canControlDelegation =
+    capability.canMutate &&
+    isRoundtableDelegationControlAvailable({
+      capabilities: capability.capabilities,
+      group: effectiveGroup,
+      snapshot,
+      disconnected: ui.disconnected,
+    });
   const leaderReadOnly = ended || !capability.canCreate;
   const overlayDetails = isNarrow || isMobile;
   const detailsVisible = overlayDetails ? drawerOpen : ui.detailsOpen;
@@ -207,6 +245,107 @@ export function RoundtableWorkspace({
   const getSessionName = (sessionId: string) =>
     sessionTitleById.get(sessionId) ?? sessionId.slice(0, 8);
 
+  const reportOperationError = (error: unknown) => {
+    const base = formatRoundtableOperationError(intl, error);
+    setMutationError(
+      error instanceof RoundtableOperationError && error.unresolved
+        ? `${base} · ${intl.formatMessage({ id: "roundtable.operation.unresolvedHint" })}`
+        : base,
+    );
+  };
+
+  const handleToggleGroupPaused = async () => {
+    if (groupControlPending) return;
+    const service = getRoundtableDelegationControlService(services);
+    if (!service) {
+      setMutationError(intl.formatMessage({ id: "roundtable.capability.unsupported" }));
+      return;
+    }
+    const action: "pause" | "resume" = effectiveGroup.paused ? "resume" : "pause";
+    const operationId =
+      groupControlOperationRef.current?.action === action
+        ? groupControlOperationRef.current.operationId
+        : createRoundtableOperationId();
+    groupControlOperationRef.current = { action, operationId };
+    setGroupControlPending(action);
+    setMutationError(null);
+    try {
+      await runRoundtableOperation({
+        operationId,
+        execute: (id) =>
+          action === "pause"
+            ? service.pauseGroup({ groupId: effectiveGroup.groupId, operationId: id })
+            : service.resumeGroup({ groupId: effectiveGroup.groupId, operationId: id }),
+        getOperation: (id) => service.getOperation({ operationId: id }),
+      });
+      groupControlOperationRef.current = null;
+      requestRoundtableRefresh(workspaceKey);
+    } catch (error) {
+      if (error instanceof RoundtableOperationError && !error.unresolved) {
+        groupControlOperationRef.current = null;
+      }
+      reportOperationError(error);
+    } finally {
+      setGroupControlPending(null);
+    }
+  };
+
+  const handleMemberAction = async (
+    member: CoordinationMemberPublic,
+    action: RoundtableMemberAction,
+  ) => {
+    if (memberActionPending) return;
+    const service = getRoundtableDelegationControlService(services);
+    if (!service) {
+      setMutationError(intl.formatMessage({ id: "roundtable.capability.unsupported" }));
+      return;
+    }
+    const key = `${action}:${member.sessionId}`;
+    const operationId =
+      memberOperationRef.current?.key === key
+        ? memberOperationRef.current.operationId
+        : createRoundtableOperationId();
+    memberOperationRef.current = { key, operationId };
+    setMemberActionPending({ sessionId: member.sessionId, action });
+    setMutationError(null);
+    try {
+      await runRoundtableOperation<unknown>({
+        operationId,
+        execute: (id) => {
+          if (action === "takeover") {
+            return service.takeoverMember({
+              groupId: effectiveGroup.groupId,
+              sessionId: member.sessionId,
+              operationId: id,
+            });
+          }
+          if (action === "release") {
+            return service.releaseMember({
+              groupId: effectiveGroup.groupId,
+              sessionId: member.sessionId,
+              operationId: id,
+            });
+          }
+          return service.stopGroupWork({
+            groupId: effectiveGroup.groupId,
+            sessionId: member.sessionId,
+            operationId: id,
+          });
+        },
+        getOperation: (id) => service.getOperation({ operationId: id }),
+      });
+      memberOperationRef.current = null;
+      requestRoundtableRefresh(workspaceKey);
+    } catch (error) {
+      if (error instanceof RoundtableOperationError && !error.unresolved) {
+        memberOperationRef.current = null;
+      }
+      reportOperationError(error);
+    } finally {
+      setMemberActionPending(null);
+    }
+  };
+
   const detailsContent = (() => {
     if (previewSessionId && !isMobile) {
       return (
@@ -235,8 +374,13 @@ export function RoundtableWorkspace({
         tasks={taskOptions}
         capability={capability}
         disconnected={ui.disconnected}
+        canControlDelegation={canControlDelegation}
+        memberActionPending={memberActionPending}
         onOpenSession={handleOpenSession}
         onPreviewMember={handlePreviewMember}
+        onTakeoverMember={(member) => void handleMemberAction(member, "takeover")}
+        onReleaseMember={(member) => void handleMemberAction(member, "release")}
+        onStopMember={(member) => void handleMemberAction(member, "stop")}
         onCloseDetails={
           overlayDetails
             ? () => setDrawerOpen(false)
@@ -336,19 +480,39 @@ export function RoundtableWorkspace({
         pendingCount={pendingCount}
         detailsOpen={detailsVisible}
         capability={capability}
+        disconnected={ui.disconnected}
         leaderMissing={leaderMissing}
         leaderNotReady={leaderNotReady}
         actionsDisabled={actionsDisabled}
+        pausePending={groupControlPending}
         isMobile={isMobile}
         reserveWindowControls={reserveWindowControls}
         windowsWindowControlsRightPaddingPx={windowsWindowControlsRightPaddingPx}
         onToggleDetails={handleToggleDetails}
+        onTogglePause={() => void handleToggleGroupPaused()}
         onRename={() => setDialog("rename")}
         onReassign={() => setDialog("reassign")}
         onEnd={() => setDialog("end")}
       />
 
       <div className="flex min-h-0 flex-1 flex-col">
+        {mutationError ? (
+          <div
+            role="alert"
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-danger/10 px-3 py-1.5 text-ui-sm text-danger"
+          >
+            <span className="min-w-0 flex-1 break-words">{mutationError}</span>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-label={intl.formatMessage({ id: "roundtable.action.dismiss" })}
+              onClick={() => setMutationError(null)}
+            >
+              <span aria-hidden="true">×</span>
+            </Button>
+          </div>
+        ) : null}
         {ui.disconnected ? (
           <div
             role="status"

@@ -3,6 +3,8 @@
 > 本文件是 [跨会话统筹蓝图](./session-coordination-roundtable.md) 第 6 节 A 阶段的可执行契约。
 > 主责 `packages/services/src/session-coordination`；涉及 `shared`、`client`、`ui`、`desktop`、`web`、`apps/zcode-cli`。
 > 行为只覆盖 A 阶段（RT01–RT05）：多选已有会话开桌、统筹对话、集中审批、预览与直接回复、查看真实变更、移出、结束观察。自动调度、接管、批次进度在 A 阶段一律隐藏/关闭。
+>
+> **B 阶段已落地，见 [B 阶段规格](./session-coordination-roundtable-b.md)**：新桌默认 `delegated`（存量 `advisory` 组不扩权），新增自主建员、委派/依赖、暂停/停止/接管/交还与撤权版本；本文中「新桌一律 advisory / 派发工具一律拒绝」仅保留为存量 `advisory` 组的约束。
 
 ## 1. 背景与问题
 

@@ -42,6 +42,9 @@ const TOOL_ACTIONS = new Set<CoordinationAction>([
   "retryMember",
   "updateMember",
   "escalateHuman",
+  "createMember",
+  "delegate",
+  "stopMember",
 ]);
 
 function isToolAction(action: CoordinationAction): action is CoordinationToolAction {
@@ -71,6 +74,12 @@ async function dispatchTool(
       return service.toolService.updateMember(ctx, input as never);
     case "escalateHuman":
       return service.toolService.escalateHuman(ctx, input as never);
+    case "createMember":
+      return service.toolService.createMember(ctx, input as never);
+    case "delegate":
+      return service.toolService.delegate(ctx, input as never);
+    case "stopMember":
+      return service.toolService.stopMember(ctx, input as never);
   }
 }
 
@@ -101,6 +110,10 @@ async function dispatch(
     case "bridgeInboxRestore": {
       const input = parsed.input as { groupId: string; inboxIds: string[] };
       return service.bridgeHandlers.restoreInbox(callerSessionId, input);
+    }
+    case "bridgeDelegationCheck": {
+      const input = parsed.input as { sessionId: string; commandId: string };
+      return service.bridgeHandlers.checkDelegation(callerSessionId, input);
     }
   }
 }
