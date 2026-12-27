@@ -1,4 +1,4 @@
-import { CoordinationDelegationsBase } from "#src/session-coordination/repo/delegations.js";
+import { CoordinationExecutionBase } from "#src/session-coordination/repo/execution.js";
 
 export {
   coordinationFingerprint,
@@ -42,6 +42,18 @@ export {
   type ReserveLeaderMemberInput,
   type UpdateDelegationPatch,
 } from "#src/session-coordination/repo/delegations.js";
+export {
+  type AcquireResourceLeaseInput,
+  type CoordinationCheckConfigRow,
+  type CoordinationLeaderWorkspaceRow,
+  type CoordinationLeaderWorkspaceStatus,
+  type CoordinationWorkOrderRunRow,
+  type EnqueueWorkOrderInput,
+  type EnqueueWorkOrderStepInput,
+  type ReclaimExpiredLeasesInput,
+  type WorkOrderStepCompletion,
+} from "#src/session-coordination/execution-contracts.js";
+export type { EnqueueWorkOrderResult } from "#src/session-coordination/repo/execution.js";
 
 /** 统筹域唯一 SQL 写者：按职责继承链组合，公开方法与旧单类完全一致。 */
-export class CoordinationRepo extends CoordinationDelegationsBase {}
+export class CoordinationRepo extends CoordinationExecutionBase {}

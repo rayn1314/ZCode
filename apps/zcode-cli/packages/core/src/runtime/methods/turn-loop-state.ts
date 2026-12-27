@@ -92,6 +92,10 @@ export interface RegularTurnLoopState {
   automationId?: string;
   /** Host admission 显式传入的本轮闲时任务身份；与 automationId 互斥，不从持久 meta 推断。 */
   offPeakTaskId?: string;
+  /** C 阶段：组长受管副本 realpath；仅组长且隔离执行可用时注入。 */
+  coordinationExecutionRoot?: string;
+  /** C 阶段：本轮是否协调委派来源（clientId=session-coordination）。 */
+  coordinationDelegationTurn?: boolean;
   /** CronCreate 命中全局上限后，本用户 turn 永久切为纯文本回复，禁止模型自行恢复。 */
   automationCreateLimitReached?: boolean;
   anomalyWarningsInjected: number;

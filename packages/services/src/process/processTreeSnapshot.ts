@@ -81,6 +81,8 @@ function readPosixProcessList(options: ProcessTreeTerminatorOptions): ProcessIde
     {
       encoding: "utf8",
       timeout: PROCESS_LOOKUP_TIMEOUT_MS,
+      // lstart 的月份/星期文本随 locale 变化，字段拆分与 Date.parse 都依赖固定 C locale。
+      env: { ...process.env, LC_ALL: "C" },
     },
   );
   if (result.error) {

@@ -26,6 +26,11 @@ export const toolSearchToolEntry: ToolEntry = {
     // 模型侧说明使用固定文案；schema 展开由 provider 处理，客户端仍只返回真实引用。
     description: NATIVE_TOOL_SEARCH_DESCRIPTION,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: SEARCH_TIMEOUT_MS,

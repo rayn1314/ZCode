@@ -22,6 +22,7 @@ import { createStructuredPatch } from "../diff.js";
 import { stampMemoryOriginSessionId } from "../../memory/origin-session.js";
 import { isWorkflowDraftPath } from "../../permission/workflow-draft-path.js";
 import { resolveWorkspacePath } from "../path-policy.js";
+import { resolveCoordinationExecutionWritePath } from "../coordination/index.js";
 import {
   findLatestReadFileState,
   normalizeReadFileStateMtimeMs,
@@ -91,12 +92,21 @@ export const writeHandler: ToolHandler = async (input, context) => {
     );
   }
 
-  const filePath = resolveWorkspacePath({
-    inputPath: file_path,
-    operation: "write",
-    workingDirectory: context.workingDirectory,
-    workspaceRoot: context.workspaceRoot,
-  });
+  // C 阶段：组长受管副本内写入时，相对路径以副本为基准，并复用护栏边界校验（纵深防御）。
+  const workingDirectory = context.coordinationExecutionRoot ?? context.workingDirectory;
+  const filePath = context.coordinationExecutionRoot
+    ? resolveCoordinationExecutionWritePath({
+        inputPath: file_path,
+        executionRoot: context.coordinationExecutionRoot,
+        toolName: "Write",
+        toolCallId: context.toolCallId,
+      })
+    : resolveWorkspacePath({
+        inputPath: file_path,
+        operation: "write",
+        workingDirectory,
+        workspaceRoot: context.workspaceRoot,
+      });
 
   let originalFile: string | null = null;
   let originalEncoding: FileSystemTextEncoding | undefined;
@@ -139,9 +149,9 @@ export const writeHandler: ToolHandler = async (input, context) => {
   // 由适配器在写入执行点逐级核验，防止 `.zcode/workflow-drafts` 被链接到项目外（ZP-20261110-04）。
   const symlinkFreeBase = isWorkflowDraftPath({
     filePath,
-    workingDirectory: context.workingDirectory,
+    workingDirectory,
   })
-    ? context.workingDirectory
+    ? workingDirectory
     : undefined;
   const writeResult = await performFileMutation(
     context,
@@ -254,6 +264,11 @@ export const writeToolEntry: ToolEntry = {
     name: "Write",
     description: WRITE_PROVIDER_DESCRIPTION,
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: true,
+    },
     destructive: false,
     concurrentSafe: false,
     timeoutMs: 30000,

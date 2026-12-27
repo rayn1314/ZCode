@@ -364,6 +364,8 @@ export function RoundtableWorkspace({
     }
     return (
       <RoundtableDetailsPane
+        // 切换圆桌时重建详情面板，清掉门禁批准进行态/错误与弹窗目标，避免旧桌状态串到新桌。
+        key={effectiveGroup.groupId}
         workspaceKey={workspaceKey}
         workspacePath={workspacePath}
         workspaceIdentity={workspaceIdentity}

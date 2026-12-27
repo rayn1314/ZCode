@@ -373,6 +373,11 @@ export const createWorkflowToolEntry: ToolEntry = {
     description: CREATE_WORKFLOW_TOOL_DESCRIPTION,
     // 引擎接线后这个调用会启动一个执行子进程与多个 actor 会话；只读声明随执行语义翻面
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: true,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: CREATE_WORKFLOW_TIMEOUT_MS,

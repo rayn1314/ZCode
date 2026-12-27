@@ -87,6 +87,11 @@ export const globToolEntry: ToolEntry = {
     name: "Glob",
     description: GLOB_TOOL_DESCRIPTION,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: 30000,

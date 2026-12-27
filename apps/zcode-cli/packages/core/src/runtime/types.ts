@@ -1021,6 +1021,10 @@ export interface ExecuteToolsOptions {
   automationTurn?: boolean;
   automationId?: string;
   offPeakTurn?: boolean;
+  /** C 阶段：组长受管副本 realpath；透传到工具执行上下文。 */
+  coordinationExecutionRoot?: string;
+  /** C 阶段：本轮是否协调委派来源；用于成员只读写入边界。 */
+  coordinationDelegationTurn?: boolean;
   signal?: AbortSignal;
   traceContext?: TraceContext;
   /** 仅透传给当前 turn 同步等待的 Agent child。 */

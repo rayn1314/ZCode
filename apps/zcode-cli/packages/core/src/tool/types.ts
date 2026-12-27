@@ -83,6 +83,23 @@ import type {
 // Tool Metadata
 // -----------------------------------------------
 
+/**
+ * 工具在「成员只读委派轮」的能力声明（C 阶段成员写入边界唯一判据）。
+ *
+ * 只有显式声明且满足 `readOnlyDelegation === true`、`spawnsExecutionSession === false`、
+ * `modifiesWorkspace === false` 的工具才允许执行；缺省（MCP、插件、App 提供工具以及未来
+ * 未声明的新工具）视为能力不可判定，按保守兜底拒绝。判定不读取工具自报的 `readOnly`
+ * （MCP/插件的 readOnlyHint 来自远端不可信，SendMessage/Agent/Task 即使 readOnly 也能唤醒或派生执行会话）。
+ */
+export interface ToolCoordinationCapabilities {
+  /** 是否允许在成员只读委派轮执行；缺省/不可判定按 false 处理。 */
+  readOnlyDelegation: boolean;
+  /** 能否派生、唤醒或续跑其它执行会话（子代理、跨会话消息等）。 */
+  spawnsExecutionSession: boolean;
+  /** 能否改动工作区或执行命令（文件写入、补丁、shell 等）。 */
+  modifiesWorkspace: boolean;
+}
+
 export interface ToolMetadata {
   shouldDefer?: boolean;
   alwaysLoad?: boolean;
@@ -92,6 +109,8 @@ export interface ToolMetadata {
   modelInstructions?: readonly string[];
   allowedInPlanMode?: boolean;
   readOnly: boolean;
+  /** C 阶段：成员只读委派轮的能力声明；缺省视为不可判定并按拒绝处理。 */
+  coordinationCapabilities?: ToolCoordinationCapabilities;
   destructive: boolean;
   concurrentSafe: boolean;
   requiresUserInteraction?: boolean;
@@ -275,6 +294,10 @@ export interface ToolExecutionContext {
   sessionControl?: SessionControlBinding;
   /** 跨会话统筹无特权桥；所有非子代理根 runtime 常驻，身份由 Host DB 实时校验。 */
   coordination?: CoordinationClientPort;
+  /** C 阶段：组长受管副本 realpath；存在时 Bash cwd 与写工具相对路径基准都使用它。 */
+  coordinationExecutionRoot?: string;
+  /** C 阶段：本轮输入来源为协调委派，用于成员只读边界判定。 */
+  coordinationDelegationTurn?: boolean;
   automationPort?: AutomationPort;
   offPeakPort?: OffPeakPort;
   topicResourcePort?: TopicResourcePort;

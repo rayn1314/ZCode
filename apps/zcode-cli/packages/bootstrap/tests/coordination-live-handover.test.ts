@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -17,7 +17,10 @@ import { InMemoryHookRunner } from "../../core/src/hooks/runner.js";
 import type { AgentRuntimeInternal } from "../../core/src/runtime/internal.js";
 import { getTurnTools } from "../../core/src/runtime/methods/turn-tool-visibility.js";
 import type { RegularTurnLoopState } from "../../core/src/runtime/methods/turn-loop-state.js";
-import { COORD_TOOL_NAMES, COORD_ADVISORY_FORBIDDEN_TOOL_NAMES } from "../../core/src/tool/coordination/index.js";
+import {
+  COORD_TOOL_NAMES,
+  COORD_ADVISORY_FORBIDDEN_TOOL_NAMES,
+} from "../../core/src/tool/coordination/index.js";
 
 const SESSION_S = "sess-S";
 const OTHER_LEADER = "sess-other-leader";
@@ -39,7 +42,11 @@ async function withFakeNow<T>(
   let now = startMs;
   Date.now = () => now;
   try {
-    return await fn({ advance: (ms) => { now += ms; } });
+    return await fn({
+      advance: (ms) => {
+        now += ms;
+      },
+    });
   } finally {
     Date.now = realNow;
   }
@@ -75,6 +82,8 @@ function createFakeHost(
     allowedRoots: [workspacePath],
     advisoryOnly: initial.advisoryOnly === true,
     inboxCards: [] as CoordinationInboxCard[],
+    execution: undefined as Record<string, unknown> | undefined,
+    memberExecution: undefined as "read_only" | "isolated" | undefined,
   };
   const counters = { resolveCalls: 0, drainCalls: 0, restoreCalls: 0, sendMemberCalls: 0 };
   const endpoints: Array<{
@@ -87,7 +96,10 @@ function createFakeHost(
     const endpoint = endpoints.find((entry) => entry.method === method);
     if (!endpoint) throw new Error(`unexpected coordination rpc method: ${method}`);
     if (resultSchema !== endpoint.result) throw new Error(`result schema mismatch for ${method}`);
-    const parsed = endpoint.params.parse(params) as Omit<CoordinationRpcParams<"bridgeResolve">, "input"> & {
+    const parsed = endpoint.params.parse(params) as Omit<
+      CoordinationRpcParams<"bridgeResolve">,
+      "input"
+    > & {
       input: Record<string, unknown>;
     };
     if (parsed.callerSessionId !== SESSION_S || !parsed.callId) {
@@ -111,6 +123,8 @@ function createFakeHost(
                   advisoryOnly: db.advisoryOnly,
                 }
               : {}),
+            ...(isLeader && db.execution ? { execution: db.execution } : {}),
+            ...(db.memberExecution ? { memberExecution: db.memberExecution } : {}),
           },
         };
         break;
@@ -169,6 +183,12 @@ function createFakeHost(
     },
     setAdvisoryOnly(advisoryOnly: boolean): void {
       db.advisoryOnly = advisoryOnly;
+    },
+    setExecution(execution: Record<string, unknown> | undefined): void {
+      db.execution = execution;
+    },
+    setMemberExecution(memberExecution: "read_only" | "isolated" | undefined): void {
+      db.memberExecution = memberExecution;
     },
     seedInbox(inboxId: string): void {
       db.inboxCards.push(inboxCard(inboxId));
@@ -239,7 +259,9 @@ function createLiveHarness(
     runtime,
     turnTools: () => getTurnTools(runtime, turnState).map((tool) => tool.name),
     runUserPromptSubmit: () =>
-      inboxRunner.run(makeHookInput(HookEventName.UserPromptSubmit, workspacePath, { prompt: "继续" })),
+      inboxRunner.run(
+        makeHookInput(HookEventName.UserPromptSubmit, workspacePath, { prompt: "继续" }),
+      ),
     runPreToolUse: (toolName: string, toolInput: unknown = {}) =>
       guardRunner.run(
         makeHookInput(HookEventName.PreToolUse, workspacePath, {
@@ -253,7 +275,7 @@ function createLiveHarness(
 }
 
 function expectAllCoordToolsVisible(toolNames: string[]): void {
-  expect(COORD_TOOL_NAMES.size).toBe(11);
+  expect(COORD_TOOL_NAMES.size).toBe(13);
   for (const name of COORD_TOOL_NAMES) expect(toolNames).toContain(name);
 }
 
@@ -274,7 +296,10 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
     try {
       const realWorkspace = realpathSync(workspace);
       await withFakeNow(START_NOW, async () => {
-        const h = createLiveHarness(realWorkspace, { enabled: true, leaderSessionId: OTHER_LEADER });
+        const h = createLiveHarness(realWorkspace, {
+          enabled: true,
+          leaderSessionId: OTHER_LEADER,
+        });
         const state = await h.port.bridge.resolve(false);
         await settle();
 
@@ -288,8 +313,13 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
         expect(tools).toContain("Edit");
         expectNoCoordToolsVisible(tools);
 
-        expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBeUndefined();
-        expect((await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") })).permissionBehavior).toBeUndefined();
+        expect(
+          (await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior,
+        ).toBeUndefined();
+        expect(
+          (await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") }))
+            .permissionBehavior,
+        ).toBeUndefined();
         expect(h.resolveSpy).toHaveBeenCalledWith(false);
         expect(h.host.counters.drainCalls).toBe(0);
       });
@@ -298,12 +328,15 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
     }
   });
 
-  it("2. reassignLeader 指向 S：UserPromptSubmit 强制刷新后当轮 11 个 Coord* 可见、Bash/Edit 被拒、CoordSendMember 可用", async () => {
+  it("2. reassignLeader 指向 S：UserPromptSubmit 强制刷新后当轮 13 个 Coord* 可见、Bash/Edit 被拒、CoordSendMember 可用", async () => {
     const workspace = mkdtempSync(join(tmpdir(), "zcode-coord-live-"));
     try {
       const realWorkspace = realpathSync(workspace);
       await withFakeNow(START_NOW, async () => {
-        const h = createLiveHarness(realWorkspace, { enabled: true, leaderSessionId: OTHER_LEADER });
+        const h = createLiveHarness(realWorkspace, {
+          enabled: true,
+          leaderSessionId: OTHER_LEADER,
+        });
         expect((await h.port.bridge.resolve(false)).isLeader).toBe(false);
         expect(h.host.counters.resolveCalls).toBe(1);
 
@@ -320,8 +353,13 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
         expect(h.runtime.coordinationLeaderStateCache).toBe(h.port.stateCache);
 
         expectAllCoordToolsVisible(h.turnTools());
-        expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBe("deny");
-        expect((await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") })).permissionBehavior).toBe("deny");
+        expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBe(
+          "deny",
+        );
+        expect(
+          (await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") }))
+            .permissionBehavior,
+        ).toBe("deny");
 
         // CoordSendMember 在护栏放行且控制面真实可用：没有重启 runtime，也没有重启 app-server。
         expect(
@@ -352,7 +390,10 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
     try {
       const realWorkspace = realpathSync(workspace);
       await withFakeNow(START_NOW, async () => {
-        const h = createLiveHarness(realWorkspace, { enabled: true, leaderSessionId: OTHER_LEADER });
+        const h = createLiveHarness(realWorkspace, {
+          enabled: true,
+          leaderSessionId: OTHER_LEADER,
+        });
         h.host.reassignLeader(SESSION_S);
         await h.runUserPromptSubmit();
         expect(h.port.stateCache.isLeader).toBe(true);
@@ -368,8 +409,13 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
         expect(h.port.stateCache.isLeader).toBe(false);
         expect(h.port.bridge.leaderMemory.kind).toBe("nonLeader");
         expectNoCoordToolsVisible(h.turnTools());
-        expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBeUndefined();
-        expect((await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") })).permissionBehavior).toBeUndefined();
+        expect(
+          (await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior,
+        ).toBeUndefined();
+        expect(
+          (await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") }))
+            .permissionBehavior,
+        ).toBeUndefined();
       });
     } finally {
       rmSync(workspace, { recursive: true, force: true });
@@ -386,7 +432,9 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
         const before = await h.runUserPromptSubmit();
         expect(h.host.counters.drainCalls).toBe(1);
         expect(before.additionalContexts.join("\n")).toContain("<coordination-inbox>");
-        expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBe("deny");
+        expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBe(
+          "deny",
+        );
 
         h.host.seedInbox("inbox_after_disable");
         const drainCallsBeforeDisable = h.host.counters.drainCalls;
@@ -399,10 +447,17 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
         expect(h.port.stateCache.allowedRealRoots).toEqual([]);
         expect(h.port.bridge.leaderMemory.kind).toBe("nonLeader");
         expectNoCoordToolsVisible(h.turnTools());
-        expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBeUndefined();
-        expect((await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") })).permissionBehavior).toBeUndefined();
+        expect(
+          (await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior,
+        ).toBeUndefined();
+        expect(
+          (await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") }))
+            .permissionBehavior,
+        ).toBeUndefined();
         expect(h.host.counters.drainCalls).toBe(drainCallsBeforeDisable);
-        expect(h.host.db.inboxCards.find((card) => card.inboxId === "inbox_after_disable")?.status).toBe("unread");
+        expect(
+          h.host.db.inboxCards.find((card) => card.inboxId === "inbox_after_disable")?.status,
+        ).toBe("unread");
       });
     } finally {
       rmSync(workspace, { recursive: true, force: true });
@@ -414,17 +469,27 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
     try {
       const realWorkspace = realpathSync(workspace);
       await withFakeNow(START_NOW, async ({ advance }) => {
-        const h = createLiveHarness(realWorkspace, { enabled: true, leaderSessionId: OTHER_LEADER });
+        const h = createLiveHarness(realWorkspace, {
+          enabled: true,
+          leaderSessionId: OTHER_LEADER,
+        });
         expect((await h.port.bridge.resolve(false)).isLeader).toBe(false);
 
         h.host.reassignLeader(SESSION_S);
         // 缓存仍有效（<2s）：PreToolUse 尚未查新状态，仍是普通会话。
-        expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBeUndefined();
+        expect(
+          (await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior,
+        ).toBeUndefined();
         expectNoCoordToolsVisible(h.turnTools());
 
         advance(2_100);
-        expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBe("deny");
-        expect((await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") })).permissionBehavior).toBe("deny");
+        expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBe(
+          "deny",
+        );
+        expect(
+          (await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") }))
+            .permissionBehavior,
+        ).toBe("deny");
         expectAllCoordToolsVisible(h.turnTools());
         expect(h.port.bridge.leaderMemory.kind).toBe("leader");
         expect(h.resolveSpy.mock.calls.every(([force]) => force === false)).toBe(true);
@@ -432,8 +497,13 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
 
         h.host.reassignLeader(OTHER_LEADER);
         advance(2_100);
-        expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBeUndefined();
-        expect((await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") })).permissionBehavior).toBeUndefined();
+        expect(
+          (await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior,
+        ).toBeUndefined();
+        expect(
+          (await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") }))
+            .permissionBehavior,
+        ).toBeUndefined();
         expectNoCoordToolsVisible(h.turnTools());
         expect(h.port.bridge.leaderMemory.kind).toBe("nonLeader");
         expect(h.resolveSpy.mock.calls.every(([force]) => force === false)).toBe(true);
@@ -452,20 +522,29 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
         const h = createLiveHarness(realWorkspace, { enabled: false, leaderSessionId: null });
         expect(await h.port.bridge.resolve(false)).toEqual({ enabled: false, isLeader: false });
         expectNoCoordToolsVisible(h.turnTools());
-        expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBeUndefined();
+        expect(
+          (await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior,
+        ).toBeUndefined();
 
         h.host.setEnabled(true);
         h.host.reassignLeader(SESSION_S);
         await h.runUserPromptSubmit();
         await settle();
 
-        expect(Object.entries(process.env).filter(([key]) => key.includes("COORD"))).toEqual(coordEnvBefore);
+        expect(Object.entries(process.env).filter(([key]) => key.includes("COORD"))).toEqual(
+          coordEnvBefore,
+        );
         expect(h.resolveSpy).toHaveBeenCalledWith(true);
         expect(h.port.stateCache.isLeader).toBe(true);
         expect(h.port.bridge.leaderMemory.kind).toBe("leader");
         expectAllCoordToolsVisible(h.turnTools());
-        expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBe("deny");
-        expect((await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") })).permissionBehavior).toBe("deny");
+        expect((await h.runPreToolUse("Bash", { command: "git status" })).permissionBehavior).toBe(
+          "deny",
+        );
+        expect(
+          (await h.runPreToolUse("Edit", { file_path: join(realWorkspace, "a.txt") }))
+            .permissionBehavior,
+        ).toBe("deny");
       });
     } finally {
       rmSync(workspace, { recursive: true, force: true });
@@ -508,7 +587,10 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
           "CoordAckRequest",
           "CoordEscalateHuman",
         ]) {
-          expect((await h.runPreToolUse(toolName, {})).permissionBehavior, toolName).toBeUndefined();
+          expect(
+            (await h.runPreToolUse(toolName, {})).permissionBehavior,
+            toolName,
+          ).toBeUndefined();
         }
 
         // 切回 delegated：写工具重新可见并放行。
@@ -568,6 +650,89 @@ describe("P1 已常驻 runtime 换班（无 runtime / app-server 重启）", () 
       });
     } finally {
       rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("9. C 阶段执行能力：resolve 下发 execution 后组长 Bash 与受管副本内写入放行、越界被拒，清除后回退拒绝并隐藏", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "zcode-coord-live-"));
+    const copyDir = mkdtempSync(join(tmpdir(), "zcode-coord-copy-"));
+    try {
+      const realWorkspace = realpathSync(workspace);
+      const realCopy = realpathSync(copyDir);
+      writeFileSync(join(realCopy, "in-copy.txt"), "hello");
+      await withFakeNow(START_NOW, async () => {
+        const h = createLiveHarness(realWorkspace, { enabled: true, leaderSessionId: SESSION_S });
+        h.host.setExecution({
+          available: true,
+          isolationKind: "bwrap",
+          leaderWorkspacePath: realCopy,
+          checkConfigReady: true,
+          workOrderAvailable: true,
+        });
+        await h.runUserPromptSubmit();
+        await settle();
+
+        expect(h.port.stateCache.executionAvailable).toBe(true);
+        expect(h.port.stateCache.isolationKind).toBe("bwrap");
+        expect(h.port.stateCache.leaderWorkspacePath).toBe(realCopy);
+        expect(h.port.stateCache.leaderWorkspaceRealPath).toBe(realCopy);
+        expect(h.port.stateCache.checkConfigReady).toBe(true);
+        expect(h.port.stateCache.workOrderAvailable).toBe(true);
+        expect(h.port.bridge.leaderMemory.leaderWorkspaceRealPath).toBe(realCopy);
+
+        const tools = h.turnTools();
+        expect(tools).toContain("Bash");
+        expect(tools).toContain("Edit");
+        expectAllCoordToolsVisible(tools);
+        expect(
+          (await h.runPreToolUse("Bash", { command: "pnpm typecheck" })).permissionBehavior,
+        ).toBeUndefined();
+        expect(
+          (await h.runPreToolUse("Edit", { file_path: "src/app.ts" })).permissionBehavior,
+        ).toBeUndefined();
+        expect(
+          (await h.runPreToolUse("Write", { file_path: join(realCopy, "src/new.ts") }))
+            .permissionBehavior,
+        ).toBeUndefined();
+        expect(
+          (await h.runPreToolUse("Write", { file_path: "../outside.ts" })).permissionBehavior,
+        ).toBe("deny");
+        expect((await h.runPreToolUse("Write", { file_path: ".env" })).permissionBehavior).toBe(
+          "deny",
+        );
+        expect(
+          (await h.runPreToolUse("Read", { file_path: join(realCopy, "in-copy.txt") }))
+            .permissionBehavior,
+        ).toBeUndefined();
+
+        // 清除执行能力后：状态复位、执行工具隐藏、Bash/写工具回到拒绝，受管副本不再并入只读根。
+        h.host.setExecution(undefined);
+        await h.runUserPromptSubmit();
+        await settle();
+        expect(h.port.stateCache.executionAvailable).toBe(false);
+        expect(h.port.stateCache.leaderWorkspacePath).toBeUndefined();
+        expect(h.port.stateCache.leaderWorkspaceRealPath).toBeUndefined();
+        expect(h.port.stateCache.checkConfigReady).toBe(false);
+        expect(h.port.stateCache.workOrderAvailable).toBe(false);
+        expect(h.port.bridge.leaderMemory.leaderWorkspaceRealPath).toBeUndefined();
+        const afterTools = h.turnTools();
+        for (const name of ["Bash", "Write", "Edit", "ApplyPatch"]) {
+          expect(afterTools).not.toContain(name);
+        }
+        expect(
+          (await h.runPreToolUse("Bash", { command: "pnpm typecheck" })).permissionBehavior,
+        ).toBe("deny");
+        expect(
+          (await h.runPreToolUse("Write", { file_path: "src/new.ts" })).permissionBehavior,
+        ).toBe("deny");
+        expect(
+          (await h.runPreToolUse("Read", { file_path: join(realCopy, "in-copy.txt") }))
+            .permissionBehavior,
+        ).toBe("deny");
+      });
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(copyDir, { recursive: true, force: true });
     }
   });
 });

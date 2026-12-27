@@ -181,6 +181,11 @@ export const resumeWorkflowRunToolEntry: ToolEntry = {
     // 恢复 = 重新启动执行子进程与 actor 会话（完结节点 replay、未完结重派发），与
     // CreateWorkflow 同档，只读声明不成立。
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: RESUME_WORKFLOW_RUN_TIMEOUT_MS,

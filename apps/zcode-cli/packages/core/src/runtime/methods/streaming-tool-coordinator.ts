@@ -339,6 +339,8 @@ async function executeDuringStream(
     automationTurn: isAutomationMutationRestrictedTurn(state),
     automationId: state.automationId,
     offPeakTurn: isOffPeakCreateRestrictedTurn(state),
+    coordinationExecutionRoot: state.coordinationExecutionRoot,
+    coordinationDelegationTurn: state.coordinationDelegationTurn,
     signal: options.abortSignal,
     traceContext: options.traceContext,
     onBatchStart: async () => {

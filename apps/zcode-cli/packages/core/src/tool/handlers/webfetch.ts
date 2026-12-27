@@ -202,6 +202,11 @@ export const webFetchToolEntry: ToolEntry = {
     searchHint: "fetch and extract content from a URL",
     description: WEBFETCH_DESCRIPTION,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: DEFAULT_WEBFETCH_TIMEOUT_MS,

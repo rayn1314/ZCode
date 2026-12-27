@@ -38,7 +38,7 @@ export default defineConfig({
         "vitest.config.ts",
         "vitest.setup.ts",
         "scripts/engineering-test-files.json",
-      ].map((file) => resolve(__dirname, file)),
+      ].map((file) => resolve(__dirname, file).replaceAll("\\", "/")),
     ],
     // 修复原因：全量 run 的 stdout 会把**通过**测试里的 console 输出一并转发——services 层
     // 用 createServiceLogger 的用例在绿态下也要刷几千行多行日志，全量输出因此膨胀到

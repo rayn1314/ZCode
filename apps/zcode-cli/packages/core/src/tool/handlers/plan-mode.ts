@@ -112,6 +112,11 @@ export const enterPlanModeToolEntry: ToolEntry = {
     searchHint: "switch to plan mode to design an approach before coding",
     description: ENTER_PLAN_MODE_PROVIDER_DESCRIPTION,
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: false,
     requiresUserInteraction: false,
@@ -161,6 +166,11 @@ export const exitPlanModeToolEntry: ToolEntry = {
     searchHint: "present plan for approval and start coding (plan mode only)",
     description: EXIT_PLAN_MODE_DESCRIPTION,
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: false,
     requiresUserInteraction: true,

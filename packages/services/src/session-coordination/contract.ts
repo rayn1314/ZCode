@@ -15,6 +15,7 @@ import {
   type CoordinationRequestPublic,
 } from "./public-schemas.js";
 import type { ISessionCoordinationControlService } from "./human-control-contracts.js";
+import type { ISessionCoordinationRoundtableCCommands } from "./execution-contracts.js";
 import type { ISessionCoordinationQueryService } from "./roundtable-query.js";
 
 export {
@@ -61,6 +62,15 @@ export {
   type CoordinationWorktreeChanges,
   type ISessionCoordinationQueryService,
 } from "./roundtable-query.js";
+export {
+  approveCheckConfigInputSchema,
+  cancelWorkOrderInputSchema,
+  coordinationCheckConfigStatusSchema,
+  getCheckConfigStatusInputSchema,
+  listWorkOrdersInputSchema,
+  type CoordinationCheckConfigStatus,
+  type ISessionCoordinationRoundtableCCommands,
+} from "./execution-contracts.js";
 export {
   coordinationRecipeParamSchemaSchema,
   coordinationRecipeParamValidatorRegistry,
@@ -180,10 +190,12 @@ export {
 } from "./human-control-contracts.js";
 
 /**
- * 写/管理面（基础 10 个方法 + 继承的 5 个 B 阶段管理方法，共 15 个）：
+ * 写/管理面（基础 10 个方法 + 继承的 5 个 B 阶段管理方法 + 4 个 C 阶段执行/门禁管理方法）：
  * 建桌、成员、组长初始化、结束、暂停/恢复、接管/交还、停止工作；只读投影见 ISessionCoordinationQueryService。
+ * C 阶段方法拆到 execution-contracts.ts 的独立接口，控制本契约文件公开方法数量。
  */
-export interface ISessionCoordinationCommandService extends ISessionCoordinationControlService {
+export interface ISessionCoordinationCommandService
+  extends ISessionCoordinationControlService, ISessionCoordinationRoundtableCCommands {
   createGroup(
     input: z.infer<typeof createGroupInputSchema>,
   ): Promise<CoordinationCreateGroupResult>;

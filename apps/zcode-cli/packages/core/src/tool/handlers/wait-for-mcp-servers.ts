@@ -78,6 +78,11 @@ export const waitForMcpServersToolEntry: ToolEntry = {
     name: WAIT_FOR_MCP_SERVERS_TOOL_NAME,
     description: WAIT_FOR_MCP_SERVERS_DESCRIPTION,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     // 不可并发：不在流式阶段提前执行，等待结果按回复顺序结算。
     concurrentSafe: false,

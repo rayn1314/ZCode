@@ -261,6 +261,8 @@ export function createMcpToolEntry(
       needsApproval,
       ...(providerVisible ? {} : { providerVisible: false }),
       readOnly,
+      // 刻意不声明 coordinationCapabilities：MCP/插件的 readOnlyHint 来自远端不可信，
+      // 能力无法判定，成员只读委派轮按缺省保守拒绝（见 tool/coordination/member-boundary.ts）。
       riskLevel,
       sideEffectScope,
       timeoutMs,

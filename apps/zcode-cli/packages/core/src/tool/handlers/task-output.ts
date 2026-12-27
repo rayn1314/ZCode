@@ -93,6 +93,13 @@ export const taskOutputToolEntry: ToolEntry = {
     searchHint: "read output/logs from a background task",
     description: TASK_OUTPUT_PROVIDER_DESCRIPTION,
     readOnly: true,
+    // 修复原因：handler 的 markTaskNotified 会改写任务通知状态（能力声明不能只看是否写工作区），
+    // 保守处理为在只读委派轮拒绝，避免只读委派轮吞掉后续完成通知。
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     maxOutputBytes: TASK_OUTPUT_RESULT_BUDGET_BYTES,

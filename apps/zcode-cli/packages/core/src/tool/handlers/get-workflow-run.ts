@@ -215,6 +215,11 @@ export const getWorkflowRunToolEntry: ToolEntry = {
     name: GET_WORKFLOW_RUN_TOOL_NAME,
     description: GET_WORKFLOW_RUN_DESCRIPTION,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: GET_WORKFLOW_RUN_TIMEOUT_MS,

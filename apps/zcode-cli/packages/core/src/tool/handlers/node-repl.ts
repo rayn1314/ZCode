@@ -369,6 +369,11 @@ export const jsToolEntry: ToolEntry = {
     name: "js",
     description: buildJsToolDescription(),
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: true,
+    },
     destructive: false,
     concurrentSafe: false,
     timeoutMs: 30_000,

@@ -46,6 +46,11 @@ export const readTopicResourceToolEntry: ToolEntry = {
       "The tool reads only the current task's admitted topic. Missing host capability or authorization is an error, not permission to fetch another URL.",
     ],
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: DEFAULT_TIMEOUT_MS,

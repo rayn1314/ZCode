@@ -85,6 +85,8 @@ export async function executeTools(
     automationTurn: options?.automationTurn,
     automationId: options?.automationId,
     offPeakTurn: options?.offPeakTurn,
+    coordinationExecutionRoot: options?.coordinationExecutionRoot,
+    coordinationDelegationTurn: options?.coordinationDelegationTurn,
     signal: options?.signal,
     traceContext,
     subagentModelOverride: options?.subagentModelOverride,

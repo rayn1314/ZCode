@@ -508,6 +508,11 @@ export const readToolEntry: ToolEntry = {
     name: "Read",
     description: READ_PROVIDER_DESCRIPTION,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: 30000,

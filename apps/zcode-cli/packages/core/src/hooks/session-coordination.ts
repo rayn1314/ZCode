@@ -1,6 +1,9 @@
 import { HookEventName, HookOnError, type HookInput, type HookJSONOutput } from "@zcode/contracts";
 import type { CoordinationClientPort } from "@zcode/shared";
-import { evaluateLeaderToolPolicy } from "../tool/coordination/leader-policy.js";
+import {
+  evaluateLeaderToolPolicy,
+  type LeaderToolExecutionPolicy,
+} from "../tool/coordination/leader-policy.js";
 import type { HookRegistration } from "./types.js";
 
 const INBOX_EVENTS: readonly HookEventName[] = [
@@ -63,7 +66,9 @@ export function createCoordinationLeaderInboxHooks(
   const callback: HookRegistration["callback"] = async (input: HookInput) => {
     let state;
     try {
-      state = await coordination.bridge.resolve(input.hookEventName === HookEventName.UserPromptSubmit);
+      state = await coordination.bridge.resolve(
+        input.hookEventName === HookEventName.UserPromptSubmit,
+      );
     } catch {
       return undefined;
     }
@@ -134,6 +139,16 @@ export function createCoordinationLeaderInboxHooks(
   }));
 }
 
+/** C 阶段：护栏与可见性共用 stateCache 里的执行能力快照（Host 每次 resolve 整体改写）。 */
+function leaderExecutionPolicy(coordination: CoordinationClientPort): LeaderToolExecutionPolicy {
+  return {
+    available: coordination.stateCache.executionAvailable === true,
+    ...(coordination.stateCache.leaderWorkspaceRealPath
+      ? { leaderWorkspaceRealPath: coordination.stateCache.leaderWorkspaceRealPath }
+      : {}),
+  };
+}
+
 function denyOutput(input: HookInput, reason: string): HookJSONOutput {
   return {
     continue: false,
@@ -167,6 +182,7 @@ export function createCoordinationLeaderGuardHooks(
         coordination.bridge.leaderMemory.allowedRealRoots,
         input.cwd,
         coordination.stateCache.advisoryOnly === true,
+        leaderExecutionPolicy(coordination),
       );
       return decision.decision === "allow" ? undefined : denyOutput(input, decision.reason);
     }
@@ -178,6 +194,7 @@ export function createCoordinationLeaderGuardHooks(
       input.cwd,
       // resolve 成功后 stateCache 已同步最新模式；这里现读，避免用 resolve 之前的快照。
       coordination.stateCache.advisoryOnly === true,
+      leaderExecutionPolicy(coordination),
     );
     return decision.decision === "allow" ? undefined : denyOutput(input, decision.reason);
   };

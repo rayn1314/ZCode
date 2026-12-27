@@ -64,6 +64,18 @@ function snapshot(
     pendingInteractions: [],
     delegations: [],
     advisoryOnly: true,
+    execution: {
+      available: false,
+      degradationReasons: ["isolation_unavailable"],
+      leaderWorkspaceAvailable: false,
+      checkConfig: {
+        configured: false,
+        valid: true,
+        approved: false,
+        pendingApproval: false,
+      },
+    },
+    workOrders: [],
     ...overrides,
   };
 }

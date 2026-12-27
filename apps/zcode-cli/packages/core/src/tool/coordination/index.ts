@@ -10,10 +10,14 @@ import {
   coordEscalateHumanResultSchema,
   coordGetOverviewInputSchema,
   coordGetOverviewResultSchema,
+  coordGetWorkOrderInputSchema,
+  coordGetWorkOrderResultSchema,
   coordReadInboxInputSchema,
   coordReadInboxResultSchema,
   coordReadMemberInputSchema,
   coordReadMemberResultSchema,
+  coordRequestWorkOrderInputSchema,
+  coordRequestWorkOrderResultSchema,
   coordRetryMemberInputSchema,
   coordSendMemberInputSchema,
   coordSendResultSchema,
@@ -24,7 +28,13 @@ import {
   type CoordinationControlMethods,
   type CoordinationTrustedContext,
 } from "@zcode/shared";
-import type { ToolEntry, ToolExecutionContext } from "../types.js";
+import type {
+  ToolCoordinationCapabilities,
+  ToolEntry,
+  ToolExecutionContext,
+} from "../types.js";
+
+export { resolveCoordinationExecutionWritePath } from "./execution-boundary.js";
 
 const OUTPUT_BYTES = 32_768;
 const TOOL_TIMEOUT_MS = 30_000;
@@ -73,6 +83,7 @@ type Definition = {
   input: z.ZodType;
   output: z.ZodType;
   readOnly?: boolean;
+  coordinationCapabilities: ToolCoordinationCapabilities;
 };
 
 const definitions: Definition[] = [
@@ -85,6 +96,11 @@ const definitions: Definition[] = [
     input: coordGetOverviewInputSchema,
     output: coordGetOverviewResultSchema,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "CoordReadInbox",
@@ -95,6 +111,11 @@ const definitions: Definition[] = [
     input: coordReadInboxInputSchema,
     output: coordReadInboxResultSchema,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "CoordReadMember",
@@ -105,6 +126,11 @@ const definitions: Definition[] = [
     input: coordReadMemberInputSchema,
     output: coordReadMemberResultSchema,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "CoordAckRequest",
@@ -114,6 +140,11 @@ const definitions: Definition[] = [
       "批量回执本组未闭合处置请求：resolved/delegated/needs_human/deferred。needs_human 会创建人类升级单；deferred 有 2 小时硬上限。",
     input: coordAckRequestInputSchema,
     output: coordAckRequestResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "CoordSendMember",
@@ -123,6 +154,11 @@ const definitions: Definition[] = [
       "向本组组员发消息，默认 queue；冷却 30s、每小时 12 次、guide 每小时 3 次。配额预扣失败直接 rate_limited，发送失败不回退。",
     input: coordSendMemberInputSchema,
     output: coordSendResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "CoordRetryMember",
@@ -132,6 +168,11 @@ const definitions: Definition[] = [
       "安全恢复会话：先检查是否卡权限（卡权限直接拒绝），再发固定模板要求组员自查 git 状态、已落盘文件与中断点。走与 CoordSendMember 相同的配额。",
     input: coordRetryMemberInputSchema,
     output: coordSendResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "CoordUpdateMember",
@@ -141,6 +182,11 @@ const definitions: Definition[] = [
       "只更新 enabled / batchLabel / notifyOnComplete。branchName、worktreePath、ownedPaths 只能由人类管理 RPC 写。",
     input: coordUpdateMemberInputSchema,
     output: coordUpdateMemberResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "CoordEscalateHuman",
@@ -150,6 +196,11 @@ const definitions: Definition[] = [
       "创建/复用人类升级单，走找人通道（组长会话未读红点）。urgent 每次新建但有每小时 10 条硬闸，超限强制合并。",
     input: coordEscalateHumanInputSchema,
     output: coordEscalateHumanResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "CoordCreateMember",
@@ -159,6 +210,11 @@ const definitions: Definition[] = [
       "按任务说明 brief 直接新建成员会话并自动加入本桌（clientId=session-coordination 创建并启动首轮），返回预留 sessionId 与创建委派编号。受成员数/自主建员限额约束，同一 operationId 重试不会重复建员；advisory 组不可用。",
     input: coordCreateMemberInputSchema,
     output: coordCreateMemberResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "CoordDelegate",
@@ -168,6 +224,11 @@ const definitions: Definition[] = [
       "向本桌已就绪成员派发一条可追溯委派（assign/followup/retry），支持 dependsOn 依赖与交付要求。返回 delegationId、状态与命令编号；依赖未交付时先记为 pending，暂停/接管/换人/移出后旧委派不会执行。",
     input: coordDelegateInputSchema,
     output: coordDelegateResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "CoordStopMember",
@@ -177,6 +238,40 @@ const definitions: Definition[] = [
       "停止本桌当前授权下归本桌派发的成员委派（可指定 delegationId）；运行中的轮次按真实执行编号精确停止，不误停新轮，停止后不会自动续跑。",
     input: coordStopMemberInputSchema,
     output: coordStopMemberResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: false,
+    },
+  },
+  {
+    name: "CoordRequestWorkOrder",
+    method: "requestWorkOrder",
+    hint: "请求受控工单执行重任务或正式检查",
+    description:
+      "向本桌请求一条受控工单并排队执行：kind=command 用 argv 数组（不经 shell）在受管副本内跑自由命令，仅供排障、不产生「验证通过」；kind=check 引用已批准检查配置中的 checkId 跑正式检查。执行能力不可用时返回 unavailable；同一 idempotencyKey 重放返回原工单。",
+    input: coordRequestWorkOrderInputSchema,
+    output: coordRequestWorkOrderResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: true,
+    },
+  },
+  {
+    name: "CoordGetWorkOrder",
+    method: "getWorkOrder",
+    hint: "查看工单与步骤证据",
+    description:
+      "查看本组最近工单及步骤证据（状态、退出码、日志引用与摘要，不返回完整 stdout）；可传 workOrderId 只看单条。只读。",
+    input: coordGetWorkOrderInputSchema,
+    output: coordGetWorkOrderResultSchema,
+    readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
 ];
 
@@ -193,10 +288,11 @@ function createEntry(definition: Definition): ToolEntry {
       modelInstructions: [
         "只有当前启用组的专责组长能使用这些按钮；调用失败会返回稳定错误码。",
         "写工具必须写清 rationale：你看到什么、判了什么、为什么。",
-        "不要绕过按钮直接改文件或跑命令；需要越界授权用 CoordEscalateHuman。",
+        "重任务与正式检查用 CoordRequestWorkOrder 排队执行；写入只在受管副本内且隔离执行可用时开放，越界授权用 CoordEscalateHuman。",
       ],
       shouldDefer: false,
       readOnly,
+      coordinationCapabilities: definition.coordinationCapabilities,
       destructive: false,
       concurrentSafe: readOnly,
       sideEffectScope,
@@ -270,4 +366,17 @@ export const COORD_ADVISORY_FORBIDDEN_TOOL_NAMES: ReadonlySet<string> = new Set(
   "CoordCreateMember",
   "CoordDelegate",
   "CoordStopMember",
+  // C 阶段：advisory 组不开放受控工单执行（只读工单查询仍可用）。
+  "CoordRequestWorkOrder",
+]);
+
+/**
+ * C 阶段：组长在隔离执行可用时才开放的本地执行/写入工具。
+ * 不可用时由 turn 可见性隐藏、由组长护栏拒绝；人工会话不受影响。
+ */
+export const COORD_LEADER_EXECUTION_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "Bash",
+  "Write",
+  "Edit",
+  "ApplyPatch",
 ]);

@@ -113,6 +113,11 @@ export const listSavedWorkflowsToolEntry: ToolEntry = {
     name: LIST_SAVED_WORKFLOWS_TOOL_NAME,
     description: LIST_SAVED_WORKFLOWS_DESCRIPTION,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: LIST_SAVED_WORKFLOWS_TIMEOUT_MS,

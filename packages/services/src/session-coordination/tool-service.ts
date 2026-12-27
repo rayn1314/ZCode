@@ -13,10 +13,14 @@ import type {
   CoordEscalateHumanInput,
   CoordEscalateHumanOutput,
   CoordGetOverviewOutput,
+  CoordGetWorkOrderInput,
+  CoordGetWorkOrderOutput,
   CoordReadInboxInput,
   CoordReadInboxOutput,
   CoordReadMemberInput,
   CoordReadMemberOutput,
+  CoordRequestWorkOrderInput,
+  CoordRequestWorkOrderOutput,
   CoordRetryMemberInput,
   CoordSendMemberInput,
   CoordSendMemberOutput,
@@ -43,6 +47,8 @@ import type {
   CoordinationRepo,
 } from "#src/session-coordination/repo.js";
 import { inboxRowToCard } from "#src/session-coordination/delivery.js";
+import type { CoordinationWorkOrderEngine } from "#src/session-coordination/work-order-engine.js";
+import { createWorkOrderToolHandlers } from "#src/session-coordination/work-order-tools.js";
 
 const CHARTER_SUMMARY_ADVISORY =
   "专责组长协调组：程序过滤并聚合组员事件，只把离散事实通过知会/处置请求送来；组长通过 Coord* 按钮处理，不直接写代码。当前仅提供建议（A 阶段）：只能只读查看、回执与升级人类，不能向成员派发消息或修改成员状态。";
@@ -66,6 +72,8 @@ export interface CoordinationToolServiceOptions {
   human: HumanEscalationNotifier;
   /** B 阶段委派引擎：建员/委派/停止/统一 send/retry 都需要。 */
   delegationEngine?: CoordinationDelegationEngine;
+  /** C 阶段工单引擎：CoordRequestWorkOrder/CoordGetWorkOrder。 */
+  workOrderEngine?: CoordinationWorkOrderEngine;
   coordinationEnabled: () => boolean;
   getSummary?: (
     group: CoordinationGroupRow,
@@ -167,6 +175,7 @@ function memberViewFromRow(
 export class CoordinationToolService {
   private readonly now: () => number;
   private readonly delegationHandlers: ReturnType<typeof createDelegationToolHandlers>;
+  private readonly workOrderHandlers: ReturnType<typeof createWorkOrderToolHandlers>;
 
   constructor(private readonly options: CoordinationToolServiceOptions) {
     this.now = options.now ?? (() => Date.now());
@@ -177,6 +186,14 @@ export class CoordinationToolService {
         ...(options.getSummary ? { getSummary: options.getSummary } : {}),
         ...(options.refreshSummary ? { refreshSummary: options.refreshSummary } : {}),
         ...(options.logger ? { logger: options.logger } : {}),
+        now: this.now,
+      },
+      (ctx, toolName, args, rationale, resultCode, resultSummary) =>
+        this.audit(ctx, toolName, args, rationale, resultCode, resultSummary),
+    );
+    this.workOrderHandlers = createWorkOrderToolHandlers(
+      {
+        ...(options.workOrderEngine ? { engine: options.workOrderEngine } : {}),
         now: this.now,
       },
       (ctx, toolName, args, rationale, resultCode, resultSummary) =>
@@ -388,6 +405,20 @@ export class CoordinationToolService {
     return this.delegationHandlers.stopMember(ctx, input);
   }
 
+  async requestWorkOrder(
+    ctx: CoordinationToolCallContext,
+    input: CoordRequestWorkOrderInput,
+  ): Promise<CoordRequestWorkOrderOutput> {
+    return this.workOrderHandlers.requestWorkOrder(ctx, input);
+  }
+
+  async getWorkOrder(
+    ctx: CoordinationToolCallContext,
+    input: CoordGetWorkOrderInput,
+  ): Promise<CoordGetWorkOrderOutput> {
+    return this.workOrderHandlers.getWorkOrder(ctx, input);
+  }
+
   async escalateHuman(
     ctx: CoordinationToolCallContext,
     input: CoordEscalateHumanInput,
@@ -429,9 +460,12 @@ export interface CoordinationBridgeHandlers {
 export function createCoordinationBridgeHandlers(options: {
   repo: CoordinationRepo;
   coordinationEnabled: () => boolean;
+  /** C 阶段工单引擎：提供执行可用性探测、受管副本路径与成员写入边界。 */
+  workOrderEngine?: CoordinationWorkOrderEngine;
   now?: () => number;
 }): CoordinationBridgeHandlers {
   const now = options.now ?? (() => Date.now());
+  const engine = options.workOrderEngine;
   return {
     async resolve(callerSessionId) {
       if (!options.coordinationEnabled()) {
@@ -439,26 +473,54 @@ export function createCoordinationBridgeHandlers(options: {
       }
       const group = await options.repo.getGroupByLeader(callerSessionId);
       // enabled 且 status='active' 才算组长；已结束组不再激活组长工具。
-      if (!group || !group.enabled || group.status !== "active") {
-        return { enabled: true, isLeader: false, delegationGuard: true };
+      if (group && group.enabled && group.status === "active") {
+        const members = await options.repo.listMembers(group.groupId);
+        const roots = new Set<string>();
+        roots.add(group.workspacePath);
+        for (const member of members) {
+          if (member.worktreePath) roots.add(member.worktreePath);
+        }
+        const advisoryOnly = group.mode === "advisory";
+        return {
+          enabled: true,
+          isLeader: true,
+          groupId: group.groupId,
+          allowedRoots: [...roots],
+          advisoryOnly,
+          // B 阶段 Host 支持委派复核：CLI 对统筹来源输入执行准入/队列提升前检查。
+          delegationGuard: true,
+          paused: group.pausedAt !== null,
+          ...(engine ? { execution: await engine.getBridgeExecution(group, "leader") } : {}),
+        };
       }
-      const members = await options.repo.listMembers(group.groupId);
-      const roots = new Set<string>();
-      roots.add(group.workspacePath);
-      for (const member of members) {
-        if (member.worktreePath) roots.add(member.worktreePath);
+      if (engine) {
+        const membership = await options.repo.findActiveMembership(callerSessionId);
+        if (membership && membership.member.enabled) {
+          const memberGroup = membership.group;
+          const execution = await engine.getBridgeExecution(memberGroup, "member");
+          return {
+            enabled: true,
+            isLeader: false,
+            groupId: memberGroup.groupId,
+            delegationGuard: true,
+            execution,
+            memberExecution:
+              memberGroup.mode === "delegated" &&
+              membership.member.state === "active" &&
+              membership.member.controlMode === "auto" &&
+              execution.available
+                ? "isolated"
+                : "read_only",
+          };
+        }
+        return {
+          enabled: true,
+          isLeader: false,
+          delegationGuard: true,
+          execution: { available: false },
+        };
       }
-      const advisoryOnly = group.mode === "advisory";
-      return {
-        enabled: true,
-        isLeader: true,
-        groupId: group.groupId,
-        allowedRoots: [...roots],
-        advisoryOnly,
-        // B 阶段 Host 支持委派复核：CLI 对统筹来源输入执行准入/队列提升前检查。
-        delegationGuard: true,
-        paused: group.pausedAt !== null,
-      };
+      return { enabled: true, isLeader: false, delegationGuard: true };
     },
     async drainInbox(callerSessionId, limit) {
       if (!options.coordinationEnabled()) return { groupId: null, cards: [], remainingUnread: 0 };

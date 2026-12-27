@@ -21,6 +21,8 @@ const TOOL_ACTIONS = [
   "retryMember",
   "updateMember",
   "escalateHuman",
+  "requestWorkOrder",
+  "getWorkOrder",
 ] as const;
 
 const VALID_INPUTS: Record<(typeof TOOL_ACTIONS)[number], Record<string, unknown>> = {
@@ -45,6 +47,13 @@ const VALID_INPUTS: Record<(typeof TOOL_ACTIONS)[number], Record<string, unknown
     summary: "等待批准",
     recommendation: "请批准",
   },
+  requestWorkOrder: {
+    rationale: "执行自检",
+    kind: "command",
+    title: "自检",
+    argv: ["echo", "ok"],
+  },
+  getWorkOrder: {},
 };
 
 const VALID_RESULTS: Record<(typeof TOOL_ACTIONS)[number], Record<string, unknown>> = {
@@ -84,6 +93,13 @@ const VALID_RESULTS: Record<(typeof TOOL_ACTIONS)[number], Record<string, unknow
   retryMember: { status: "sent", commandId: "coord-send-retry" },
   updateMember: { sessionId: "sess-member", enabled: true, notifyOnComplete: false },
   escalateHuman: { requestId: "r-human", merged: false },
+  requestWorkOrder: {
+    workOrderId: "wo-test",
+    status: "queued",
+    kind: "command",
+    steps: [{ index: 0, label: "自检", status: "pending" }],
+  },
+  getWorkOrder: { workOrders: [] },
 };
 
 function setup(coordinationEnabled: boolean) {
@@ -144,7 +160,7 @@ async function settle() {
   await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
-describe("协调反向 RPC：11 条入口与组长鉴权", () => {
+describe("协调反向 RPC：13 条入口与组长鉴权", () => {
   it("总开关关闭时工具入口返回 disabled，桥入口仍可查询身份", async () => {
     const ctx = setup(false);
     await fixture!.repo.createGroup({
@@ -164,7 +180,7 @@ describe("协调反向 RPC：11 条入口与组长鉴权", () => {
     expect(ctx.responses[1]?.result).toMatchObject({ ok: true, result: { isLeader: false } });
   });
 
-  it("非组长调工具入口返回 forbidden；组长启用后 8 个工具 action 与 3 个桥 action 全覆盖", async () => {
+  it("非组长调工具入口返回 forbidden；组长启用后 10 个工具 action 与 3 个桥 action 全覆盖", async () => {
     const ctx = setup(true);
     await fixture!.repo.createGroup({
       groupId: FIXTURE_GROUP_ID,
@@ -191,7 +207,7 @@ describe("协调反向 RPC：11 条入口与组长鉴权", () => {
       ctx.rpc.handle(request("bridgeInboxRestore", { groupId: FIXTURE_GROUP_ID, inboxIds: [] })),
     ).toBe(true);
     await settle();
-    expect(ctx.responses).toHaveLength(12);
+    expect(ctx.responses).toHaveLength(1 + TOOL_ACTIONS.length + 3);
     expect(ctx.responses.slice(1).filter((r) => !(r.result as { ok?: boolean }).ok)).toEqual([]);
     expect(ctx.errors).toHaveLength(0);
   });

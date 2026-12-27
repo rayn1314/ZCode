@@ -199,6 +199,8 @@ export async function executeToolCallsForModelStep(
       automationTurn: isAutomationMutationRestrictedTurn(state),
       automationId: state.automationId,
       offPeakTurn: isOffPeakCreateRestrictedTurn(state),
+      coordinationExecutionRoot: state.coordinationExecutionRoot,
+      coordinationDelegationTurn: state.coordinationDelegationTurn,
       signal: state.turnAbortSignal,
       traceContext: options.modelTraceContext,
       subagentModelOverride: state.subagentModelOverride,

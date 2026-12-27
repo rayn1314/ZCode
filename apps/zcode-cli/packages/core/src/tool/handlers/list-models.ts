@@ -138,6 +138,11 @@ export const listModelsToolEntry: ToolEntry = {
     name: LIST_MODELS_TOOL_NAME,
     description: LIST_MODELS_DESCRIPTION,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: LIST_MODELS_TIMEOUT_MS,

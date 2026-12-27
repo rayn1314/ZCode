@@ -45,6 +45,8 @@ const TOOL_ACTIONS = new Set<CoordinationAction>([
   "createMember",
   "delegate",
   "stopMember",
+  "requestWorkOrder",
+  "getWorkOrder",
 ]);
 
 function isToolAction(action: CoordinationAction): action is CoordinationToolAction {
@@ -80,6 +82,10 @@ async function dispatchTool(
       return service.toolService.delegate(ctx, input as never);
     case "stopMember":
       return service.toolService.stopMember(ctx, input as never);
+    case "requestWorkOrder":
+      return service.toolService.requestWorkOrder(ctx, input as never);
+    case "getWorkOrder":
+      return service.toolService.getWorkOrder(ctx, input as never);
   }
 }
 

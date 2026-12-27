@@ -339,6 +339,11 @@ export const amendWorkflowToolEntry: ToolEntry = {
     name: AMEND_WORKFLOW_TOOL_NAME,
     description: AMEND_WORKFLOW_TOOL_DESCRIPTION,
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: true,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: AMEND_WORKFLOW_TIMEOUT_MS,

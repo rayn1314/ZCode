@@ -2,8 +2,11 @@ export {
   ISessionCoordinationService,
   addMembersInputSchema,
   addMembersResultSchema,
+  approveCheckConfigInputSchema,
+  cancelWorkOrderInputSchema,
   closeHumanRequestInputSchema,
   coordinationCapabilitiesSchema,
+  coordinationCheckConfigStatusSchema,
   coordinationCreateGroupResultSchema,
   coordinationDelegationPublicSchema,
   coordinationGroupModeSchema,
@@ -23,6 +26,7 @@ export {
   deleteGroupInputSchema,
   endGroupInputSchema,
   getCapabilitiesInputSchema,
+  getCheckConfigStatusInputSchema,
   getGroupFileChangesInputSchema,
   getGroupFileChangesResultSchema,
   getOperationInputSchema,
@@ -31,6 +35,7 @@ export {
   listInboxInputSchema,
   listMembersInputSchema,
   listRequestsInputSchema,
+  listWorkOrdersInputSchema,
   pauseGroupInputSchema,
   reassignLeaderInputSchema,
   releaseMemberInputSchema,
@@ -43,6 +48,7 @@ export {
   upsertMemberInputSchema,
   type AddMembersResult,
   type CoordinationCapabilities,
+  type CoordinationCheckConfigStatus,
   type CoordinationCreateGroupResult,
   type CoordinationDelegationPublic,
   type CoordinationGroupMode,
@@ -77,8 +83,11 @@ export {
   parsePendingSummaryJson,
   type AckLeaderItem,
   type AckLeaderResult,
+  type CoordinationCheckConfigRow,
   type CoordinationDecisionInput,
   type CoordinationDelegationRow,
+  type CoordinationLeaderWorkspaceRow,
+  type CoordinationWorkOrderRunRow,
   type CoordinationDeliveryStatus,
   type CoordinationGroupRow,
   type CoordinationInboxRow,
@@ -221,3 +230,48 @@ export {
   type SessionCoordinationRuntimeOptions,
 } from "#src/session-coordination/runtime.js";
 export { sessionCoordinationModule } from "#src/session-coordination/module.js";
+export {
+  WORK_ORDER_RESULT_CODES,
+  WORK_ORDER_WAITING_REASONS,
+  DEFAULT_WORK_ORDER_RESOURCE_POOL,
+  type CoordinationCheckConfigParsed,
+  type CoordinationCheckDefinition,
+  type CoordinationWorkOrderResultCode,
+  type CoordinationWorkOrderWaitingReason,
+} from "#src/session-coordination/execution-contracts.js";
+export {
+  CoordinationWorkOrderEngine,
+  parseWorkOrderResultMeta,
+  parseWorkOrderStepSummary,
+  toPublicWorkOrder,
+  type CoordinationWorkOrderEngineOptions,
+} from "#src/session-coordination/work-order-engine.js";
+export {
+  createWorkOrderRuntime,
+  type CoordinationWorkOrderRuntime,
+  type CoordinationWorkOrderRuntimeOptions,
+} from "#src/session-coordination/work-order-runtime.js";
+export { createWorkOrderToolHandlers } from "#src/session-coordination/work-order-tools.js";
+export {
+  buildBwrapArgs,
+  buildSandboxExecProfile,
+  createPlatformIsolationPort,
+  type PlatformIsolationPortOptions,
+} from "#src/session-coordination/execution-isolation.js";
+export {
+  createLocalResourceAdmissionPort,
+  type LocalResourceAdmissionPortOptions,
+} from "#src/session-coordination/resource-admission.js";
+export {
+  createLeaderWorkspaceManager,
+  leaderWorkspacePathFor,
+  resolveCwdInsideLeaderWorkspace,
+  type CoordinationLeaderWorkspaceManager,
+} from "#src/session-coordination/leader-workspace.js";
+export {
+  approveCheckConfigForGroup,
+  checkConfigPathForWorkspace,
+  getCheckConfigStatusForGroup,
+  inspectCheckConfigFile,
+  parseCheckConfigJson,
+} from "#src/session-coordination/check-config.js";

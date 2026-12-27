@@ -36,6 +36,11 @@ export const targetReadToolEntry: ToolEntry = {
     name: "GoalRead",
     description: "Read the current session goal and status.",
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: 30000,
@@ -185,6 +190,11 @@ export const targetSetToolEntry: ToolEntry = {
     name: "GoalSet",
     description: GOAL_SET_DESCRIPTION,
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: false,
     timeoutMs: 30000,

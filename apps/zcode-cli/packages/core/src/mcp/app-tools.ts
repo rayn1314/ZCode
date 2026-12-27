@@ -86,6 +86,8 @@ export function createMcpAppProvidedToolEntry(
       },
       needsApproval,
       readOnly,
+      // 刻意不声明 coordinationCapabilities：App 提供工具与插件工具能力不可判定，
+      // 成员只读委派轮按缺省保守拒绝（见 tool/coordination/member-boundary.ts）。
       riskLevel,
       sideEffectScope: "network",
       timeoutMs: MCP_APP_PROVIDED_TOOL_ENTRY_TIMEOUT_MS,

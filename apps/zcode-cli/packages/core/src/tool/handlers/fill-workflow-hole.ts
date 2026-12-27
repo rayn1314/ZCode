@@ -304,6 +304,11 @@ export const fillWorkflowHoleToolEntry: ToolEntry = {
     name: FILL_WORKFLOW_HOLE_TOOL_NAME,
     description: FILL_WORKFLOW_HOLE_TOOL_DESCRIPTION,
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: true,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: FILL_WORKFLOW_HOLE_TIMEOUT_MS,

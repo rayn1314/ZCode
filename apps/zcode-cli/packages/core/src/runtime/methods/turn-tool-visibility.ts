@@ -1,6 +1,7 @@
 import { SEARCH_PLUGINS_TOOL_NAME, SUGGEST_PLUGIN_INSTALL_TOOL_NAME } from "@zcode/contracts";
 import {
   COORD_ADVISORY_FORBIDDEN_TOOL_NAMES,
+  COORD_LEADER_EXECUTION_TOOL_NAMES,
   COORD_TOOL_NAMES,
 } from "../../tool/coordination/index.js";
 import type { AgentRuntimeInternal } from "../internal.js";
@@ -30,10 +31,21 @@ function buildTurnDisallowedTools(
     for (const toolName of COORD_TOOL_NAMES) {
       tools.add(toolName);
     }
-  } else if (runtime.coordinationLeaderStateCache.advisoryOnly === true) {
-    // advisory 组只保留只读、回执与升级人类；隐藏派发/改成员类写工具，避免模型看到不可用按钮。
-    for (const toolName of COORD_ADVISORY_FORBIDDEN_TOOL_NAMES) {
-      tools.add(toolName);
+  } else {
+    if (runtime.coordinationLeaderStateCache.advisoryOnly === true) {
+      // advisory 组只保留只读、回执与升级人类；隐藏派发/改成员类写工具，避免模型看到不可用按钮。
+      for (const toolName of COORD_ADVISORY_FORBIDDEN_TOOL_NAMES) {
+        tools.add(toolName);
+      }
+    }
+    if (
+      runtime.coordinationLeaderStateCache.advisoryOnly === true ||
+      runtime.coordinationLeaderStateCache.executionAvailable !== true
+    ) {
+      // C 阶段：隔离执行不可用（或 advisory 组）时隐藏本地执行/写工具，只保留协调按钮与只读文件工具。
+      for (const toolName of COORD_LEADER_EXECUTION_TOOL_NAMES) {
+        tools.add(toolName);
+      }
     }
   }
   // 同一 runtime 上可交替收到新端与旧端输入；端口存在只表示可执行，不代表本轮可以曝光卡片。

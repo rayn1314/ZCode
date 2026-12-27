@@ -275,6 +275,11 @@ export const sendImageToolEntry: ToolEntry = {
     description: SEND_IMAGE_PROVIDER_DESCRIPTION,
     // 只读工作区，但会写 session artifact 并在消息流展示；不 destructive、不改工作区。
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: 30_000,

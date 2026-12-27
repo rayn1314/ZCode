@@ -137,6 +137,11 @@ export const resolveWorkflowQuestionToolEntry: ToolEntry = {
     description: RESOLVE_WORKFLOW_QUESTION_DESCRIPTION,
     // 作答会让一个停驻的 actor 带着这段文字继续干活——不是只读。
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: RESOLVE_WORKFLOW_QUESTION_TIMEOUT_MS,

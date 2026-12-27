@@ -61,6 +61,8 @@ export interface CoordinationDelegationEngineOptions {
   ) => Promise<CoordinationRuntimeSnapshotLike | null>;
   /** 首轮索引可见性检查：用于建员后当场判定 active，runtime tick 另走 ownership 资格校验。 */
   isSessionIndexed?: (group: CoordinationGroupRow, sessionId: string) => Promise<boolean>;
+  /** C 阶段：判断当前组是否具备隔离写入能力；code 委派在没有隔离时拒绝。 */
+  isExecutionAvailable?: (group: CoordinationGroupRow) => Promise<boolean>;
   logger?: CoordinationDelegationLogger;
   now?: () => number;
 }
@@ -302,6 +304,15 @@ export class CoordinationDelegationEngine {
     }
     if (group.pausedAt !== null) {
       throw new CoordinationError("conflict", "圆桌已暂停调度，不能派发委派");
+    }
+    // C 阶段：明确要求代码写入的委派必须有隔离执行能力，否则只能协调不能写入。
+    if (input.requirement?.kind === "code") {
+      const executionAvailable = this.options.isExecutionAvailable
+        ? await this.options.isExecutionAvailable(group)
+        : false;
+      if (!executionAvailable) {
+        throw new CoordinationError("unavailable", "当前环境不能隔离写入，不能派发代码写入委派");
+      }
     }
     if (input.sessionId === group.leaderSessionId) {
       throw new CoordinationError("forbidden", "不能给组长自己派发委派");

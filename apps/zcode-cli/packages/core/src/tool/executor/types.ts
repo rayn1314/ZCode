@@ -256,6 +256,10 @@ export interface ToolExecuteOptions {
   automationTurn?: boolean;
   automationId?: string;
   offPeakTurn?: boolean;
+  /** C 阶段：组长受管副本 realpath；透传到 ToolExecutionContext。 */
+  coordinationExecutionRoot?: string;
+  /** C 阶段：本轮是否协调委派来源；透传到 ToolExecutionContext。 */
+  coordinationDelegationTurn?: boolean;
   signal?: AbortSignal;
   traceContext?: TraceContext;
   subagentModelOverride?: SubagentRunOptions["modelOverride"];

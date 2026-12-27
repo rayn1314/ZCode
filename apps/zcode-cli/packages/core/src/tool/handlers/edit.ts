@@ -39,6 +39,7 @@ import {
 } from "../edit-matchers.js";
 import { resolveWorkspacePath } from "../path-policy.js";
 import { formatFileSize } from "./read-pdf.js";
+import { resolveCoordinationExecutionWritePath } from "../coordination/index.js";
 import {
   findLatestReadFileState,
   normalizeReadFileStateMtimeMs,
@@ -134,12 +135,21 @@ export const editHandler: ToolHandler = async (input, context) => {
     return editFailure(EditErrorCode.INVALID_PATH, "Tool path must not be empty");
   }
 
-  const filePath = resolveWorkspacePath({
-    inputPath: file_path,
-    operation: "write",
-    workingDirectory: context.workingDirectory,
-    workspaceRoot: context.workspaceRoot,
-  });
+  // C 阶段：组长受管副本内编辑时，相对路径以副本为基准，并复用护栏边界校验（纵深防御）。
+  const workingDirectory = context.coordinationExecutionRoot ?? context.workingDirectory;
+  const filePath = context.coordinationExecutionRoot
+    ? resolveCoordinationExecutionWritePath({
+        inputPath: file_path,
+        executionRoot: context.coordinationExecutionRoot,
+        toolName: "Edit",
+        toolCallId: context.toolCallId,
+      })
+    : resolveWorkspacePath({
+        inputPath: file_path,
+        operation: "write",
+        workingDirectory,
+        workspaceRoot: context.workspaceRoot,
+      });
 
   const stat = await statEditableFile(filePath, context);
   if (!stat) {
@@ -289,6 +299,11 @@ export const editToolEntry: ToolEntry = {
     name: "Edit",
     description: EDIT_PROVIDER_DESCRIPTION,
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: true,
+    },
     destructive: false,
     concurrentSafe: false,
     timeoutMs: 30000,
@@ -392,8 +407,9 @@ async function createMissingEditFileMessage(
   context: ToolExecutionContext,
 ): Promise<string> {
   const suggestion = await findSimilarFilename(filePath, context);
+  const workingDirectory = context.coordinationExecutionRoot ?? context.workingDirectory;
   return [
-    `File does not exist. Note: your current working directory is ${context.workingDirectory}.`,
+    `File does not exist. Note: your current working directory is ${workingDirectory}.`,
     suggestion ? ` Did you mean ${suggestion}?` : "",
   ].join("");
 }
@@ -543,11 +559,13 @@ async function writeEditResult(input: {
   });
   const writeStartedAt = Date.now();
   // 草稿目录内的 Edit 与 Write 同理：写入执行点核验真实落点（ZP-20261110-04）。
+  const workingDirectory =
+    input.context.coordinationExecutionRoot ?? input.context.workingDirectory;
   const symlinkFreeBase = isWorkflowDraftPath({
     filePath: input.filePath,
-    workingDirectory: input.context.workingDirectory,
+    workingDirectory,
   })
-    ? input.context.workingDirectory
+    ? workingDirectory
     : undefined;
   const writeResult = await performFileMutation(
     input.context,

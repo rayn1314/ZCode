@@ -847,6 +847,11 @@ describe("圆桌工作台 A 阶段（Host/services 侧 RT01–RT05）", () => {
       runtimeAvailable: true,
       advisoryOnly: false,
       delegationAvailable: true,
+      // C 阶段能力字段：关闭总开关时执行/工单/副本能力均为 false，检查配置读取恒可用。
+      executionAvailable: false,
+      workOrdersAvailable: false,
+      checkConfigAvailable: true,
+      leaderWorkspaceAvailable: false,
     });
 
     const unavailable = createServiceHarness({
@@ -872,6 +877,11 @@ describe("圆桌工作台 A 阶段（Host/services 侧 RT01–RT05）", () => {
       runtimeAvailable: false,
       advisoryOnly: false,
       delegationAvailable: true,
+      // C 阶段：默认装配未注入隔离端口，执行能力降级，检查配置能力仍可用。
+      executionAvailable: false,
+      workOrdersAvailable: false,
+      checkConfigAvailable: true,
+      leaderWorkspaceAvailable: false,
     });
 
     const ready = createServiceHarness({ f: fixture, activeSessions, createTask });

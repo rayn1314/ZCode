@@ -337,6 +337,187 @@ export const coordStopMemberResultSchema = z.strictObject({
 export type CoordStopMemberInput = z.infer<typeof coordStopMemberInputSchema>;
 export type CoordStopMemberOutput = z.infer<typeof coordStopMemberResultSchema>;
 
+// ── C 阶段：工单、执行状态与组长工具 ──
+/** C 阶段工单类型：自由命令（只供排障，不产生「验证通过」）与正式检查（受保护门禁）。 */
+export const coordinationWorkOrderKindSchema = z.enum(["command", "check"]);
+export type CoordinationWorkOrderKind = z.infer<typeof coordinationWorkOrderKindSchema>;
+
+/** C 阶段工单状态：queued / waiting_resource / running 为在途，其余为终态。 */
+export const coordinationWorkOrderStatusSchema = z.enum([
+  "queued",
+  "waiting_resource",
+  "running",
+  "succeeded",
+  "failed",
+  "needs_review",
+  "cancelled",
+]);
+export type CoordinationWorkOrderStatus = z.infer<typeof coordinationWorkOrderStatusSchema>;
+
+/** C 阶段步骤状态：waiting_resource 表示尚未真正执行（资源准入被拒），不得结算为通过。 */
+export const coordinationWorkOrderStepStatusSchema = z.enum([
+  "pending",
+  "running",
+  "succeeded",
+  "failed",
+  "waiting_resource",
+  "needs_review",
+  "cancelled",
+]);
+export type CoordinationWorkOrderStepStatus = z.infer<typeof coordinationWorkOrderStepStatusSchema>;
+
+/** C 阶段步骤公开投影：只给摘要与日志引用，不返回完整 stdout / stderr。 */
+export const coordinationWorkOrderStepPublicSchema = z.strictObject({
+  runId: z.string(),
+  stepIndex: z.number().int().nonnegative(),
+  label: z.string(),
+  status: coordinationWorkOrderStepStatusSchema,
+  exitCode: z.number().int().nullable().optional(),
+  resultCode: z.string().optional(),
+  logPath: z.string().optional(),
+  startedAt: z.number().optional(),
+  finishedAt: z.number().optional(),
+  summary: z.string().optional(),
+});
+export type CoordinationWorkOrderStepPublic = z.infer<typeof coordinationWorkOrderStepPublicSchema>;
+
+/** C 阶段工单公开投影：自由命令只产生 diagnostic，正式检查通过才是 check_passed。 */
+export const coordinationWorkOrderPublicSchema = z.strictObject({
+  workOrderId: z.string(),
+  groupId: z.string(),
+  kind: coordinationWorkOrderKindSchema,
+  title: z.string(),
+  status: coordinationWorkOrderStatusSchema,
+  recipeId: z.string(),
+  requestedBySessionId: z.string().optional(),
+  resourcePool: z.string(),
+  waitingReason: z.string().optional(),
+  attemptCount: z.number().int().nonnegative(),
+  resultCode: z.string().optional(),
+  evidenceKind: z.enum(["diagnostic", "check_passed"]).optional(),
+  createdAt: z.number(),
+  startedAt: z.number().optional(),
+  finishedAt: z.number().optional(),
+  steps: z.array(coordinationWorkOrderStepPublicSchema),
+});
+export type CoordinationWorkOrderPublic = z.infer<typeof coordinationWorkOrderPublicSchema>;
+
+/** C 阶段执行能力与门禁状态投影（圆桌快照 execution 字段）。 */
+export const coordinationExecutionStatusSchema = z.strictObject({
+  available: z.boolean(),
+  isolationKind: z.string().optional(),
+  degradationReasons: z.array(
+    z.enum([
+      "isolation_unavailable",
+      "no_leader_workspace",
+      "check_config_missing",
+      "check_config_invalid",
+      "check_config_pending",
+    ]),
+  ),
+  leaderWorkspaceAvailable: z.boolean(),
+  checkConfig: z.strictObject({
+    configured: z.boolean(),
+    valid: z.boolean(),
+    currentVersion: z.string().optional(),
+    approvedVersion: z.string().optional(),
+    approved: z.boolean(),
+    pendingApproval: z.boolean(),
+  }),
+});
+export type CoordinationExecutionStatus = z.infer<typeof coordinationExecutionStatusSchema>;
+
+/** 工单 cwd 必须是受管副本内的安全相对路径：拒绝绝对路径、盘符、`..` 越级与 NUL 字符。 */
+function isSafeRelativeWorkOrderCwd(value: string): boolean {
+  if (value.length === 0 || value.includes("\0")) return false;
+  if (value.startsWith("/") || value.startsWith("\\")) return false;
+  if (/^[a-zA-Z]:/.test(value)) return false;
+  return !value.split(/[\\/]/).includes("..");
+}
+
+/** C 阶段：请求受控工单（command 自由命令 / check 正式检查），每次经隔离端口执行。 */
+export const coordRequestWorkOrderInputSchema = z
+  .strictObject({
+    rationale: z.string().trim().min(1).max(500),
+    kind: coordinationWorkOrderKindSchema,
+    title: z.string().trim().min(1).max(200),
+    /** 自由命令 argv：数组形式不经 shell，每项禁止 NUL 字符。 */
+    argv: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .max(2000)
+          .refine((item) => !item.includes("\0"), "argv 参数不能包含 NUL 字符"),
+      )
+      .min(1)
+      .max(50)
+      .optional(),
+    /** 相对受管副本根的 cwd；schema 先拒绝明显越界，Host 仍做权威的副本内解析校验。 */
+    cwd: z
+      .string()
+      .min(1)
+      .max(4096)
+      .refine(isSafeRelativeWorkOrderCwd, "cwd 必须是受管副本内的相对路径")
+      .optional(),
+    /** 正式检查编号：只能是已批准检查配置中的 checkId，不接受路径或 argv。 */
+    checkId: z
+      .string()
+      .min(1)
+      .max(64)
+      .regex(/^[a-zA-Z0-9_-]+$/, "checkId 格式非法")
+      .optional(),
+    timeoutMs: z.number().int().min(1000).max(7_200_000).optional(),
+    idempotencyKey: z.string().trim().min(1).max(200).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.kind === "command") {
+      // 自由命令必须给出 argv，且不能混入正式检查的 checkId。
+      if (value.argv === undefined) {
+        ctx.addIssue({ code: "custom", path: ["argv"], message: "command 工单必须提供 argv" });
+      }
+      if (value.checkId !== undefined) {
+        ctx.addIssue({ code: "custom", path: ["checkId"], message: "command 工单不接受 checkId" });
+      }
+      return;
+    }
+    // 正式检查只引用已批准配置中的 checkId，模型不能自带 argv 替换门禁定义。
+    if (value.checkId === undefined) {
+      ctx.addIssue({ code: "custom", path: ["checkId"], message: "check 工单必须提供 checkId" });
+    }
+    if (value.argv !== undefined) {
+      ctx.addIssue({ code: "custom", path: ["argv"], message: "check 工单不接受 argv" });
+    }
+  });
+export type CoordRequestWorkOrderInput = z.infer<typeof coordRequestWorkOrderInputSchema>;
+
+export const coordRequestWorkOrderResultSchema = z.strictObject({
+  workOrderId: z.string(),
+  status: coordinationWorkOrderStatusSchema,
+  kind: coordinationWorkOrderKindSchema,
+  steps: z.array(
+    z.strictObject({
+      index: z.number().int().nonnegative(),
+      label: z.string(),
+      status: coordinationWorkOrderStepStatusSchema,
+    }),
+  ),
+  waitingReason: z.string().optional(),
+  resultCode: z.string().optional(),
+});
+export type CoordRequestWorkOrderOutput = z.infer<typeof coordRequestWorkOrderResultSchema>;
+
+/** C 阶段：查看本组最近工单与步骤证据（不返回完整 stdout）。 */
+export const coordGetWorkOrderInputSchema = z.strictObject({
+  workOrderId: z.string().trim().min(1).max(200).optional(),
+});
+export type CoordGetWorkOrderInput = z.infer<typeof coordGetWorkOrderInputSchema>;
+
+export const coordGetWorkOrderResultSchema = z.strictObject({
+  workOrders: z.array(coordinationWorkOrderPublicSchema),
+});
+export type CoordGetWorkOrderOutput = z.infer<typeof coordGetWorkOrderResultSchema>;
+
 // ── 内部桥 action（固定 4 个，数量不随阶段变化） ──
 export const coordBridgeResolveInputSchema = z.strictObject({});
 export const coordBridgeResolveResultSchema = z.strictObject({
@@ -349,6 +530,18 @@ export const coordBridgeResolveResultSchema = z.strictObject({
   /** B 阶段 Host 能力：true 时 CLI 对统筹来源输入执行队列/准入复核。 */
   delegationGuard: z.boolean().optional(),
   paused: z.boolean().optional(),
+  /** C 阶段执行能力：仅组长且执行可用时下发受管副本路径；旧 Host 不返回时按不可用处理。 */
+  execution: z
+    .strictObject({
+      available: z.boolean(),
+      isolationKind: z.string().optional(),
+      leaderWorkspacePath: z.string().optional(),
+      checkConfigReady: z.boolean().optional(),
+      workOrderAvailable: z.boolean().optional(),
+    })
+    .optional(),
+  /** C 阶段成员委派轮写入边界：隔离可用为 isolated，否则 read_only；非成员不下发。 */
+  memberExecution: z.enum(["read_only", "isolated"]).optional(),
 });
 export type CoordBridgeResolveOutput = z.infer<typeof coordBridgeResolveResultSchema>;
 
@@ -411,4 +604,81 @@ export function method<K extends string, I extends z.ZodType, O extends z.ZodTyp
     }),
     result: z.discriminatedUnion("ok", [z.strictObject({ ok: z.literal(true), result }), failure]),
   };
+}
+
+// ── C 阶段端口类型（Host 装配注入的内部边界；不走 RPC，不经 zod 序列化） ──
+
+/** 隔离端口能力探测结果；不可用时给出稳定 reason（如 Windows 的 no_platform_isolation）。 */
+export interface CoordinationIsolationProbe {
+  available: boolean;
+  kind?: string;
+  reason?: string;
+}
+
+/** 隔离执行输入：argv 数组不经 shell；只允许在 allowedRoots 内读写，denyNetwork 为禁网标志。 */
+export interface CoordinationIsolationRunInput {
+  argv: string[];
+  cwd: string;
+  env?: Record<string, string>;
+  allowedRoots: string[];
+  denyNetwork: boolean;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+/** 隔离执行结果：端口在 resolve 前必须确认整棵进程树已结束（processTreeExited）。 */
+export interface CoordinationIsolationRunResult {
+  status: "exited" | "timed_out" | "cancelled" | "spawn_failed";
+  exitCode: number | null;
+  signal?: string | null;
+  stdout: string;
+  stderr: string;
+  processTreeExited: boolean;
+  startedAt: number;
+  finishedAt: number;
+}
+
+/** 隔离执行端口：probe 探测当前平台能力，run 在隔离边界内执行单条 argv。 */
+export interface CoordinationExecutionIsolationPort {
+  probe(): Promise<CoordinationIsolationProbe>;
+  run(input: CoordinationIsolationRunInput): Promise<CoordinationIsolationRunResult>;
+}
+
+/** 资源准入申请输入：pool 为资源池名（默认 heavy），ownerToken 为执行器实例标识。 */
+export interface CoordinationResourceAcquireInput {
+  pool: string;
+  ownerToken: string;
+  workOrderId: string;
+  groupId: string;
+  timeoutMs: number;
+}
+
+/**
+ * 资源准入申请结果：granted 时 slot 为租约槽位键（即 coord_resources.resource_key，形如 `<pool>:<slotIndex>`），
+ * fencingToken 每次获取递增；rejected 时 reason 固定为 budget_exhausted 或 rejected。
+ */
+export type CoordinationResourceAcquireResult =
+  | { granted: true; slot: string; fencingToken: number }
+  | { granted: false; reason: "budget_exhausted" | "rejected"; retryable: boolean };
+
+/** 资源池探测结果：pools 为池名到容量的映射（与策略 resourcePools 对齐）。 */
+export interface CoordinationResourceProbeResult {
+  available: boolean;
+  pools: Record<string, number>;
+}
+
+/** 租约操作引用：slot + fencingToken 必须与当前租约一致，旧租约不能释放/续租新租约。 */
+export interface CoordinationResourceLeaseRef {
+  slot: string;
+  fencingToken: number;
+}
+
+/** 资源准入端口：coord_resources 槽位的唯一写入边界；默认本地实现，可注入外部 lane 管理器。 */
+export interface CoordinationResourceAdmissionPort {
+  probe(): Promise<CoordinationResourceProbeResult>;
+  acquire(input: CoordinationResourceAcquireInput): Promise<CoordinationResourceAcquireResult>;
+  /** 按 slot + fencingToken 条件释放槽位；fencing 不匹配时静默不生效。 */
+  release(input: CoordinationResourceLeaseRef): Promise<void>;
+  /** 按 slot + fencingToken 条件更新心跳；fencing 不匹配时静默不生效。 */
+  heartbeat(input: CoordinationResourceLeaseRef): Promise<void>;
 }

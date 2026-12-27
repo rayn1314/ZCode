@@ -21,6 +21,12 @@ export interface CoordinationPolicy {
   maxMembers: number;
   /** B 阶段：统筹自主新建（origin='leader'）成员数上限；默认 4，只能收紧。 */
   maxAutoCreatedMembers: number;
+  /** C 阶段：执行资源池容量（默认 heavy: 1，范围 1..4）。 */
+  resourcePools: { heavy: number };
+  /** C 阶段：单个工单最多步骤数；默认 20，只能收紧。 */
+  maxWorkOrderSteps: number;
+  /** C 阶段：单步骤超时毫秒数；默认 30 分钟，上限 2 小时。 */
+  workOrderStepTimeoutMs: number;
 }
 
 export const DEFAULT_COORDINATION_POLICY: CoordinationPolicy = {
@@ -41,6 +47,9 @@ export const DEFAULT_COORDINATION_POLICY: CoordinationPolicy = {
   batchResendFailureEscalateMs: 5 * 60_000,
   maxMembers: 8,
   maxAutoCreatedMembers: 4,
+  resourcePools: { heavy: 1 },
+  maxWorkOrderSteps: 20,
+  workOrderStepTimeoutMs: 1_800_000,
 };
 
 const nonNegativeInt = z.number().int().nonnegative();
@@ -125,6 +134,19 @@ export const coordinationPolicyOverridesSchema = z.strictObject({
     .min(0)
     .max(DEFAULT_COORDINATION_POLICY.maxAutoCreatedMembers)
     .optional(),
+  // C 阶段资源池容量按规格允许 1..4；其余 C 参数只能收紧。
+  resourcePools: z
+    .strictObject({
+      heavy: z.number().int().min(1).max(4),
+    })
+    .optional(),
+  maxWorkOrderSteps: z
+    .number()
+    .int()
+    .min(1)
+    .max(DEFAULT_COORDINATION_POLICY.maxWorkOrderSteps)
+    .optional(),
+  workOrderStepTimeoutMs: z.number().int().min(1_000).max(7_200_000).optional(),
 });
 export type CoordinationPolicyOverrides = z.infer<typeof coordinationPolicyOverridesSchema>;
 
@@ -132,13 +154,26 @@ export function validateCoordinationPolicy(input: unknown): CoordinationPolicyOv
   return coordinationPolicyOverridesSchema.parse(input ?? {});
 }
 
+function defaultCoordinationPolicy(): CoordinationPolicy {
+  return {
+    ...DEFAULT_COORDINATION_POLICY,
+    resourcePools: { ...DEFAULT_COORDINATION_POLICY.resourcePools },
+  };
+}
+
 export function resolveCoordinationPolicy(raw: string | null | undefined): CoordinationPolicy {
-  if (!raw) return { ...DEFAULT_COORDINATION_POLICY };
+  if (!raw) return defaultCoordinationPolicy();
   try {
     const parsed = coordinationPolicyOverridesSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success) return { ...DEFAULT_COORDINATION_POLICY };
-    return { ...DEFAULT_COORDINATION_POLICY, ...parsed.data };
+    if (!parsed.success) return defaultCoordinationPolicy();
+    return {
+      ...DEFAULT_COORDINATION_POLICY,
+      ...parsed.data,
+      resourcePools: {
+        heavy: parsed.data.resourcePools?.heavy ?? DEFAULT_COORDINATION_POLICY.resourcePools.heavy,
+      },
+    };
   } catch {
-    return { ...DEFAULT_COORDINATION_POLICY };
+    return defaultCoordinationPolicy();
   }
 }

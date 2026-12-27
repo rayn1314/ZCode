@@ -1,3 +1,4 @@
+import { COORDINATION_CLIENT_ID } from "@zcode/shared";
 import { settleTurnFileChanges } from "./workspace-checkpoint-persistence.js";
 import {
   PLUGIN_DISCOVERY_INPUT,
@@ -892,6 +893,15 @@ export async function executeTurnCommand(
           },
           ACTIVE_PROJECT_MEMORY_RETRIEVAL_BRANCH,
         );
+        // C 阶段：只有组长、非 advisory 且隔离执行可用时才注入受管副本根；其余会话不注入。
+        const coordinationState = this.coordinationLeaderStateCache;
+        const coordinationExecutionRoot =
+          coordinationState?.isLeader === true &&
+          coordinationState.advisoryOnly !== true &&
+          coordinationState.executionAvailable === true &&
+          coordinationState.leaderWorkspaceRealPath
+            ? coordinationState.leaderWorkspaceRealPath
+            : undefined;
         loopState = {
           activeTurn,
           ...(options?.automationId ? { automationId: options.automationId } : {}),
@@ -900,6 +910,9 @@ export async function executeTurnCommand(
           ...(options?.offPeakExecutionId
             ? { offPeakExecutionId: options.offPeakExecutionId }
             : {}),
+          ...(coordinationExecutionRoot ? { coordinationExecutionRoot } : {}),
+          // C 阶段：只有协调委派来源的轮次启用成员只读写入边界，人工轮不受影响。
+          coordinationDelegationTurn: options?.intent?.clientId === COORDINATION_CLIENT_ID,
           anomalyWarningsInjected: 0,
           backgroundSubagentResultConsumed: options?.backgroundSubagentResultConsumed === true,
           workflowResultConsumed: options?.workflowResultConsumed === true,

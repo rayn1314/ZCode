@@ -237,6 +237,11 @@ export const listAgentsToolEntry: ToolEntry = {
     name: LIST_AGENTS_TOOL_NAME,
     description: LIST_AGENTS_DESCRIPTION,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: LIST_AGENTS_TIMEOUT_MS,

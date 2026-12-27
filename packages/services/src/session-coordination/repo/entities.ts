@@ -192,6 +192,16 @@ export interface CoordinationWorkOrderRow {
   filesByMemberJson: string | null;
   resultJson: string | null;
   rationale: string | null;
+  /** C 阶段：请求工单的组长会话。 */
+  requestedBySessionId: string | null;
+  /** C 阶段：资源池名，默认 heavy。 */
+  resourcePool: string;
+  /** C 阶段：进入 waiting_resource/needs_review 的原因。 */
+  waitingReason: string | null;
+  /** C 阶段：已开始执行的尝试次数。 */
+  attemptCount: number;
+  /** C 阶段：日志根目录（日志落在 <logRoot>/<workOrderId>/<stepIndex>.log）。 */
+  logRoot: string | null;
   createdAt: number;
   startedAt: number | null;
   finishedAt: number | null;
@@ -452,6 +462,11 @@ export function mapWorkOrder(row: Record<string, unknown>): CoordinationWorkOrde
     filesByMemberJson: row.files_by_member_json ? String(row.files_by_member_json) : null,
     resultJson: row.result_json ? String(row.result_json) : null,
     rationale: row.rationale ? String(row.rationale) : null,
+    requestedBySessionId: row.requested_by_session_id ? String(row.requested_by_session_id) : null,
+    resourcePool: row.resource_pool ? String(row.resource_pool) : "heavy",
+    waitingReason: row.waiting_reason ? String(row.waiting_reason) : null,
+    attemptCount: Number(row.attempt_count ?? 0),
+    logRoot: row.log_root ? String(row.log_root) : null,
     createdAt: Number(row.created_at),
     startedAt: row.started_at == null ? null : Number(row.started_at),
     finishedAt: row.finished_at == null ? null : Number(row.finished_at),

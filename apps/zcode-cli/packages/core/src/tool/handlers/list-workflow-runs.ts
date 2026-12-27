@@ -140,6 +140,11 @@ export const listWorkflowRunsToolEntry: ToolEntry = {
     name: LIST_WORKFLOW_RUNS_TOOL_NAME,
     description: LIST_WORKFLOW_RUNS_DESCRIPTION,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: LIST_WORKFLOW_RUNS_TIMEOUT_MS,

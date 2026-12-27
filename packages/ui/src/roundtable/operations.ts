@@ -3,7 +3,11 @@
  * - 同一次提交（含超时重试）复用同一 operationId；
  * - 超时或网络不明确时先用 getOperation 查询结果，再决定是否允许重试。
  */
-import type { CoordinationOperationPublic } from "./contract.js";
+import type {
+  CoordinationOperationPublic,
+  RoundtableCheckConfigStatus,
+  RoundtableExecutionControlService,
+} from "./contract.js";
 import { formatRoundtableErrorCode } from "./pure.js";
 
 const DEFAULT_OPERATION_TIMEOUT_MS = 15_000;
@@ -143,4 +147,22 @@ export async function runRoundtableOperation<T>(params: {
     operationId,
     unresolved: resolved.status === "pending",
   });
+}
+
+/**
+ * C 阶段：人类复核批准当前门禁配置版本。
+ * 复用审批结果状态，但不按 operationId 自动重放：配置版本变化需要用户刷新快照后重新复核。
+ */
+export async function approveRoundtableCheckConfig(params: {
+  service: RoundtableExecutionControlService;
+  groupId: string;
+  version: string;
+  rationale?: string;
+}): Promise<RoundtableCheckConfigStatus> {
+  const result = await params.service.approveCheckConfig({
+    groupId: params.groupId,
+    version: params.version,
+    ...(params.rationale ? { rationale: params.rationale } : {}),
+  });
+  return result.status;
 }

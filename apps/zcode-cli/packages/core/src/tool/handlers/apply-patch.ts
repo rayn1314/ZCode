@@ -19,6 +19,7 @@ import { createStructuredPatch } from "../diff.js";
 import { derivePatchedContent } from "../patch-apply.js";
 import { parseStructuredPatch, type ParsedPatch } from "../patch-parser.js";
 import { resolveWorkspacePath } from "../path-policy.js";
+import { resolveCoordinationExecutionWritePath } from "../coordination/index.js";
 
 const APPLY_PATCH_MODEL_INSTRUCTIONS = [
   "Use ApplyPatch for structured, reviewable edits that are easier to express as local diff hunks than exact old_string replacements.",
@@ -360,6 +361,15 @@ function resolvePatchPath(
   inputPath: string,
   context: Parameters<typeof applyPatchHandler>[1],
 ): string {
+  // C 阶段：组长受管副本内打补丁时，相对路径以副本为基准，并复用护栏边界校验（纵深防御）。
+  if (context.coordinationExecutionRoot) {
+    return resolveCoordinationExecutionWritePath({
+      inputPath,
+      executionRoot: context.coordinationExecutionRoot,
+      toolName: "ApplyPatch",
+      toolCallId: context.toolCallId,
+    });
+  }
   return resolveWorkspacePath({
     inputPath,
     operation: "write",
@@ -402,6 +412,11 @@ export const applyPatchToolEntry: ToolEntry = {
     description: "Apply structured file patches with verification before writing.",
     modelInstructions: APPLY_PATCH_MODEL_INSTRUCTIONS,
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: true,
+    },
     destructive: false,
     concurrentSafe: false,
     timeoutMs: 30000,

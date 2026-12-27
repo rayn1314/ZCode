@@ -26,12 +26,15 @@ import type {
   CoordinationMemberRow,
   CoordinationRepo,
 } from "#src/session-coordination/repo.js";
+import type { CoordinationWorkOrderEngine } from "#src/session-coordination/work-order-engine.js";
 
 export interface HumanControlContext {
   repo: CoordinationRepo;
   deps: HumanCoordinationServiceDeps;
   now: () => number;
   engine: CoordinationDelegationEngine;
+  /** C 阶段：撤权/停止入口同时撤回工单队列并中止在途步骤。 */
+  workOrders?: CoordinationWorkOrderEngine;
   beginOperation: (input: {
     operationId?: string;
     kind: string;
@@ -126,7 +129,7 @@ async function buildPlanSummary(
  * 以及换统筹/移出/停用/结束/策略收紧时的撤权钩子。
  */
 export function createHumanControl(ctx: HumanControlContext) {
-  const { repo, deps, now, engine, audit } = ctx;
+  const { repo, deps, now, engine, audit, workOrders } = ctx;
 
   async function sendLeaderText(
     group: CoordinationGroupRow,
@@ -200,10 +203,13 @@ export function createHumanControl(ctx: HumanControlContext) {
         stopRunning: true,
       });
       await engine.advanceDependencies(group);
+      // 换组长撤权优先：未开始工单取消，运行中步骤按取消收口。
+      await workOrders?.cancelGroupWorkOrders(group.groupId, { includeRunning: true });
     },
 
     async revokeForEnd(group: CoordinationGroupRow): Promise<void> {
       await engine.revokeGroupDelegations({ group, stoppedBy: "system", stopRunning: true });
+      await workOrders?.cancelGroupWorkOrders(group.groupId, { includeRunning: true });
     },
 
     async revokeForUpdateGroup(
@@ -217,13 +223,15 @@ export function createHumanControl(ctx: HumanControlContext) {
           stoppedBy: "system",
           stopRunning: true,
         });
+        await workOrders?.cancelGroupWorkOrders(updated.groupId, { includeRunning: true });
       } else {
-        // 策略收紧（仍启用）：只撤回未执行的 pending/accepted，不打断在途轮。
+        // 策略收紧（仍启用）：只撤回未执行的 pending/accepted，不打断在途轮；工单仅取消未启动项。
         await engine.revokeGroupDelegations({
           group: updated,
           stoppedBy: "system",
           stopRunning: false,
         });
+        await workOrders?.cancelGroupWorkOrders(updated.groupId, { includeRunning: false });
       }
     },
 
@@ -235,6 +243,8 @@ export function createHumanControl(ctx: HumanControlContext) {
         stopRunning: true,
       });
       await engine.advanceDependencies(group);
+      // 撤权优先：移出成员同时取消未开始工单并中止运行中步骤。
+      await workOrders?.cancelGroupWorkOrders(group.groupId, { includeRunning: true });
     },
 
     async revokeForUpsertMember(
@@ -472,6 +482,9 @@ export function createHumanControl(ctx: HumanControlContext) {
           ...(input.delegationId ? { delegationId: input.delegationId } : {}),
           stoppedBy: "human",
         });
+        if (!input.sessionId && !input.delegationId) {
+          await workOrders?.cancelGroupWorkOrders(group.groupId, { includeRunning: true });
+        }
         await audit({
           groupId: group.groupId,
           toolName: "stopGroupWork",

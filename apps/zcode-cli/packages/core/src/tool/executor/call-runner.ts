@@ -83,6 +83,13 @@ import type { ExecutableToolCall } from "../types.js";
 import { resolveEmbeddedSearchBranchCapability } from "../../embedded-search/capability.js";
 import { resolveToolEntryModelContract } from "../model-contract.js";
 import { isEmptyToolName, lookupToolEntry, resolveLiveToolEntry } from "./live-entry-resolution.js";
+import { COORD_TOOL_NAMES } from "../coordination/index.js";
+import { isAllowedInReadOnlyCoordinationDelegation } from "../coordination/member-boundary.js";
+
+/** C 阶段：成员在无法隔离写入的环境里，委派轮只允许只读工作的稳定错误码与文案。 */
+const COORD_WRITE_BOUNDARY_READ_ONLY_CODE = "coord.writeBoundary.readOnly";
+const COORD_WRITE_BOUNDARY_READ_ONLY_MESSAGE =
+  "当前环境不能隔离写入，圆桌委派只允许只读工作；请在原会话由人工执行写入";
 
 const UNDISCOVERED_TOOL_SCHEMA_EXPLANATION =
   "\n\nThis tool's schema was not sent to the API — it was not in the discovered-tool set derived from message history. " +
@@ -451,6 +458,45 @@ async function executeToolCallImpl(
       }
     }
 
+    // C 阶段成员写入边界：协调委派轮且 Host 未明确下发 isolated 时，在权限判定前统一拒绝；
+    // fail-closed：缺省/首次 resolve 失败/旧 Host 缺字段都按只读处理，人工轮与 isolated 成员不受影响。
+    // 修复原因：Host 给组长下发章程/目标/成员知会同样带 clientId=session-coordination，
+    // 成员边界只作用于成员身份（isLeader !== true），否则组长轮会被误判为只读委派而拒 Bash/Write。
+    // 判据只认工具元数据的显式能力声明，不信任 readOnly 自报值；MCP/插件/未来未声明工具默认拒绝。
+    // Coord* 留给身份/Host 边界判定，不在此处误伤。
+    const coordinationState = deps.coordination?.stateCache;
+    if (
+      options?.coordinationDelegationTurn === true &&
+      coordinationState?.isLeader !== true &&
+      coordinationState?.memberExecution !== "isolated" &&
+      !COORD_TOOL_NAMES.has(canonicalToolCall.name) &&
+      !isAllowedInReadOnlyCoordinationDelegation(entry.metadata)
+    ) {
+      const boundaryError = createCoreError(
+        CoreErrorType.PermissionDenied,
+        COORD_WRITE_BOUNDARY_READ_ONLY_MESSAGE,
+        {
+          context: {
+            code: COORD_WRITE_BOUNDARY_READ_ONLY_CODE,
+            decision: "deny",
+            mode,
+            ruleId: COORD_WRITE_BOUNDARY_READ_ONLY_CODE,
+            source: "coordination.writeBoundary",
+          },
+          recoverable: true,
+        },
+      );
+      // createCoreError 默认把 code 设为错误类型名；这里保留稳定业务码供模型与日志区分处理。
+      boundaryError.code = COORD_WRITE_BOUNDARY_READ_ONLY_CODE;
+      const result = withHookAdditionalContexts(
+        createErrorResult(canonicalToolCall, boundaryError),
+        await formatPreToolHookContexts(),
+      );
+      telemetry?.setPermissionDecision("denied");
+      telemetry?.finishDenied("policy_denied");
+      return result;
+    }
+
     // Shell 已由 session owner 固定；匹配和执行复用同一选择，不为不存在的热切换再建快照。
     const bashShellSelection = deps.getBashShellSelection?.() ?? deps.bashShellSelection;
     const guardedWorkingDirectory = mode === "guarded" ? deps.getWorkingDirectory() : undefined;
@@ -615,6 +661,8 @@ async function executeToolCallImpl(
         artifactStore: deps.artifactStore,
         sessionControl: deps.sessionControl,
         coordination: deps.coordination,
+        coordinationExecutionRoot: options?.coordinationExecutionRoot,
+        coordinationDelegationTurn: options?.coordinationDelegationTurn,
         automationPort: deps.automationPort,
         offPeakPort: deps.offPeakPort,
         pluginDiscoveryPort: options?.pluginDiscoveryUi ? deps.pluginDiscoveryPort : undefined,

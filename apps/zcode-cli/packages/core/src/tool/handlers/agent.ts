@@ -446,6 +446,13 @@ export const agentToolEntry: ToolEntry = {
     name: "Agent",
     description: AGENT_PROVIDER_DESCRIPTION,
     readOnly: true,
+    coordinationCapabilities: {
+      // Agent/Task 虽标 readOnly: true（自身不直接写工作区），但会派生不注入协调桥的子会话；
+      // SendMessage 也能唤醒或续跑其它会话，均必须在只读委派轮按能力拒绝。
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     maxOutputBytes: MAX_AGENT_MODEL_BYTES,

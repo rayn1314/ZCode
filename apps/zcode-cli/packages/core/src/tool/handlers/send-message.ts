@@ -295,6 +295,12 @@ export const sendMessageToolEntry: ToolEntry = {
     // 无法唤醒已结束的子代理补发报告；Agent 已是只读。子代理的工具由子会话自己的权限模式判定，
     // 恢复时与新开用同一规则按父会话当前状态重算，所以这里与 Agent 一致声明只读。
     readOnly: true,
+    coordinationCapabilities: {
+      // 能唤醒空闲会话、续跑已结束子代理，只读委派轮必须拒绝，不能按 readOnly 放行。
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: 10000,

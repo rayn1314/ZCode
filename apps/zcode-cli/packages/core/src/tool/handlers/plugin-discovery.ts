@@ -67,6 +67,11 @@ export const searchPluginsToolEntry: ToolEntry = {
       "Do not invent plugin IDs or capabilities. If there is no useful match, continue with available capabilities.",
     ],
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     sideEffectScope: "network",
@@ -109,6 +114,11 @@ export const suggestPluginInstallToolEntry: ToolEntry = {
       "For needsConfiguration direct the user to the existing plugin settings and authorization UI. Never ask for credentials in tool arguments.",
     ],
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: false,
     sideEffectScope: "system",

@@ -160,6 +160,11 @@ export const webSearchToolEntry: ToolEntry = {
     searchHint: "search the web for current information",
     description: WEBSEARCH_PROVIDER_DESCRIPTION,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: DEFAULT_TIMEOUT_MS,

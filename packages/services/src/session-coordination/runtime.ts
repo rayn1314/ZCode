@@ -33,6 +33,15 @@ import type {
   CoordinationWatcher,
   CoordinationWatcherSummaryChange,
 } from "#src/session-coordination/watcher.js";
+import type {
+  CoordinationExecutionIsolationPort,
+  CoordinationResourceAdmissionPort,
+} from "@zcode/shared";
+import type { CoordinationWorkOrderEngine } from "#src/session-coordination/work-order-engine.js";
+import {
+  createWorkOrderRuntime,
+  type CoordinationWorkOrderRuntime,
+} from "#src/session-coordination/work-order-runtime.js";
 
 export { extractCoordinationSignalsFromEvents };
 
@@ -84,6 +93,15 @@ export interface SessionCoordinationRuntimeOptions {
     engine: CoordinationDelegationEngine;
     ownership?: SessionWorkspaceOwnershipDeps;
     isSessionIndexed?: (group: CoordinationGroupRow, sessionId: string) => Promise<boolean>;
+  };
+  /** C 阶段工单运行时依赖：缺省不启用，tick 不会推进工单。 */
+  workOrder?: {
+    engine: CoordinationWorkOrderEngine;
+    executionIsolation?: CoordinationExecutionIsolationPort;
+    resourceAdmission?: CoordinationResourceAdmissionPort;
+    leaseTtlMs?: number;
+    heartbeatIntervalMs?: number;
+    tempRoot?: string;
   };
 }
 
@@ -156,6 +174,24 @@ export function createSessionCoordinationRuntime(
         isLeaseHeld: (groupId) =>
           options.repo.isGroupLeaseHeld(groupId, ownerToken, leaseTtlMs, now()),
         ...(logger ? { logger } : {}),
+      })
+    : undefined;
+  const wo = options.workOrder;
+  const workOrderRuntime: CoordinationWorkOrderRuntime | undefined = wo
+    ? createWorkOrderRuntime({
+        repo: options.repo,
+        engine: wo.engine,
+        ...(wo.executionIsolation ? { executionIsolation: wo.executionIsolation } : {}),
+        ...(wo.resourceAdmission ? { resourceAdmission: wo.resourceAdmission } : {}),
+        isLeaseHeld: (groupId) =>
+          options.repo.isGroupLeaseHeld(groupId, ownerToken, leaseTtlMs, now()),
+        ...(wo.leaseTtlMs !== undefined ? { leaseTtlMs: wo.leaseTtlMs } : {}),
+        ...(wo.heartbeatIntervalMs !== undefined
+          ? { heartbeatIntervalMs: wo.heartbeatIntervalMs }
+          : {}),
+        ...(wo.tempRoot ? { tempRoot: wo.tempRoot } : {}),
+        ...(logger ? { logger } : {}),
+        now,
       })
     : undefined;
   let deliveryTimer: ReturnType<typeof setInterval> | null = null;
@@ -662,6 +698,7 @@ export function createSessionCoordinationRuntime(
       }
       await options.delivery.tickGroup(group, ownerToken);
       await delegationRuntime?.tickGroup(group, at);
+      await workOrderRuntime?.tickGroup(group, at);
     }
   }
 
@@ -739,6 +776,7 @@ export function createSessionCoordinationRuntime(
       }
       leaderSubscriptions.clear();
       delegationRuntime?.dispose();
+      workOrderRuntime?.dispose();
       for (const groupId of ownedGroups) {
         try {
           await options.repo.releaseGroupLease(groupId, ownerToken);

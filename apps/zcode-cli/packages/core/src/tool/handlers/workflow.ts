@@ -74,6 +74,11 @@ export const workflowToolEntry: ToolEntry = {
     name: "Workflow",
     description: WORKFLOW_TOOL_DESCRIPTION,
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: true,
+    },
     destructive: true,
     concurrentSafe: false,
     timeoutMs: WORKFLOW_LAUNCH_TIMEOUT_MS,

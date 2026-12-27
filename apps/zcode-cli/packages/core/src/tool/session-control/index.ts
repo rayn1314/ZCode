@@ -1,6 +1,10 @@
 import { z } from "zod";
 import * as schemas from "@zcode/session-control/contracts";
-import type { ToolEntry, ToolExecutionContext } from "../types.js";
+import type {
+  ToolCoordinationCapabilities,
+  ToolEntry,
+  ToolExecutionContext,
+} from "../types.js";
 export type { SessionControlBinding } from "./contract.js";
 
 const OUTPUT_BYTES = 32_768;
@@ -76,6 +80,7 @@ type Definition = {
   input: Shape;
   output: Shape;
   readOnly?: boolean;
+  coordinationCapabilities: ToolCoordinationCapabilities;
 };
 const commonDefinitions = (kind: "cli" | "app"): Definition[] => [
   {
@@ -92,6 +97,11 @@ const commonDefinitions = (kind: "cli" | "app"): Definition[] => [
     input: kind === "cli" ? schemas.cliListSessionsInputSchema : schemas.appListSessionsInputSchema,
     output: kind === "cli" ? schemas.listSessionsResultSchema : schemas.appListSessionsResultSchema,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "ReadSession",
@@ -102,6 +112,11 @@ const commonDefinitions = (kind: "cli" | "app"): Definition[] => [
     input: kind === "cli" ? schemas.cliReadSessionInputSchema : schemas.appReadSessionInputSchema,
     output: schemas.readSessionResultSchema,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "CreateSession",
@@ -112,6 +127,11 @@ const commonDefinitions = (kind: "cli" | "app"): Definition[] => [
     input:
       kind === "cli" ? schemas.cliCreateSessionInputSchema : schemas.appCreateSessionInputSchema,
     output: schemas.createSessionResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "ForkSession",
@@ -121,6 +141,11 @@ const commonDefinitions = (kind: "cli" | "app"): Definition[] => [
       "Fork at an explicit stable message boundary. Does not copy running tools, permission approvals, pending inputs, or change workspace files. Does not send a prompt.",
     input: kind === "cli" ? schemas.cliForkSessionInputSchema : schemas.appForkSessionInputSchema,
     output: schemas.forkSessionResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "SendToSession",
@@ -131,6 +156,11 @@ const commonDefinitions = (kind: "cli" | "app"): Definition[] => [
     input:
       kind === "cli" ? schemas.cliSendToSessionInputSchema : schemas.appSendToSessionInputSchema,
     output: schemas.sendToSessionResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "WaitSessions",
@@ -141,6 +171,11 @@ const commonDefinitions = (kind: "cli" | "app"): Definition[] => [
     input: kind === "cli" ? schemas.cliWaitSessionsInputSchema : schemas.appWaitSessionsInputSchema,
     output: schemas.waitSessionsResultSchema,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "InterruptSession",
@@ -153,6 +188,11 @@ const commonDefinitions = (kind: "cli" | "app"): Definition[] => [
         ? schemas.cliInterruptSessionInputSchema
         : schemas.appInterruptSessionInputSchema,
     output: schemas.mutationResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "RenameSession",
@@ -162,6 +202,11 @@ const commonDefinitions = (kind: "cli" | "app"): Definition[] => [
     input:
       kind === "cli" ? schemas.cliRenameSessionInputSchema : schemas.appRenameSessionInputSchema,
     output: schemas.mutationResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
 ];
 
@@ -210,6 +255,7 @@ function createEntry(kind: "cli" | "app", definition: Definition): ToolEntry {
       modelInstructions: instructionsFor(definition.input),
       shouldDefer: true,
       readOnly,
+      coordinationCapabilities: definition.coordinationCapabilities,
       destructive: false,
       concurrentSafe: readOnly,
       sideEffectScope,
@@ -290,6 +336,11 @@ const appOnlyTools: ToolEntry[] = [
     input: schemas.appListProjectsInputSchema,
     output: schemas.listProjectsResultSchema,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "OpenSession",
@@ -299,6 +350,11 @@ const appOnlyTools: ToolEntry[] = [
       "Explicitly open the session in the UI bound to this caller. Unavailable UI is reported without fallback navigation.",
     input: schemas.appOpenSessionInputSchema,
     output: schemas.openSessionResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "SetSessionArchived",
@@ -308,6 +364,11 @@ const appOnlyTools: ToolEntry[] = [
       "Archive or restore a product session. Archiving does not interrupt its execution.",
     input: schemas.appSetSessionArchivedInputSchema,
     output: schemas.mutationResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
   {
     name: "SetSessionPinned",
@@ -316,6 +377,11 @@ const appOnlyTools: ToolEntry[] = [
     description: "Pin or unpin a product session without changing its execution.",
     input: schemas.appSetSessionPinnedInputSchema,
     output: schemas.mutationResultSchema,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
   },
 ].map((definition) => createEntry("app", definition));
 

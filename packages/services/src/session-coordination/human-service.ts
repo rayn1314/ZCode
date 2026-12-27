@@ -9,11 +9,9 @@ import {
   createGroupInputSchema,
   deleteGroupInputSchema,
   endGroupInputSchema,
-  getCapabilitiesInputSchema,
   getGroupFileChangesInputSchema,
   getOperationInputSchema,
   getOverviewInputSchema,
-  getRoundtableSnapshotInputSchema,
   listInboxInputSchema,
   listMembersInputSchema,
   listRequestsInputSchema,
@@ -23,7 +21,6 @@ import {
   updateGroupInputSchema,
   upsertMemberInputSchema,
   type AddMembersResult,
-  type CoordinationCapabilities,
   type CoordinationCreateGroupResult,
   type CoordinationGroupOverview,
   type CoordinationGroupPublic,
@@ -37,11 +34,11 @@ import { CoordinationDelegationEngine } from "#src/session-coordination/delegati
 import { inboxRowToCard } from "#src/session-coordination/delivery.js";
 import { CoordinationError } from "#src/session-coordination/errors.js";
 import { createHumanControl } from "#src/session-coordination/human-control.js";
+import { createHumanWorkOrders } from "#src/session-coordination/human-work-orders.js";
 import { createLeaderHelpers } from "#src/session-coordination/human-leader.js";
 import { createOperationLedger } from "#src/session-coordination/human-operations.js";
 import {
   buildGroupFileChanges,
-  buildRoundtableSnapshot,
   memberToPublicForGroup as projectMemberToPublic,
 } from "#src/session-coordination/human-projection.js";
 import {
@@ -143,11 +140,20 @@ export function createHumanCoordinationService(
       ...(deps.logger ? { logger: deps.logger } : {}),
       now,
     });
+  // C 阶段人类管理面与工单引擎（由 human-work-orders.ts 统一装配）。
+  const workOrders = createHumanWorkOrders({
+    deps,
+    repo: deps.repo,
+    now,
+    isRuntimeAvailable,
+    audit,
+  });
   const control = createHumanControl({
     repo: deps.repo,
     deps,
     now,
     engine: delegationEngine,
+    workOrders: workOrders.engine,
     beginOperation,
     completeOperation,
     failOperation,
@@ -203,17 +209,7 @@ export function createHumanCoordinationService(
   }
 
   return {
-    async getCapabilities(rawInput) {
-      parseInput(getCapabilitiesInputSchema, rawInput);
-      return {
-        protocolVersion: 1,
-        coordinationEnabled: deps.coordinationEnabled,
-        runtimeAvailable: isRuntimeAvailable(),
-        // B 阶段：新桌默认 delegated，Host 支持自主建员/委派/依赖/停止。
-        advisoryOnly: false,
-        delegationAvailable: true,
-      } satisfies CoordinationCapabilities;
-    },
+    getCapabilities: (rawInput) => workOrders.getCapabilities(rawInput),
 
     async createGroup(rawInput) {
       const input = parseInput(createGroupInputSchema, rawInput);
@@ -486,12 +482,7 @@ export function createHumanCoordinationService(
       return result;
     },
 
-    async getRoundtableSnapshot(rawInput) {
-      const input = parseInput(getRoundtableSnapshotInputSchema, rawInput);
-      const group = await deps.repo.getGroup(input.groupId);
-      if (!group) throw new CoordinationError("not_found", "组不存在");
-      return buildRoundtableSnapshot({ repo: deps.repo, deps, group });
-    },
+    getRoundtableSnapshot: (rawInput) => workOrders.getRoundtableSnapshot(rawInput),
 
     async getGroupFileChanges(rawInput) {
       const input = parseInput(getGroupFileChangesInputSchema, rawInput);
@@ -795,5 +786,11 @@ export function createHumanCoordinationService(
     takeoverMember: (rawInput) => control.takeoverMember(rawInput),
     releaseMember: (rawInput) => control.releaseMember(rawInput),
     stopGroupWork: (rawInput) => control.stopGroupWork(rawInput),
+
+    // C 阶段人类管理面（实现集中在 human-work-orders.ts，保持本文件行数受控）。
+    getCheckConfigStatus: (rawInput) => workOrders.getCheckConfigStatus(rawInput),
+    approveCheckConfig: (rawInput) => workOrders.approveCheckConfig(rawInput),
+    listWorkOrders: (rawInput) => workOrders.listWorkOrders(rawInput),
+    cancelWorkOrder: (rawInput) => workOrders.cancelWorkOrder(rawInput),
   };
 }

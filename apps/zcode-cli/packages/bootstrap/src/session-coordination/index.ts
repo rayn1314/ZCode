@@ -72,6 +72,13 @@ export function createAppCoordinationBridge(
     // B 阶段：Host 支持委派复核时才由 resolve 置真；缺省 false 表示旧 Host 不启用队列/准入复核。
     delegationGuard: false,
     paused: false,
+    // C 阶段：执行能力与门禁就绪度默认不可用，只由成功的 bridgeResolve 整体改写。
+    executionAvailable: false,
+    checkConfigReady: false,
+    workOrderAvailable: false,
+    // C 阶段 fail-closed：成员执行边界初始即只读，只有成功解析明确返回 isolated 才放开；
+    // 首次 resolve 失败、旧 Host 缺字段或非成员都保持在只读，协调委派轮不会因未定义而放行。
+    memberExecution: "read_only",
     updatedAt: 0,
   };
   const leaderMemory: LeaderMemory = { kind: "unknown", allowedRealRoots: [] };
@@ -88,6 +95,14 @@ export function createAppCoordinationBridge(
     }
   }
 
+  /**
+   * C 阶段 fail-closed：解析快照过期或本轮 resolve 失败时立即按非 isolated 处理，
+   * 下一次成功解析（applySuccess）再恢复；避免成员曾解析到 isolated 后沿用旧值放行写入。
+   */
+  function failClosedMemberExecution(): void {
+    stateCache.memberExecution = "read_only";
+  }
+
   function applySuccess(next: CoordBridgeResolveOutput): void {
     const isLeader = next.enabled && next.isLeader;
     const allowedRealRoots = isLeader
@@ -99,6 +114,13 @@ export function createAppCoordinationBridge(
           ),
         ]
       : [];
+    // C 阶段：执行能力只信「已启用且为组长」响应的 execution；换班/关组/旧 Host 缺字段一律复位。
+    const execution = isLeader ? next.execution : undefined;
+    const leaderWorkspacePath = execution?.leaderWorkspacePath;
+    // realpath 失败（副本暂不可用）时不写入 realpath，护栏与工具可见性按不可用处理。
+    const leaderWorkspaceRealPath = leaderWorkspacePath
+      ? safeRealpath(leaderWorkspacePath)
+      : undefined;
     cache = { value: next, expiresAt: Date.now() + RESOLVE_CACHE_TTL_MS };
     Object.assign(stateCache, {
       isLeader,
@@ -110,10 +132,19 @@ export function createAppCoordinationBridge(
       // B 阶段 Host 能力与组暂停态同样随每次成功解析整体改写；旧 Host 缺字段按 false 处理。
       delegationGuard: next.delegationGuard === true,
       paused: next.paused === true,
+      // C 阶段新增字段整体改写，避免残留上一身份/上一次解析的执行能力。
+      executionAvailable: execution?.available === true,
+      isolationKind: execution?.isolationKind,
+      leaderWorkspacePath,
+      leaderWorkspaceRealPath,
+      checkConfigReady: execution?.checkConfigReady === true,
+      workOrderAvailable: execution?.workOrderAvailable === true,
+      memberExecution: next.memberExecution === "isolated" ? "isolated" : "read_only",
       updatedAt: Date.now(),
     });
     leaderMemory.kind = isLeader ? "leader" : "nonLeader";
     leaderMemory.allowedRealRoots = isLeader ? allowedRealRoots : [];
+    leaderMemory.leaderWorkspaceRealPath = isLeader ? leaderWorkspaceRealPath : undefined;
   }
 
   async function requestBridgeResolveOnce(): Promise<CoordBridgeResolveOutput> {
@@ -135,6 +166,10 @@ export function createAppCoordinationBridge(
   async function resolve(forceRefresh = false): Promise<CoordBridgeResolveOutput> {
     if (!forceRefresh) {
       if (cache && Date.now() < cache.expiresAt) return cache.value;
+      if (cache) {
+        // 快照已过期：旧 memberExecution 不再可信，先回落到只读，等本次解析成功再写回。
+        failClosedMemberExecution();
+      }
       if (inFlight) return inFlight;
     }
     const seq = ++seqCounter;
@@ -146,6 +181,15 @@ export function createAppCoordinationBridge(
           applySuccess(next);
         }
         return next;
+      })
+      .catch((error: unknown) => {
+        // 本轮 resolve 失败：仅在没有更新的成功解析时 fail-closed 并丢弃旧快照，
+        // 下一次必须重新解析成功才能恢复 isolated（迟到的旧请求失败不会覆盖新快照）。
+        if (seq > lastAppliedSeq) {
+          failClosedMemberExecution();
+          cache = null;
+        }
+        throw error;
       });
     if (forceRefresh) return work;
     const tracked: Promise<CoordBridgeResolveOutput> = work.then(
@@ -257,6 +301,8 @@ export function createAppCoordinationBridge(
     createMember: (trusted, input) => callTool("createMember", trusted, input),
     delegate: (trusted, input) => callTool("delegate", trusted, input),
     stopMember: (trusted, input) => callTool("stopMember", trusted, input),
+    requestWorkOrder: (trusted, input) => callTool("requestWorkOrder", trusted, input),
+    getWorkOrder: (trusted, input) => callTool("getWorkOrder", trusted, input),
   };
 
   const bridge: CoordinationBridgeClient = {

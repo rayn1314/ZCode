@@ -270,13 +270,16 @@ async function executeBashHandler(
 
   const result = runResult.result;
   logBashProcessExited(context, result);
-  const cwdDecision = decideBashCwdPolicy({
-    status: result.status,
-    exitCode: result.exitCode,
-    resolvedCwd: result.resolvedCwd,
-    workspaceRoot: context.workspaceRoot,
-    runtimeScope: context.runtimeScope,
-  });
+  // C 阶段：组长命令固定在受管副本内执行，不回写会话 cwd，也不产生 reset 提示。
+  const cwdDecision = context.coordinationExecutionRoot
+    ? {}
+    : decideBashCwdPolicy({
+        status: result.status,
+        exitCode: result.exitCode,
+        resolvedCwd: result.resolvedCwd,
+        workspaceRoot: context.workspaceRoot,
+        runtimeScope: context.runtimeScope,
+      });
   if (cwdDecision.nextWorkingDirectory) {
     // 主线程 Bash 成功后会保留项目内 cwd；
     // 离开项目边界时 reset 回原始工作区，并把 reset 文案放进 Bash stderr。
@@ -552,17 +555,21 @@ function createExecutionRequest(
       shellProfile: "posix-bash",
       ...(shellSelection ? { shellOverride: shellSelection } : {}),
     },
-    cwd: resolveToolWorkingDirectory(undefined, {
-      operation: "execute",
-      workingDirectory: context.workingDirectory,
-      workspaceRoot: context.workspaceRoot,
-    }),
+    // C 阶段：组长在受管副本内执行时 cwd 由 Host 下发值覆盖，不由模型或会话漂移决定。
+    cwd:
+      context.coordinationExecutionRoot ??
+      resolveToolWorkingDirectory(undefined, {
+        operation: "execute",
+        workingDirectory: context.workingDirectory,
+        workspaceRoot: context.workspaceRoot,
+      }),
     ...(bashPrelude ? { bashPrelude } : {}),
     // 会话上下文变量与 hooks 的插件环境一致（configured-runner-input.ts createPluginEnvOverlay）。
     // 自定义命令的 `!` 块改为转交模型经 Bash 执行后，原来由命令解析阶段执行器提供的这组变量
     // 只能在这里提供；插件脚本在自身进程里读取会话 ID 区分会话，缺了它会跨会话生效。
     env: { set: createBashSessionEnv(context) },
-    captureCwdAfterSuccess: input.run_in_background ? undefined : true,
+    captureCwdAfterSuccess:
+      input.run_in_background || Boolean(context.coordinationExecutionRoot) ? undefined : true,
     timeoutMs: resolveBashTimeoutMs(input.timeout, timeoutPolicy),
     outputLimit: {
       maxInlineBytes: MAX_INLINE_OUTPUT_BYTES,
@@ -654,6 +661,11 @@ export const bashToolEntry: ToolEntry = {
     name: "Bash",
     description: BASH_PROVIDER_DESCRIPTION,
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: true,
+    },
     destructive: false,
     concurrentSafe: false,
     timeoutMs: DEFAULT_BASH_TIMEOUT_POLICY.defaultTimeoutMs,

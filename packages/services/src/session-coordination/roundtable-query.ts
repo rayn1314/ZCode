@@ -1,5 +1,9 @@
 import { z } from "zod";
-import type { CoordinationInboxCard } from "@zcode/shared";
+import {
+  coordinationExecutionStatusSchema,
+  coordinationWorkOrderPublicSchema,
+  type CoordinationInboxCard,
+} from "@zcode/shared";
 import {
   coordinationDelegationPublicSchema,
   coordinationGroupPublicSchema,
@@ -23,6 +27,14 @@ export const coordinationCapabilitiesSchema = z.strictObject({
   advisoryOnly: z.boolean(),
   /** B 阶段 Host 能力：支持自主建员、委派、依赖推进与停止。旧 Host 缺省按 false。 */
   delegationAvailable: z.boolean().optional(),
+  /** C 阶段能力：隔离执行是否可用（随探针与总开关变化）。 */
+  executionAvailable: z.boolean().optional(),
+  /** C 阶段能力：工单队列是否可用（与 executionAvailable 同源）。 */
+  workOrdersAvailable: z.boolean().optional(),
+  /** C 阶段能力：检查配置读取与复核不依赖隔离，恒可用。 */
+  checkConfigAvailable: z.boolean().optional(),
+  /** C 阶段能力：受管副本能力随执行能力开放。 */
+  leaderWorkspaceAvailable: z.boolean().optional(),
 });
 export type CoordinationCapabilities = z.infer<typeof coordinationCapabilitiesSchema>;
 
@@ -75,6 +87,10 @@ export const coordinationRoundtableSnapshotSchema = z.strictObject({
   /** B 阶段：本桌全部委派（按 created_at 升序）。 */
   delegations: z.array(coordinationDelegationPublicSchema),
   advisoryOnly: z.boolean(),
+  /** C 阶段：执行能力、降级原因与门禁配置状态。 */
+  execution: coordinationExecutionStatusSchema,
+  /** C 阶段：最近 10 条工单与步骤证据。 */
+  workOrders: z.array(coordinationWorkOrderPublicSchema),
 });
 export type CoordinationRoundtableSnapshot = z.infer<typeof coordinationRoundtableSnapshotSchema>;
 

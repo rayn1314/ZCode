@@ -237,10 +237,12 @@
   "packages/services/test/coordinationReverseRpc.test.ts",
   "packages/services/test/coordinationRecipes.test.ts",
   "packages/services/src/session-coordination/contract.test.ts",
+  "packages/services/src/session-coordination/execution-contracts.test.ts",
   "packages/services/test/coordinationWatcher.test.ts",
   "packages/services/test/coordinationIntegration.test.ts",
   "packages/services/test/coordinationFailureMatrix.test.ts",
   "packages/services/test/coordination-roundtable-b.test.ts",
+  "packages/services/test/coordination-roundtable-c.test.ts",
   "packages/shared/test/sessionSettledNotification.test.ts",
   "packages/ui/test/taskNotificationSettled.test.ts",
   "packages/services/test/reasoningTranslationService.test.ts",
@@ -248,5 +250,7 @@
   "packages/ui/test/reasoningTranslationPlan.test.ts",
   "packages/ui/test/reasoningTranslationHook.test.tsx",
   "packages/ui/test/sendImageToolCallBlock.test.tsx",
-  "packages/shared/test/sentImageProtocol.test.ts"
+  "packages/shared/test/sentImageProtocol.test.ts",
+  "packages/ui/src/roundtable/roundtable-c.test.ts",
+  "packages/ui/src/roundtable/roundtable.test.ts"
 ]

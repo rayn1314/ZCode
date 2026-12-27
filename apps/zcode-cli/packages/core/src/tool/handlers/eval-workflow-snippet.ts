@@ -272,6 +272,11 @@ export const evalWorkflowSnippetToolEntry: ToolEntry = {
     // world.run 落地后 snippet 可表达效应：readOnly 翻面，确认门在 prepareApproval
     // （携带 world.run 站点才 ask）。
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: true,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: EVAL_WORKFLOW_SNIPPET_TOOL_TIMEOUT_MS,

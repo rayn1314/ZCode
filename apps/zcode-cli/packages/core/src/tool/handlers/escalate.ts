@@ -99,6 +99,11 @@ export const escalateToolEntry: ToolEntry = {
     name: ESCALATE_TOOL_NAME,
     description: ESCALATE_DESCRIPTION,
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     // 与 submit_result 刻意不同：升级**不是**终态工具。它不结束 turn，也不排斥兄弟工具——
     // 停驻的是这一次调用，不是整个 actor。

@@ -252,6 +252,11 @@ export const saveWorkflowToolEntry: ToolEntry = {
     name: SAVE_WORKFLOW_TOOL_NAME,
     description: SAVE_WORKFLOW_TOOL_DESCRIPTION,
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: true,
+    },
     // 覆盖一个已有定义会丢掉磁盘上那一份，但确认窗会先把这件事说清楚；与 Write 同档。
     destructive: false,
     concurrentSafe: false,

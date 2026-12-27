@@ -2,8 +2,10 @@ import path from "node:path";
 import type { ModelSelection } from "@zcode/shared";
 import type { SessionSummary } from "@zcode/shared/zcode-protocol-v4";
 import type { createHostCommandEnvelope } from "#src/zcode-agent/zcodeV4HostCommand.js";
-import { CoordinationError } from "#src/session-coordination/errors.js";
+import { parseInput, stableStringify } from "#src/session-coordination/execution-contracts.js";
 import type { CoordinationDelegationEngine } from "#src/session-coordination/delegation-engine.js";
+import { CoordinationError } from "#src/session-coordination/errors.js";
+import type { CoordinationWorkOrderEngine } from "#src/session-coordination/work-order-engine.js";
 import type { CoordinationRuntimeSnapshotLike } from "#src/session-coordination/delegation-contracts.js";
 import type { CoordinationDeliveryEngine } from "#src/session-coordination/delivery.js";
 import type {
@@ -50,27 +52,7 @@ export function leaderCharterPrompt(mode: "advisory" | "delegated"): string {
 
 export const CHARTER_TIMEOUT_NOTE = "组长章程投递失败（不影响建组）";
 
-export function parseInput<T>(
-  schema: {
-    safeParse(value: unknown):
-      | { success: true; data: T }
-      | {
-          success: false;
-          error: { issues: Array<{ message: string; path: Array<string | number | symbol> }> };
-        };
-  },
-  input: unknown,
-): T {
-  const parsed = schema.safeParse(input ?? {});
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    throw new CoordinationError(
-      "invalid_input",
-      `参数不合法${issue ? `：${issue.path.join(".") || "input"} ${issue.message}` : ""}`,
-    );
-  }
-  return parsed.data;
-}
+export { parseInput, stableStringify };
 
 export function groupToPublic(row: CoordinationGroupRow): CoordinationGroupPublic {
   return {
@@ -211,6 +193,8 @@ export interface HumanCoordinationServiceDeps {
   /** B 阶段：派发引擎（复用 delivery 的配额预扣）；缺省由 human-service 用以下端口自建。 */
   delivery?: CoordinationDeliveryEngine;
   delegationEngine?: CoordinationDelegationEngine;
+  /** C 阶段：工单引擎；缺省由 human-service 构造不可执行的降级引擎。 */
+  workOrderEngine?: CoordinationWorkOrderEngine;
   readSessionSnapshot?: (
     group: CoordinationGroupRow,
     sessionId: string,
@@ -221,21 +205,6 @@ export interface HumanCoordinationServiceDeps {
     warn?(message: string, data?: unknown): void;
   };
   now?: () => number;
-}
-
-/** 稳定 JSON：对象键排序，保证同参数不同字段顺序得到同一 request_hash。 */
-export function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value === undefined ? null : value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => stableStringify(item)).join(",")}]`;
-  }
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record)
-    .filter((key) => record[key] !== undefined)
-    .sort();
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`).join(",")}}`;
 }
 
 export function operationHash(kind: string, payload: unknown): string {

@@ -44,7 +44,11 @@ export async function resolveScope(root, options = {}, env = process.env) {
   if (options.files && (options.scope === "push" || explicit))
     throw new Error("--files 不能与 push 或 --base 混用");
   if (options.files)
-    return { files: [...new Set(options.files.map((file) => resolve(root, file)))], bases: [true] };
+    return {
+      // Vitest 的 moduleId/依赖图在 Windows 上也是正斜杠；resolve 会产出反斜杠导致 related 精确比较永远失配。
+      files: [...new Set(options.files.map((file) => resolve(root, file).replaceAll("\\", "/")))],
+      bases: [true],
+    };
   if (options.scope !== "push") return { bases: [explicit ? await commit(root, explicit) : true] };
 
   await checkPushWorktree(root, env);

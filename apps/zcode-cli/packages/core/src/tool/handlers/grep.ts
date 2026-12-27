@@ -143,6 +143,11 @@ export const grepToolEntry: ToolEntry = {
     name: "Grep",
     description: GREP_TOOL_DESCRIPTION,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: DEFAULT_GREP_TIMEOUT_MS,

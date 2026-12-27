@@ -1,15 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
-import {
-  createSessionId,
-  createTraceId,
-  createTurnId,
-} from "@zcode/contracts";
-import type {
-  CoordinationClientPort,
-  CoordinationTrustedContext,
-} from "@zcode/shared";
+import { createSessionId, createTraceId, createTurnId } from "@zcode/contracts";
+import type { CoordinationClientPort, CoordinationTrustedContext } from "@zcode/shared";
 import {
   COORD_ADVISORY_FORBIDDEN_TOOL_NAMES,
   COORD_TOOL_NAMES,
@@ -31,9 +24,16 @@ const ACTION_BY_TOOL: Record<string, string> = {
   CoordCreateMember: "createMember",
   CoordDelegate: "delegate",
   CoordStopMember: "stopMember",
+  CoordRequestWorkOrder: "requestWorkOrder",
+  CoordGetWorkOrder: "getWorkOrder",
 };
 
-const READ_TOOLS = new Set(["CoordGetOverview", "CoordReadInbox", "CoordReadMember"]);
+const READ_TOOLS = new Set([
+  "CoordGetOverview",
+  "CoordReadInbox",
+  "CoordReadMember",
+  "CoordGetWorkOrder",
+]);
 
 const MINIMAL_VALID_INPUT: Record<string, Record<string, unknown>> = {
   CoordGetOverview: {},
@@ -59,6 +59,13 @@ const MINIMAL_VALID_INPUT: Record<string, Record<string, unknown>> = {
     task: "复核调研结论并列出遗漏",
   },
   CoordStopMember: { rationale: "任务已取消", sessionId: "sess_member" },
+  CoordRequestWorkOrder: {
+    rationale: "需要验证类型检查",
+    kind: "command",
+    title: "跑类型检查",
+    argv: ["pnpm", "typecheck"],
+  },
+  CoordGetWorkOrder: {},
 };
 
 const OPTIONAL_FIELDS: Record<string, readonly string[]> = {
@@ -70,6 +77,8 @@ const OPTIONAL_FIELDS: Record<string, readonly string[]> = {
   CoordCreateMember: ["title", "batchLabel", "modelSelection", "mode", "operationId"],
   CoordDelegate: ["kind", "dependsOn", "requirement", "batchLabel"],
   CoordStopMember: ["delegationId"],
+  CoordRequestWorkOrder: ["argv", "cwd", "checkId", "timeoutMs", "idempotencyKey"],
+  CoordGetWorkOrder: ["workOrderId"],
 };
 
 function jsonSchemaOf(entry: ToolEntry): Record<string, unknown> {
@@ -109,33 +118,36 @@ function makeCoordination(): CoordinationClientPort {
     context: () => trusted,
     bridge: {
       leaderMemory: { kind: "leader", allowedRealRoots: [] },
-      async resolve() { return { enabled: true, isLeader: true }; },
-      async drainInbox() { return { groupId: null, cards: [], remainingUnread: 0 }; },
-      async restoreInbox() { return { restored: 0 }; },
-      async checkDelegation() { return { allowed: true }; },
+      async resolve() {
+        return { enabled: true, isLeader: true };
+      },
+      async drainInbox() {
+        return { groupId: null, cards: [], remainingUnread: 0 };
+      },
+      async restoreInbox() {
+        return { restored: 0 };
+      },
+      async checkDelegation() {
+        return { allowed: true };
+      },
     },
     stateCache: { isLeader: true, allowedRoots: [], allowedRealRoots: [], updatedAt: 1 },
   };
 }
 
-test("B7 11 个 Coord* entry 契约：io:input 投影、严格 schema、权限与只读/写 flags", () => {
-  assert.equal(coordinationTools.length, 11);
-  assert.deepEqual(
-    [...COORD_TOOL_NAMES].sort(),
-    Object.keys(ACTION_BY_TOOL).sort(),
-  );
-  // advisory 禁用集合：派发/改成员类写工具 + B 阶段建员/委派/停止，且必须属于 11 个 Coord* 工具。
-  assert.deepEqual(
-    [...COORD_ADVISORY_FORBIDDEN_TOOL_NAMES].sort(),
-    [
-      "CoordCreateMember",
-      "CoordDelegate",
-      "CoordRetryMember",
-      "CoordSendMember",
-      "CoordStopMember",
-      "CoordUpdateMember",
-    ],
-  );
+test("C 阶段 13 个 Coord* entry 契约：io:input 投影、严格 schema、权限与只读/写 flags", () => {
+  assert.equal(coordinationTools.length, 13);
+  assert.deepEqual([...COORD_TOOL_NAMES].sort(), Object.keys(ACTION_BY_TOOL).sort());
+  // advisory 禁用集合：派发/改成员类写工具 + B 阶段建员/委派/停止 + C 阶段受控工单请求。
+  assert.deepEqual([...COORD_ADVISORY_FORBIDDEN_TOOL_NAMES].sort(), [
+    "CoordCreateMember",
+    "CoordDelegate",
+    "CoordRequestWorkOrder",
+    "CoordRetryMember",
+    "CoordSendMember",
+    "CoordStopMember",
+    "CoordUpdateMember",
+  ]);
   for (const name of COORD_ADVISORY_FORBIDDEN_TOOL_NAMES) {
     assert.equal(COORD_TOOL_NAMES.has(name), true, `${name} 必须属于 Coord* 工具集合`);
   }
@@ -212,6 +224,50 @@ test("B7 11 个 Coord* entry 契约：io:input 投影、严格 schema、权限�
       `CoordUpdateMember 传 ${forbiddenField} 必须被拒`,
     );
   }
+
+  // C 阶段：受控工单两个工具的 schema 与共享协议同源，command/check 的互斥约束必须生效。
+  const requestWorkOrder = coordinationTools.find(
+    (entry) => entry.metadata.name === "CoordRequestWorkOrder",
+  );
+  assert.ok(requestWorkOrder);
+  const workOrderSchema = runtimeInputSchemaOf(requestWorkOrder);
+  assert.equal(
+    workOrderSchema.safeParse({
+      rationale: "跑正式检查",
+      kind: "check",
+      title: "跑检查",
+      checkId: "typecheck",
+    }).success,
+    true,
+  );
+  assert.equal(
+    workOrderSchema.safeParse({
+      rationale: "缺少 argv",
+      kind: "command",
+      title: "跑类型检查",
+    }).success,
+    false,
+  );
+  assert.equal(
+    workOrderSchema.safeParse({
+      rationale: "check 不接受 argv",
+      kind: "check",
+      title: "跑检查",
+      checkId: "typecheck",
+      argv: ["pnpm", "typecheck"],
+    }).success,
+    false,
+  );
+  assert.equal(
+    workOrderSchema.safeParse({
+      rationale: "cwd 越级",
+      kind: "command",
+      title: "跑类型检查",
+      argv: ["pnpm", "typecheck"],
+      cwd: "../outside",
+    }).success,
+    false,
+  );
 });
 
 test("B8 requireCoordination：子代理或无协调桥上下文抛稳定 forbidden，根会话正常返回", () => {

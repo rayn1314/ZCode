@@ -14,6 +14,7 @@ import {
   type HookInput,
   type HookJSONOutput,
 } from "@zcode/contracts";
+import type { McpPort } from "@zcode/contracts";
 import type {
   CoordBridgeResolveOutput,
   CoordinationClientPort,
@@ -28,15 +29,20 @@ import { processHookOutput } from "../src/hooks/output.js";
 import { InMemoryHookRunner } from "../src/hooks/runner.js";
 import { PermissionService, defaultPermissionConfig } from "../src/permission/service.js";
 import { COORD_TOOL_NAMES } from "../src/tool/coordination/index.js";
+import { hasSensitiveCoordinationPathPart } from "../src/tool/coordination/execution-boundary.js";
 import { evaluateLeaderToolPolicy } from "../src/tool/coordination/leader-policy.js";
+import { agentToolEntry, taskToolEntry } from "../src/tool/handlers/agent.js";
+import { sendMessageToolEntry } from "../src/tool/handlers/send-message.js";
+import { taskOutputToolEntry } from "../src/tool/handlers/task-output.js";
+import { builtInTools } from "../src/tool/handlers/index.js";
+import { createMcpToolEntry } from "../src/mcp/index.js";
 import { createToolExecutor } from "../src/tool/executor.js";
 import { createToolRegistry } from "../src/tool/registry.js";
-import type { ToolEntry } from "../src/tool/types.js";
+import type { ToolEntry, ToolExecutionContext } from "../src/tool/types.js";
+import { getTurnTools } from "../src/runtime/methods/turn-tool-visibility.js";
+import type { RegularTurnLoopState } from "../src/runtime/methods/turn-loop-state.js";
 
-function makeInput(
-  hookEventName: HookEventName,
-  extra: Record<string, unknown> = {},
-): HookInput {
+function makeInput(hookEventName: HookEventName, extra: Record<string, unknown> = {}): HookInput {
   return {
     hookEventName,
     cwd: "/tmp",
@@ -119,7 +125,7 @@ function createBridgeStub(input: {
     kind: input.kind,
     allowedRealRoots: input.allowedRealRoots,
     resolve: input.resolve
-      ? (async () => (await input.resolve!()) as CoordBridgeResolveOutput)
+      ? async () => (await input.resolve!()) as CoordBridgeResolveOutput
       : undefined,
   }).port;
 }
@@ -138,22 +144,38 @@ test("组长护栏策略：Coord* 放行，Bash/非白名单/越界路径/敏感
     symlinkSync(outside, link);
 
     const roots = [workspace];
-    assert.equal(evaluateLeaderToolPolicy("CoordSendMember", {}, roots, workspace).decision, "allow");
-    assert.equal(evaluateLeaderToolPolicy("Bash", { command: "git status" }, roots, workspace).decision, "deny");
-    assert.equal(evaluateLeaderToolPolicy("Edit", { file_path: join(workspace, "ok.txt") }, roots, workspace).decision, "deny");
     assert.equal(
-      evaluateLeaderToolPolicy("Read", { file_path: join(workspace, "ok.txt") }, roots, workspace).decision,
+      evaluateLeaderToolPolicy("CoordSendMember", {}, roots, workspace).decision,
       "allow",
     );
     assert.equal(
-      evaluateLeaderToolPolicy("Read", { file_path: join(outside, "ok.txt") }, roots, workspace).decision,
+      evaluateLeaderToolPolicy("Bash", { command: "git status" }, roots, workspace).decision,
       "deny",
     );
     assert.equal(
-      evaluateLeaderToolPolicy("Read", { file_path: join(link, "ok.txt") }, roots, workspace).decision,
+      evaluateLeaderToolPolicy("Edit", { file_path: join(workspace, "ok.txt") }, roots, workspace)
+        .decision,
       "deny",
     );
-    assert.equal(evaluateLeaderToolPolicy("Read", { file_path: secret }, roots, workspace).decision, "deny");
+    assert.equal(
+      evaluateLeaderToolPolicy("Read", { file_path: join(workspace, "ok.txt") }, roots, workspace)
+        .decision,
+      "allow",
+    );
+    assert.equal(
+      evaluateLeaderToolPolicy("Read", { file_path: join(outside, "ok.txt") }, roots, workspace)
+        .decision,
+      "deny",
+    );
+    assert.equal(
+      evaluateLeaderToolPolicy("Read", { file_path: join(link, "ok.txt") }, roots, workspace)
+        .decision,
+      "deny",
+    );
+    assert.equal(
+      evaluateLeaderToolPolicy("Read", { file_path: secret }, roots, workspace).decision,
+      "deny",
+    );
     assert.equal(evaluateLeaderToolPolicy("Grep", {}, roots, workspace).decision, "allow");
     assert.equal(
       evaluateLeaderToolPolicy("Glob", { path: 123 }, roots, workspace).decision,
@@ -209,7 +231,15 @@ test("PreToolUse 护栏三态：nonLeader 放行，leader 拒 Bash，unknown fai
 
 test("formatCoordinationInbox 输出结构化知会并提示剩余未读", () => {
   const text = formatCoordinationInbox(
-    [{ title: "组员完成", severity: "info", body: "done", occurrenceCount: 1, sessionId: "sess-m" }],
+    [
+      {
+        title: "组员完成",
+        severity: "info",
+        body: "done",
+        occurrenceCount: 1,
+        sessionId: "sess-m",
+      },
+    ],
     3,
   );
   assert.match(text, /<coordination-inbox>/);
@@ -224,7 +254,9 @@ test("A1 InMemoryHookRunner.run 真管线：leader 态拒所有非白名单工�
   try {
     const okFile = join(root, "ok.txt");
     writeFileSync(okFile, "hello");
-    const runner = guardRunner(createMutableBridge({ kind: "leader", allowedRealRoots: [root] }).port);
+    const runner = guardRunner(
+      createMutableBridge({ kind: "leader", allowedRealRoots: [root] }).port,
+    );
 
     const deniedTools = [
       "Bash",
@@ -249,7 +281,7 @@ test("A1 InMemoryHookRunner.run 真管线：leader 态拒所有非白名单工�
       assert.equal(result.preventContinuation, true);
     }
 
-    assert.equal(COORD_TOOL_NAMES.size, 11);
+    assert.equal(COORD_TOOL_NAMES.size, 13);
     for (const toolName of COORD_TOOL_NAMES) {
       assert.equal(
         (await runner.run(preToolInput(toolName, {}, root))).permissionBehavior,
@@ -303,7 +335,10 @@ test("A2 反向变异：顶层 permissionDecision 不被 processHookOutput 识�
       permissionDecision: "deny",
       hookSpecificOutput: undefined,
     } as unknown as HookJSONOutput;
-    assert.equal(processHookOutput(HookEventName.PreToolUse, mutated).permissionBehavior, undefined);
+    assert.equal(
+      processHookOutput(HookEventName.PreToolUse, mutated).permissionBehavior,
+      undefined,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -361,7 +396,11 @@ test("A3 call-runner 集成：yolo（绕过权限询问）模式下 leader 护�
     const events: { type?: string }[] = [];
     const registry = createToolRegistry();
     registry.register(stubEntry);
-    const toolCall = { id: createToolCallId("call_coord_bash"), input: { command: "git status" }, name: "Bash" };
+    const toolCall = {
+      id: createToolCallId("call_coord_bash"),
+      input: { command: "git status" },
+      name: "Bash",
+    };
 
     const makeExecutor = (port: CoordinationClientPort) =>
       createToolExecutor({
@@ -371,7 +410,11 @@ test("A3 call-runner 集成：yolo（绕过权限询问）模式下 leader 护�
         hookRunner: guardRunner(port),
         // 本仓 CollaborationMode 中「绕过权限」等价模式是 yolo，permissionBroker 也放行。
         mode: "yolo",
-        permissionBroker: { async requestPermission() { return { decision: "allow" as const }; } },
+        permissionBroker: {
+          async requestPermission() {
+            return { decision: "allow" as const };
+          },
+        },
         permissionService: new PermissionService(defaultPermissionConfig),
         registry,
         sessionId,
@@ -386,11 +429,15 @@ test("A3 call-runner 集成：yolo（绕过权限询问）模式下 leader 护�
     assert.equal(denied.success, false);
     assert.equal(denied.error?.type, CoreErrorType.PermissionDenied);
     assert.equal(handlerCalls, 0);
-    assert.equal(events.some((event) => event.type === SessionEventType.PermissionRequested), false);
+    assert.equal(
+      events.some((event) => event.type === SessionEventType.PermissionRequested),
+      false,
+    );
 
-    const allowed = await makeExecutor(
-      createMutableBridge({ kind: "nonLeader" }).port,
-    ).execute({ ...toolCall, id: createToolCallId("call_coord_bash_nonleader") }, { traceContext });
+    const allowed = await makeExecutor(createMutableBridge({ kind: "nonLeader" }).port).execute(
+      { ...toolCall, id: createToolCallId("call_coord_bash_nonleader") },
+      { traceContext },
+    );
     assert.equal(allowed.success, true);
     assert.equal(handlerCalls, 1);
   } finally {
@@ -517,6 +564,7 @@ test("A7 advisory 模式：派发/建员/委派/停止写工具被护栏拒绝�
       "CoordCreateMember",
       "CoordDelegate",
       "CoordStopMember",
+      "CoordRequestWorkOrder",
     ];
     const allowedCoordTools = [
       "CoordGetOverview",
@@ -524,6 +572,7 @@ test("A7 advisory 模式：派发/建员/委派/停止写工具被护栏拒绝�
       "CoordReadMember",
       "CoordAckRequest",
       "CoordEscalateHuman",
+      "CoordGetWorkOrder",
     ];
 
     // 纯函数：advisoryOnly 只拦三个派发/改成员写工具，其余 Coord* 与根内只读不受影响。
@@ -653,8 +702,11 @@ test("A6 路径反例：按 input.cwd 而非 process.cwd、软链敏感别名、
     // 软链别名在允许根内，但 realpath 指向 .env / provider_config.json / 外部目录 → deny。
     for (const alias of ["env-alias", "provider-alias", "outside-alias/ok.txt"]) {
       assert.equal(
-        (await workspaceRunner.run(preToolInput("Read", { file_path: join(workspace, alias) }, workspace)))
-          .permissionBehavior,
+        (
+          await workspaceRunner.run(
+            preToolInput("Read", { file_path: join(workspace, alias) }, workspace),
+          )
+        ).permissionBehavior,
         "deny",
         alias,
       );
@@ -676,7 +728,10 @@ test("A6 路径反例：按 input.cwd 而非 process.cwd、软链敏感别名、
         await workspaceRunner.run(
           preToolInput(
             "Grep",
-            { pattern: "/root/.ssh/id_rsa provider_config.json ../../outside/.env", path: "ok.txt" },
+            {
+              pattern: "/root/.ssh/id_rsa provider_config.json ../../outside/.env",
+              path: "ok.txt",
+            },
             workspace,
           ),
         )
@@ -698,7 +753,7 @@ test("A6 路径反例：按 input.cwd 而非 process.cwd、软链敏感别名、
       createMutableBridge({ kind: "leader", allowedRealRoots: [hostCwd] }).port,
     );
     assert.equal(
-      (await hostRootRunner.run(preToolInput("Read", { file_path: ".", }, outside)))
+      (await hostRootRunner.run(preToolInput("Read", { file_path: "." }, outside)))
         .permissionBehavior,
       "deny",
     );
@@ -709,5 +764,892 @@ test("A6 路径反例：按 input.cwd 而非 process.cwd、软链敏感别名、
     );
   } finally {
     rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// ── C. 圆桌下场执行边界、成员只读边界与权限模式叠加 ──
+
+function makeProbeEntry(input: {
+  name: string;
+  readOnly: boolean;
+  permissionName: string;
+  needsApproval?: boolean;
+  onCall?: (context: ToolExecutionContext) => void;
+}): ToolEntry {
+  const needsApproval = input.needsApproval === true;
+  const riskLevel = input.readOnly ? ("low" as const) : ("medium" as const);
+  const sideEffectScope = input.readOnly ? ("none" as const) : ("workspace" as const);
+  return {
+    capability: `Probe ${input.name}`,
+    metadata: {
+      name: input.name,
+      description: `Probe ${input.name}`,
+      searchHint: "probe",
+      shouldDefer: false,
+      readOnly: input.readOnly,
+      // 与内置工具一致显式声明能力：探针按 readOnly 映射成「允许只读委派」或「写工具」。
+      coordinationCapabilities: input.readOnly
+        ? { readOnlyDelegation: true, spawnsExecutionSession: false, modifiesWorkspace: false }
+        : { readOnlyDelegation: false, spawnsExecutionSession: false, modifiesWorkspace: true },
+      destructive: false,
+      concurrentSafe: input.readOnly,
+      sideEffectScope,
+      riskLevel,
+      needsApproval,
+      maxOutputBytes: 1024,
+      timeoutMs: 1_000,
+    },
+    inputSchema: { type: "object" },
+    outputSchema: { type: "object" },
+    permission: {
+      permission: input.permissionName,
+      reason: "probe",
+      riskLevel,
+      sideEffectScope,
+      needsApproval,
+      patternSources: ["toolName"],
+      denyPriority: "beforeAsk",
+    },
+    resultBudget: { maxInlineBytes: 1024, maxModelBytes: 1024, strategy: "truncate" },
+    timeout: { defaultMs: 1_000, maxMs: 1_000, allowCallOverride: false },
+    cancellation: { supported: false, cleanup: "none", userVisibleMessage: "n/a" },
+    trace: {
+      required: true,
+      propagateToAdapters: false,
+      recordInput: "summary",
+      recordOutput: "summary",
+    },
+    handler: async (_input, context) => {
+      input.onCall?.(context);
+      return { ran: true };
+    },
+  };
+}
+
+test("C1 组长执行边界：执行可用时允许受管副本内 Bash/写工具，越界/敏感/软链仍拒，不可用或 advisory 回退拒绝", () => {
+  const base = mkdtempSync(join(tmpdir(), "zcode-coord-exec-"));
+  try {
+    const workspace = join(base, "workspace");
+    const copyRaw = join(base, "managed-copy");
+    const outside = join(base, "outside");
+    mkdirSync(workspace);
+    mkdirSync(copyRaw);
+    mkdirSync(outside);
+    const copyRoot = realpathSync(copyRaw);
+    const realWorkspace = realpathSync(workspace);
+    writeFileSync(join(realWorkspace, "ok.txt"), "hello");
+    writeFileSync(join(copyRoot, "in-copy.txt"), "hello");
+    writeFileSync(join(copyRoot, ".env"), "TOKEN=1");
+    writeFileSync(join(outside, "secret.txt"), "secret");
+    // Windows 无开发者模式时文件软链会 EPERM；目录 junction 不需要提权，仍覆盖“软链逃逸”判定。
+    symlinkSync(
+      outside,
+      join(copyRoot, "escape-link"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    // 大小写变体的真实目标：input/resolved 都不含敏感段，只有 realTarget 落到 .Git/config 上。
+    mkdirSync(join(copyRoot, ".Git"));
+    writeFileSync(join(copyRoot, ".Git", "config"), "x");
+    symlinkSync(
+      join(copyRoot, ".Git"),
+      join(copyRoot, "case-sensitive-link"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
+    const roots = [realWorkspace];
+    const execution = { available: true, leaderWorkspaceRealPath: copyRoot };
+
+    assert.equal(
+      evaluateLeaderToolPolicy(
+        "Bash",
+        { command: "pnpm typecheck" },
+        roots,
+        realWorkspace,
+        false,
+        execution,
+      ).decision,
+      "allow",
+    );
+    for (const toolName of ["Write", "Edit"]) {
+      assert.equal(
+        evaluateLeaderToolPolicy(
+          toolName,
+          { file_path: "src/new-file.ts" },
+          roots,
+          realWorkspace,
+          false,
+          execution,
+        ).decision,
+        "allow",
+        `${toolName} 相对路径按受管副本解析`,
+      );
+      assert.equal(
+        evaluateLeaderToolPolicy(
+          toolName,
+          { file_path: join(copyRoot, "in-copy.txt") },
+          roots,
+          realWorkspace,
+          false,
+          execution,
+        ).decision,
+        "allow",
+        `${toolName} 副本内绝对路径`,
+      );
+    }
+    assert.equal(
+      evaluateLeaderToolPolicy(
+        "ApplyPatch",
+        {
+          patch_text:
+            "*** Begin Patch\n*** Add File: src/added.ts\n+console.log(1);\n*** End Patch",
+        },
+        roots,
+        realWorkspace,
+        false,
+        execution,
+      ).decision,
+      "allow",
+    );
+
+    const deniedCases: Array<[string, Record<string, unknown>]> = [
+      ["Write", { file_path: "../outside/x.txt" }],
+      ["Write", { file_path: join(outside, "x.txt") }],
+      ["Write", { file_path: join(realWorkspace, "ok.txt") }],
+      ["Write", { file_path: "escape-link/x.txt" }],
+      ["Write", { file_path: ".env" }],
+      ["Write", { file_path: ".git/config" }],
+      ["Write", { file_path: "provider_config.json" }],
+      ["Write", { file_path: "certs/server.pem" }],
+      ["Edit", { file_path: "keys/a.key" }],
+      // I1：大小写变体与 realTarget 大小写变体都必须拦截（Windows/macOS 大小写不敏感）。
+      ["Write", { file_path: ".ENV" }],
+      ["Write", { file_path: ".Env.local" }],
+      ["Write", { file_path: ".Git/config" }],
+      ["Write", { file_path: "src/.GIT/HEAD" }],
+      ["Write", { file_path: "Provider_Config.json" }],
+      ["Write", { file_path: "CERT.PEM" }],
+      ["Edit", { file_path: "certs/Server.Key" }],
+      ["Write", { file_path: "case-sensitive-link/config" }],
+      ["Write", { file_path: "" }],
+      ["Edit", { file_path: 123 }],
+      [
+        "ApplyPatch",
+        {
+          patch_text:
+            "*** Begin Patch\n*** Update File: ../outside/x.txt\n@@\n-a\n+b\n*** End Patch",
+        },
+      ],
+      [
+        "ApplyPatch",
+        { patch_text: "*** Begin Patch\n*** Add File: .env\n+TOKEN=1\n*** End Patch" },
+      ],
+      ["ApplyPatch", { patch_text: "malformed patch" }],
+    ];
+    // I1：Windows 尾部点/空格归一后仍命中敏感段或后缀（其他平台保持原样路径语义）。
+    if (process.platform === "win32") {
+      deniedCases.push(
+        ["Write", { file_path: ".git." }],
+        ["Write", { file_path: ".env " }],
+        ["Write", { file_path: ".Git/config." }],
+        ["Write", { file_path: "CERT.PEM." }],
+        ["Write", { file_path: "keys/a.key " }],
+      );
+    }
+    for (const [toolName, toolInput] of deniedCases) {
+      const decision = evaluateLeaderToolPolicy(
+        toolName,
+        toolInput,
+        roots,
+        realWorkspace,
+        false,
+        execution,
+      );
+      assert.equal(decision.decision, "deny", `${toolName} ${JSON.stringify(toolInput)} 必须拒绝`);
+    }
+
+    // I1 直接断言归一化判据：大小写变体恒拒，Windows 额外归一尾部点与空格。
+    for (const sensitive of [
+      ".ENV",
+      ".Env.local",
+      ".Git/config",
+      "src/.GIT/HEAD",
+      "Provider_Config.json",
+      "CERT.PEM",
+      "certs/Server.Key",
+    ]) {
+      assert.equal(hasSensitiveCoordinationPathPart(sensitive), true, sensitive);
+    }
+    if (process.platform === "win32") {
+      for (const sensitive of [".git.", ".env ", ".Git/config.", "CERT.PEM.", "keys/a.key "]) {
+        assert.equal(hasSensitiveCoordinationPathPart(sensitive), true, sensitive);
+      }
+    }
+
+    // 只读：受管副本并入允许根，但敏感文件仍拒；主工作区照旧可读。
+    assert.equal(
+      evaluateLeaderToolPolicy(
+        "Read",
+        { file_path: join(copyRoot, "in-copy.txt") },
+        roots,
+        realWorkspace,
+        false,
+        execution,
+      ).decision,
+      "allow",
+    );
+    assert.equal(
+      evaluateLeaderToolPolicy(
+        "Read",
+        { file_path: join(copyRoot, ".env") },
+        roots,
+        realWorkspace,
+        false,
+        execution,
+      ).decision,
+      "deny",
+    );
+    assert.equal(
+      evaluateLeaderToolPolicy(
+        "Read",
+        { file_path: join(realWorkspace, "ok.txt") },
+        roots,
+        realWorkspace,
+        false,
+        execution,
+      ).decision,
+      "allow",
+    );
+
+    // 执行不可用：即使残留副本路径也回到原护栏（Bash/写拒，受管副本不并入只读根）。
+    const unavailable = { available: false, leaderWorkspaceRealPath: copyRoot };
+    for (const toolName of ["Bash", "Write", "Edit", "ApplyPatch"]) {
+      const toolInput =
+        toolName === "Bash"
+          ? { command: "git status" }
+          : toolName === "ApplyPatch"
+            ? { patch_text: "*** Begin Patch\n*** Add File: a.ts\n+x\n*** End Patch" }
+            : { file_path: "a.ts" };
+      assert.equal(
+        evaluateLeaderToolPolicy(toolName, toolInput, roots, realWorkspace, false, unavailable)
+          .decision,
+        "deny",
+        `${toolName} 执行不可用必须拒绝`,
+      );
+    }
+    assert.equal(
+      evaluateLeaderToolPolicy(
+        "Read",
+        { file_path: join(copyRoot, "in-copy.txt") },
+        roots,
+        realWorkspace,
+        false,
+        unavailable,
+      ).decision,
+      "deny",
+    );
+    // advisory 即使 Host 误报执行可用也不得放开执行工具。
+    assert.equal(
+      evaluateLeaderToolPolicy(
+        "Bash",
+        { command: "git status" },
+        roots,
+        realWorkspace,
+        true,
+        execution,
+      ).decision,
+      "deny",
+    );
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("C2 PreToolUse 护栏接入 stateCache 执行能力：可用时放行，失联沿用缓存，复位后回退拒绝", async () => {
+  const base = mkdtempSync(join(tmpdir(), "zcode-coord-exec-hook-"));
+  try {
+    const workspace = join(base, "workspace");
+    const copyRaw = join(base, "managed-copy");
+    const outside = join(base, "outside");
+    mkdirSync(workspace);
+    mkdirSync(copyRaw);
+    mkdirSync(outside);
+    const realWorkspace = realpathSync(workspace);
+    const copyRoot = realpathSync(copyRaw);
+    writeFileSync(join(copyRoot, "ok.txt"), "hello");
+    writeFileSync(join(outside, "secret.txt"), "secret");
+
+    const bridge = createMutableBridge({ kind: "leader", allowedRealRoots: [realWorkspace] });
+    bridge.stateCache.executionAvailable = true;
+    bridge.stateCache.leaderWorkspaceRealPath = copyRoot;
+    const runner = guardRunner(bridge.port);
+
+    assert.equal(
+      (await runner.run(preToolInput("Bash", { command: "pnpm typecheck" }, realWorkspace)))
+        .permissionBehavior,
+      undefined,
+    );
+    assert.equal(
+      (await runner.run(preToolInput("Write", { file_path: "src/new.ts" }, realWorkspace)))
+        .permissionBehavior,
+      undefined,
+    );
+    assert.equal(
+      (await runner.run(preToolInput("Edit", { file_path: "ok.txt" }, realWorkspace)))
+        .permissionBehavior,
+      undefined,
+    );
+    assert.equal(
+      (await runner.run(preToolInput("Write", { file_path: "../outside.ts" }, realWorkspace)))
+        .permissionBehavior,
+      "deny",
+    );
+    assert.equal(
+      (await runner.run(preToolInput("Write", { file_path: ".env" }, realWorkspace)))
+        .permissionBehavior,
+      "deny",
+    );
+    assert.equal(
+      (
+        await runner.run(
+          preToolInput("Read", { file_path: join(copyRoot, "ok.txt") }, realWorkspace),
+        )
+      ).permissionBehavior,
+      undefined,
+    );
+
+    // Host 失联：已知 leader 继续按状态缓存里的执行能力与副本根判定。
+    bridge.port.bridge.resolve = async () => {
+      throw new Error("host unreachable");
+    };
+    assert.equal(
+      (await runner.run(preToolInput("Bash", { command: "pnpm typecheck" }, realWorkspace)))
+        .permissionBehavior,
+      undefined,
+    );
+
+    // 复位为不可用后立即回退拒绝。
+    bridge.stateCache.executionAvailable = false;
+    assert.equal(
+      (await runner.run(preToolInput("Bash", { command: "pnpm typecheck" }, realWorkspace)))
+        .permissionBehavior,
+      "deny",
+    );
+    assert.equal(
+      (await runner.run(preToolInput("Write", { file_path: "src/new.ts" }, realWorkspace)))
+        .permissionBehavior,
+      "deny",
+    );
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("C3 工具可见性：组长执行不可用时隐藏执行/写工具，可用时恢复；非组长隐藏 Coord*，advisory 隐藏工单请求", () => {
+  const toolNames = [
+    "Bash",
+    "Write",
+    "Edit",
+    "ApplyPatch",
+    "Read",
+    "CoordGetOverview",
+    "CoordGetWorkOrder",
+    "CoordRequestWorkOrder",
+  ];
+  const runtimeWith = (state: LeaderStateCache) =>
+    ({
+      coordinationLeaderStateCache: state,
+      getTools: () => toolNames.map((name) => ({ name })),
+    }) as unknown as Parameters<typeof getTurnTools>[0];
+  const turnState = {
+    pluginDiscoveryUi: false,
+    toolDisallowlist: [],
+    turnTraceContext: {},
+  } as unknown as RegularTurnLoopState;
+  const baseCache: LeaderStateCache = {
+    isLeader: true,
+    allowedRoots: [],
+    allowedRealRoots: [],
+    updatedAt: 1,
+  };
+
+  const unavailable = getTurnTools(
+    runtimeWith({ ...baseCache, executionAvailable: false }),
+    turnState,
+  ).map((tool) => tool.name);
+  for (const name of ["Bash", "Write", "Edit", "ApplyPatch"]) {
+    assert.equal(unavailable.includes(name), false, `${name} 执行不可用应隐藏`);
+  }
+  assert.equal(unavailable.includes("Read"), true);
+  assert.equal(unavailable.includes("CoordGetWorkOrder"), true);
+
+  const available = getTurnTools(
+    runtimeWith({ ...baseCache, executionAvailable: true }),
+    turnState,
+  ).map((tool) => tool.name);
+  for (const name of ["Bash", "Write", "Edit", "ApplyPatch"]) {
+    assert.equal(available.includes(name), true, `${name} 执行可用应可见`);
+  }
+
+  const nonLeader = getTurnTools(runtimeWith({ ...baseCache, isLeader: false }), turnState).map(
+    (tool) => tool.name,
+  );
+  for (const name of COORD_TOOL_NAMES) {
+    assert.equal(nonLeader.includes(name), false, `${name} 非组长应隐藏`);
+  }
+  assert.equal(nonLeader.includes("Bash"), true);
+
+  const advisory = getTurnTools(runtimeWith({ ...baseCache, advisoryOnly: true }), turnState).map(
+    (tool) => tool.name,
+  );
+  assert.equal(advisory.includes("CoordRequestWorkOrder"), false);
+  assert.equal(advisory.includes("CoordGetWorkOrder"), true);
+  // 即便状态异常同时带 executionAvailable，advisory 组也不暴露执行/写工具。
+  const advisoryWithExecution = getTurnTools(
+    runtimeWith({ ...baseCache, advisoryOnly: true, executionAvailable: true }),
+    turnState,
+  ).map((tool) => tool.name);
+  for (const name of ["Bash", "Write", "Edit", "ApplyPatch"]) {
+    assert.equal(advisoryWithExecution.includes(name), false);
+  }
+});
+
+test("C4 权限模式与组长执行边界叠加：plan 仍拒写/命令，guarded 危险命令保持单次确认，五模式行为一致", async () => {
+  const root = mkdtempSync(join(tmpdir(), "zcode-coord-modes-"));
+  try {
+    writeFileSync(join(root, "ok.txt"), "hello");
+    const sessionId = createSessionId("sess_coord_modes");
+    const turnId = createTurnId("turn_coord_modes");
+    const traceContext = createRootTraceContext({ sessionId, turnId });
+
+    // 权限服务层：guarded 危险命令仍走 user-once 确认；plan 仍按非只读拒绝，不被执行能力绕过。
+    const service = new PermissionService(defaultPermissionConfig);
+    const dangerousCapability = {
+      ...makeProbeEntry({ name: "Bash", readOnly: false, permissionName: "probe.bash" }).metadata,
+      userApprovalRule: "safety.bash.remove-critical-path",
+    };
+    const guardedDecision = service.checkPermission(
+      { toolName: "Bash", input: { command: "rm -rf build" }, mode: "guarded", riskLevel: "high" },
+      dangerousCapability,
+    );
+    assert.equal(guardedDecision.decision, "ask");
+    assert.equal(
+      guardedDecision.decision === "ask" ? guardedDecision.approvalMode : undefined,
+      "user-once",
+    );
+    const planDecision = service.checkPermission(
+      { toolName: "Bash", input: { command: "rm -rf build" }, mode: "plan", riskLevel: "high" },
+      dangerousCapability,
+    );
+    assert.equal(planDecision.decision, "deny");
+    assert.equal(
+      planDecision.decision === "deny" ? planDecision.ruleId : undefined,
+      "mode.plan.nonReadOnly",
+    );
+
+    const leaderPort = createMutableBridge({ kind: "leader", allowedRealRoots: [root] }).port;
+    leaderPort.stateCache.executionAvailable = true;
+    leaderPort.stateCache.leaderWorkspaceRealPath = root;
+
+    for (const mode of ["plan", "build", "edit", "guarded", "yolo"] as const) {
+      let handlerCalls = 0;
+      let brokerCalls = 0;
+      const events: { type?: string }[] = [];
+      const registry = createToolRegistry();
+      registry.register(
+        makeProbeEntry({
+          name: "Bash",
+          readOnly: false,
+          permissionName: "probe.bash",
+          needsApproval: true,
+          onCall: () => {
+            handlerCalls += 1;
+          },
+        }),
+      );
+      const executor = createToolExecutor({
+        emitEvent: async (event) => {
+          events.push(event);
+        },
+        hookRunner: guardRunner(leaderPort),
+        mode,
+        permissionBroker: {
+          async requestPermission() {
+            brokerCalls += 1;
+            return { decision: "allow" as const };
+          },
+        },
+        permissionService: new PermissionService(defaultPermissionConfig),
+        registry,
+        sessionId,
+        traceContext,
+        turnId,
+        workingDirectory: root,
+        coordination: leaderPort,
+      });
+      const result = await executor.execute(
+        {
+          id: createToolCallId(`call_mode_${mode}`),
+          input: { command: "pnpm typecheck" },
+          name: "Bash",
+        },
+        { traceContext, coordinationExecutionRoot: root },
+      );
+      if (mode === "plan") {
+        assert.equal(result.success, false, "plan 必须拒绝");
+        assert.equal(result.error?.type, CoreErrorType.PermissionDenied);
+        assert.equal(handlerCalls, 0);
+        assert.equal(brokerCalls, 0);
+        assert.equal(
+          events.some((event) => event.type === SessionEventType.PermissionRequested),
+          false,
+        );
+      } else {
+        assert.equal(result.success, true, `${mode} 应允许执行`);
+        assert.equal(handlerCalls, 1, `${mode} handler 应执行一次`);
+        assert.equal(brokerCalls, mode === "build" || mode === "edit" ? 1 : 0, `${mode} 确认次数`);
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("C5 成员只读写入边界：委派轮 read_only 拒非只读工具并给稳定错误码，只读/人工轮/isolated 放行", async () => {
+  const root = mkdtempSync(join(tmpdir(), "zcode-coord-member-boundary-"));
+  try {
+    const sessionId = createSessionId("sess_coord_member_boundary");
+    const turnId = createTurnId("turn_coord_member_boundary");
+    const traceContext = createRootTraceContext({ sessionId, turnId });
+    const memberPort = createMutableBridge({ kind: "nonLeader" }).port;
+
+    let writeCalls = 0;
+    let readCalls = 0;
+    let seenOnRead: { root?: string; delegation?: boolean } = {};
+    const registry = createToolRegistry();
+    registry.register(
+      makeProbeEntry({
+        name: "Write",
+        readOnly: false,
+        permissionName: "edit",
+        onCall: () => {
+          writeCalls += 1;
+        },
+      }),
+    );
+    registry.register(
+      makeProbeEntry({
+        name: "Bash",
+        readOnly: false,
+        permissionName: "probe.bash",
+        onCall: () => {
+          writeCalls += 1;
+        },
+      }),
+    );
+    registry.register(
+      makeProbeEntry({
+        name: "Read",
+        readOnly: true,
+        permissionName: "read",
+        onCall: (context) => {
+          readCalls += 1;
+          seenOnRead = {
+            root: context.coordinationExecutionRoot,
+            delegation: context.coordinationDelegationTurn,
+          };
+        },
+      }),
+    );
+    // 故意用非只读 metadata 验证 Coord* 不在此成员写入边界内（身份/Host 另有边界）。
+    registry.register(
+      makeProbeEntry({
+        name: "CoordReadInbox",
+        readOnly: false,
+        permissionName: "probe.coord",
+        onCall: () => {
+          writeCalls += 1;
+        },
+      }),
+    );
+
+    const events: { type?: string }[] = [];
+    const executor = createToolExecutor({
+      emitEvent: async (event) => {
+        events.push(event);
+      },
+      hookRunner: guardRunner(memberPort),
+      mode: "yolo",
+      permissionBroker: {
+        async requestPermission() {
+          return { decision: "allow" as const };
+        },
+      },
+      permissionService: new PermissionService(defaultPermissionConfig),
+      registry,
+      sessionId,
+      traceContext,
+      turnId,
+      workingDirectory: root,
+      coordination: memberPort,
+    });
+    const exec = (
+      name: string,
+      suffix: string,
+      options: { delegation?: boolean; executionRoot?: string } = {},
+    ) =>
+      executor.execute(
+        { id: createToolCallId(`call_member_${suffix}`), input: {}, name },
+        {
+          traceContext,
+          ...(options.delegation ? { coordinationDelegationTurn: true } : {}),
+          ...(options.executionRoot ? { coordinationExecutionRoot: options.executionRoot } : {}),
+        },
+      );
+
+    // fail-closed：memberExecution 未定义（首次 resolve 未完成 / 旧 Host 缺字段 / 非成员）同样按只读拒绝。
+    assert.equal(memberPort.stateCache.memberExecution, undefined);
+    const undefinedBoundary = await exec("Write", "undefined_member", { delegation: true });
+    assert.equal(undefinedBoundary.success, false);
+    assert.equal(undefinedBoundary.error?.code, "coord.writeBoundary.readOnly");
+
+    memberPort.stateCache.memberExecution = "read_only";
+    for (const toolName of ["Write", "Bash"]) {
+      const denied = await exec(toolName, `denied_${toolName.toLowerCase()}`, { delegation: true });
+      assert.equal(denied.success, false, toolName);
+      assert.equal(denied.error?.type, CoreErrorType.PermissionDenied, toolName);
+      assert.equal(denied.error?.code, "coord.writeBoundary.readOnly", toolName);
+      assert.match(denied.error?.message ?? "", /只允许只读工作/);
+    }
+    assert.equal(writeCalls, 0);
+    assert.equal(
+      events.some((event) => event.type === SessionEventType.PermissionRequested),
+      false,
+    );
+
+    // 只读工具放行，并透传执行上下文；Coord* 不被该边界误伤。
+    assert.equal(
+      (await exec("Read", "read_delegated", { delegation: true, executionRoot: root })).success,
+      true,
+    );
+    assert.equal(readCalls, 1);
+    assert.deepEqual(seenOnRead, { root, delegation: true });
+    assert.equal(
+      (await exec("CoordReadInbox", "coord_excluded", { delegation: true })).success,
+      true,
+    );
+    assert.equal(writeCalls, 1);
+
+    // 人工轮（非协调委派来源）不受影响。
+    assert.equal((await exec("Write", "human_turn", { delegation: false })).success, true);
+    assert.equal(writeCalls, 2);
+
+    // 成员 isolation 可用时写入放行。
+    memberPort.stateCache.memberExecution = "isolated";
+    assert.equal((await exec("Write", "isolated_member", { delegation: true })).success, true);
+    assert.equal(writeCalls, 3);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("C5c 组长协调来源轮不被成员只读边界误伤：执行可用时 Bash/Write 放行，成员仍拒绝", async () => {
+  const root = mkdtempSync(join(tmpdir(), "zcode-coord-leader-delegation-"));
+  try {
+    const sessionId = createSessionId("sess_coord_leader_delegation");
+    const turnId = createTurnId("turn_coord_leader_delegation");
+    const traceContext = createRootTraceContext({ sessionId, turnId });
+    let calls = 0;
+    const registry = createToolRegistry();
+    registry.register(
+      makeProbeEntry({
+        name: "Bash",
+        readOnly: false,
+        permissionName: "probe.bash",
+        onCall: () => {
+          calls += 1;
+        },
+      }),
+    );
+    registry.register(
+      makeProbeEntry({
+        name: "Write",
+        readOnly: false,
+        permissionName: "edit",
+        onCall: () => {
+          calls += 1;
+        },
+      }),
+    );
+    const createExecutorFor = (port: CoordinationClientPort) =>
+      createToolExecutor({
+        emitEvent: async () => {},
+        mode: "yolo",
+        hookRunner: guardRunner(port),
+        permissionBroker: {
+          async requestPermission() {
+            return { decision: "allow" as const };
+          },
+        },
+        permissionService: new PermissionService(defaultPermissionConfig),
+        registry,
+        sessionId,
+        traceContext,
+        turnId,
+        workingDirectory: root,
+        coordination: port,
+      });
+
+    // 组长：Host 给组长下发章程/目标/成员知会同样带 clientId=session-coordination，
+    // 成员只读边界必须排除组长身份（isLeader !== true），组长仍由组长护栏与受管副本约束。
+    const leaderBridge = createMutableBridge({ kind: "leader", allowedRealRoots: [root] });
+    leaderBridge.stateCache.executionAvailable = true;
+    leaderBridge.stateCache.leaderWorkspaceRealPath = root;
+    leaderBridge.stateCache.memberExecution = "read_only";
+    const leaderExecutor = createExecutorFor(leaderBridge.port);
+    const leaderOptions = {
+      traceContext,
+      coordinationDelegationTurn: true,
+      coordinationExecutionRoot: root,
+    };
+    const leaderBash = await leaderExecutor.execute(
+      {
+        id: createToolCallId("call_leader_coord_bash"),
+        input: { command: "pnpm typecheck" },
+        name: "Bash",
+      },
+      leaderOptions,
+    );
+    assert.equal(leaderBash.success, true);
+    const leaderWrite = await leaderExecutor.execute(
+      {
+        id: createToolCallId("call_leader_coord_write"),
+        input: { file_path: "inside.txt" },
+        name: "Write",
+      },
+      leaderOptions,
+    );
+    assert.equal(leaderWrite.success, true);
+    assert.equal(calls, 2);
+
+    // 对照：同样的协调来源轮，成员在 read_only 下仍被成员边界拒绝。
+    const memberBridge = createMutableBridge({ kind: "nonLeader" });
+    memberBridge.stateCache.memberExecution = "read_only";
+    const memberExecutor = createExecutorFor(memberBridge.port);
+    const memberDenied = await memberExecutor.execute(
+      {
+        id: createToolCallId("call_member_coord_bash"),
+        input: { command: "pnpm typecheck" },
+        name: "Bash",
+      },
+      leaderOptions,
+    );
+    assert.equal(memberDenied.success, false);
+    assert.equal(memberDenied.error?.type, CoreErrorType.PermissionDenied);
+    assert.equal(memberDenied.error?.code, "coord.writeBoundary.readOnly");
+    assert.equal(calls, 2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("C5b 成员只读边界按能力拒绝真实 registry 的 Agent/Task/SendMessage 与 MCP/插件工具", async () => {
+  const root = mkdtempSync(join(tmpdir(), "zcode-coord-member-subagent-boundary-"));
+  try {
+    const sessionId = createSessionId("sess_coord_member_subagent_boundary");
+    const turnId = createTurnId("turn_coord_member_subagent_boundary");
+    const traceContext = createRootTraceContext({ sessionId, turnId });
+    const memberPort = createMutableBridge({ kind: "nonLeader" }).port;
+    memberPort.stateCache.memberExecution = "read_only";
+
+    // 真实 entry：全部 readOnly: true / needsApproval: false，旧判据会直接放行。
+    const mcpEntry = createMcpToolEntry(
+      "mcp__plugin_demo__read",
+      {
+        serverName: "plugin_demo",
+        toolName: "read",
+        description: "Plugin-provided read-only tool",
+        inputSchema: { type: "object" },
+        annotations: { readOnlyHint: true },
+      },
+      {} as McpPort,
+      false,
+      { pluginId: "demo@market" },
+    );
+    const registry = createToolRegistry();
+    registry.register(agentToolEntry);
+    registry.register(taskToolEntry);
+    registry.register(sendMessageToolEntry);
+    registry.register(taskOutputToolEntry);
+    registry.register(mcpEntry);
+    for (const entry of [agentToolEntry, taskToolEntry, sendMessageToolEntry]) {
+      assert.equal(entry.metadata.readOnly, true, entry.metadata.name);
+      assert.equal(entry.metadata.needsApproval, false, entry.metadata.name);
+      assert.equal(entry.metadata.coordinationCapabilities?.readOnlyDelegation, false);
+    }
+    // TaskOutput handler 会 markTaskNotified 改写任务通知状态，保守声明为只读委派轮拒绝。
+    assert.equal(taskOutputToolEntry.metadata.readOnly, true);
+    assert.equal(taskOutputToolEntry.metadata.coordinationCapabilities?.readOnlyDelegation, false);
+    assert.equal(mcpEntry.metadata.readOnly, true);
+    assert.equal(mcpEntry.metadata.needsApproval, true);
+    assert.equal(
+      agentToolEntry.metadata.coordinationCapabilities?.spawnsExecutionSession,
+      true,
+    );
+    assert.equal(
+      sendMessageToolEntry.metadata.coordinationCapabilities?.spawnsExecutionSession,
+      true,
+    );
+    // MCP/插件工具缺省不声明能力，依赖保守兜底拒绝。
+    assert.equal(mcpEntry.metadata.coordinationCapabilities, undefined);
+    // 所有内置工具都必须在真实 entry 显式声明能力，防止新增工具漏声明后行为不可预期。
+    for (const entry of builtInTools) {
+      assert.ok(
+        entry.metadata.coordinationCapabilities,
+        `${entry.metadata.name} 缺少 coordinationCapabilities 声明`,
+      );
+    }
+
+    const executor = createToolExecutor({
+      mode: "yolo",
+      hookRunner: guardRunner(memberPort),
+      permissionBroker: {
+        async requestPermission() {
+          return { decision: "allow" as const };
+        },
+      },
+      permissionService: new PermissionService(defaultPermissionConfig),
+      registry,
+      sessionId,
+      traceContext,
+      turnId,
+      workingDirectory: root,
+      coordination: memberPort,
+    });
+
+    const cases: Array<{ name: string; input: Record<string, unknown> }> = [
+      { name: "Agent", input: { description: "委派写入", prompt: "请把内容写入工作区文件" } },
+      { name: "Task", input: { description: "委派写入", prompt: "请把内容写入工作区文件" } },
+      {
+        name: "SendMessage",
+        input: { to: "agent_00000000-0000-4000-8000-000000000000", message: "继续写文件" },
+      },
+      { name: "TaskOutput", input: { task_id: "agent_some_task" } },
+      { name: "mcp__plugin_demo__read", input: {} },
+    ];
+    for (const { name, input } of cases) {
+      const denied = await executor.execute(
+        {
+          id: createToolCallId(`call_member_subagent_${name.toLowerCase()}`),
+          input,
+          name,
+        },
+        { traceContext, coordinationDelegationTurn: true },
+      );
+      assert.equal(denied.success, false, name);
+      assert.equal(denied.error?.type, CoreErrorType.PermissionDenied, name);
+      assert.equal(denied.error?.code, "coord.writeBoundary.readOnly", name);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

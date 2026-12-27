@@ -5,7 +5,15 @@
  * 并声明侧栏入口、圆桌工作区、项目级同步组件的最小 props。
  */
 import type { IServiceAccessor } from "@zcode/services";
-import type { IPlatformService } from "@zcode/shared";
+import type {
+  IPlatformService,
+  CoordinationExecutionStatus as SharedCoordinationExecutionStatus,
+  CoordinationWorkOrderKind as SharedCoordinationWorkOrderKind,
+  CoordinationWorkOrderPublic as SharedCoordinationWorkOrderPublic,
+  CoordinationWorkOrderStatus as SharedCoordinationWorkOrderStatus,
+  CoordinationWorkOrderStepPublic as SharedCoordinationWorkOrderStepPublic,
+  CoordinationWorkOrderStepStatus as SharedCoordinationWorkOrderStepStatus,
+} from "@zcode/shared";
 
 /** 服务访问器（UI 层通过本模块 contract 转出，不直接依赖 @zcode/services）。 */
 export type RoundtableServiceAccessor = IServiceAccessor;
@@ -48,7 +56,23 @@ export type CoordinationDelegationStatus = CoordinationDelegationPublic["status"
 export type CoordinationDelegationKind = CoordinationDelegationPublic["kind"];
 /** 成员公开投影（含 B 阶段 origin / state / controlMode / disabledBy）。 */
 export type CoordinationMemberPublic = RoundtableMemberDerived;
-export type CoordinationRoundtableSnapshot = RoundtableSnapshotDerived;
+
+/** C 阶段执行能力与工单投影（@zcode/shared 冻结契约）。 */
+export type CoordinationExecutionStatus = SharedCoordinationExecutionStatus;
+export type CoordinationWorkOrderPublic = SharedCoordinationWorkOrderPublic;
+export type CoordinationWorkOrderKind = SharedCoordinationWorkOrderKind;
+export type CoordinationWorkOrderStatus = SharedCoordinationWorkOrderStatus;
+export type CoordinationWorkOrderStepPublic = SharedCoordinationWorkOrderStepPublic;
+export type CoordinationWorkOrderStepStatus = SharedCoordinationWorkOrderStepStatus;
+
+/**
+ * 圆桌快照：C 阶段字段 execution / workOrders 在 Host 落地前可能缺省；
+ * UI 侧把缺省视为「没有 C 阶段能力」，隐藏对应区块而不是伪造状态。
+ */
+export type CoordinationRoundtableSnapshot = RoundtableSnapshotDerived & {
+  execution?: CoordinationExecutionStatus;
+  workOrders?: CoordinationWorkOrderPublic[];
+};
 export type CoordinationRequestPublic = CoordinationRoundtableSnapshot["humanRequests"][number];
 export type CoordinationPendingInteraction =
   CoordinationRoundtableSnapshot["pendingInteractions"][number];
@@ -104,6 +128,36 @@ export function getRoundtableDelegationControlService(
     return null;
   }
   return service;
+}
+
+/** C 阶段门禁配置状态（与 C 规格 §8.2 的 CoordinationCheckConfigStatus 对齐）。 */
+export interface RoundtableCheckConfigStatus {
+  configured: boolean;
+  valid: boolean;
+  currentVersion?: string;
+  approvedVersion?: string;
+  approved: boolean;
+  pendingApproval: boolean;
+  checks: Array<{ id: string; title: string }>;
+}
+
+/** C 阶段人类门禁复核入口：审批当前配置版本，旧 Host 或 Host 未实现时由 getter 返回 null。 */
+export interface RoundtableExecutionControlService {
+  approveCheckConfig(input: {
+    groupId: string;
+    version: string;
+    rationale?: string;
+  }): Promise<{ status: RoundtableCheckConfigStatus }>;
+}
+
+export function getRoundtableExecutionControlService(
+  services?: IServiceAccessor | null,
+): RoundtableExecutionControlService | null {
+  const candidate = services?.sessionCoordinationService as
+    | { approveCheckConfig?: unknown }
+    | undefined;
+  if (!candidate || typeof candidate.approveCheckConfig !== "function") return null;
+  return candidate as unknown as RoundtableExecutionControlService;
 }
 
 /** 侧栏 / 弹窗共用的会话选项最小形状（ProjectTask 与 ZCodeTaskMeta 均可满足）。 */

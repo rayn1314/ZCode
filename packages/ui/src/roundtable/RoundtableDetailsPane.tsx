@@ -14,6 +14,7 @@ import type {
   RoundtableSessionOption,
 } from "./contract.js";
 import { buildPendingItems, buildRoundtableProgress, sortRoundtableMembers } from "./pure.js";
+import { resolveRoundtableExecutionView } from "./executionPure.js";
 import { resolveRoundtableErrorDetail } from "./errorIds.js";
 import { requestRoundtableRefresh } from "./useRoundtableProjectSync.js";
 import { useRoundtableGroupFileChanges } from "./useGroupFileChanges.js";
@@ -24,6 +25,8 @@ import {
 } from "./RoundtableMemberList.js";
 import { RoundtableFileChanges } from "./RoundtableFileChanges.js";
 import { RoundtableFileDiffDialog } from "./RoundtableFileDiffDialog.js";
+import { RoundtableExecutionPanel } from "./RoundtableExecutionPanel.js";
+import { RoundtableWorkOrders } from "./RoundtableWorkOrders.js";
 import { AddMembersDialog } from "./AddMembersDialog.js";
 import { RoundtableRemoveMemberDialog } from "./RoundtableDialogs.js";
 
@@ -87,6 +90,14 @@ export function RoundtableDetailsPane({
     [snapshot?.members, snapshot?.pendingInteractions],
   );
   const progress = useMemo(() => buildRoundtableProgress(snapshot), [snapshot]);
+  // C 阶段：旧 Host 或 Host 未提供 execution 时返回 null，隐藏执行/验收区块，不伪造降级状态。
+  const executionView = useMemo(
+    () => resolveRoundtableExecutionView(snapshot?.execution),
+    [snapshot?.execution],
+  );
+  const workOrders = snapshot?.workOrders ?? [];
+  // 有工单证据就展示；没有工单时只在执行可用时展示空位提示，避免协调模式多一块死区。
+  const showWorkOrders = workOrders.length > 0 || Boolean(executionView?.available);
   const delegations = snapshot?.delegations ?? [];
   const advisoryOnly = snapshot?.advisoryOnly ?? group.mode === "advisory";
   // advisory 组保持 A 阶段隐藏进度；delegated 组无委派时压成一行「暂无委派」。
@@ -288,6 +299,30 @@ export function RoundtableDetailsPane({
                 onStop={onStopMember}
               />
             </section>
+
+            {executionView ? (
+              <section className="flex flex-col gap-2" data-roundtable-execution>
+                <h3 className="text-ui-sm font-medium text-foreground">
+                  {intl.formatMessage({ id: "roundtable.execution.heading" })}
+                </h3>
+                <RoundtableExecutionPanel
+                  workspaceKey={workspaceKey}
+                  services={services}
+                  group={group}
+                  view={executionView}
+                  canManage={canManage}
+                />
+              </section>
+            ) : null}
+
+            {showWorkOrders ? (
+              <section className="flex flex-col gap-2" data-roundtable-work-orders>
+                <h3 className="text-ui-sm font-medium text-foreground">
+                  {intl.formatMessage({ id: "roundtable.workOrder.heading" })}
+                </h3>
+                <RoundtableWorkOrders workOrders={workOrders} />
+              </section>
+            ) : null}
 
             <section className="flex flex-col gap-2">
               <h3 className="text-ui-sm font-medium text-foreground">

@@ -39,11 +39,14 @@ import {
   CoordinationDeliveryEngine,
   CoordinationRepo,
   CoordinationToolService,
+  CoordinationWorkOrderEngine,
   HumanEscalationNotifier,
   ISessionCoordinationService,
   createCoordinationBridgeHandlers,
   createCoordinationWatcher,
   createHumanCoordinationService,
+  createLocalResourceAdmissionPort,
+  createPlatformIsolationPort,
   createSessionCoordinationRuntime,
   isSessionMissingError,
   probeMemberWorktree,
@@ -54,6 +57,10 @@ import {
   type SessionCoordinationRuntime,
   type SessionWorkspaceOwnershipDeps,
 } from "#src/session-coordination/index.js";
+import type {
+  CoordinationExecutionIsolationPort,
+  CoordinationResourceAdmissionPort,
+} from "@zcode/shared";
 import { readBotGroupRuntimeSnapshot } from "#src/zcode-agent/groupRuntimeSnapshot.js";
 import {
   createAppControlDiscoveryDirectory,
@@ -1571,6 +1578,14 @@ export function createLocalServices(options: {
    * 启动后台协调运行时；人类管理 RPC 与反向 RPC 桥始终常驻，供先建组/配组员/热开。
    */
   coordinationEnabled?: boolean;
+  /** C 阶段：执行隔离端口覆盖；缺省按平台创建（不可用平台明确降级）。 */
+  coordinationExecutionIsolation?: CoordinationExecutionIsolationPort;
+  /** C 阶段：资源准入端口覆盖；缺省使用本地 coord_resources 排队实现。 */
+  coordinationResourceAdmission?: CoordinationResourceAdmissionPort;
+  /** C 阶段：受管副本根目录；缺省 `<dataRoot>/coordination/leader-workspaces`。 */
+  coordinationLeaderWorkspaceRoot?: string;
+  /** C 阶段：工单日志根目录；缺省 `<dataRoot>/coordination/work-orders`。 */
+  coordinationWorkOrderLogRoot?: string;
   /** 可信 Server Core 注入，区分物理持库 Host 与历史 workspace canonical route。 */
   projectStorageHostId?: string;
   sourceServerWorkspaceService?: ISourceServerWorkspaceService;
@@ -3295,12 +3310,34 @@ export function createLocalServices(options: {
       throw error;
     }
   };
+  // C 阶段：默认平台隔离 + 本地资源准入；端口与路径均可由装配方覆盖。
+  const coordinationExecutionIsolation =
+    options?.coordinationExecutionIsolation ??
+    createPlatformIsolationPort({ logger: coordinationLogger });
+  const coordinationResourceAdmission =
+    options?.coordinationResourceAdmission ??
+    createLocalResourceAdmissionPort({ repo: coordinationRepo });
+  const coordinationLeaderWorkspaceRoot =
+    options?.coordinationLeaderWorkspaceRoot ??
+    join(getZCodeDataRootDir(), "coordination", "leader-workspaces");
+  const coordinationWorkOrderLogRoot =
+    options?.coordinationWorkOrderLogRoot ??
+    join(getZCodeDataRootDir(), "coordination", "work-orders");
+  const coordinationWorkOrderEngine = new CoordinationWorkOrderEngine({
+    repo: coordinationRepo,
+    coordinationEnabled: () => coordinationEnabled,
+    executionIsolation: coordinationExecutionIsolation,
+    leaderWorkspaceRoot: coordinationLeaderWorkspaceRoot,
+    workOrderLogRoot: coordinationWorkOrderLogRoot,
+    logger: coordinationLogger,
+  });
   const coordinationDelegationEngine = new CoordinationDelegationEngine({
     repo: coordinationRepo,
     delivery: coordinationDelivery,
     agent: zcodeAgentService,
     readSnapshot: coordinationReadSessionSnapshot,
     isSessionIndexed: coordinationIsSessionIndexed,
+    isExecutionAvailable: (group) => coordinationWorkOrderEngine.isExecutionAvailable(group),
     logger: coordinationLogger,
   });
   const coordinationToolService = new CoordinationToolService({
@@ -3308,6 +3345,7 @@ export function createLocalServices(options: {
     delivery: coordinationDelivery,
     human: coordinationHumanNotifier,
     delegationEngine: coordinationDelegationEngine,
+    workOrderEngine: coordinationWorkOrderEngine,
     coordinationEnabled: () => coordinationEnabled,
     getSummary: (_group, sessionId) => {
       const summary = coordinationWatcher.getSummary(
@@ -3345,6 +3383,7 @@ export function createLocalServices(options: {
   const coordinationBridgeHandlers = createCoordinationBridgeHandlers({
     repo: coordinationRepo,
     coordinationEnabled: () => coordinationEnabled,
+    workOrderEngine: coordinationWorkOrderEngine,
   });
   coordinationReverseRpcService = {
     repo: coordinationRepo,
@@ -3378,6 +3417,7 @@ export function createLocalServices(options: {
     ownership: coordinationOwnershipDeps,
     delivery: coordinationDelivery,
     delegationEngine: coordinationDelegationEngine,
+    workOrderEngine: coordinationWorkOrderEngine,
     readSessionSnapshot: coordinationReadSessionSnapshot,
     isSessionIndexed: coordinationIsSessionIndexed,
     coordinationEnabled,
@@ -3430,6 +3470,11 @@ export function createLocalServices(options: {
       engine: coordinationDelegationEngine,
       ownership: coordinationOwnershipDeps,
       isSessionIndexed: coordinationIsSessionIndexed,
+    },
+    workOrder: {
+      engine: coordinationWorkOrderEngine,
+      executionIsolation: coordinationExecutionIsolation,
+      resourceAdmission: coordinationResourceAdmission,
     },
     logger: coordinationLogger,
   });

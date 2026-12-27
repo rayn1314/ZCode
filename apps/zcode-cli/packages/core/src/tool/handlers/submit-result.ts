@@ -86,6 +86,11 @@ export function createSubmitResultToolEntry(resultSchema?: JsonSchema): ToolEntr
         ? "Submit the structured result for the current ask. The `result` argument must match this tool's schema."
         : "Submit the structured result for the current ask. The required JSON shape is described in the ask instructions.",
       readOnly: false,
+      coordinationCapabilities: {
+        readOnlyDelegation: false,
+        spawnsExecutionSession: false,
+        modifiesWorkspace: false,
+      },
       destructive: false,
       // 载荷性质：声明 concurrentSafe:false，调度器会把它放进独立的串行组。这样一个有效提交
       // （成功即请求终止 turn）执行时，晚于它调度的兄弟工具会收到既有的合成 ToolCancelled，

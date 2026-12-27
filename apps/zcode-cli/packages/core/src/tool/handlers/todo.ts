@@ -78,6 +78,11 @@ export const todoReadToolEntry: ToolEntry = {
     name: "TodoRead",
     description: "Read the current session todo list",
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: 30000,
@@ -140,6 +145,12 @@ export const todoWriteToolEntry: ToolEntry = {
 - Send the full list each call; it replaces the previous one.
 - Keep one item \`in_progress\` at a time and mark it \`completed\` when done.`,
     readOnly: true,
+    coordinationCapabilities: {
+      // 虽然不改工作区，但会写会话 todo 状态，不属于只读工作；保守拒绝。
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: false,
     timeoutMs: 30000,

@@ -16,6 +16,12 @@ export const deferredToolCallEntry: ToolEntry = {
       "Immediately call one deferred tool and return its result. Use LocalToolSearch to load its complete definition, then pass its exact name and input object. Only deferred tools can be called here; call resident tools directly using their normal tool calls.",
     // 调度前解包并使用目标属性，控制入口本身不声明只读或并发安全。
     readOnly: false,
+    coordinationCapabilities: {
+      // 通用延迟调用入口，解包后按目标工具 entry 判定；自身按不可信写入口拒绝只读委派。
+      readOnlyDelegation: false,
+      spawnsExecutionSession: true,
+      modifiesWorkspace: true,
+    },
     concurrentSafe: false,
     destructive: false,
     sideEffectScope: "system",

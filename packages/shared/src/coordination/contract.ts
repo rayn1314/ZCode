@@ -27,42 +27,31 @@ import {
   coordDelegateResultSchema,
   coordStopMemberInputSchema,
   coordStopMemberResultSchema,
+  coordRequestWorkOrderInputSchema,
+  coordRequestWorkOrderResultSchema,
+  coordGetWorkOrderInputSchema,
+  coordGetWorkOrderResultSchema,
   coordBridgeDelegationCheckInputSchema,
   coordBridgeDelegationCheckResultSchema,
   method,
 } from "./schemas.js";
 import type {
-  CoordGetOverviewInput,
-  CoordGetOverviewOutput,
-  CoordReadInboxInput,
-  CoordReadInboxOutput,
-  CoordReadMemberInput,
-  CoordReadMemberOutput,
-  CoordAckRequestInput,
-  CoordAckRequestOutput,
-  CoordSendMemberInput,
-  CoordSendMemberOutput,
-  CoordRetryMemberInput,
-  CoordUpdateMemberInput,
-  CoordUpdateMemberOutput,
-  CoordEscalateHumanInput,
-  CoordEscalateHumanOutput,
-  CoordCreateMemberInput,
-  CoordCreateMemberOutput,
-  CoordDelegateInput,
-  CoordDelegateOutput,
-  CoordStopMemberInput,
-  CoordStopMemberOutput,
   CoordBridgeResolveOutput,
   CoordBridgeInboxDrainOutput,
   CoordBridgeInboxRestoreOutput,
   CoordBridgeDelegationCheckInput,
   CoordBridgeDelegationCheckOutput,
 } from "./schemas.js";
+import type { CoordinationControlMethods, CoordinationTrustedContext } from "./control-methods.js";
 
 export * from "./schemas.js";
+export type {
+  CoordinationControlMethods,
+  CoordinationRootSessionRef,
+  CoordinationTrustedContext,
+} from "./control-methods.js";
 
-/** 封闭的 15 个 entry：B 阶段 = 11 个模型工具 action + 4 个内部桥 action。 */
+/** 封闭的 17 个 entry：C 阶段 = 13 个模型工具 action + 4 个内部桥 action。 */
 export const coordinationProtocol = {
   getOverview: method("getOverview", coordGetOverviewInputSchema, coordGetOverviewResultSchema),
   readInbox: method("readInbox", coordReadInboxInputSchema, coordReadInboxResultSchema),
@@ -79,6 +68,12 @@ export const coordinationProtocol = {
   createMember: method("createMember", coordCreateMemberInputSchema, coordCreateMemberResultSchema),
   delegate: method("delegate", coordDelegateInputSchema, coordDelegateResultSchema),
   stopMember: method("stopMember", coordStopMemberInputSchema, coordStopMemberResultSchema),
+  requestWorkOrder: method(
+    "requestWorkOrder",
+    coordRequestWorkOrderInputSchema,
+    coordRequestWorkOrderResultSchema,
+  ),
+  getWorkOrder: method("getWorkOrder", coordGetWorkOrderInputSchema, coordGetWorkOrderResultSchema),
   bridgeResolve: method(
     "bridgeResolve",
     coordBridgeResolveInputSchema,
@@ -118,79 +113,14 @@ export type CoordinationRpcResult<A extends CoordinationAction> = z.infer<
   (typeof coordinationProtocol)[A]["result"]
 >;
 
-// ── CLI ↔ bootstrap 受信桥类型（与 session-control 同构，不共享其包类型以保持 shared 零上层依赖） ──
-export interface CoordinationRootSessionRef {
-  kind: "app";
-  workspacePath: string;
-  sessionId: string;
-  workspaceIdentity?: string;
-  sourceServerId?: string;
-}
-
-export interface CoordinationTrustedContext {
-  callerId: string;
-  caller?: "client";
-  rootSession: CoordinationRootSessionRef;
-  allowedScopes: Array<CoordinationRootSessionRef & { scope: "workspace" }>;
-  toolCallId?: string;
-  turnId?: string;
-  traceId?: string;
-  signal?: AbortSignal;
-}
-
-export interface CoordinationControlMethods {
-  getOverview(
-    trusted: CoordinationTrustedContext,
-    input: CoordGetOverviewInput,
-  ): Promise<CoordGetOverviewOutput>;
-  readInbox(
-    trusted: CoordinationTrustedContext,
-    input: CoordReadInboxInput,
-  ): Promise<CoordReadInboxOutput>;
-  readMember(
-    trusted: CoordinationTrustedContext,
-    input: CoordReadMemberInput,
-  ): Promise<CoordReadMemberOutput>;
-  ackRequest(
-    trusted: CoordinationTrustedContext,
-    input: CoordAckRequestInput,
-  ): Promise<CoordAckRequestOutput>;
-  sendMember(
-    trusted: CoordinationTrustedContext,
-    input: CoordSendMemberInput,
-  ): Promise<CoordSendMemberOutput>;
-  retryMember(
-    trusted: CoordinationTrustedContext,
-    input: CoordRetryMemberInput,
-  ): Promise<CoordSendMemberOutput>;
-  updateMember(
-    trusted: CoordinationTrustedContext,
-    input: CoordUpdateMemberInput,
-  ): Promise<CoordUpdateMemberOutput>;
-  escalateHuman(
-    trusted: CoordinationTrustedContext,
-    input: CoordEscalateHumanInput,
-  ): Promise<CoordEscalateHumanOutput>;
-  createMember(
-    trusted: CoordinationTrustedContext,
-    input: CoordCreateMemberInput,
-  ): Promise<CoordCreateMemberOutput>;
-  delegate(
-    trusted: CoordinationTrustedContext,
-    input: CoordDelegateInput,
-  ): Promise<CoordDelegateOutput>;
-  stopMember(
-    trusted: CoordinationTrustedContext,
-    input: CoordStopMemberInput,
-  ): Promise<CoordStopMemberOutput>;
-}
-
 export type LeaderMemoryKind = "unknown" | "leader" | "nonLeader";
 
 /** 护栏身份记忆三态：引用永不变，只由成功的 bridgeResolve 原地改字段。 */
 export interface LeaderMemory {
   kind: LeaderMemoryKind;
   allowedRealRoots: string[];
+  /** C 阶段：受管副本 realpath，供护栏在执行边界判定时同源使用。 */
+  leaderWorkspaceRealPath?: string;
 }
 
 /** 模型工具可见性缓存：只做展示过滤，安全边界在 Host DB 事务。 */
@@ -203,6 +133,19 @@ export interface LeaderStateCache {
   /** B 阶段：Host 支持委派复核时 CLI 才对统筹来源输入执行准入/队列提升前检查。 */
   delegationGuard?: boolean;
   paused?: boolean;
+  /** C 阶段：Host 探测到隔离执行可用（旧 Host 缺省按 false 处理）。 */
+  executionAvailable?: boolean;
+  isolationKind?: string;
+  /** C 阶段：组长受管副本的 Host 下发路径（未经 realpath）。 */
+  leaderWorkspacePath?: string;
+  /** C 阶段：受管副本 realpath 归一结果，用于护栏边界与 Bash cwd 覆盖。 */
+  leaderWorkspaceRealPath?: string;
+  /** C 阶段：门禁配置已就绪（配置有效且已批准）。 */
+  checkConfigReady?: boolean;
+  /** C 阶段：Host 支持工单请求（随执行可用）。 */
+  workOrderAvailable?: boolean;
+  /** C 阶段：成员委派轮写入边界（隔离不可用为 read_only；非成员不下发）。 */
+  memberExecution?: "read_only" | "isolated";
   updatedAt: number;
 }
 

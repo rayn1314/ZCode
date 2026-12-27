@@ -76,6 +76,11 @@ export const askUserQuestionToolEntry: ToolEntry = {
     name: ASK_USER_QUESTION_TOOL_NAME,
     description: ASK_USER_QUESTION_DESCRIPTION,
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     requiresUserInteraction: true,

@@ -66,6 +66,11 @@ export const respondToCoordinatorToolEntry: ToolEntry = {
     ],
     allowedInPlanMode: true,
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: 10_000,

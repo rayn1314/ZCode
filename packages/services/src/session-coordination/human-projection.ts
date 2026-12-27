@@ -21,6 +21,8 @@ import {
   type CoordinationMemberRow,
   type CoordinationRepo,
 } from "#src/session-coordination/repo.js";
+import type { CoordinationWorkOrderEngine } from "#src/session-coordination/work-order-engine.js";
+import { toPublicWorkOrder } from "#src/session-coordination/work-order-engine.js";
 
 /** 把实时摘要的待处理计数投影到成员公开数据；摘要缺失时退回持久化计数。 */
 export function memberToPublicForGroup(
@@ -48,9 +50,10 @@ export async function buildRoundtableSnapshot(input: {
   repo: CoordinationRepo;
   deps: HumanCoordinationServiceDeps;
   group: CoordinationGroupRow;
+  workOrderEngine: CoordinationWorkOrderEngine;
 }): Promise<CoordinationRoundtableSnapshot> {
-  const { repo, deps, group } = input;
-  const [memberRows, humanRequestRows, delegationRows] = await Promise.all([
+  const { repo, deps, group, workOrderEngine } = input;
+  const [memberRows, humanRequestRows, delegationRows, workOrderRows] = await Promise.all([
     repo.listMembers(group.groupId),
     repo.listRequests({
       groupId: group.groupId,
@@ -59,7 +62,12 @@ export async function buildRoundtableSnapshot(input: {
       limit: 200,
     }),
     repo.listDelegations(group.groupId),
+    repo.listWorkOrders(group.groupId, 10),
   ]);
+  const runsByOrder = await repo.listWorkOrderRunsForOrders(
+    workOrderRows.map((row) => row.workOrderId),
+  );
+  const execution = await workOrderEngine.getExecutionStatus(group);
   const summaryOf = (sessionId: string): SessionSummary | null =>
     deps.getSessionSummary?.(group, sessionId) ?? null;
 
@@ -133,6 +141,10 @@ export async function buildRoundtableSnapshot(input: {
     pendingInteractions,
     delegations: delegationRows.map(delegationToView),
     advisoryOnly: group.mode === "advisory",
+    execution,
+    workOrders: workOrderRows.map((row) =>
+      toPublicWorkOrder(row, runsByOrder.get(row.workOrderId) ?? []),
+    ),
   };
 }
 

@@ -199,6 +199,11 @@ export const offPeakCreateToolEntry: ToolEntry = {
       "Never call OffPeakCreate from within an idle-time task run, and never write a prompt asking the run to create more idle-time tasks or automations.",
     ],
     readOnly: false,
+    coordinationCapabilities: {
+      readOnlyDelegation: false,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: true,
+    },
     destructive: false,
     concurrentSafe: false,
     timeoutMs: OFF_PEAK_TOOL_TIMEOUT_MS,
@@ -240,6 +245,11 @@ export const offPeakListToolEntry: ToolEntry = {
     description:
       "List idle-time tasks in the current workspace with status and queue position. Read-only.",
     readOnly: true,
+    coordinationCapabilities: {
+      readOnlyDelegation: true,
+      spawnsExecutionSession: false,
+      modifiesWorkspace: false,
+    },
     destructive: false,
     concurrentSafe: true,
     timeoutMs: OFF_PEAK_TOOL_TIMEOUT_MS,

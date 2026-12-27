@@ -1,6 +1,12 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { coordinationProtocol } from "@zcode/shared";
-import { createAppCoordinationBridge, coordinationForRuntime } from "../src/session-coordination/index.js";
+import {
+  createAppCoordinationBridge,
+  coordinationForRuntime,
+} from "../src/session-coordination/index.js";
 
 function bridgeWith(handler: (method: string, params: unknown, result: unknown) => unknown) {
   const requestClient = vi.fn(async (method: string, params: unknown, result: unknown) =>
@@ -185,7 +191,11 @@ describe("协调桥 resolve 并发与换班语义", () => {
       calls.push({ method, params: params as Record<string, unknown> });
       if (method === coordinationProtocol.bridgeResolve.method) return okResult(resolveResult);
       if (method === coordinationProtocol.bridgeDelegationCheck.method) {
-        return okResult({ allowed: false, reasonCode: "guard.coordinationRevoked", message: "已撤权" });
+        return okResult({
+          allowed: false,
+          reasonCode: "guard.coordinationRevoked",
+          message: "已撤权",
+        });
       }
       throw new Error(`unexpected method: ${method}`);
     });
@@ -218,5 +228,173 @@ describe("协调桥 resolve 并发与换班语义", () => {
     await bridge.bridge.resolve(true);
     expect(bridge.stateCache.delegationGuard).toBe(false);
     expect(bridge.stateCache.paused).toBe(false);
+  });
+
+  it("C 阶段控制面：requestWorkOrder / getWorkOrder 映射 sessionCoord/* 反向 RPC", async () => {
+    const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const { bridge } = bridgeWith((method, params) => {
+      calls.push({ method, params: params as Record<string, unknown> });
+      if (method === coordinationProtocol.requestWorkOrder.method) {
+        return okResult({
+          workOrderId: "wo-c-1",
+          status: "queued",
+          kind: "check",
+          steps: [{ index: 0, label: "typecheck", status: "pending" }],
+        });
+      }
+      if (method === coordinationProtocol.getWorkOrder.method) {
+        return okResult({ workOrders: [] });
+      }
+      throw new Error(`unexpected method: ${method}`);
+    });
+    const trusted = { ...bridge.context(), toolCallId: "call-c-1" };
+    const requested = await bridge.control.requestWorkOrder(trusted, {
+      rationale: "需要跑正式检查",
+      kind: "check",
+      title: "跑类型检查",
+      checkId: "typecheck",
+      idempotencyKey: "idem-c-1",
+    });
+    expect(requested).toEqual({
+      workOrderId: "wo-c-1",
+      status: "queued",
+      kind: "check",
+      steps: [{ index: 0, label: "typecheck", status: "pending" }],
+    });
+    const fetched = await bridge.control.getWorkOrder(trusted, { workOrderId: "wo-c-1" });
+    expect(fetched).toEqual({ workOrders: [] });
+    expect(calls.map((call) => call.method)).toEqual([
+      "sessionCoord/requestWorkOrder",
+      "sessionCoord/getWorkOrder",
+    ]);
+    expect(calls[0]?.params).toMatchObject({
+      callerSessionId: "sess-root",
+      callId: "call-c-1",
+      input: {
+        rationale: "需要跑正式检查",
+        kind: "check",
+        checkId: "typecheck",
+        idempotencyKey: "idem-c-1",
+      },
+    });
+    expect(calls[1]?.params).toMatchObject({
+      callerSessionId: "sess-root",
+      callId: "call-c-1",
+      input: { workOrderId: "wo-c-1" },
+    });
+  });
+
+  it("C 阶段 resolve 执行能力：realpath 落盘、缺字段/换班复位为不可用，memberExecution 透传", async () => {
+    const copyDir = mkdtempSync(join(tmpdir(), "zcode-coord-bridge-copy-"));
+    try {
+      const realCopy = realpathSync(copyDir);
+      let next: Record<string, unknown> = {
+        enabled: true,
+        isLeader: true,
+        groupId: "g-1",
+        allowedRoots: ["/tmp/ws"],
+        execution: {
+          available: true,
+          isolationKind: "bwrap",
+          leaderWorkspacePath: copyDir,
+          checkConfigReady: true,
+          workOrderAvailable: true,
+        },
+        memberExecution: "read_only",
+      };
+      const { bridge } = bridgeWith(() => okResult(next));
+      // fail-closed：首次 resolve 之前成员边界就按只读处理，不因字段未定义而放行。
+      expect(bridge.stateCache.memberExecution).toBe("read_only");
+
+      await bridge.bridge.resolve(true);
+      expect(bridge.stateCache.executionAvailable).toBe(true);
+      expect(bridge.stateCache.isolationKind).toBe("bwrap");
+      expect(bridge.stateCache.leaderWorkspacePath).toBe(copyDir);
+      expect(bridge.stateCache.leaderWorkspaceRealPath).toBe(realCopy);
+      expect(bridge.stateCache.checkConfigReady).toBe(true);
+      expect(bridge.stateCache.workOrderAvailable).toBe(true);
+      expect(bridge.stateCache.memberExecution).toBe("read_only");
+      expect(bridge.bridge.leaderMemory.leaderWorkspaceRealPath).toBe(realCopy);
+
+      // 非组长响应即使带 execution 也必须复位，不能残留执行能力或副本路径。
+      next = {
+        enabled: true,
+        isLeader: false,
+        execution: {
+          available: true,
+          leaderWorkspacePath: copyDir,
+          checkConfigReady: true,
+          workOrderAvailable: true,
+        },
+        memberExecution: "isolated",
+      };
+      await bridge.bridge.resolve(true);
+      expect(bridge.stateCache.executionAvailable).toBe(false);
+      expect(bridge.stateCache.isolationKind).toBeUndefined();
+      expect(bridge.stateCache.leaderWorkspacePath).toBeUndefined();
+      expect(bridge.stateCache.leaderWorkspaceRealPath).toBeUndefined();
+      expect(bridge.stateCache.checkConfigReady).toBe(false);
+      expect(bridge.stateCache.workOrderAvailable).toBe(false);
+      expect(bridge.stateCache.memberExecution).toBe("isolated");
+      expect(bridge.bridge.leaderMemory.leaderWorkspaceRealPath).toBeUndefined();
+
+      // 旧 Host 缺 execution / memberExecution：执行能力复位为不可用，成员边界 fail-closed 回退 read_only。
+      next = { enabled: true, isLeader: true, groupId: "g-1", allowedRoots: ["/tmp/ws"] };
+      await bridge.bridge.resolve(true);
+      expect(bridge.stateCache.executionAvailable).toBe(false);
+      expect(bridge.stateCache.isolationKind).toBeUndefined();
+      expect(bridge.stateCache.leaderWorkspacePath).toBeUndefined();
+      expect(bridge.stateCache.leaderWorkspaceRealPath).toBeUndefined();
+      expect(bridge.stateCache.checkConfigReady).toBe(false);
+      expect(bridge.stateCache.workOrderAvailable).toBe(false);
+      expect(bridge.stateCache.memberExecution).toBe("read_only");
+    } finally {
+      rmSync(copyDir, { recursive: true, force: true });
+    }
+  });
+
+  it("C 阶段成员边界 fail-closed：快照过期或 resolve 失败回落 read_only，下一次成功解析恢复 isolated", async () => {
+    let now = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    let unreachable = false;
+    const { bridge } = bridgeWith(() => {
+      if (unreachable) throw new Error("host unreachable");
+      return okResult({
+        enabled: true,
+        isLeader: false,
+        groupId: "g-1",
+        execution: { available: true },
+        memberExecution: "isolated",
+      });
+    });
+    try {
+      await bridge.bridge.resolve(true);
+      expect(bridge.stateCache.memberExecution).toBe("isolated");
+
+      // 本轮 resolve 失败：立即按非 isolated fail-closed，且旧快照被丢弃。
+      unreachable = true;
+      await expect(bridge.bridge.resolve(true)).rejects.toThrow("host unreachable");
+      expect(bridge.stateCache.memberExecution).toBe("read_only");
+      await expect(bridge.bridge.resolve(false)).rejects.toThrow("host unreachable");
+      expect(bridge.stateCache.memberExecution).toBe("read_only");
+
+      // 下一次成功解析恢复 isolated，并重新进入 2s 缓存窗口。
+      unreachable = false;
+      await bridge.bridge.resolve(false);
+      expect(bridge.stateCache.memberExecution).toBe("isolated");
+
+      // 快照过期后 resolve 失败：不能沿用旧 isolated。
+      now += 5_000;
+      unreachable = true;
+      await expect(bridge.bridge.resolve(false)).rejects.toThrow("host unreachable");
+      expect(bridge.stateCache.memberExecution).toBe("read_only");
+
+      // 成功解析后再次恢复。
+      unreachable = false;
+      await bridge.bridge.resolve(false);
+      expect(bridge.stateCache.memberExecution).toBe("isolated");
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
