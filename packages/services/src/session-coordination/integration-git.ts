@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { stat } from "node:fs/promises";
+import path from "node:path";
 import { promisify } from "node:util";
 import { CoordinationError } from "#src/session-coordination/errors.js";
 
@@ -229,6 +231,150 @@ async function ensureManagedGitIdentity(workspacePath: string): Promise<void> {
 
 export async function ensureManagedWorkspaceIdentity(workspacePath: string): Promise<void> {
   await ensureManagedGitIdentity(workspacePath);
+}
+
+// ── D3 落地前置条件与目标仓库回读 ──
+
+export type LandingTargetFailureReason =
+  | "not_git"
+  | "target_branch_missing"
+  | "target_busy"
+  | "dirty_worktree"
+  | "untracked_conflict"
+  | "ignored_conflict"
+  | "baseline_changed"
+  | "non_fast_forward"
+  | "commit_missing"
+  | "isolation_unavailable";
+
+export interface LandingTargetInspection {
+  ok: boolean;
+  reason?: LandingTargetFailureReason;
+  summary?: string;
+  repoRoot?: string;
+  changedFiles?: string[];
+}
+
+export async function readGitBranchName(repoRoot: string): Promise<string | null> {
+  const result = await git(["-C", repoRoot, "rev-parse", "--abbrev-ref", "HEAD"]);
+  if (!result.ok) return null;
+  const branch = result.stdout.trim();
+  return branch || null;
+}
+
+async function fsPathExists(target: string): Promise<boolean> {
+  try {
+    await stat(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function gitDirOf(repoRoot: string): Promise<string | null> {
+  const result = await git(["-C", repoRoot, "rev-parse", "--git-dir"]);
+  if (!result.ok) return null;
+  const raw = result.stdout.trim();
+  if (!raw) return null;
+  return path.isAbsolute(raw) ? raw : path.resolve(repoRoot, raw);
+}
+
+/** 目标仓库状态快照：分支、HEAD、未提交改动、锁文件、候选改动文件相对基线的祖先关系。 */
+export async function inspectLandingTarget(input: {
+  repoRoot: string;
+  targetBranch: string;
+  expectedBaseCommit: string;
+  candidateCommit: string;
+  leaderWorkspacePath: string;
+}): Promise<LandingTargetInspection> {
+  const { repoRoot, expectedBaseCommit, candidateCommit, leaderWorkspacePath } = input;
+  const branch = await readGitBranchName(repoRoot);
+  if (!branch || (input.targetBranch !== "HEAD" && branch !== input.targetBranch)) {
+    return { ok: false, reason: "target_branch_missing", summary: "目标分支与计划记录不一致" };
+  }
+  const gitDir = await gitDirOf(repoRoot);
+  if (!gitDir) return { ok: false, reason: "not_git", summary: "无法读取目标仓库 Git 目录" };
+  for (const lock of ["index.lock", "HEAD.lock"]) {
+    if (await fsPathExists(path.join(gitDir, lock))) {
+      return { ok: false, reason: "target_busy", summary: `目标仓库存在 ${lock}，暂不能落地` };
+    }
+  }
+  const head = await resolveGitCommit(repoRoot, "HEAD");
+  if (!head) return { ok: false, reason: "not_git", summary: "目标仓库没有可读取的 HEAD" };
+  if (head !== expectedBaseCommit) {
+    return {
+      ok: false,
+      reason: "baseline_changed",
+      summary: "目标分支基线已前移，旧授权与候选不能继续落地",
+    };
+  }
+  const status = await git(["-C", repoRoot, "status", "--porcelain", "--untracked-files=no"]);
+  if (!status.ok) {
+    return { ok: false, reason: "not_git", summary: "无法读取目标工作树状态" };
+  }
+  if (status.stdout.trim().length > 0) {
+    return { ok: false, reason: "dirty_worktree", summary: "目标工作树存在未提交改动，不能落地" };
+  }
+  if (!(await resolveGitCommit(leaderWorkspacePath, candidateCommit))) {
+    return { ok: false, reason: "commit_missing", summary: "候选提交在受管副本中不可解析" };
+  }
+  if (!(await isGitAncestor(leaderWorkspacePath, expectedBaseCommit, candidateCommit))) {
+    return {
+      ok: false,
+      reason: "non_fast_forward",
+      summary: "目标基线不是候选提交的祖先，无法快进落地",
+    };
+  }
+  const diff = await git([
+    "-C",
+    leaderWorkspacePath,
+    "diff",
+    "--name-only",
+    "--no-renames",
+    expectedBaseCommit,
+    candidateCommit,
+  ]);
+  if (!diff.ok) {
+    return { ok: false, reason: "isolation_unavailable", summary: "无法计算候选改动文件集合" };
+  }
+  const changedFiles = diff.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/\\/g, "/"))
+    .filter((line) => line.length > 0)
+    .sort();
+  for (const file of changedFiles) {
+    const tracked = await git(["-C", repoRoot, "ls-files", "--error-unmatch", "--", file]);
+    if (tracked.ok) continue;
+    if (!(await fsPathExists(path.join(repoRoot, file)))) continue;
+    const ignored = await git(["-C", repoRoot, "check-ignore", "-q", "--", file]);
+    if (ignored.ok) {
+      return {
+        ok: false,
+        reason: "ignored_conflict",
+        summary: `候选新增文件 ${file} 与目标仓库被忽略文件同名`,
+      };
+    }
+    return {
+      ok: false,
+      reason: "untracked_conflict",
+      summary: `候选新增文件 ${file} 与目标仓库未跟踪文件同名`,
+    };
+  }
+  return { ok: true, repoRoot, changedFiles };
+}
+
+/** 把候选提交取到目标仓库（只取对象，不改目标分支引用）。 */
+export async function ensureCommitAvailableInTarget(input: {
+  targetRepoRoot: string;
+  sourceRepoPath: string;
+  commit: string;
+}): Promise<boolean> {
+  const { targetRepoRoot, sourceRepoPath, commit } = input;
+  if (await commitExistsInRepo(targetRepoRoot, commit)) return true;
+  await git(["-C", targetRepoRoot, "fetch", "--no-tags", sourceRepoPath, "HEAD"]);
+  if (await commitExistsInRepo(targetRepoRoot, commit)) return true;
+  await git(["-C", targetRepoRoot, "fetch", "--no-tags", sourceRepoPath, commit]);
+  return commitExistsInRepo(targetRepoRoot, commit);
 }
 
 /** 复核并收口受管副本内的冲突处理：无未合并路径、必要时提交 merge，确认输入提交已进入 HEAD。 */

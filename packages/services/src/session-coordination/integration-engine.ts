@@ -4,7 +4,6 @@ import {
   coordResolveIntegrationConflictInputSchema,
   type CoordGetIntegrationOutput,
   type CoordResolveIntegrationConflictOutput,
-  type CoordinationIsolationRunResult,
 } from "@zcode/shared";
 import { CoordinationError } from "#src/session-coordination/errors.js";
 import {
@@ -30,7 +29,6 @@ import type {
   CoordinationGroupRow,
   CoordinationLeaderWorkspaceRow,
   CoordinationRepo,
-  CoordinationWorkOrderRow,
 } from "#src/session-coordination/repo.js";
 import {
   classifyStalePlan,
@@ -44,6 +42,16 @@ import {
 } from "#src/session-coordination/integration-snapshot.js";
 import type { CoordinationDelegationEngine } from "#src/session-coordination/delegation-engine.js";
 import { processIntegrationVerification } from "#src/session-coordination/integration-verification.js";
+import {
+  classifyIntegrationFixedStep,
+  type FixedStepClassificationInput,
+} from "#src/session-coordination/integration-fixed-step.js";
+import {
+  invalidateLandingAuthorizationForGroup,
+  prepareLandingExecution as prepareLandingExecutionWithDeps,
+  processIntegrationLanding,
+  type IntegrationLandingDeps,
+} from "#src/session-coordination/integration-landing.js";
 import { resolveCoordinationPolicy } from "#src/session-coordination/policy.js";
 import type { CoordinationWorkOrderEngine } from "#src/session-coordination/work-order-engine.js";
 import type { WorkOrderStepSettlementOutput } from "#src/session-coordination/work-order-step-settlement.js";
@@ -58,14 +66,6 @@ export interface CoordinationIntegrationEngineOptions {
     debug?(message: string, data?: unknown): void;
     warn?(message: string, data?: unknown): void;
   };
-}
-
-interface FixedStepClassificationInput {
-  order: CoordinationWorkOrderRow;
-  runResult: CoordinationIsolationRunResult;
-  cancelled: boolean;
-  at: number;
-  hasRemainingSteps: boolean;
 }
 
 /**
@@ -87,6 +87,14 @@ export class CoordinationIntegrationEngine {
     return this.options.workOrderEngine;
   }
 
+  private landingDeps(): IntegrationLandingDeps {
+    return {
+      repo: this.repo,
+      workOrderEngine: this.workOrderEngine,
+      ...(this.options.logger ? { logger: this.options.logger } : {}),
+    };
+  }
+
   async tickGroup(group: CoordinationGroupRow, at = this.now()): Promise<void> {
     if (!this.options.coordinationEnabled()) return;
     const freshGroup = (await this.repo.getGroup(group.groupId)) ?? group;
@@ -95,6 +103,20 @@ export class CoordinationIntegrationEngine {
     }
     const latest = await this.repo.getLatestIntegrationPlan(freshGroup.groupId);
     if (latest && terminalPlanStatus(latest.status)) return;
+    if (latest && latest.status === "landing") {
+      const candidate = await this.repo.getLatestCandidateForPlan(latest.planId);
+      if (candidate) {
+        await processIntegrationLanding({
+          deps: this.landingDeps(),
+          group: freshGroup,
+          plan: latest,
+          candidate,
+          paused: freshGroup.pausedAt !== null,
+          at,
+        });
+      }
+      return;
+    }
     const snapshot = await this.deriveSnapshot(freshGroup);
     if (!snapshot) return;
     if (snapshot.members.length === 0) return;
@@ -111,11 +133,7 @@ export class CoordinationIntegrationEngine {
       if (plan.status === "blocked" && plan.reason !== "commit_missing") {
         if (snapshotMatchesPlan(plan, inputs, snapshot)) return;
       }
-      if (
-        plan.status === "rework_pending" ||
-        plan.status === "pending_landing" ||
-        plan.status === "verified"
-      ) {
+      if (plan.status === "rework_pending") {
         if (snapshotMatchesPlan(plan, inputs, snapshot)) return;
       }
       if (!snapshotMatchesPlan(plan, inputs, snapshot)) {
@@ -153,11 +171,19 @@ export class CoordinationIntegrationEngine {
     if (plan.status === "blocked" || plan.status === "stale" || plan.status === "cancelled") {
       return;
     }
-    if (
-      plan.status === "verified" ||
-      plan.status === "rework_pending" ||
-      plan.status === "pending_landing"
-    ) {
+    if (plan.status === "rework_pending") return;
+    if (plan.status === "verified" || plan.status === "pending_landing") {
+      const candidate = await this.repo.getLatestCandidateForPlan(plan.planId);
+      if (candidate) {
+        await processIntegrationLanding({
+          deps: this.landingDeps(),
+          group: freshGroup,
+          plan,
+          candidate,
+          paused: freshGroup.pausedAt !== null,
+          at,
+        });
+      }
       return;
     }
     if (freshGroup.pausedAt !== null) return;
@@ -667,122 +693,28 @@ export class CoordinationIntegrationEngine {
     };
   }
 
+  async invalidateGroupAuthorization(groupId: string, at = this.now()): Promise<void> {
+    await invalidateLandingAuthorizationForGroup({ repo: this.repo, groupId, at });
+  }
+
+  async prepareLandingExecution(input: {
+    group: CoordinationGroupRow;
+    order: Parameters<typeof prepareLandingExecutionWithDeps>[0]["order"];
+    stepIndex: number;
+  }): Promise<{ ok: true; repoRoot: string } | { ok: false; summary: string }> {
+    return prepareLandingExecutionWithDeps({
+      deps: this.landingDeps(),
+      group: input.group,
+      order: input.order,
+      stepIndex: input.stepIndex,
+      at: this.now(),
+    });
+  }
+
   /** 工单运行时在结算 merge/land 步骤前调用；非固定 argv 工单返回 undefined 走通用分类。 */
   async classifyFixedStep(
-    input: FixedStepClassificationInput,
+    input: Omit<FixedStepClassificationInput, "repo">,
   ): Promise<WorkOrderStepSettlementOutput | undefined> {
-    const { order, runResult, cancelled, at, hasRemainingSteps } = input;
-    if (order.kind !== "merge" && order.kind !== "land") return undefined;
-    if (cancelled) {
-      return {
-        status: "cancelled",
-        resultCode: "cancelled",
-        summary: "步骤已取消",
-        workOrder: {
-          status: "cancelled",
-          waitingReason: null,
-          resultJson: JSON.stringify({ resultCode: "cancelled" }),
-          finishedAt: at,
-        },
-      };
-    }
-    if (runResult.status === "timed_out") {
-      return {
-        status: "needs_review",
-        resultCode: "timed_out",
-        summary: "步骤超时，不再自动重试",
-        workOrder: {
-          status: "needs_review",
-          waitingReason: "timed_out",
-          resultJson: JSON.stringify({ resultCode: "timed_out" }),
-          finishedAt: at,
-        },
-      };
-    }
-    if (runResult.status === "spawn_failed") {
-      return {
-        status: "failed",
-        resultCode: "spawn_failed",
-        summary: "执行进程启动失败",
-        workOrder: {
-          status: "failed",
-          waitingReason: null,
-          resultJson: JSON.stringify({ resultCode: "spawn_failed" }),
-          finishedAt: at,
-        },
-      };
-    }
-    if (runResult.exitCode === 0) {
-      if (!hasRemainingSteps) {
-        return {
-          status: "succeeded",
-          resultCode: null,
-          summary: "退出码 0",
-          workOrder: {
-            status: "succeeded",
-            waitingReason: null,
-            resultJson: JSON.stringify({ evidenceKind: "diagnostic" }),
-            finishedAt: at,
-          },
-        };
-      }
-      return {
-        status: "succeeded",
-        resultCode: null,
-        summary: "退出码 0",
-        continueNext: true,
-      };
-    }
-    if (order.kind === "merge") {
-      const workspace = await this.repo.getLeaderWorkspace(order.groupId);
-      const scene = workspace
-        ? await inspectIntegrationConflict(workspace.leaderWorkspacePath)
-        : { conflictPaths: [], mergeHead: false };
-      if (scene.conflictPaths.length > 0 || scene.mergeHead) {
-        const summary =
-          scene.conflictPaths.length > 0
-            ? `合并冲突：${scene.conflictPaths.join(", ")}`
-            : "合并冲突：存在未解决的合并状态";
-        return {
-          status: "failed",
-          resultCode: "merge_conflict",
-          summary,
-          workOrder: {
-            status: "failed",
-            waitingReason: null,
-            resultJson: JSON.stringify({
-              resultCode: "merge_conflict",
-              summary,
-              conflictPaths: scene.conflictPaths,
-            }),
-            finishedAt: at,
-          },
-        };
-      }
-      const summary = `合并失败（退出码 ${runResult.exitCode === null ? "null" : String(runResult.exitCode)}）`;
-      return {
-        status: "failed",
-        resultCode: "merge_failed",
-        summary,
-        workOrder: {
-          status: "failed",
-          waitingReason: null,
-          resultJson: JSON.stringify({ resultCode: "merge_failed", summary }),
-          finishedAt: at,
-        },
-      };
-    }
-    const summary = `落地失败（退出码 ${runResult.exitCode === null ? "null" : String(runResult.exitCode)}）`;
-    return {
-      status: "failed",
-      resultCode: "landing_blocked",
-      summary,
-      workOrder: {
-        status: "failed",
-        waitingReason: null,
-        resultJson: JSON.stringify({ resultCode: "landing_blocked", summary }),
-        finishedAt: at,
-      },
-    };
+    return classifyIntegrationFixedStep({ repo: this.repo, ...input });
   }
 }

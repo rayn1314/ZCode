@@ -246,6 +246,7 @@
   "packages/services/test/coordination-roundtable-d0.test.ts",
   "packages/services/test/coordination-roundtable-d1.test.ts",
   "packages/services/test/coordination-roundtable-d2.test.ts",
+  "packages/services/test/coordination-roundtable-d3.test.ts",
   "packages/shared/test/sessionSettledNotification.test.ts",
   "packages/ui/test/taskNotificationSettled.test.ts",
   "packages/services/test/reasoningTranslationService.test.ts",

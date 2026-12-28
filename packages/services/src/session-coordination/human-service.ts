@@ -27,13 +27,14 @@ import {
   type CoordinationLeaderState,
   type CoordinationMemberPublic,
   type CoordinationOperationPublic,
-  type CoordinationRejectedMember,
   type ISessionCoordinationService,
 } from "#src/session-coordination/contract.js";
 import { CoordinationDelegationEngine } from "#src/session-coordination/delegation-engine.js";
 import { inboxRowToCard } from "#src/session-coordination/delivery.js";
 import { CoordinationError } from "#src/session-coordination/errors.js";
 import { createHumanControl } from "#src/session-coordination/human-control.js";
+import { createHumanIntegration } from "#src/session-coordination/human-integration.js";
+import { addMembersToGroup } from "#src/session-coordination/human-members.js";
 import { createHumanWorkOrders } from "#src/session-coordination/human-work-orders.js";
 import { createLeaderHelpers } from "#src/session-coordination/human-leader.js";
 import { createOperationLedger } from "#src/session-coordination/human-operations.js";
@@ -58,7 +59,6 @@ import {
   type CoordinationGroupRow,
   type CoordinationMemberRow,
 } from "#src/session-coordination/repo.js";
-
 export {
   LEADER_CHARTER_PROMPT,
   LEADER_CHARTER_PROMPT_ADVISORY,
@@ -160,53 +160,18 @@ export function createHumanCoordinationService(
     audit,
     memberToPublicForGroup: (group, row) => memberToPublicForGroup(group, row),
   });
-
-  async function addMembersInternal(
-    group: CoordinationGroupRow,
-    sessionIds: string[],
-    options: { treatExistingInGroupAsAdded: boolean },
-  ): Promise<{ added: CoordinationMemberRow[]; rejectedMembers: CoordinationRejectedMember[] }> {
-    const added: CoordinationMemberRow[] = [];
-    const rejectedMembers: CoordinationRejectedMember[] = [];
-    const seen = new Set<string>();
-    for (const sessionId of sessionIds) {
-      if (seen.has(sessionId)) {
-        rejectedMembers.push({
-          sessionId,
-          code: "already_in_group",
-          reason: "同一请求中重复选择了该会话",
-        });
-        continue;
-      }
-      seen.add(sessionId);
-      const eligibility = await evaluateMemberEligibility(ownershipDeps, {
-        workspacePath: group.workspacePath,
-        workspaceIdentity: group.workspaceIdentity,
-        sessionId,
-        groupId: group.groupId,
-        role: "member",
-      });
-      if (!eligibility.ok) {
-        // 幂等补全：上次已把该会话加进本组但操作未收尾时，重试按已加入返回而不是重复报错。
-        if (options.treatExistingInGroupAsAdded && eligibility.code === "already_in_group") {
-          const existing = await deps.repo.getMember(group.groupId, sessionId);
-          if (existing) {
-            added.push(existing);
-            continue;
-          }
-        }
-        rejectedMembers.push({
-          sessionId,
-          code: eligibility.code,
-          reason: eligibility.reason,
-        });
-        continue;
-      }
-      const member = await deps.repo.upsertMember(group.groupId, { sessionId }, now());
-      added.push(member);
-    }
-    return { added, rejectedMembers };
-  }
+  const integration = createHumanIntegration({
+    repo: deps.repo,
+    now,
+    audit,
+    delegationEngine,
+    workOrderEngine: workOrders.engine,
+    ...(deps.integrationEngine ? { integrationEngine: deps.integrationEngine } : {}),
+    beginOperation,
+    completeOperation,
+    failOperation,
+    ...(deps.logger ? { logger: deps.logger } : {}),
+  });
 
   return {
     getCapabilities: (rawInput) => workOrders.getCapabilities(rawInput),
@@ -323,8 +288,13 @@ export function createHumanCoordinationService(
         // 章程接纳后交付目标与 B 阶段工作指引；章程未接纳不发目标。
         if (charter.accepted) await control.sendGoalAfterCharter(updatedGroup);
 
-        const memberOutcome = await addMembersInternal(updatedGroup, memberSessionIds, {
+        const memberOutcome = await addMembersToGroup({
+          repo: deps.repo,
+          ownershipDeps,
+          group: updatedGroup,
+          sessionIds: memberSessionIds,
           treatExistingInGroupAsAdded: operation.resumed,
+          now,
         });
         const members = await deps.repo.listMembers(updatedGroup.groupId);
         const resolvedLeaderSessionId = updatedGroup.leaderSessionId ?? leaderSessionId;
@@ -372,8 +342,13 @@ export function createHumanCoordinationService(
         if (group.status !== "active" || !group.enabled) {
           throw new CoordinationError("disabled", "圆桌已结束或已停用，不能再添加成员");
         }
-        const outcome = await addMembersInternal(group, input.sessionIds, {
+        const outcome = await addMembersToGroup({
+          repo: deps.repo,
+          ownershipDeps,
+          group,
+          sessionIds: input.sessionIds,
           treatExistingInGroupAsAdded: operation.resumed,
+          now,
         });
         const result: AddMembersResult = {
           added: outcome.added.map((row) => memberToPublicForGroup(group, row)),
@@ -448,6 +423,7 @@ export function createHumanCoordinationService(
           updated = await deps.repo.endGroup(existing.groupId, now());
           // 结束递增版本后撤回/停止全部非终态委派（旧轮不自动续跑）。
           await control.revokeForEnd(updated);
+          await deps.integrationEngine?.invalidateGroupAuthorization?.(updated.groupId, now());
           await audit({
             groupId: updated.groupId,
             toolName: "endGroup",
@@ -515,6 +491,9 @@ export function createHumanCoordinationService(
       );
       // 仅改名不撤权；停用/启用变化或策略收紧递增版本并撤回旧委派。
       await control.revokeForUpdateGroup(current, group);
+      if (current.enabled && !group.enabled) {
+        await deps.integrationEngine?.invalidateGroupAuthorization?.(group.groupId, now());
+      }
       await audit({
         groupId: group.groupId,
         toolName: "updateGroup",
@@ -550,6 +529,7 @@ export function createHumanCoordinationService(
       const group = await deps.repo.reassignLeader(input.groupId, leaderSessionId, now());
       // 换统筹：递增版本并撤回/停止旧组长名下非终态委派，再向新组长发送章程与目标摘要。
       if (oldLeaderSessionId) await control.revokeForReassign(group, oldLeaderSessionId);
+      await deps.integrationEngine?.invalidateGroupAuthorization?.(group.groupId, now());
       // 绑定已有或新建组长都要发送章程并更新就绪态；失败只降级 not_ready，不回滚换人。
       const charter = await sendCharter(group);
       const leaderState: CoordinationLeaderState = charter.accepted ? "ready" : "not_ready";
@@ -792,5 +772,8 @@ export function createHumanCoordinationService(
     approveCheckConfig: (rawInput) => workOrders.approveCheckConfig(rawInput),
     listWorkOrders: (rawInput) => workOrders.listWorkOrders(rawInput),
     cancelWorkOrder: (rawInput) => workOrders.cancelWorkOrder(rawInput),
+
+    // D 阶段人类管理面（实现集中在 human-integration.ts）。
+    ...integration,
   };
 }

@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import os from "node:os";
-import path from "node:path";
 import type {
   CoordinationExecutionIsolationPort,
   CoordinationIsolationReconcileResult,
@@ -9,7 +8,6 @@ import type {
   CoordinationResourceAdmissionPort,
   CoordinationResourceLeaseRef,
 } from "@zcode/shared";
-import { CoordinationError } from "#src/session-coordination/errors.js";
 import {
   DEFAULT_WORK_ORDER_RESOURCE_POOL,
   isTerminalWorkOrderStatus,
@@ -28,9 +26,9 @@ import { summaryJson, writeWorkOrderStepLog } from "#src/session-coordination/wo
 import {
   classifyWorkOrderStepOutcomeWithIntegration,
   effectiveTimeoutMsForStep,
-  parseWorkOrderStepArgv,
   resultParserForStep,
 } from "#src/session-coordination/work-order-step-settlement.js";
+import { runWorkOrderStepProcess } from "#src/session-coordination/work-order-step-execution.js";
 
 const DEFAULT_LEASE_TTL_MS = 60_000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
@@ -186,6 +184,7 @@ export function createWorkOrderRuntime(
       parser,
       cancelled,
       kind: order.kind,
+      stepIndex: run.stepIndex,
       hasRemainingSteps,
       at,
     });
@@ -586,48 +585,24 @@ export function createWorkOrderRuntime(
       }
       startHeartbeat(entry, leaseRef);
 
-      const argv = parseWorkOrderStepArgv(currentRun);
-      const cwd = currentRun.cwd ?? workspace.leaderWorkspacePath;
-      const runTempDir = path.join(
+      const stepExecution = await runWorkOrderStepProcess({
+        group: freshGroup,
+        order: currentRow,
+        run: currentRun,
+        workspacePath: workspace.leaderWorkspacePath,
         tempRoot,
-        "coordination",
-        "work-orders",
         workOrderId,
-        `${currentRun.stepIndex}-${randomUUID().slice(0, 8)}`,
-      );
-      try {
-        await mkdir(runTempDir, { recursive: true });
-        entry.tempDir = runTempDir;
-      } catch (error) {
-        options.logger?.warn?.("统筹：创建工单步骤临时目录失败", error);
-      }
-      let runResult: CoordinationIsolationRunResult;
-      try {
-        if (argv.length === 0) {
-          throw new CoordinationError("conflict", "步骤 argv 缺失");
-        }
-        runResult = await isolationPort.run({
-          argv,
-          cwd,
-          allowedRoots: [workspace.leaderWorkspacePath, runTempDir],
-          denyNetwork: true,
-          timeoutMs,
-          signal: entry.abort.signal,
-        });
-      } catch (error) {
-        runResult = {
-          status: "spawn_failed",
-          exitCode: null,
-          signal: null,
-          stdout: "",
-          stderr: error instanceof Error ? error.message : String(error),
-          processTreeExited: true,
-          startedAt,
-          finishedAt: now(),
-        };
-      } finally {
-        stopHeartbeat(entry);
-      }
+        timeoutMs,
+        startedAt,
+        signal: entry.abort.signal,
+        isolationPort,
+        ...(options.integrationEngine ? { integrationEngine: options.integrationEngine } : {}),
+        now,
+        ...(options.logger ? { logger: options.logger } : {}),
+      });
+      stopHeartbeat(entry);
+      if (stepExecution.tempDir) entry.tempDir = stepExecution.tempDir;
+      const { argv, cwd, runResult } = stepExecution;
 
       if (runResult.processTreeExited !== true) {
         // 进程树未确认结束：保持租约与步骤 running，下一次 tick 续心跳并尝试 reconcile 复查。

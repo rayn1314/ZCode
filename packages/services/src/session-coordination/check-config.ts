@@ -43,6 +43,8 @@ const checkDefinitionSchema = z.strictObject({
   timeoutMs: z.number().int().min(1).max(WORK_ORDER_CHECK_CONFIG_MAX_TIMEOUT_MS).optional(),
   // 兼容旧结果解析器声明：未实现的值不会结算为通过，运行时按 parser_unsupported 处理。
   resultParser: z.string().min(1).max(100).optional(),
+  // D 阶段：落地后是否在目标工作树复跑该检查（缺省 false；只有随批准配置固定后才生效）。
+  postMerge: z.boolean().optional(),
 });
 
 const checkConfigFileSchema = z
@@ -99,6 +101,7 @@ function normalizeParsed(
         cwd: check.cwd ?? ".",
         timeoutMs: check.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS,
         ...(check.resultParser ? { resultParser: check.resultParser } : {}),
+        ...(check.postMerge ? { postMerge: true } : {}),
       };
       return definition;
     }),

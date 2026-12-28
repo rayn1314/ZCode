@@ -16,6 +16,7 @@ import {
 } from "./public-schemas.js";
 import type { ISessionCoordinationControlService } from "./human-control-contracts.js";
 import type { ISessionCoordinationRoundtableCCommands } from "./execution-contracts.js";
+import type { ISessionCoordinationIntegrationCommands } from "./human-integration-contracts.js";
 import type { ISessionCoordinationQueryService } from "./roundtable-query.js";
 
 export {
@@ -81,6 +82,18 @@ export {
   type CoordinationUpsertRecipeInput,
   type CoordinationUpsertRecipeParsed,
 } from "./recipe-contract.js";
+export {
+  authorizeLandingInputSchema,
+  cancelIntegrationInputSchema,
+  coordinationIntegrationResultSchema,
+  coordinationIntegrationStatusResultSchema,
+  getIntegrationStatusInputSchema,
+  revokeLandingAuthorizationInputSchema,
+  submitIntegrationDecisionInputSchema,
+  type CoordinationIntegrationResult,
+  type CoordinationIntegrationStatusResult,
+  type ISessionCoordinationIntegrationCommands,
+} from "./human-integration-contracts.js";
 
 const rationaleSchema = z.string().trim().max(500).optional();
 
@@ -190,12 +203,15 @@ export {
 } from "./human-control-contracts.js";
 
 /**
- * 写/管理面（基础 10 个方法 + 继承的 5 个 B 阶段管理方法 + 4 个 C 阶段执行/门禁管理方法）：
- * 建桌、成员、组长初始化、结束、暂停/恢复、接管/交还、停止工作；只读投影见 ISessionCoordinationQueryService。
- * C 阶段方法拆到 execution-contracts.ts 的独立接口，控制本契约文件公开方法数量。
+ * 写/管理面（基础 10 个方法 + 继承的 5 个 B 阶段管理方法 + 4 个 C 阶段执行/门禁管理方法 + 5 个 D 阶段集成管理方法）：
+ * 建桌、成员、组长初始化、结束、暂停/恢复、接管/交还、停止工作、门禁/工单/授权落地；只读投影见 ISessionCoordinationQueryService。
+ * 分阶段方法拆到独立接口文件，控制本契约文件公开方法数量。
  */
 export interface ISessionCoordinationCommandService
-  extends ISessionCoordinationControlService, ISessionCoordinationRoundtableCCommands {
+  extends
+    ISessionCoordinationControlService,
+    ISessionCoordinationRoundtableCCommands,
+    ISessionCoordinationIntegrationCommands {
   createGroup(
     input: z.infer<typeof createGroupInputSchema>,
   ): Promise<CoordinationCreateGroupResult>;

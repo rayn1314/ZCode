@@ -6,6 +6,7 @@ import { parseInput, stableStringify } from "#src/session-coordination/execution
 import type { CoordinationDelegationEngine } from "#src/session-coordination/delegation-engine.js";
 import { CoordinationError } from "#src/session-coordination/errors.js";
 import type { CoordinationWorkOrderEngine } from "#src/session-coordination/work-order-engine.js";
+import type { CoordinationIntegrationEngine } from "#src/session-coordination/integration-engine.js";
 import type { CoordinationRuntimeSnapshotLike } from "#src/session-coordination/delegation-contracts.js";
 import type { CoordinationDeliveryEngine } from "#src/session-coordination/delivery.js";
 import type {
@@ -195,6 +196,8 @@ export interface HumanCoordinationServiceDeps {
   delegationEngine?: CoordinationDelegationEngine;
   /** C 阶段：工单引擎；缺省由 human-service 构造不可执行的降级引擎。 */
   workOrderEngine?: CoordinationWorkOrderEngine;
+  /** D 阶段：集成引擎；用于撤权钩子与授权落地查询。 */
+  integrationEngine?: CoordinationIntegrationEngine;
   readSessionSnapshot?: (
     group: CoordinationGroupRow,
     sessionId: string,

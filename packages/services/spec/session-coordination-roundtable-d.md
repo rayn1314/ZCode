@@ -128,14 +128,15 @@ C 阶段（RT10–RT12）已落地受管副本、隔离执行端口、资源租�
 
 ### 3.7 D3｜按授权落地与对账
 
-- 人类管理接口：`getIntegrationStatus`、`authorizeLanding`、`revokeLandingAuthorization`、`submitIntegrationDecision`、`cancelIntegration`；统筹无授权入口。
-- 授权记录绑定 `planVersion + targetBranch + expectedBaseCommit`；计划版本/目标分支/基线变化、撤回、换组长、停用、结束即失效 → `pending_landing + authorization_stale`；未授权 → `pending_landing + authorization_missing`。
-- `land` 工单固定 argv：`git merge --ff-only --no-overwrite-ignore <candidateCommit>`，不接受模型参数；`coord_landings (group_id, plan_version, candidate_id)` 唯一保证至多一次落地。
-- 落地前置条件（事务校验）：授权有效、计划为当前 verified 候选且未失效、目标基线未变、目标工作树清洁、无人占写、保护同名未跟踪与被忽略文件；不满足按 `dirty_worktree` / `untracked_conflict` / `ignored_conflict` / `non_fast_forward` / `baseline_changed` 停在 `pending_landing` 或 `blocked`，目标引用不变。
-- 回读与对账：落地后读取目标分支实际 `HEAD` 记录 `before_commit/after_commit`；落地前后执行器崩溃/失联先对账（读目标分支是否等于候选提交）再决定 `landed` 或 `outcome_unknown`（顶层 `CoordinationErrorCode` 追加 `outcome_unknown`），不靠超时重放。
-- 落地后复核：检查配置 `checks[].postMerge === true` 时在目标工作树完成该门禁才报成功；复核失败 → `landed_recheck_failed`，明示「已合入，复核失败」，不自动回滚。
+- 人类管理接口：`getIntegrationStatus`、`authorizeLanding`、`revokeLandingAuthorization`、`submitIntegrationDecision`、`cancelIntegration`；统筹无授权入口。实现见 `human-integration.ts`（输入/结果 schema 在 `human-integration-contracts.ts`），写操作经 `coord_operations` 幂等并以 `actorKind=human_rpc` 落 `coord_decisions` 审计。
+- 授权记录绑定 `planVersion + targetBranch + expectedBaseCommit`；计划版本/目标分支/基线变化、撤回、换组长、停用、结束即失效 → `pending_landing + authorization_stale`；未授权 → `pending_landing + authorization_missing`。撤权/停用/结束/换组长由 `invalidateGroupAuthorization` 写入 `authorization_stale` 标记并清空 `authorization_json`；校验时 `authorization_stale` 标记优先于缺失判断，避免后续 tick 退化为 `authorization_missing`，重新授权后清空标记并从 `authVersion+1` 继续。
+- `land` 工单固定 argv：`git merge --ff-only --no-overwrite-ignore <candidateCommit>`，不接受模型参数；`coord_landings (group_id, plan_version, candidate_id)` 唯一保证至多一次落地；工单幂等键 `integration:land:<planId>:<version>:<candidateId>`，`kind=land`、`recipeId=builtin:land`、`resourcePool=heavy`，并绑定计划/候选/执行键/门禁版本。`params_json` 记录 `planId/planVersion/candidateId/commit/targetBranch/expectedBaseCommit` 与可选的落地后复核步骤（stepIndex 从 1 起）。
+- 落地前置条件（事务校验）：授权有效、计划为当前最新 verified 候选且未失效、目标基线未变、目标工作树清洁（`status --porcelain --untracked-files=no` 为空）、无人占写（`.git/index.lock`/`HEAD.lock`）、保护同名未跟踪与被忽略文件；不满足按 `dirty_worktree` / `untracked_conflict` / `ignored_conflict` / `target_busy` / `not_git` / `target_branch_missing` / `isolation_unavailable` / `commit_missing` 停在 `blocked`，`baseline_changed`/`gate_changed` 停在 `blocked`（对应失败类型），`non_fast_forward` 停在 `pending_landing`；目标引用不变、草稿保留。执行步骤前还需由 `prepareLandingExecution` 复核计划/授权/候选与目标状态，stepIndex>0 时要求目标 HEAD 已等于候选提交。
+- 回读与对账：落地后读取目标分支实际 `HEAD` 记录 `before_commit/after_commit`；落地前后执行器崩溃/失联先对账（读目标分支是否等于候选提交）再决定 `landed` 或 `outcome_unknown`（顶层 `CoordinationErrorCode` 追加 `outcome_unknown`；计划 `blocked + outcome_unknown + failureKind=unknown`，落地记录 `needs_review + blockedReason=outcome_unknown + resultCode=landing_unknown`），不靠超时重放。回执成功但 HEAD 非候选同样按 `outcome_unknown`；非终态工单且 HEAD 已是候选时按实际结果收口（配置了复核步骤或 `landing_recheck_failed` 记 `landed_recheck_failed`，否则记 `landed`）。
+- 落地后复核：检查配置 `checks[].postMerge === true`（默认 false，旧配置哈希不变）的门禁在目标工作树（`resolveCwdInsideLeaderWorkspace(repoRoot, check.cwd)`）完成才报成功；复核步骤失败/超时/启动失败/解析器不支持 → 工单 `landing_recheck_failed`，计划与落地均记 `landed_recheck_failed`（「已合入，复核失败」），不自动回滚，目标 HEAD 保持候选。
 - 结果码追加：`merge_conflict`、`merge_failed`、`commit_missing`、`baseline_changed`、`gate_changed`、`landing_blocked`、`landing_unknown`、`landing_recheck_failed`、`rework_limit_reached`。
-- 暂停语义：暂停期间不得启动 merge/land 新工单；在途 land 不取消但不启动下一步（合入动作本身不可中断，回执与回读完成收尾）。
+- 暂停语义：暂停期间不得启动 merge/land 新工单；在途 land 不取消但不启动下一步（合入动作本身不可中断，回执与回读完成收尾）；对账绕过暂停早退。
+- 人类决策：`accept_recommendation` 仅在 `merge_conflict` 且受管副本冲突已解决时复核提交、把冲突输入置 `merged` 并回到 `merging`；`request_rework` 复用 `delegate(kind=followup, requirement.kind=code)` 向责任成员（冲突输入或唯一/待返修输入）派发返修；`cancelIntegration` 取消非终态关联工单、使最新候选失效并把计划/落地置 `cancelled`，已落地或落地执行中拒绝取消。
 
 ### 3.8 D4｜投影、界面与全链路验收
 

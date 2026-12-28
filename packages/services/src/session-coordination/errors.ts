@@ -7,6 +7,7 @@ export type CoordinationErrorCode =
   | "rate_limited"
   | "unavailable"
   | "quota_exceeded"
+  | "outcome_unknown"
   | "internal_error";
 
 /** 域内稳定错误：反向 RPC 只回 code 与安全文案，不把底层异常文本带给模型。 */

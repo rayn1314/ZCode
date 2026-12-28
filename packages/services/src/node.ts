@@ -3437,6 +3437,7 @@ export function createLocalServices(options: {
     delivery: coordinationDelivery,
     delegationEngine: coordinationDelegationEngine,
     workOrderEngine: coordinationWorkOrderEngine,
+    integrationEngine: coordinationIntegrationEngine,
     readSessionSnapshot: coordinationReadSessionSnapshot,
     isSessionIndexed: coordinationIsSessionIndexed,
     coordinationEnabled,

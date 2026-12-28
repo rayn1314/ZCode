@@ -22,9 +22,12 @@ export function effectiveTimeoutMsForStep(
 ): number {
   const policy = resolveCoordinationPolicy(JSON.stringify(group.policy));
   const params = parseWorkOrderParams(row);
-  if (row.kind === "check") {
+  if (row.kind === "check" || (row.kind === "land" && stepIndex > 0)) {
     const steps = Array.isArray(params.steps) ? params.steps : [];
-    const step = steps[stepIndex] as Record<string, unknown> | undefined;
+    const step = steps.find(
+      (item) =>
+        item && typeof item === "object" && (item as Record<string, unknown>).index === stepIndex,
+    ) as Record<string, unknown> | undefined;
     const configured =
       typeof step?.timeoutMs === "number" && Number.isFinite(step.timeoutMs)
         ? step.timeoutMs
@@ -39,10 +42,13 @@ export function effectiveTimeoutMsForStep(
 }
 
 export function resultParserForStep(row: CoordinationWorkOrderRow, stepIndex: number): string {
-  if (row.kind !== "check") return "exit_code";
+  if (row.kind !== "check" && !(row.kind === "land" && stepIndex > 0)) return "exit_code";
   const params = parseWorkOrderParams(row);
   const steps = Array.isArray(params.steps) ? params.steps : [];
-  const step = steps[stepIndex] as Record<string, unknown> | undefined;
+  const step = steps.find(
+    (item) =>
+      item && typeof item === "object" && (item as Record<string, unknown>).index === stepIndex,
+  ) as Record<string, unknown> | undefined;
   return typeof step?.resultParser === "string" && step.resultParser.length > 0
     ? step.resultParser
     : "exit_code";
@@ -82,6 +88,8 @@ export async function classifyWorkOrderStepOutcomeWithIntegration(input: {
       runResult: CoordinationIsolationRunResult;
       cancelled: boolean;
       hasRemainingSteps: boolean;
+      stepIndex: number;
+      parser: string;
       at: number;
     }): Promise<WorkOrderStepSettlementOutput | undefined>;
   };
@@ -90,17 +98,29 @@ export async function classifyWorkOrderStepOutcomeWithIntegration(input: {
   parser: string;
   cancelled: boolean;
   kind: string;
+  stepIndex: number;
   hasRemainingSteps: boolean;
   at: number;
 }): Promise<WorkOrderStepSettlementOutput> {
-  const { integrationEngine, order, runResult, parser, cancelled, kind, hasRemainingSteps, at } =
-    input;
+  const {
+    integrationEngine,
+    order,
+    runResult,
+    parser,
+    cancelled,
+    kind,
+    stepIndex,
+    hasRemainingSteps,
+    at,
+  } = input;
   if (integrationEngine) {
     const fixed = await integrationEngine.classifyFixedStep({
       order,
       runResult,
       cancelled,
       hasRemainingSteps,
+      stepIndex,
+      parser,
       at,
     });
     if (fixed) return fixed;

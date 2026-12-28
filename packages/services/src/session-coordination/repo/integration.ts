@@ -106,6 +106,19 @@ export interface UpdateIntegrationInputPatch {
   updatedAt?: number;
 }
 
+export interface UpdateLandingPatch {
+  status?: string;
+  authorizationJson?: string | null;
+  beforeCommit?: string | null;
+  afterCommit?: string | null;
+  blockedReason?: string | null;
+  resultCode?: string | null;
+  attempts?: number;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+  updatedAt?: number;
+}
+
 export interface UpdateCandidatePatch {
   status?: string;
   candidateCommit?: string | null;
@@ -405,5 +418,102 @@ export class CoordinationIntegrationBase extends CoordinationExecutionWorkOrders
       .prepare(`SELECT * FROM coord_landings WHERE plan_id = ? ORDER BY updated_at ASC`)
       .all(planId) as Array<Record<string, unknown>>;
     return rows.map(mapLanding);
+  }
+
+  async getLandingByCandidate(input: {
+    groupId: string;
+    planVersion: number;
+    candidateId: string;
+  }): Promise<CoordinationLandingRow | null> {
+    const db = await this.db();
+    const row = db
+      .prepare(
+        `SELECT * FROM coord_landings
+         WHERE group_id = ? AND plan_version = ? AND candidate_id = ?`,
+      )
+      .get(input.groupId, input.planVersion, input.candidateId) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? mapLanding(row) : null;
+  }
+
+  /** 至多一次落地：按 (group_id, plan_version, candidate_id) 唯一键幂等创建落地记录。 */
+  async ensureLanding(input: CoordinationLandingRow): Promise<CoordinationLandingRow> {
+    const db = await this.db();
+    return this.transaction(db, () => {
+      const existing = db
+        .prepare(
+          `SELECT * FROM coord_landings
+           WHERE group_id = ? AND plan_version = ? AND candidate_id = ?`,
+        )
+        .get(input.groupId, input.planVersion, input.candidateId) as
+        | Record<string, unknown>
+        | undefined;
+      if (existing) return mapLanding(existing);
+      db.prepare(
+        `INSERT INTO coord_landings
+           (landing_id, plan_id, candidate_id, plan_version, group_id, status, target_branch,
+            authorization_json, before_commit, after_commit, blocked_reason, result_code,
+            attempts, started_at, finished_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        input.landingId,
+        input.planId,
+        input.candidateId,
+        input.planVersion,
+        input.groupId,
+        input.status,
+        input.targetBranch,
+        input.authorizationJson,
+        input.beforeCommit,
+        input.afterCommit,
+        input.blockedReason,
+        input.resultCode,
+        input.attempts,
+        input.startedAt,
+        input.finishedAt,
+        input.updatedAt,
+      );
+      return input;
+    });
+  }
+
+  async updateLanding(
+    landingId: string,
+    patch: UpdateLandingPatch,
+  ): Promise<CoordinationLandingRow | null> {
+    const db = await this.db();
+    return this.transaction(db, () => {
+      const sets: string[] = [];
+      const params: Array<string | number | null> = [];
+      const columns: Array<[keyof UpdateLandingPatch, string]> = [
+        ["status", "status"],
+        ["authorizationJson", "authorization_json"],
+        ["beforeCommit", "before_commit"],
+        ["afterCommit", "after_commit"],
+        ["blockedReason", "blocked_reason"],
+        ["resultCode", "result_code"],
+        ["attempts", "attempts"],
+        ["startedAt", "started_at"],
+        ["finishedAt", "finished_at"],
+      ];
+      for (const [key, column] of columns) {
+        const value = patch[key];
+        if (value !== undefined) {
+          sets.push(`${column} = ?`);
+          params.push(value as string | number | null);
+        }
+      }
+      sets.push("updated_at = ?");
+      params.push(nowOf(patch.updatedAt));
+      params.push(landingId);
+      db.prepare(`UPDATE coord_landings SET ${sets.join(", ")} WHERE landing_id = ?`).run(
+        ...params,
+      );
+      const row = db.prepare(`SELECT * FROM coord_landings WHERE landing_id = ?`).get(landingId) as
+        | Record<string, unknown>
+        | undefined;
+      return row ? mapLanding(row) : null;
+    });
   }
 }

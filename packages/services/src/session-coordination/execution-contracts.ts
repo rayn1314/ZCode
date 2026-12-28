@@ -121,6 +121,8 @@ export interface CoordinationCheckDefinition {
   timeoutMs: number;
   /** 未提供按 exit_code 解析；未实现的解析器在运行时结算为 parser_unsupported。 */
   resultParser?: string;
+  /** D 阶段：true 时在目标工作树落地后复跑该检查（缺省 false）。 */
+  postMerge?: boolean;
 }
 
 export interface CoordinationCheckConfigParsed {
