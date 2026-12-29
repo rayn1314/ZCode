@@ -11,7 +11,10 @@ import type {
   CoordinationIsolationRunResult,
   CoordinationResourceAdmissionPort,
 } from "@zcode/shared";
-import { computeCoordinationCapabilities } from "../src/session-coordination/capabilities.js";
+import {
+  computeCoordinationCapabilities,
+  resolveCoordinationEnabled,
+} from "../src/session-coordination/capabilities.js";
 import { createLeaderCommandRunner } from "../src/session-coordination/leader-command.js";
 import { createLocalResourceAdmissionPort } from "../src/session-coordination/resource-admission.js";
 import { createCoordinationBridgeHandlers } from "../src/session-coordination/tool-service.js";
@@ -238,6 +241,17 @@ afterEach(async () => {
 });
 
 describe("圆桌工作台 D0 阶段（Host/services 侧）", () => {
+  it("总开关缺省开启，仅显式 false 或 0/false 环境变量关闭", () => {
+    expect(resolveCoordinationEnabled(undefined, {})).toBe(true);
+    expect(resolveCoordinationEnabled(undefined, { ZCODE_COORDINATION_ENABLED: "1" })).toBe(true);
+    expect(resolveCoordinationEnabled(undefined, { ZCODE_COORDINATION_ENABLED: " false " })).toBe(
+      false,
+    );
+    expect(resolveCoordinationEnabled(undefined, { ZCODE_COORDINATION_ENABLED: "0" })).toBe(false);
+    expect(resolveCoordinationEnabled(true, { ZCODE_COORDINATION_ENABLED: "0" })).toBe(true);
+    expect(resolveCoordinationEnabled(false, { ZCODE_COORDINATION_ENABLED: "1" })).toBe(false);
+  });
+
   it("能力口径统一与握手：leader 下发 leaderCommandViaHost，member 不下发且不建副本", async () => {
     harness = createD0Harness();
     const h = harness;

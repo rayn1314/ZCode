@@ -231,6 +231,8 @@ export function GeneralSectionContent({
   keepAwakeWhileRunning = false,
   mobilePushEnabled = true,
   onMobilePushEnabledChange = async () => {},
+  roundtableSidebarVisible = true,
+  onRoundtableSidebarVisibleChange = () => {},
   desktopChromiumHardwareAccelerationEnabled = true,
   receivePreviewUpdates,
   autoDownloadAndInstallUpdates,
@@ -277,6 +279,8 @@ export function GeneralSectionContent({
   /** 本机 offline push 上报开关（spec：docs/web-remote-control/mobile-event-push.md 6.4），仅桌面端展示 */
   mobilePushEnabled?: boolean;
   onMobilePushEnabledChange?: (enabled: boolean) => Promise<void>;
+  roundtableSidebarVisible?: boolean;
+  onRoundtableSidebarVisibleChange?: (visible: boolean) => void;
   desktopChromiumHardwareAccelerationEnabled?: boolean;
   receivePreviewUpdates: boolean;
   autoDownloadAndInstallUpdates: boolean;
@@ -499,6 +503,19 @@ export function GeneralSectionContent({
                 </SelectItem>
               </SelectContent>
             </Select>
+          }
+        />
+        <SettingsRow
+          searchId="settings.roundtableSidebar"
+          label={intl.formatMessage({ id: "settings.roundtableSidebar" })}
+          description={intl.formatMessage({ id: "settings.roundtableSidebarDescription" })}
+          control={
+            <Switch
+              data-testid="roundtable-sidebar-visible-switch"
+              aria-label={intl.formatMessage({ id: "settings.roundtableSidebar" })}
+              checked={roundtableSidebarVisible}
+              onCheckedChange={(checked) => onRoundtableSidebarVisibleChange(checked)}
+            />
           }
         />
         {hasServices ? <ProactiveSuggestionsSetting /> : null}

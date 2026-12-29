@@ -3825,6 +3825,9 @@ const jaJP: Record<string, string> = {
   "settings.notificationSound": "通知音",
   "settings.notificationSoundDescription":
     "通知が有効な場合、タスク通知の音だけを個別にミュートできます。",
+  "settings.roundtableSidebar": "Show roundtable in sidebar",
+  "settings.roundtableSidebarDescription":
+    "Turn off only the sidebar entry; roundtable stays available.",
   "settings.mobilePush": "モバイルプッシュ通知",
   "settings.mobilePushDescription":
     "タスクの完了・失敗・確認待ちを、このアカウントでサインインしているモバイルアプリにプッシュします。",

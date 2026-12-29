@@ -37,6 +37,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     visibility: "all",
   },
   {
+    id: "settings.roundtableSidebar",
+    section: "general",
+    description: "settings.roundtableSidebarDescription",
+    visibility: "all",
+  },
+  {
     id: "settings.terminalProfile",
     section: "general",
     description: "settings.terminalProfileDescription",

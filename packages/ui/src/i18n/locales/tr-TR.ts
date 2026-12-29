@@ -4189,6 +4189,9 @@ const trTR: Record<string, string> = {
   "settings.notificationSound": "Bildirim sesi",
   "settings.notificationSoundDescription":
     "Bildirimler açıkken görev bildirimlerinin sesini ayrıca kapatabilirsiniz.",
+  "settings.roundtableSidebar": "Show roundtable in sidebar",
+  "settings.roundtableSidebarDescription":
+    "Turn off only the sidebar entry; roundtable stays available.",
   "settings.mobilePush": "Mobil anlık bildirimler",
   "settings.mobilePushDescription":
     "Bir görev tamamlandığında, başarısız olduğunda veya onayınızı beklediğinde, bu hesapla oturum açılmış mobil uygulamaya bildirim gönderilir.",

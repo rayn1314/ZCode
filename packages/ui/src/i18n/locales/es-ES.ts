@@ -4253,6 +4253,9 @@ const esES: Record<string, string> = {
   "settings.notificationSound": "Sonido de notificación",
   "settings.notificationSoundDescription":
     "Con las notificaciones activadas, puedes silenciar por separado el sonido de las notificaciones de tareas.",
+  "settings.roundtableSidebar": "Show roundtable in sidebar",
+  "settings.roundtableSidebarDescription":
+    "Turn off only the sidebar entry; roundtable stays available.",
   "settings.mobilePush": "Notificaciones push en el móvil",
   "settings.mobilePushDescription":
     "Cuando una tarea se complete, falle o necesite tu confirmación, se enviará una notificación a la app móvil con esta cuenta iniciada.",

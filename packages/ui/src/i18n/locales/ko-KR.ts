@@ -3725,6 +3725,9 @@ const koKR: Record<string, string> = {
   "settings.notificationSound": "알림 소리",
   "settings.notificationSoundDescription":
     "알림이 켜져 있을 때 작업 알림 소리만 따로 끌 수 있습니다.",
+  "settings.roundtableSidebar": "Show roundtable in sidebar",
+  "settings.roundtableSidebarDescription":
+    "Turn off only the sidebar entry; roundtable stays available.",
   "settings.mobilePush": "모바일 푸시 알림",
   "settings.mobilePushDescription":
     "작업 완료, 실패 또는 확인 대기 시 이 계정으로 로그인된 모바일 앱으로 푸시합니다.",

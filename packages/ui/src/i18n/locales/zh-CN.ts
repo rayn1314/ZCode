@@ -4034,6 +4034,8 @@ const zhCN: Record<string, string> = {
   "settings.notificationDescription": "任务完成、失败或需要确认时发送桌面通知。",
   "settings.notificationSound": "通知声音",
   "settings.notificationSoundDescription": "通知开启后，可单独关闭任务通知提示音。",
+  "settings.roundtableSidebar": "在侧栏显示圆桌工作台",
+  "settings.roundtableSidebarDescription": "关闭后只隐藏侧栏入口，圆桌功能仍然可用。",
   "settings.mobilePush": "手机推送通知",
   "settings.mobilePushDescription":
     "任务完成、失败或需要确认时，会推送到已登录此账户的手机端 App。",

@@ -284,6 +284,7 @@ export {
 } from "#src/session-coordination/leader-command.js";
 export {
   computeCoordinationCapabilities,
+  resolveCoordinationEnabled,
   type CoordinationCapabilities as CoordinationExecutionCapabilities,
   type CoordinationCapabilityInput,
 } from "#src/session-coordination/capabilities.js";

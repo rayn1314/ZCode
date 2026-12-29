@@ -3799,6 +3799,9 @@ const ruRU: Record<string, string> = {
   "settings.notificationSound": "Звук уведомлений",
   "settings.notificationSoundDescription":
     "При включённых уведомлениях можно отдельно отключить звук уведомлений о задачах.",
+  "settings.roundtableSidebar": "Show roundtable in sidebar",
+  "settings.roundtableSidebarDescription":
+    "Turn off only the sidebar entry; roundtable stays available.",
   "settings.mobilePush": "Push-уведомления на телефон",
   "settings.mobilePushDescription":
     "Когда задача завершена, завершилась с ошибкой или ждёт подтверждения, уведомление отправляется в мобильное приложение, где выполнен вход в этот аккаунт.",

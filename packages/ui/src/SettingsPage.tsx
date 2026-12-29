@@ -80,6 +80,10 @@ import {
 } from "@/project-sidebar/index.js";
 import { resolveRecentRemoteProjectPreference } from "@/project-sidebar/remote-project-connection.js";
 import {
+  persistRoundtableSidebarVisible,
+  useRoundtableSidebarVisible,
+} from "@/roundtable/sidebarVisibility.js";
+import {
   SettingsShareManagement,
   type SettingsShareTaskTarget,
 } from "@/conversation-share-interaction/SettingsShareManagement.js";
@@ -867,6 +871,7 @@ export function SettingsPage({
   const permissionRequestAutoDenyEnabled =
     sharedSettings?.permissionRequestAutoDenyEnabled !== false;
   const modelIoFullRetentionEnabled = sharedSettings?.modelIoFullRetentionEnabled === true;
+  const roundtableSidebarVisible = useRoundtableSidebarVisible();
   const [dataBaseDir, setDataBaseDir] = useState("");
   const [effectiveDataRootDir, setEffectiveDataRootDir] = useState("");
   const [terminalInheritSystemProfile, setTerminalInheritSystemProfile] = useState(true);
@@ -1383,6 +1388,9 @@ export function SettingsPage({
     },
     [updateSharedSettings],
   );
+  const handleRoundtableSidebarVisibleChange = useCallback((visible: boolean) => {
+    persistRoundtableSidebarVisible(visible);
+  }, []);
   const handleDesktopChromiumHardwareAccelerationChange = useCallback(
     async (enabled: boolean) => {
       await runSettingsActionAsync({
@@ -1948,6 +1956,10 @@ export function SettingsPage({
                               keepAwakeWhileRunning={sharedSettings?.keepAwakeWhileRunning ?? false}
                               mobilePushEnabled={sharedSettings?.mobilePushEnabled ?? true}
                               onMobilePushEnabledChange={handleMobilePushEnabledChange}
+                              roundtableSidebarVisible={roundtableSidebarVisible}
+                              onRoundtableSidebarVisibleChange={
+                                handleRoundtableSidebarVisibleChange
+                              }
                               desktopChromiumHardwareAccelerationEnabled={
                                 desktopChromiumHardwareAccelerationEnabled
                               }

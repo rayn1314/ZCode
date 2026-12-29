@@ -184,7 +184,7 @@ C 阶段（RT10–RT12）已落地受管副本、隔离执行端口、资源租�
 
 - D0 新增 `0016_session_coordination_roundtable_d`（仅 `coord_work_order_runs.run_token`），`PRAGMA table_info` 判存在后 ALTER，幂等；存量数据不动。
 - D1 新增 `0017_session_coordination_roundtable_d_integration`（集成四表 + 工单绑定列 + 门禁批准来源列），幂等；存量组不预置计划。
-- 保留 0012–0015；旧 Host 缺 D 字段时 CLI/UI 按 false/隐藏处理；总开关默认关闭的约束不变。
+- 保留 0012–0015；旧 Host 缺 D 字段时 CLI/UI 按 false/隐藏处理；圆桌默认常开，`ZCODE_COORDINATION_ENABLED=0|false` 仅作紧急制动。
 
 ## 7. 验收映射（RT13–RT16 + D0 回归）
 

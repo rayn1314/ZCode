@@ -33,3 +33,16 @@ export function computeCoordinationCapabilities(
     integrationAvailable: group,
   };
 }
+
+/**
+ * 圆桌默认常开；只有显式配置或环境变量 0/false 才关闭。
+ * 环境变量保留为线上紧急制动，不再作为用户首次使用的前置开关。
+ */
+export function resolveCoordinationEnabled(
+  configured: boolean | undefined,
+  env: { ZCODE_COORDINATION_ENABLED?: string } = process.env,
+): boolean {
+  if (typeof configured === "boolean") return configured;
+  const raw = env.ZCODE_COORDINATION_ENABLED?.trim().toLowerCase();
+  return raw !== "0" && raw !== "false";
+}

@@ -52,6 +52,7 @@ import {
   createSessionCoordinationRuntime,
   isSessionMissingError,
   probeMemberWorktree,
+  resolveCoordinationEnabled,
   type CoordinationGroupRow,
   type CoordinationReverseRpcService,
   type CoordinationRuntimeSnapshotLike,
@@ -1576,8 +1577,9 @@ export function createLocalServices(options: {
    */
   automationSchedulerEnabled?: boolean;
   /**
-   * 跨会话统筹总开关：Host 启动期配置，默认 false。仅 `standalone-server` 且为 true 时
-   * 启动后台协调运行时；人类管理 RPC 与反向 RPC 桥始终常驻，供先建组/配组员/热开。
+   * 跨会话统筹总开关：默认开启；仅显式注入 false 或环境变量
+   * `ZCODE_COORDINATION_ENABLED=0|false` 时关闭。后台循环只在
+   * `standalone-server` / `desktop-local` 装配，stdio 形态由入口显式关闭。
    */
   coordinationEnabled?: boolean;
   /** C 阶段：执行隔离端口覆盖；缺省按平台创建（不可用平台明确降级）。 */
@@ -1655,10 +1657,7 @@ export function createLocalServices(options: {
   };
   // 云机运行时复用 agent service 打开的 repo（同库只一个句柄），所有权仍在 agent service。
   const automationRuntimeRepoHolder: { current: AutomationRepo | null } = { current: null };
-  const coordinationEnabled =
-    options?.coordinationEnabled ??
-    (process.env.ZCODE_COORDINATION_ENABLED === "1" ||
-      process.env.ZCODE_COORDINATION_ENABLED === "true");
+  const coordinationEnabled = resolveCoordinationEnabled(options?.coordinationEnabled, process.env);
   let coordinationReverseRpcService: CoordinationReverseRpcService | undefined;
   // host / remote server 以前直接沿用当前进程环境启动后续服务。
   // GUI 启动的 desktop、SSH/WSL/Docker 拉起的 remote server 往往拿不到用户 login shell 里的 PATH，

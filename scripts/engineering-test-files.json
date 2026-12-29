@@ -257,5 +257,6 @@
   "packages/shared/test/sentImageProtocol.test.ts",
   "packages/ui/src/roundtable/roundtable-c.test.ts",
   "packages/ui/src/roundtable/roundtable-d.test.ts",
-  "packages/ui/src/roundtable/roundtable.test.ts"
+  "packages/ui/src/roundtable/roundtable.test.ts",
+  "packages/ui/src/roundtable/sidebarVisibility.test.ts"
 ]

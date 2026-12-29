@@ -4052,6 +4052,9 @@ const hiIN: Record<string, string> = {
   "settings.notificationSound": "नोटिफ़िकेशन की आवाज़",
   "settings.notificationSoundDescription":
     "नोटिफ़िकेशन चालू होने पर भी आप टास्क नोटिफ़िकेशन की आवाज़ अलग से बंद कर सकते हैं।",
+  "settings.roundtableSidebar": "Show roundtable in sidebar",
+  "settings.roundtableSidebarDescription":
+    "Turn off only the sidebar entry; roundtable stays available.",
   "settings.mobilePush": "मोबाइल पुश नोटिफ़िकेशन",
   "settings.mobilePushDescription":
     "टास्क पूरा होने, विफल होने या आपकी पुष्टि की ज़रूरत होने पर, इस खाते से लॉगिन किए गए मोबाइल ऐप पर नोटिफ़िकेशन भेजा जाता है।",

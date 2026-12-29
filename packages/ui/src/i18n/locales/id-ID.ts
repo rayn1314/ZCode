@@ -4179,6 +4179,9 @@ const idID: Record<string, string> = {
   "settings.notificationSound": "Suara notifikasi",
   "settings.notificationSoundDescription":
     "Saat notifikasi aktif, Anda dapat mematikan suara notifikasi tugas secara terpisah.",
+  "settings.roundtableSidebar": "Show roundtable in sidebar",
+  "settings.roundtableSidebarDescription":
+    "Turn off only the sidebar entry; roundtable stays available.",
   "settings.mobilePush": "Notifikasi push seluler",
   "settings.mobilePushDescription":
     "Saat tugas selesai, gagal, atau perlu konfirmasi Anda, notifikasi dikirim ke aplikasi seluler yang masuk dengan akun ini.",

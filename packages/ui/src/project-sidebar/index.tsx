@@ -4,7 +4,7 @@ import { SortableProjects } from "@/project-sidebar/SortableProjects.js";
 export { ArchiveManagement } from "@/project-sidebar/ArchiveManagement.js";
 export { useWebRemoteControlRendererActions } from "@/project-sidebar/useWebRemoteControlRendererActions.js";
 export { ProjectManagement } from "@/project-sidebar/ProjectManagement.js";
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ScrollFadeViewport } from "@/components/ui/scroll-fade-viewport.js";
 import { TID_SIDEBAR } from "@zcode/shared/test-ids";
 import { remoteHostIdFromWorkspaceIdentity } from "@/project-sidebar/contract.js";
@@ -71,6 +71,7 @@ import {
   startRoundtableSelection,
   stopRoundtableSelection,
   toggleRoundtableSelectionTask,
+  useRoundtableSidebarVisible,
   useRoundtableWorkspaceUi,
 } from "@/roundtable/index.js";
 export { attachRemoteProjectWorkspace } from "@/project-sidebar/remote-navigation.js";
@@ -108,10 +109,18 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
   const { tree, pin } = useProjectPinIntent(authoritativeTree);
   const roundtableWorkspaceKey = props.workspaceIdentity?.trim() || props.workspacePath;
   const roundtableUi = useRoundtableWorkspaceUi(roundtableWorkspaceKey);
+  const roundtableSidebarVisible = useRoundtableSidebarVisible();
   const roundtableLeaderSessionIds = useMemo(
-    () => collectRoundtableLeaderSessionIds(roundtableUi.groups),
-    [roundtableUi.groups],
+    () =>
+      roundtableSidebarVisible
+        ? collectRoundtableLeaderSessionIds(roundtableUi.groups)
+        : new Set<string>(),
+    [roundtableSidebarVisible, roundtableUi.groups],
   );
+  useEffect(() => {
+    if (roundtableSidebarVisible || !roundtableUi.selection.active) return;
+    stopRoundtableSelection(roundtableWorkspaceKey);
+  }, [roundtableSidebarVisible, roundtableUi.selection.active, roundtableWorkspaceKey]);
   // 绑定中的统筹只列在圆桌区，普通会话列表继续保留成员。
   const visibleTree = useMemo(
     () =>
@@ -159,16 +168,23 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
         : undefined,
     [roundtableUi.selection.active, roundtableUi.selection.selectedTaskIds, roundtableWorkspaceKey],
   );
-  const roundtableTaskContext = useMemo(
-    () => ({
+  const roundtableTaskContext = useMemo(() => {
+    if (!roundtableSidebarVisible) return {};
+    return {
       selection: roundtableSelection,
       groupByTaskId: roundtableGroupByTaskId,
       onReturnToGroup: handleSelectRoundtable,
-    }),
-    [handleSelectRoundtable, roundtableGroupByTaskId, roundtableSelection],
-  );
+    };
+  }, [
+    handleSelectRoundtable,
+    roundtableGroupByTaskId,
+    roundtableSelection,
+    roundtableSidebarVisible,
+  ]);
   const roundtableCapabilityReady =
-    roundtableUi.capabilityState === "ready" && !roundtableUi.disconnected;
+    roundtableSidebarVisible &&
+    roundtableUi.capabilityState === "ready" &&
+    !roundtableUi.disconnected;
   const handleToggleRoundtableSelection = useCallback(() => {
     if (roundtableUi.selection.active) {
       stopRoundtableSelection(roundtableWorkspaceKey);
@@ -422,14 +438,16 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
                 data-testid="sidebar-task-list-region"
                 className="flex min-h-0 flex-1 flex-col border-t border-border/50 pt-3 [anchor-name:--sidebar-task-list-divider]"
               >
-                <RoundtableSidebarSection
-                  workspacePath={props.workspacePath}
-                  workspaceIdentity={props.workspaceIdentity}
-                  workspaceRemoteSessionId={props.workspaceRemoteSessionId}
-                  tasks={tree.tasks}
-                  services={props.services}
-                  onSelectRoundtable={handleSelectRoundtable}
-                />
+                {roundtableSidebarVisible ? (
+                  <RoundtableSidebarSection
+                    workspacePath={props.workspacePath}
+                    workspaceIdentity={props.workspaceIdentity}
+                    workspaceRemoteSessionId={props.workspaceRemoteSessionId}
+                    tasks={tree.tasks}
+                    services={props.services}
+                    onSelectRoundtable={handleSelectRoundtable}
+                  />
+                ) : null}
                 <ProjectSidebarListHeader
                   onOpenCommandCenter={props.onOpenCommandCenter}
                   view={view}

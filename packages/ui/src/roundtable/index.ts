@@ -1,5 +1,10 @@
 export { RoundtableSidebarSection } from "./RoundtableSidebarSection.js";
 export { RoundtableWorkspace } from "./RoundtableWorkspace.js";
+export {
+  persistRoundtableSidebarVisible,
+  readRoundtableSidebarVisible,
+  useRoundtableSidebarVisible,
+} from "./sidebarVisibility.js";
 export { requestRoundtableRefresh, useRoundtableProjectSync } from "./useRoundtableProjectSync.js";
 export {
   clearRoundtableRejectedMembers,

@@ -8328,3 +8328,5 @@ TIS-01、TLR-01、TLR-02（pending，未转正、未进 CI）在 Linux aarch64 E
 | RT16 | `coordination-roundtable-d3/c.test.ts`、`coordinationIntegration.test.ts`、`roundtable-d.test.ts`、`packages/ui/src/roundtable/roundtable.test.ts` | 旧 Host 缺省、结束桌历史、能力关闭与授权失效由工程测试覆盖；真实 P1 实例升级与发布包实测未跑 |
 
 2026-12-29 本轮实跑（Windows 11，仓库根）：`pnpm exec vitest run` 定向执行 UI 三份测试（`roundtable.test.ts` 20 项、`roundtable-c.test.ts` 14 项、`roundtable-d.test.ts` 新增 11 项，共 45 项通过）、`coordination-roundtable-d3.test.ts`（11 项通过）、`coordination-roundtable-b/c/d0/d1/d2.test.ts` 与 `coordinationIntegration.test.ts`（57 项通过）；`pnpm typecheck`、`pnpm typecheck:critical`、`pnpm typecheck:cli`、`pnpm lint` 通过；`architecture:check -- --changed` 仅余 fork 既有 `unmanaged-new-file` 噪音，无本轮新增违规。真实桌面端跨进程 E2E、候选发布包、独立 server-root/端口/测试仓库三分支闭环、真实 P1 实例升级和手机/深浅主题截图均未执行，本表不把它们记为已覆盖。
+
+2026-12-30 默认常开与侧栏显隐：`coordination-roundtable-d0.test.ts` 新增总开关缺省开启用例（8 项通过），UI 侧 `roundtable.test.ts` 20 项与 `sidebarVisibility.test.ts` 1 项通过；`pnpm typecheck`、`pnpm typecheck:critical`、`pnpm lint` 通过；`architecture:check -- --changed` 仅余 fork 既有 `unmanaged-new-file` 噪音，无本轮新增违规。真实桌面端设置页显隐、侧栏消失与统筹会话回普通列表的跨进程 E2E 未执行。

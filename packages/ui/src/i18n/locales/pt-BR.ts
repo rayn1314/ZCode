@@ -4214,6 +4214,9 @@ const ptBR: Record<string, string> = {
   "settings.notificationSound": "Som de notificação",
   "settings.notificationSoundDescription":
     "Com as notificações ativadas, você pode silenciar separadamente o som das notificações de tarefas.",
+  "settings.roundtableSidebar": "Show roundtable in sidebar",
+  "settings.roundtableSidebarDescription":
+    "Turn off only the sidebar entry; roundtable stays available.",
   "settings.mobilePush": "Notificações push no celular",
   "settings.mobilePushDescription":
     "Quando uma tarefa for concluída, falhar ou precisar da sua confirmação, uma notificação será enviada ao app móvel conectado a esta conta.",

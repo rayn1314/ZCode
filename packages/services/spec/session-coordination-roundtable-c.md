@@ -204,7 +204,7 @@ B 阶段（RT06–RT09）已落地自主建员、委派、依赖推进、暂停/
 
 - 保留 0012–0014；新增 `0015_session_coordination_roundtable_c`（`PRAGMA table_info` 判存在后 ALTER，幂等）。`coord_recipes` 保留只读兼容，C 阶段检查配置以 `.zcode/roundtable-checks.json` + `coord_check_configs` 为准。
 - 存量组：`coord_leader_workspaces` 无记录时首次需要再创建；已有 B 阶段委派/工单不受影响。旧 Host 缺 C 字段时 CLI 按不可用/复位处理。
-- 总开关默认关闭的约束不变；关闭时工单不启动、能力字段为 false。
+- 圆桌默认常开；仅显式 `ZCODE_COORDINATION_ENABLED=0|false` 时关闭，关闭时工单不启动、能力字段为 false。
 
 ## 7. 验收映射（RT10–RT12）
 

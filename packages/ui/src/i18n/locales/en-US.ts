@@ -4329,6 +4329,9 @@ const enUS: Record<string, string> = {
   "settings.notificationSound": "Notification sound",
   "settings.notificationSoundDescription":
     "When notifications are enabled, you can mute the task notification sound separately.",
+  "settings.roundtableSidebar": "Show roundtable in sidebar",
+  "settings.roundtableSidebarDescription":
+    "Turn off only the sidebar entry; roundtable stays available.",
   "settings.mobilePush": "Mobile push notifications",
   "settings.mobilePushDescription":
     "When a task completes, fails, or needs your confirmation, a notification is sent to the mobile app signed in to this account.",
