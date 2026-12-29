@@ -519,6 +519,15 @@ function landOrders(orders: CoordinationWorkOrderRow[]): CoordinationWorkOrderRo
 }
 
 describe("圆桌工作台 D3 阶段（按授权落地与对账）", () => {
+  it("无集成计划时快照省略 integration 字段", async () => {
+    harness = createD3Harness();
+    const h = harness;
+    await h.seedGroup();
+    const snapshot = await h.human.getRoundtableSnapshot({ groupId: FIXTURE_GROUP_ID });
+    expect(snapshot.integration).toBeUndefined();
+    expect("integration" in snapshot).toBe(false);
+  });
+
   it("未授权停在 pending_landing+authorization_missing；授权绑定计划快照，固定 argv 落地且只落地一次", async () => {
     harness = createD3Harness();
     const h = harness;
@@ -528,6 +537,18 @@ describe("圆桌工作台 D3 阶段（按授权落地与对账）", () => {
       status: "pending_authorization",
       blockedReason: "authorization_missing",
     });
+    const projected = await h.human.getRoundtableSnapshot({ groupId: FIXTURE_GROUP_ID });
+    expect(projected.integration).toMatchObject({
+      planId: pending.planId,
+      version: pending.version,
+      status: "pending_landing",
+      reason: "authorization_missing",
+    });
+    expect(projected.integration?.inputs.length).toBeGreaterThan(0);
+    expect(projected.integration?.landing?.status).toBe("pending_authorization");
+    expect(projected.integration?.candidate?.candidateCommit).toBe(
+      pending.candidate?.candidateCommit,
+    );
     const plan = (await h.fixture.repo.getIntegrationPlan(pending.planId))!;
     const baseCommit = plan.baseCommit!;
     const targetBranch = plan.targetBranch!;

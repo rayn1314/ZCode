@@ -6852,3 +6852,31 @@ TLR-02 `login-result-telemetry-deep-link`（同目录）：查询保持 pending�
 两份用例自带的放行型 `net.fetch` 记录器（`helpers/login-result-telemetry.ts`）只接住 `/event/report`（204），其它请求交给
 原始实现，不影响 OAuth 流程。`callback_failed`、`setup_failed` 当前不可达，没有用例，原因见监控文档。
 口径见 [business-monitoring.md](monitoring/business-monitoring.md)「登录结局」。
+
+## 圆桌工作台 D 阶段（RT13–RT16，2026-12-29）
+
+验收合同见 [圆桌工作台蓝图 §7](../packages/services/spec/session-coordination-roundtable.md) 与 [D 阶段规格 §3.8/§7](../packages/services/spec/session-coordination-roundtable-d.md)。本组用例在 D4 收口时登记，当前只有服务端工程测试与 UI 契约测试；真实桌面端跨进程 E2E、候选发布包独立实例与真实设备实测未执行，不标记为 E2E 已覆盖。
+
+### RT13：三分支试合、验证失败归因返修与复验（partial）
+
+- 准备与操作：用三条测试分支建立集成计划，先让一处断言失败，再由对应成员提交修复，重新生成候选并完成一次有效收口。
+- 必须看到：只有责任成员收到返修，旧候选不再显示有效通过，新候选验证结论只绑定当前计划版本/候选提交/门禁版本/执行键，核对提交图、工单与目标仓库。
+- 工程测试：`packages/services/test/coordination-roundtable-d1.test.ts`（输入快照、顺序试合、冲突现场、基线/门禁/输入变化失效）、`coordination-roundtable-d2.test.ts`（候选验证绑定、可归因失败只派责任成员、环境失败 blocked、返修上限）、`coordination-roundtable-d3.test.ts`（人类返修决策）、`packages/ui/src/roundtable/roundtable-d.test.ts`（状态与动作视图）。真实桌面/CLI E2E 未跑。
+
+### RT14：冲突、目标前移、脏现场与未授权合入阻断（partial）
+
+- 准备与操作：分别制造合并冲突、目标分支前移、目标工作树脏文件、未跟踪/被忽略文件同名冲突、目标被占用与未授权合入。
+- 必须看到：受阻时目标引用和工作树保持原样、草稿内容保留、无推送；授权缺失/失效与前置阻断原因可读，人类界面只给合法动作。
+- 工程测试：`coordination-roundtable-d1.test.ts`（冲突现场与复核拒绝）、`coordination-roundtable-d3.test.ts`（未授权停 `pending_landing+authorization_missing`、固定 argv 只落地一次、目标前移 stale、dirty/untracked/ignored/target_busy 前置阻断）、`roundtable-d.test.ts`（原因映射、未知回退、动作可用性）。真实桌面/CLI E2E 未跑。
+
+### RT15：落地执行器失联对账与旧租约迟到（partial）
+
+- 准备与操作：在落地前或落地后回执前让执行器失联，并模拟旧租约结果迟到。
+- 必须看到：先对账目标引用，至多一次落地；HEAD 等于候选时按实际结果收口，否则保持 `outcome_unknown` 待核实且不重复发起落地；旧结果由 fencing 丢弃。
+- 工程测试：`coordination-roundtable-d3.test.ts`（执行器失联对账 landed / outcome_unknown、重放不重复落地）、`coordination-roundtable-c.test.ts`（fencing 与租约回收）、`roundtable-d.test.ts`（outcome 文案不暴露内部 code）。真实进程崩溃与独立实例实测未跑。
+
+### RT16：旧实例升级、结束圆桌与关闭能力回归（partial）
+
+- 准备与操作：从含旧队列与未结请求的 P1 实例升级，结束圆桌，再关闭能力。
+- 必须看到：不续跑旧单、不丢历史与原会话；结束/只读桌仍能查看集成历史，旧 Host 缺 `integration` 或 `integrationAvailable` 时隐藏新增区块，不伪造状态。
+- 工程测试：`coordination-roundtable-d3.test.ts`（撤权/停用/结束使授权失效、快照有/无 `integration` 投影）、`coordination-roundtable-c.test.ts`（结束组撤回工单）、`packages/services/test/coordinationIntegration.test.ts`（能力关闭字段）、`packages/ui/src/roundtable/roundtable-d.test.ts`（旧 Host 缺省隐藏、结束桌只读历史、能力握手缺省 false）。真实 P1 实例升级与独立发布包实测未跑。

@@ -140,10 +140,14 @@ C 阶段（RT10–RT12）已落地受管副本、隔离执行端口、资源租�
 
 ### 3.8 D4｜投影、界面与全链路验收
 
-- 快照 `CoordinationRoundtableSnapshot` 追加可选 `integration`；能力追加可选 `integrationAvailable`（缺省 false，旧 Host 隐藏区块）。
-- UI：新增 `integrationPure.ts`（派生视图，避免 `pure.ts` 超 800 行）、`RoundtableIntegrationPanel.tsx`、`RoundtableIntegrationDialogs.tsx`（冲突决策/授权/取消），修改 `RoundtableDetailsPane.tsx`、`RoundtableWorkspace.tsx`；`roundtable-d.test.ts`。
-- 文案：`roundtable.integration.*`、`roundtable.landing.*`，10 locale（zh-CN 中文，其余英文占位）；领域原因映射 i18n，未知原因回退通用文案，不暴露内部 code。
-- 验收：RT13–RT16 单测 + 真实环境验证（候选发布包、独立 server-root/端口/测试仓库，至少三分支闭环）；旧实例升级、结束圆桌、关闭能力回归；按蓝图 §7 登记用例目录与覆盖矩阵。
+- 快照 `CoordinationRoundtableSnapshot` 追加可选 `integration`（`coordinationIntegrationPublicSchema`，取组最新集成计划及其输入、最新候选、最新落地记录；无计划时缺省省略，旧 Host 不返回本字段）。能力 `integrationAvailable` 已有（旧 Host 缺省 false）。
+- UI 契约（`packages/ui/src/roundtable/contract.ts`）：追加集成公开类型别名、`RoundtableIntegrationControlService` 与 `getRoundtableIntegrationControlService`（要求 5 个集成方法存在，否则返回 null）；`RoundtableCapabilityView` 追加 `integrationAvailable`，取值 `Boolean(capabilities?.integrationAvailable)`。
+- UI 派生视图（`integrationPure.ts`）：`resolveRoundtableIntegrationView(integration)` 缺省返回 null；计划/候选/输入/落地状态与领域原因全部映射 i18n key 与色调（neutral/progress/warning/success/danger），未知状态/原因回退通用 key，不暴露内部 code；`resolveRoundtableIntegrationActions` 给出授权/撤权/决策/取消可用性：授权仅 `pending_landing + landing.status=pending_authorization` 且同时具备 `candidate.baseCommit` 与 `landing.targetBranch` 时可用；撤权仅存在有效授权且未进入 `landing`/终态时可用；冲突决策仅 `merge_conflict` 时可用；取消在 `landed`/`landed_recheck_failed`/`cancelled`/`landing` 之外可用。
+- 集成面板（`RoundtableIntegrationPanel.tsx`）：区块标题「集成与落地」，展示计划版本/状态/原因、输入列表（成员简称、提交短哈希、输入状态）、候选（状态、候选提交短哈希、冲突文件列表、返修次数）、落地（状态、目标分支、before→after 短哈希、授权版本/基线短哈希、尝试次数、阻断原因与结果说明）。无集成计划且能力可用时显示一行空位提示；旧 Host（`integrationAvailable` 缺省）只读展示已有 `integration`、无则隐藏整块。按钮仅在 `canManage` 且 Host 支持写接口时显示；点击打开弹窗。
+- 弹窗（`RoundtableIntegrationDialogs.tsx`）：授权落地确认（展示目标分支、基线与计划版本，提交时绑定 `planId/planVersion/targetBranch/expectedBaseCommit`）、撤回授权确认、冲突决策（接受建议 / 要求返修并填写必填说明 / 取消集成）、取消集成确认。写操作复用 `runRoundtableOperation` 幂等（同一提交重试复用 operationId），错误走 `errorIds` 映射，成功后 `requestRoundtableRefresh(workspaceKey)`。
+- 详情面板（`RoundtableDetailsPane.tsx`）：在「执行与验收」「工单进度」之后挂载集成区块；展示条件为快照存在 `integration` 或（`capability.integrationAvailable` 且桌为 active 的 delegated 桌），结束/只读桌仍能查看历史。
+- 文案：`roundtable.integration.*`（标题/空位/状态/输入状态/候选状态/原因/按钮/弹窗），`roundtable.landing.*`（落地状态/字段/结果），10 locale 全部非空（zh-CN 中文，其余英文占位）；错误映射在 `errorIds.ts` 补充 `outcome_unknown` 与已知领域结果码，不暴露内部 code。
+- 验收：RT13–RT16 单测（服务端 D0–D3 回归 + UI 新 `roundtable-d.test.ts` 覆盖缺省隐藏、状态/原因映射与未知回退、动作可用性、操作透传与错误、10 locale 非空、快照投影）；真实环境验证（候选发布包、独立 server-root/端口/测试仓库，至少三分支闭环）；旧实例升级、结束圆桌、关闭能力回归；按蓝图 §7 登记用例目录与覆盖矩阵。
 
 ## 4. 所有权与不变式
 

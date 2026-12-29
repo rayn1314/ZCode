@@ -73,6 +73,7 @@ export function resolveRoundtableCapabilityView(params: {
     canMutate: ready && !disconnected,
     advisoryOnly: capabilities?.advisoryOnly ?? true,
     delegationAvailable: Boolean(capabilities?.delegationAvailable),
+    integrationAvailable: Boolean(capabilities?.integrationAvailable),
     reasonId,
   };
 }

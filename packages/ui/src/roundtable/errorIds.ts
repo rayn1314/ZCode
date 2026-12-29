@@ -14,6 +14,7 @@ const KNOWN_ERROR_MESSAGE_IDS: Record<string, string> = {
   check_config_missing: "roundtable.checkConfig.missing",
   check_config_invalid: "roundtable.checkConfig.invalid",
   check_config_pending: "roundtable.checkConfig.pending",
+  outcome_unknown: "roundtable.integration.error.outcomeUnknown",
 };
 
 /** 形如内部错误码 / 点分 key 的纯 ASCII 标识，不应直接展示给用户。 */
@@ -54,6 +55,8 @@ export function resolveRoundtableOperationErrorId(code: string | null | undefine
       return "roundtable.error.notFound";
     case "quota_exceeded":
       return "roundtable.error.quotaExceeded";
+    case "outcome_unknown":
+      return "roundtable.integration.error.outcomeUnknown";
     case "timeout":
       return "roundtable.error.timeout";
     case "failed":

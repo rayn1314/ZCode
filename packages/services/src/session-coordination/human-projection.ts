@@ -8,6 +8,7 @@ import type {
 } from "#src/session-coordination/contract.js";
 import { delegationToView } from "#src/session-coordination/delegation-contracts.js";
 import { probeWorktreeChanges } from "#src/session-coordination/git-probes.js";
+import { integrationRowToPublic } from "#src/session-coordination/integration-contracts.js";
 import {
   groupToPublic,
   memberToPublic,
@@ -68,6 +69,22 @@ export async function buildRoundtableSnapshot(input: {
     workOrderRows.map((row) => row.workOrderId),
   );
   const execution = await workOrderEngine.getExecutionStatus(group);
+  const latestPlan = await repo.getLatestIntegrationPlan(group.groupId);
+  const [integrationInputs, integrationCandidate, integrationLanding] = latestPlan
+    ? await Promise.all([
+        repo.listIntegrationInputs(latestPlan.planId),
+        repo.getLatestCandidateForPlan(latestPlan.planId),
+        repo.getLatestLandingForPlan(latestPlan.planId),
+      ])
+    : [[], null, null];
+  const integration = latestPlan
+    ? integrationRowToPublic({
+        plan: latestPlan,
+        inputs: integrationInputs,
+        candidate: integrationCandidate ?? undefined,
+        landing: integrationLanding ?? undefined,
+      })
+    : undefined;
   const summaryOf = (sessionId: string): SessionSummary | null =>
     deps.getSessionSummary?.(group, sessionId) ?? null;
 
@@ -145,6 +162,7 @@ export async function buildRoundtableSnapshot(input: {
     workOrders: workOrderRows.map((row) =>
       toPublicWorkOrder(row, runsByOrder.get(row.workOrderId) ?? []),
     ),
+    ...(integration ? { integration } : {}),
   };
 }
 

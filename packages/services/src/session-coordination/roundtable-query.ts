@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   coordinationExecutionStatusSchema,
+  coordinationIntegrationPublicSchema,
   coordinationWorkOrderPublicSchema,
   type CoordinationInboxCard,
 } from "@zcode/shared";
@@ -93,6 +94,8 @@ export const coordinationRoundtableSnapshotSchema = z.strictObject({
   execution: coordinationExecutionStatusSchema,
   /** C 阶段：最近 10 条工单与步骤证据。 */
   workOrders: z.array(coordinationWorkOrderPublicSchema),
+  /** D 阶段：最新集成计划及输入、候选与落地记录；无计划时缺省省略。 */
+  integration: coordinationIntegrationPublicSchema.optional(),
 });
 export type CoordinationRoundtableSnapshot = z.infer<typeof coordinationRoundtableSnapshotSchema>;
 

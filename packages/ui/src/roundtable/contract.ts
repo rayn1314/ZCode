@@ -66,8 +66,8 @@ export type CoordinationWorkOrderStepPublic = SharedCoordinationWorkOrderStepPub
 export type CoordinationWorkOrderStepStatus = SharedCoordinationWorkOrderStepStatus;
 
 /**
- * 圆桌快照：C 阶段字段 execution / workOrders 在 Host 落地前可能缺省；
- * UI 侧把缺省视为「没有 C 阶段能力」，隐藏对应区块而不是伪造状态。
+ * 圆桌快照：C/D 阶段字段 execution / workOrders / integration 在 Host 落地前可能缺省；
+ * UI 侧把缺省视为「没有对应阶段能力」，隐藏对应区块而不是伪造状态。
  */
 export type CoordinationRoundtableSnapshot = RoundtableSnapshotDerived & {
   execution?: CoordinationExecutionStatus;
@@ -101,6 +101,8 @@ export interface RoundtableCapabilityView {
   advisoryOnly: boolean;
   /** B 阶段能力握手：当前 Host 支持委派/暂停/接管/停止（旧 Host 为 false）。 */
   delegationAvailable: boolean;
+  /** D 阶段能力握手：当前 Host 支持集成计划/落地（旧 Host 缺字段按 false）。 */
+  integrationAvailable: boolean;
   /** 不可用原因对应的 i18n key；可用时为 null。 */
   reasonId: string | null;
 }
@@ -159,7 +161,28 @@ export function getRoundtableExecutionControlService(
   if (!candidate || typeof candidate.approveCheckConfig !== "function") return null;
   return candidate as unknown as RoundtableExecutionControlService;
 }
-
+export type RoundtableIntegrationControlService = Pick<
+  RoundtableCoordinationService,
+  | "getOperation"
+  | "getIntegrationStatus"
+  | "authorizeLanding"
+  | "revokeLandingAuthorization"
+  | "submitIntegrationDecision"
+  | "cancelIntegration"
+>;
+const ROUNDTABLE_INTEGRATION_METHODS =
+  "getOperation getIntegrationStatus authorizeLanding revokeLandingAuthorization submitIntegrationDecision cancelIntegration".split(
+    " ",
+  ) as Array<keyof RoundtableIntegrationControlService>;
+export function getRoundtableIntegrationControlService(
+  services?: IServiceAccessor | null,
+): RoundtableIntegrationControlService | null {
+  const candidate = services?.sessionCoordinationService as Record<string, unknown> | undefined;
+  if (!candidate) return null;
+  return ROUNDTABLE_INTEGRATION_METHODS.every((method) => typeof candidate[method] === "function")
+    ? (candidate as unknown as RoundtableIntegrationControlService)
+    : null;
+}
 /** 侧栏 / 弹窗共用的会话选项最小形状（ProjectTask 与 ZCodeTaskMeta 均可满足）。 */
 export interface RoundtableSessionOption {
   taskId: string;
@@ -168,7 +191,6 @@ export interface RoundtableSessionOption {
   workspaceIdentity?: string;
   archived?: boolean;
 }
-
 /** 打开原会话的导航目标（由 Shell 翻译为真实会话选择）。 */
 export interface RoundtableSessionTarget {
   workspacePath: string;

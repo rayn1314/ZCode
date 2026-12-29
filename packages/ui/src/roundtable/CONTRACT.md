@@ -7,3 +7,4 @@
 - `RoundtableWorkspace`：选中桌后替换主会话区，统筹对话直接绑定 `leaderSessionId` 的真实 `SessionPane`；右栏（宽屏）或抽屉/底部面板（窄屏/手机）承载「等我处理」「成员」「文件变更」。成员点击进入 `observe` 只读预览；「直接回复」切到真实 `interactive` 会话，顶部常驻「回到统筹」。
 - 预览复用 `SessionPane` 的 `observe` 能力矩阵，并在 `SessionPane` 内补禁写保护：不渲染 composer/队列/交互弹窗/恢复重发，不写跟进模式配置，不触发工作树交接写入。
 - 文件变更按工作树分组；共用目录标「共享工作树」不猜作者，跨工作树同路径标「可能冲突」；点文件在模块内按该工作树目录查询只读 diff（复用现有 `DiffViewer`），不改全局 Git 侧栏。
+- D 阶段集成与落地：快照 `integration` 缺省时视为旧 Host，不伪造区块；`integrationAvailable` 缺省按 false。`integrationPure.ts` 把计划/候选/输入/落地状态与领域原因全部映射为 i18n key（未知回退通用文案，不暴露内部 code）并推导动作可用性；`RoundtableIntegrationPanel` 展示计划、成员提交、候选冲突文件与落地记录；`RoundtableIntegrationDialogs` 提供授权、撤权、冲突决策（接受建议/要求返修/取消集成）与取消确认，写操作复用 `runRoundtableOperation` 幂等并在成功后刷新快照。旧 Host 缺集成写接口时只读；结束桌保留历史投影。文案 `roundtable.integration.*` / `roundtable.landing.*` 覆盖 10 locale。

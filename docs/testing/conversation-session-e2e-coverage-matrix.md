@@ -8315,3 +8315,16 @@ TIS-01、TLR-01、TLR-02（pending，未转正、未进 CI）在 Linux aarch64 E
 
 未覆盖：Windows/macOS、手机远控（远控执行侧不调用 `noteInterruptIntent`，记 `unknown`）、IM 机器人话题；`callback_failed`、
 `setup_failed` 两个原因码当前不可达（见 business-monitoring「登录结局」），没有用例。原始产物只在本机，未归档。
+
+## 圆桌工作台 D 阶段（RT13–RT16，2026-12-29，partial）
+
+验收合同见 [圆桌工作台蓝图 §7](../packages/services/spec/session-coordination-roundtable.md) 与 [D 阶段规格 §3.8/§7](../packages/services/spec/session-coordination-roundtable-d.md)；用例条目见[会话用例目录](../conversation-session-case-catalog.md)末尾「圆桌工作台 D 阶段（RT13–RT16，2026-12-29）」。
+
+| 用例 | 当前证据                                                                                                                                           | 状态与边界                                                                                   |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| RT13 | `coordination-roundtable-d1/d2/d3.test.ts`、`packages/ui/src/roundtable/roundtable-d.test.ts`                                                      | 服务端工程测试与 UI 契约测试通过；真实桌面端/CLI E2E 与独立实例未跑                          |
+| RT14 | `coordination-roundtable-d1/d3.test.ts`、`roundtable-d.test.ts`                                                                                    | 冲突/目标前移/脏现场/未授权阻断由工程测试覆盖；真实桌面端/CLI E2E 未跑                       |
+| RT15 | `coordination-roundtable-d3.test.ts`、`coordination-roundtable-c.test.ts`、`roundtable-d.test.ts`                                                  | 执行器失联对账与 fencing 由工程测试覆盖；真实进程崩溃/独立实例实测未跑                       |
+| RT16 | `coordination-roundtable-d3/c.test.ts`、`coordinationIntegration.test.ts`、`roundtable-d.test.ts`、`packages/ui/src/roundtable/roundtable.test.ts` | 旧 Host 缺省、结束桌历史、能力关闭与授权失效由工程测试覆盖；真实 P1 实例升级与发布包实测未跑 |
+
+2026-12-29 本轮实跑（Windows 11，仓库根）：`pnpm exec vitest run` 定向执行 UI 三份测试（`roundtable.test.ts` 20 项、`roundtable-c.test.ts` 14 项、`roundtable-d.test.ts` 新增 11 项，共 45 项通过）、`coordination-roundtable-d3.test.ts`（11 项通过）、`coordination-roundtable-b/c/d0/d1/d2.test.ts` 与 `coordinationIntegration.test.ts`（57 项通过）；`pnpm typecheck`、`pnpm typecheck:critical`、`pnpm typecheck:cli`、`pnpm lint` 通过；`architecture:check -- --changed` 仅余 fork 既有 `unmanaged-new-file` 噪音，无本轮新增违规。真实桌面端跨进程 E2E、候选发布包、独立 server-root/端口/测试仓库三分支闭环、真实 P1 实例升级和手机/深浅主题截图均未执行，本表不把它们记为已覆盖。

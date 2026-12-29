@@ -15,6 +15,10 @@ import type {
 } from "./contract.js";
 import { buildPendingItems, buildRoundtableProgress, sortRoundtableMembers } from "./pure.js";
 import { resolveRoundtableExecutionView } from "./executionPure.js";
+import {
+  resolveRoundtableIntegrationView,
+  shouldShowRoundtableIntegrationSection,
+} from "./integrationPure.js";
 import { resolveRoundtableErrorDetail } from "./errorIds.js";
 import { requestRoundtableRefresh } from "./useRoundtableProjectSync.js";
 import { useRoundtableGroupFileChanges } from "./useGroupFileChanges.js";
@@ -26,6 +30,7 @@ import {
 import { RoundtableFileChanges } from "./RoundtableFileChanges.js";
 import { RoundtableFileDiffDialog } from "./RoundtableFileDiffDialog.js";
 import { RoundtableExecutionPanel } from "./RoundtableExecutionPanel.js";
+import { RoundtableIntegrationPanel } from "./RoundtableIntegrationPanel.js";
 import { RoundtableWorkOrders } from "./RoundtableWorkOrders.js";
 import { AddMembersDialog } from "./AddMembersDialog.js";
 import { RoundtableRemoveMemberDialog } from "./RoundtableDialogs.js";
@@ -96,8 +101,18 @@ export function RoundtableDetailsPane({
     [snapshot?.execution],
   );
   const workOrders = snapshot?.workOrders ?? [];
-  // 有工单证据就展示；没有工单时只在执行可用时展示空位提示，避免协调模式多一块死区。
+  // 有工单证据就展示；没有工单时只在执行可用时展示空位提示，避免协调模式多出一块死区。
   const showWorkOrders = workOrders.length > 0 || Boolean(executionView?.available);
+  const integrationView = useMemo(
+    () => resolveRoundtableIntegrationView(snapshot?.integration),
+    [snapshot?.integration],
+  );
+  const showIntegration = shouldShowRoundtableIntegrationSection({
+    integration: snapshot?.integration,
+    integrationAvailable: capability.integrationAvailable,
+    groupMode: group.mode,
+    groupStatus: group.status,
+  });
   const delegations = snapshot?.delegations ?? [];
   const advisoryOnly = snapshot?.advisoryOnly ?? group.mode === "advisory";
   // advisory 组保持 A 阶段隐藏进度；delegated 组无委派时压成一行「暂无委派」。
@@ -321,6 +336,22 @@ export function RoundtableDetailsPane({
                   {intl.formatMessage({ id: "roundtable.workOrder.heading" })}
                 </h3>
                 <RoundtableWorkOrders workOrders={workOrders} />
+              </section>
+            ) : null}
+
+            {showIntegration ? (
+              <section className="flex flex-col gap-2" data-roundtable-integration>
+                <h3 className="text-ui-sm font-medium text-foreground">
+                  {intl.formatMessage({ id: "roundtable.integration.heading" })}
+                </h3>
+                <RoundtableIntegrationPanel
+                  workspaceKey={workspaceKey}
+                  services={services}
+                  group={group}
+                  view={integrationView}
+                  sessionTitleById={sessionTitleById}
+                  canManage={canManage}
+                />
               </section>
             ) : null}
 

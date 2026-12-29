@@ -7,7 +7,9 @@ import type {
   CoordinationOperationPublic,
   RoundtableCheckConfigStatus,
   RoundtableExecutionControlService,
+  RoundtableIntegrationControlService,
 } from "./contract.js";
+import type { CoordinationIntegrationPublic } from "./integrationTypes.js";
 import { formatRoundtableErrorCode } from "./pure.js";
 
 const DEFAULT_OPERATION_TIMEOUT_MS = 15_000;
@@ -165,4 +167,99 @@ export async function approveRoundtableCheckConfig(params: {
     ...(params.rationale ? { rationale: params.rationale } : {}),
   });
   return result.status;
+}
+
+/** D 阶段人类集成写操作统一走操作账本：同一次提交重试复用 operationId，返回最新集成投影。 */
+export async function authorizeRoundtableLanding(params: {
+  service: RoundtableIntegrationControlService;
+  operationId: string;
+  groupId: string;
+  planId: string;
+  planVersion: number;
+  targetBranch: string;
+  expectedBaseCommit: string;
+  rationale?: string;
+}): Promise<CoordinationIntegrationPublic> {
+  const result = await runRoundtableOperation({
+    operationId: params.operationId,
+    execute: (id) =>
+      params.service.authorizeLanding({
+        groupId: params.groupId,
+        planId: params.planId,
+        planVersion: params.planVersion,
+        targetBranch: params.targetBranch,
+        expectedBaseCommit: params.expectedBaseCommit,
+        operationId: id,
+        ...(params.rationale ? { rationale: params.rationale } : {}),
+      }),
+    getOperation: (id) => params.service.getOperation({ operationId: id }),
+  });
+  return result.integration;
+}
+
+export async function revokeRoundtableLandingAuthorization(params: {
+  service: RoundtableIntegrationControlService;
+  operationId: string;
+  groupId: string;
+  planId: string;
+  rationale?: string;
+}): Promise<CoordinationIntegrationPublic> {
+  const result = await runRoundtableOperation({
+    operationId: params.operationId,
+    execute: (id) =>
+      params.service.revokeLandingAuthorization({
+        groupId: params.groupId,
+        planId: params.planId,
+        operationId: id,
+        ...(params.rationale ? { rationale: params.rationale } : {}),
+      }),
+    getOperation: (id) => params.service.getOperation({ operationId: id }),
+  });
+  return result.integration;
+}
+
+export async function submitRoundtableIntegrationDecision(params: {
+  service: RoundtableIntegrationControlService;
+  operationId: string;
+  groupId: string;
+  planId: string;
+  decision: "accept_recommendation" | "request_rework" | "cancel_integration";
+  note: string;
+  rationale?: string;
+}): Promise<CoordinationIntegrationPublic> {
+  const result = await runRoundtableOperation({
+    operationId: params.operationId,
+    execute: (id) =>
+      params.service.submitIntegrationDecision({
+        groupId: params.groupId,
+        planId: params.planId,
+        decision: params.decision,
+        note: params.note,
+        operationId: id,
+        ...(params.rationale ? { rationale: params.rationale } : {}),
+      }),
+    getOperation: (id) => params.service.getOperation({ operationId: id }),
+  });
+  return result.integration;
+}
+
+export async function cancelRoundtableIntegration(params: {
+  service: RoundtableIntegrationControlService;
+  operationId: string;
+  groupId: string;
+  planId: string;
+  rationale?: string;
+}): Promise<CoordinationIntegrationPublic> {
+  const result = await runRoundtableOperation({
+    operationId: params.operationId,
+    execute: (id) =>
+      params.service.cancelIntegration({
+        groupId: params.groupId,
+        planId: params.planId,
+        operationId: id,
+        ...(params.rationale ? { rationale: params.rationale } : {}),
+      }),
+    getOperation: (id) => params.service.getOperation({ operationId: id }),
+  });
+  return result.integration;
 }
