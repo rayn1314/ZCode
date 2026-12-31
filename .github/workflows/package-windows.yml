@@ -1,0 +1,52 @@
+name: Package Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package-windows:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    env:
+      ZCODE_ENV: production
+      ZCODE_SKIP_SHORTCUTS: "1"
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      HUSKY: "0"
+      PNPM_CONFIG_CONFIRM_MODULES_PURGE: "false"
+      npm_config_confirm_modules_purge: "false"
+      ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.0
+          cache: pnpm
+      # 本机 runtime host 走 MinGW + Ninja（CMake 不认 VS 18）；云端用同一条已验证路线。
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-cmake
+      - name: Add MinGW tools to PATH
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_PATH -Value 'C:\msys64\mingw64\bin'
+      - name: Package desktop (Windows)
+        shell: pwsh
+        run: pnpm package:desktop --skip-wsl
+      - name: Upload win-unpacked
+        uses: actions/upload-artifact@v4
+        with:
+          name: zcode-rayn-win-unpacked
+          path: packages/desktop/dist/win-unpacked
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 9
