@@ -1,5 +1,5 @@
 import { committedToolSearchDelivery } from "./turn-output-token-continuation.js";
-import type { ToolSearchExecutionContext } from "@zcode/contracts";
+import { isConversationStepQuerySource, type ToolSearchExecutionContext } from "@zcode/contracts";
 import { getTurnTools } from "./turn-tool-visibility.js";
 import { isOffPeakUserTakeover, refreshOffPeakTurnAfterTakeover } from "../off-peak/turn.js";
 
@@ -774,11 +774,14 @@ async function runModelBackedTurnStepImpl(
     modelTraceContext,
   );
 
-  const cacheHit =
-    querySource === "main_turn" ? recordMainTurnCacheHitUsage(this, result.usage) : undefined;
-  // subagent 的文件 checkpoint 已经持久化，但旧 gate 只允许 main_turn 把
-  // 汇总写入 ModelComplete，导致 child 详情无法从权威事件恢复摘要和撤销入口。
-  const supportsTurnFileChanges = querySource === "main_turn" || querySource === "subagent";
+  // Bug 原因：子代理/工作流子代理会话自身的主轮次 querySource 是 subagent / workflow_child，
+  // 旧门只认 main_turn 导致 ModelComplete 缺窗口分母与上下文明细，子会话表盘无法实时刷新。
+  // sidecar 请求（compact、标题、goal 验证等）querySource 独立，不在放行集合内。
+  const updatesConversationUsage = isConversationStepQuerySource(querySource);
+  const cacheHit = updatesConversationUsage
+    ? recordMainTurnCacheHitUsage(this, result.usage)
+    : undefined;
+  const supportsTurnFileChanges = updatesConversationUsage;
   const fileChanges =
     supportsTurnFileChanges && toolCalls.length === 0
       ? buildTurnFileChangeSummary(this.currentTurnFileChanges, String(state.userMessageId))
@@ -790,7 +793,7 @@ async function runModelBackedTurnStepImpl(
       // 桌面 continuous 实时事件只携带当前 model_complete payload。
       // 如果主轮次只发 usage 不发 contextWindow，旧 task stream 无法生成 usage_update，
       // 长程任务中输入栏会拿不到 context meter 的 size 而隐藏。
-      ...(querySource === "main_turn" && executionContextWindow !== undefined
+      ...(updatesConversationUsage && executionContextWindow !== undefined
         ? { contextWindow: executionContextWindow }
         : {}),
       querySource,
@@ -798,7 +801,7 @@ async function runModelBackedTurnStepImpl(
       usage: result.usage,
       ...(cacheHit ? { cacheHit } : {}),
       ...(fileChanges ? { fileChanges } : {}),
-      ...(querySource === "main_turn" && result.contextUsageBreakdown
+      ...(updatesConversationUsage && result.contextUsageBreakdown
         ? { contextUsageBreakdown: result.contextUsageBreakdown }
         : {}),
       toolCallCount: toolCalls.length,

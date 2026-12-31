@@ -56,6 +56,7 @@ import type {
 } from "@zcode/contracts";
 import {
   CompactTrigger,
+  EventReducer,
   PLUGIN_DISCOVERY_INPUT,
   SESSION_ENTRY_MODEL_SELECTION,
   SESSION_ENTRY_SUBAGENT_LAUNCH_SPEC,
@@ -3805,6 +3806,97 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
       size: 128_000,
       used: 9,
     });
+  });
+
+  it("子会话冷恢复 contextUsage 种子取压后实测主轮次、breakdown 对齐且不被 total 抢口径", () => {
+    const childSessionId = "sess_subagent_cold_usage" as SessionId;
+    const makeEvent = (type: SessionEventType, payload: unknown, seq: number): SessionEvent => ({
+      id: `evt_cold_usage_${seq}` as EventId,
+      sessionId: childSessionId,
+      type,
+      timestamp: new Date(1_700_000_000_000 + seq * 1000),
+      traceId: "trace_cold_usage" as TraceId,
+      sequenceNumber: seq,
+      payload,
+    });
+    const events: SessionEvent[] = [
+      makeEvent(SessionEventType.SessionCreated, { mode: "build", contextWindow: 400_000 }, 1),
+      makeEvent(
+        SessionEventType.ModelComplete,
+        {
+          content: "before",
+          stopReason: "tool-calls",
+          querySource: "subagent",
+          contextWindow: 400_000,
+          usage: { inputTokens: 20_000, outputTokens: 1_000 },
+        },
+        2,
+      ),
+      makeEvent(
+        SessionEventType.CompactBoundary,
+        {
+          boundaryId: "boundary_cold_sub",
+          trigger: CompactTrigger.Auto,
+          preCompactTokenCount: 370_000,
+          truePostCompactTokenCount: 4_500,
+          summarizedMessageCount: 4,
+          summaryMessageIds: [],
+          traceId: "trace_cold_usage",
+        },
+        3,
+      ),
+    ];
+    const reducer = new EventReducer();
+    expect(reducer.reduce(events).contextUsed).toBe(4_500);
+
+    // compact 之后又跑了真实子代理主轮次：种子必须取最后实测值，而不是停在 compact 估算值。
+    const postCompactEvent = makeEvent(
+      SessionEventType.ModelComplete,
+      {
+        content: "after",
+        stopReason: "tool-calls",
+        querySource: "subagent",
+        contextWindow: 400_000,
+        usage: { inputTokens: 120_000, outputTokens: 500 },
+        contextUsageBreakdown: [{ source: "system_prompt", chars: 1500 }],
+      },
+      4,
+    );
+    events.push(postCompactEvent);
+    const projection = reducer.reduce(events);
+    expect(
+      resolveSessionContextUsage({
+        messages: [],
+        persistedContextUsageBreakdownEvents: events,
+        projection,
+      }),
+    ).toEqual({
+      used: 120_500,
+      size: 400_000,
+      cost: null,
+      breakdown: [{ source: "system_prompt", chars: 1500 }],
+    });
+
+    // projection 尚无 contextUsed 时回退持久化消息：input+output 优先于 total。
+    const legacyMessage = {
+      info: {
+        role: "assistant",
+        tokens: {
+          input: 100_000,
+          output: 1_000,
+          total: 250_000,
+          reasoning: 0,
+          cache: { read: 0, write: 0 },
+        },
+      } as MessageWithParts["info"],
+      parts: [] as MessagePart[],
+    };
+    expect(
+      resolveSessionContextUsage({
+        messages: [legacyMessage],
+        projection: { ...projection, contextUsed: 0 },
+      })?.used,
+    ).toBe(101_000);
   });
 
   it("重启后冷订阅：优先从 Agent durable selection 恢复 task-local thought", async () => {

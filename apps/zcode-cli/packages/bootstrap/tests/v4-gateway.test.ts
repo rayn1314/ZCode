@@ -1333,6 +1333,64 @@ describe("订阅与帧调度", () => {
     expect(JSON.stringify(host.telemetryFacts)).not.toContain("secret=1");
   });
 
+  it("子会话 subagent ModelComplete 只刷新子会话上下文水位，不污染父会话（A4）", async () => {
+    const host = makeHost();
+    const gateway = makeGateway(host);
+    const mainLog = new EventLog("session-1");
+    gateway.ingest("session-1", sessionCreated(mainLog));
+    gateway.ingest(
+      "session-1",
+      mainLog.push(
+        SessionEventType.TurnStarted,
+        { turnNumber: 1, input: "父会话任务" },
+        { turnId: "turn-main" },
+      ),
+    );
+    gateway.ingest(
+      "session-1",
+      mainLog.push(
+        SessionEventType.ModelComplete,
+        {
+          content: "parent",
+          stopReason: "stop",
+          querySource: "main_turn",
+          contextWindow: 400_000,
+          usage: { inputTokens: 30_000, outputTokens: 500 },
+        },
+        { turnId: "turn-main" },
+      ),
+    );
+
+    const childLog = new EventLog("child-session");
+    gateway.ingestDetachedLiveSession("child-session", sessionCreated(childLog), "session-1");
+    gateway.ingestDetachedLiveSession(
+      "child-session",
+      childLog.push(
+        SessionEventType.ModelComplete,
+        {
+          content: "child",
+          stopReason: "stop",
+          querySource: "subagent",
+          contextWindow: 400_000,
+          usage: { inputTokens: 90_000, outputTokens: 2_000 },
+        },
+        { turnId: "turn-child" },
+      ),
+      "session-1",
+    );
+
+    const parentFrame = (
+      await gateway.subscribe(subscribeParams({ topic: "conversation/session-1" }))
+    ).initialFrame?.payload;
+    const childFrame = (
+      await gateway.subscribe(subscribeParams({ topic: "conversation/child-session" }))
+    ).initialFrame?.payload;
+    const parentSnapshot = parentFrame?.kind === "snapshot" ? parentFrame.snapshot : undefined;
+    const childSnapshot = childFrame?.kind === "snapshot" ? childFrame.snapshot : undefined;
+    expect(parentSnapshot?.usage.contextWindow?.usedTokens).toBe(30_500);
+    expect(childSnapshot?.usage.contextWindow?.usedTokens).toBe(92_000);
+  });
+
   it("SubagentSpawned/Stopped 只透传父子关联和 background 状态", () => {
     const host = makeHost();
     const gateway = makeGateway(host);

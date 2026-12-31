@@ -71,6 +71,7 @@ This repository builds on upstream [zai-org/ZCode](https://github.com/zai-org/ZC
 - Subagent authorization aligned with the main agent and auto-rejected on timeout; remote-workspace subagent input surfaces unified; cross-session messaging failures become visible when the target session is missing; plugin marketplace parsing accepts `userConfig` `options`.
 - Self-built app remote-update credential paths are derived through one identity-suffix-aware source (same derivation as the core data directory), fixing the case where prepare landed in the official data root and the update rolled back because credentials could not be found after startup.
 - DeepSeek reasoning replay is declared per the official rules, fixing repetitive circular thinking and 400s on tool-calling turns; transient relay business errors (retry windows, gateway concurrency, upstream stream read errors, etc.) are correctly classified as retryable instead of ending the whole turn on one blip; session titles are no longer polluted by the first line of the answer; stale running task states left by crashes converge, and running sessions show a spinner instead of a stale unread dot.
+- Subagent and workflow-child context windows no longer freeze at the post-compaction estimate: the child session's own main turns (`subagent` / `workflow_child`) write measured context usage, cache hits and breakdowns, keeping the side-pane meter, cumulative usage and cold-resume seed in sync, while sidecar requests and cross-session events stay isolated.
 
 ## Updates
 

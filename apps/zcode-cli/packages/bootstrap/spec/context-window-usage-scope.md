@@ -15,11 +15,11 @@
 
 该父会话于 12:10 / 12:15 / 12:17 连续派发三个 `coder` 子代理，模型 `commandcode/deepseek/deepseek-v4.1-flash`（窗口 `contextWindow = 400000`）。观测时三者表盘全部低于 5 万，而 `~/.zcode-rayn/cli/db/db.sqlite` 的 `model_usage` 表记录的真实输入早已大幅回升：
 
-| 子代理 | 压缩时刻（UTC） | 压缩后估算 `truePostCompactTokenCount`（界面冻结值） | 观测时最新真实 `input_tokens` | 后续进展 |
-| --- | --- | --- | --- | --- |
-| 批次 2（`agent_928ae609…`） | 04:30:35 | 29,035 | 259,327（input+output = 260,113） | 压缩后持续刷新 `model_usage` |
-| 批次 3（`agent_f1c69c1d…`） | 04:27:31 | 45,415 | 308,768（input+output = 311,123） | 压缩后持续刷新 `model_usage` |
-| 批次 4（`agent_3e69bf10…`） | 04:26:43 | 45,541 | 366,065（input+output = 366,242） | 已二次触发 auto compact（`preCompactTokenCount` 367,117） |
+| 子代理                      | 压缩时刻（UTC） | 压缩后估算 `truePostCompactTokenCount`（界面冻结值） | 观测时最新真实 `input_tokens`     | 后续进展                                                  |
+| --------------------------- | --------------- | ---------------------------------------------------- | --------------------------------- | --------------------------------------------------------- |
+| 批次 2（`agent_928ae609…`） | 04:30:35        | 29,035                                               | 259,327（input+output = 260,113） | 压缩后持续刷新 `model_usage`                              |
+| 批次 3（`agent_f1c69c1d…`） | 04:27:31        | 45,415                                               | 308,768（input+output = 311,123） | 压缩后持续刷新 `model_usage`                              |
+| 批次 4（`agent_3e69bf10…`） | 04:26:43        | 45,541                                               | 366,065（input+output = 366,242） | 已二次触发 auto compact（`preCompactTokenCount` 367,117） |
 
 三者同批出发、上下文同步涨至约 36.5～37.2 万后，在四分钟内先后触发自动压缩；压缩完成回调把估算 after 写入表盘，此后实时模型用量不再覆盖它，于是三个表盘同时定格在 3～5 万。
 
@@ -74,20 +74,20 @@
 
 ## 行为
 
-| 事件（均已通过 `event.sessionId` 属于本 session 校验） | `usedTokens` / `contextUsed` | `maxTokens` | `breakdown` / `cache` | `cumulative` / `turnHeader.outputTokens` |
-| --- | --- | --- | --- | --- |
-| 本会话主轮次 `ModelComplete`（`querySource` 为 `main_turn` / `subagent` / `workflow_child`） | 更新为 `getModelUsageContextTokens(usage)`（`input+output`） | 更新为 `payload.contextWindow ?? 现有 maxTokens` | 事件携带有效值时更新 | 累加 |
-| 无 `querySource` 且 `stopReason !== "tool_internal"` 的历史 `ModelComplete` | 同上 | 同上 | 同上 | 同上 |
-| 会话内 sidecar `ModelComplete`（`compact`、`session_title`、`target_completion_verification`、`tool_internal` 等） | 不变 | 不变 | 不变 | 不累加（goal 验证文本走其专属分支） |
-| compact 成功（`onCompactLifecycle` / compact boundary） | 立即变为估算 `tokensAfter`，直至下一跳主轮次 `ModelComplete` 覆盖 | 不变 | 重建对象时不带旧 `breakdown`，等下一跳填回 | 不变 |
-| `ModelSelected`（窗口字段非 `undefined`） | 保留当前 `usedTokens` | 立即更新分母 | 保留 | 不变 |
+| 事件（均已通过 `event.sessionId` 属于本 session 校验）                                                             | `usedTokens` / `contextUsed`                                      | `maxTokens`                                      | `breakdown` / `cache`                      | `cumulative` / `turnHeader.outputTokens` |
+| ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------ | ---------------------------------------- |
+| 本会话主轮次 `ModelComplete`（`querySource` 为 `main_turn` / `subagent` / `workflow_child`）                       | 更新为 `getModelUsageContextTokens(usage)`（`input+output`）      | 更新为 `payload.contextWindow ?? 现有 maxTokens` | 事件携带有效值时更新                       | 累加                                     |
+| 无 `querySource` 且 `stopReason !== "tool_internal"` 的历史 `ModelComplete`                                        | 同上                                                              | 同上                                             | 同上                                       | 同上                                     |
+| 会话内 sidecar `ModelComplete`（`compact`、`session_title`、`target_completion_verification`、`tool_internal` 等） | 不变                                                              | 不变                                             | 不变                                       | 不累加（goal 验证文本走其专属分支）      |
+| compact 成功（`onCompactLifecycle` / compact boundary）                                                            | 立即变为估算 `tokensAfter`，直至下一跳主轮次 `ModelComplete` 覆盖 | 不变                                             | 重建对象时不带旧 `breakdown`，等下一跳填回 | 不变                                     |
+| `ModelSelected`（窗口字段非 `undefined`）                                                                          | 保留当前 `usedTokens`                                             | 立即更新分母                                     | 保留                                       | 不变                                     |
 
 冷恢复 hydration 顺序保持现状：合成轮末 `ModelComplete`（`querySource: "main_turn"`、`usage` 全 0）把 `usedTokens` 归零 → `seedUsage` 在 `usedTokens === 0` 时写入种子（种子已因 D5 成为真实水位）→ 随后 live 增量事件按到达顺序继续用实测值覆盖。
 
 ## 所有权与不变式
 
 - **状态唯一所有者**：每个 session 的上下文水位只归该 session 自己的 `ProductProjection.contextWindowState`（v4 实时与重放）及其 runtime 的 `EventReducer` `SessionProjection.contextUsed`（legacy 投影与 seed 来源）。父会话投影不持有、不存储子代理的上下文窗口占用字段。
-- **I1 父子 sessionId 硬隔离**：父会话路由层（`zcode-protocol/server-operations.ts:3843-3853`）已将 `event.sessionId !== record.app.sessionId` 的原始子会话事件改投 `ingestDetachedLiveSession` 并 return；`ProductProjection` 入口（`product-projection.ts:1559`）再过滤一次 `String(event.sessionId) !== this.snapshot.sessionId`。任何修改不得绕过这两层把子代理 `ModelComplete` 塞进父会话投影。
+- **I1 父子 sessionId 硬隔离**：隔离由事件路由层承担，而不是 `ProductProjection` 入口（`applyEvent` / `applyEventInternal` 是纯 reducer，不按 `event.sessionId` 过滤；`product-projection.ts:1559` 的 sessionId 判断只存在于 `onFileChanges` 内部）。父会话路由层（`zcode-protocol/server-operations.ts:3843-3853`）对 `String(event.sessionId) !== record.app.sessionId` 的原始子会话事件改投 `ingestDetachedLiveSession(String(event.sessionId), event, record.app.sessionId)` 并立即 `return`；父会话只接收 `sessionId === record.app.sessionId` 的 `SubagentSpawned/Message/Stopped` 等镜像事件。`v4Gateway` 的 `ingest` / `ingestDetachedLiveSession` 按传入的 `sessionId` 选择 publisher（子会话 topic 与父会话 topic 各自独立）。任何修改不得绕过路由层把子代理原始 `ModelComplete` 塞进父会话 topic。
 - **I2 主轮次来源判据唯一**：全链路只能引用 `contracts` 的 `isConversationStepQuerySource` / `shouldModelCompleteUpdateContextUsage`，禁止在消费点再次手写 `querySource === "main_turn"` 字面量比较来决定上下文水位。
 - **I3 compact 估算水位仅为瞬态**：compact 完成写入的估算 `tokensAfter` 在投影内不允许长期残留；只要有后续主轮次模型调用完成，必须被该次 provider 实测 `input + output` 覆盖（实时与冷恢复重放行为一致）。
 - **I4 记账与水位解耦**：`querySource` 的产出值、`model_usage.query_source`、用量账本聚合口径保持不变；本改动只改变上下文水位的投影消费，不改变 token 计费与账本统计。
@@ -112,7 +112,7 @@
 - **A1 子代理/工作流子代理主轮次实时刷新**：分别以 `querySource` 为 `"subagent"`、`"workflow_child"` 发送 `ModelComplete`（`input=20000, output=1000`，`contextWindow=400000`，带 `contextUsageBreakdown`），断言 v4 `ProductProjection` 的 `usage.contextWindow.usedTokens = 21000`、`maxTokens = 400000`、`breakdown` 写入、`cumulative` 与 `turnHeader.outputTokens` 累加，legacy `EventReducer` 的 `contextUsed = 21000`。
 - **A2 sidecar 不污染**：在上述之后发送 `querySource` 分别为 `"compact"`（`input=200000`）、`"session_title"`、`"target_completion_verification"` 及（无 `querySource` 的）`"tool_internal"` `ModelComplete`，断言 `usedTokens` / `contextUsed` 保持 `21000`。
 - **A3 compact 瞬态后下一跳自愈（本事故回归用例）**：序列为主轮次 `ModelComplete`（21k）→ compact boundary / 生命周期成功（`truePostCompactTokenCount=4500`）→ 主轮次 `ModelComplete`（`input=120000, output=500`）。断言压缩后短暂为 `4500`，随后立即变为 `120500`；对该序列重放 `EventReducer().reduce` 与 `resolveSessionContextUsage` / `getSessionUsageSeed` 同样得到 `120500`。
-- **A4 父子隔离不回归**：向 `sessionId` 为父会话的 `ProductProjection` 投喂 `event.sessionId` 为子会话、`querySource: "subagent"` 的 `ModelComplete`，断言父会话 `usedTokens` 不变。
+- **A4 父子隔离不回归**：在 gateway 层（`v4-gateway.test.ts`）父会话经 `gateway.ingest` 收到 `main_turn` 的 `ModelComplete`（30.5k）后，子会话 `querySource: "subagent"` 的 `ModelComplete`（92k）经 `gateway.ingestDetachedLiveSession` 投喂；订阅 `conversation/session-1` 与 `conversation/child-session` 两个 topic 分别断言 `usedTokens` 为 `30500` 与 `92000`。
 - **A5 源头字段完整与冷恢复口径**：构造 `taskType = "subagent_child"` 的 model step 完成事件，断言其 `ModelComplete` 携带 `contextWindow` 与 `contextUsageBreakdown`；构造持久化 `tokens`（`input`、`output`、`total` 不等）断言 `contextUsedFromTokens` 结果与 live `getModelUsageContextTokens` 一致。
 
 ### 门禁与运行时验收

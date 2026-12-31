@@ -14007,6 +14007,58 @@ describe("AgentRuntime tool loop", () => {
     });
   });
 
+  it.each(["subagent_child", "workflow_child"] as const)(
+    "%s 主轮次 ModelComplete 携带执行窗口 contextWindow、breakdown 与 cacheHit",
+    async (taskType) => {
+      const sessionId = createSessionId(`runtime-${taskType}-model-complete`);
+      const eventStore = createTestSessionEventStore();
+      const modelFactory = createTestModelFactory({
+        properties: { contextWindow: 400_000 },
+        async generateText() {
+          return {
+            finishReason: "stop",
+            providerMetadata: undefined,
+            text: "done",
+            toolCalls: [],
+            usage: {
+              inputTokens: 20_000,
+              outputTokens: 1_000,
+              totalTokens: 21_000,
+              cacheReadTokens: 5_000,
+              cacheWriteTokens: 0,
+            },
+          };
+        },
+      } as never);
+
+      const runtime = createTestAgentRuntime(
+        sessionId,
+        { mode: "yolo", workingDirectory: "/work", taskType },
+        {
+          artifactStore: new RecordingArtifactStore(),
+          eventStore,
+          modelFactory,
+        },
+      );
+
+      await runtime.executeTurn("run step");
+      const events = await eventStore.getEvents(sessionId);
+      const modelCompletes = events.filter(
+        (event) => event.type === SessionEventType.ModelComplete,
+      );
+      expect(modelCompletes.length).toBeGreaterThan(0);
+      const payload = modelCompletes.at(-1)!.payload as Record<string, unknown>;
+      const expectedQuerySource = taskType === "subagent_child" ? "subagent" : "workflow_child";
+      expect(payload.querySource).toBe(expectedQuerySource);
+      expect(payload.contextWindow).toBe(400_000);
+      expect(payload.cacheHit).toMatchObject({
+        inputTokens: 20_000,
+        cacheReadTokens: 5_000,
+      });
+      expect(Array.isArray(payload.contextUsageBreakdown)).toBe(true);
+    },
+  );
+
   it.each([false, true])(
     "restores subagent rewind only with settlement (storage failure: %s)",
     async (failSettlement) => {

@@ -8260,7 +8260,7 @@ describe("fork / modelChange marker", () => {
     });
   });
 
-  it("O10：subagent ModelComplete 只更新 child turn 文件摘要，不覆盖 usage", () => {
+  it("O10：subagent ModelComplete 更新 child turn 文件摘要与本会话 usage", () => {
     const log = new EventLog();
     log.push(SessionEventType.SessionCreated, { mode: "default", contextWindow: 200_000 });
     log.push(
@@ -8296,6 +8296,7 @@ describe("fork / modelChange marker", () => {
     const header = snapshot.rows.window.find((row) => row.kind === "turnHeader");
     expect(header).toMatchObject({
       kind: "turnHeader",
+      outputTokens: 50,
       fileChanges: {
         additions: 1,
         deletions: 0,
@@ -8304,13 +8305,90 @@ describe("fork / modelChange marker", () => {
       },
       actions: { canRewindFiles: true },
     });
+    expect(snapshot.usage.contextWindow).toMatchObject({
+      usedTokens: 150,
+      maxTokens: 999_999,
+    });
     expect(snapshot.usage.cumulative).toEqual({
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheReadTokens: 0,
-      cacheWriteTokens: 0,
+      inputTokens: 100,
+      outputTokens: 50,
+      cacheReadTokens: 10,
+      cacheWriteTokens: 5,
     });
   });
+
+  it.each(["subagent", "workflow_child"] as const)(
+    "%s 主轮次实时刷新上下文水位与明细，compact 估算瞬态由下一跳实测覆盖",
+    (querySource) => {
+      const log = new EventLog();
+      log.push(SessionEventType.SessionCreated, { mode: "default", contextWindow: 400_000 });
+      log.push(
+        SessionEventType.TurnStarted,
+        { turnNumber: 1, input: "子会话任务" },
+        { turnId: "t1" },
+      );
+      log.push(
+        SessionEventType.ModelComplete,
+        {
+          content: "step1",
+          stopReason: "tool-calls",
+          querySource,
+          contextWindow: 400_000,
+          usage: { inputTokens: 20_000, outputTokens: 1_000, cacheReadTokens: 5_000 },
+          contextUsageBreakdown: [{ source: "system_prompt", chars: 1200 }],
+        },
+        { turnId: "t1" },
+      );
+      const afterStep1 = runAll(log.events).snapshots.at(-1)!;
+      expect(afterStep1.usage.contextWindow).toMatchObject({
+        usedTokens: 21_000,
+        maxTokens: 400_000,
+        breakdown: [{ source: "system_prompt", chars: 1200 }],
+      });
+      expect(afterStep1.usage.cumulative.inputTokens).toBe(20_000);
+
+      // 同 session 内的 compact sidecar 请求不得覆盖上下文水位或累计值。
+      log.push(
+        SessionEventType.ModelComplete,
+        {
+          content: "summary",
+          stopReason: "stop",
+          querySource: "compact",
+          usage: { inputTokens: 200_000, outputTokens: 500 },
+        },
+        { turnId: "t1" },
+      );
+      const afterSidecar = runAll(log.events).snapshots.at(-1)!;
+      expect(afterSidecar.usage.contextWindow?.usedTokens).toBe(21_000);
+      expect(afterSidecar.usage.cumulative.inputTokens).toBe(20_000);
+
+      log.push(SessionEventType.CompactCompleted, {
+        operationId: "cmp-sub-1",
+        messageId: "compact-sub-1",
+        status: "completed",
+        trigger: "auto",
+        display: "separator",
+        preCompactTokenCount: 370_000,
+        truePostCompactTokenCount: 4_500,
+      });
+      expect(runAll(log.events).snapshots.at(-1)!.usage.contextWindow?.usedTokens).toBe(4_500);
+
+      log.push(
+        SessionEventType.ModelComplete,
+        {
+          content: "step2",
+          stopReason: "stop",
+          querySource,
+          contextWindow: 400_000,
+          usage: { inputTokens: 120_000, outputTokens: 500, cacheReadTokens: 0 },
+        },
+        { turnId: "t1" },
+      );
+      const afterNextStep = runAll(log.events).snapshots.at(-1)!;
+      expect(afterNextStep.usage.contextWindow?.usedTokens).toBe(120_500);
+      expect(afterNextStep.usage.cumulative.inputTokens).toBe(140_000);
+    },
+  );
 
   it("O10：普通 TurnStarted 的 user messageId 进入同轮文件摘要锚点", () => {
     const log = new EventLog();

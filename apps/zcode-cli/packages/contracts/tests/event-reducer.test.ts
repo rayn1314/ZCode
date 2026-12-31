@@ -349,16 +349,6 @@ describe("EventReducer", () => {
           },
         }),
         createSessionEvent(SessionEventType.ModelComplete, sessionId, {
-          content: "subagent answer",
-          querySource: "subagent",
-          stopReason: "stop",
-          usage: {
-            inputTokens: 4_200,
-            outputTokens: 300,
-            totalTokens: 4_500,
-          },
-        }),
-        createSessionEvent(SessionEventType.ModelComplete, sessionId, {
           content: "",
           stopReason: "tool_internal",
           usage: {
@@ -372,6 +362,62 @@ describe("EventReducer", () => {
       const projection = reducer.reduce(events);
       expect(projection.contextUsed).toBe(17_778);
     });
+
+    it.each(["subagent", "workflow_child"] as const)(
+      "should track %s session own main-turn context across sidecars and compact",
+      (querySource) => {
+        let projection = reducer.reduce([
+          createSessionEvent(SessionEventType.SessionCreated, sessionId, {
+            mode: "build",
+            contextWindow: 400_000,
+          }),
+        ]);
+        const applyModelComplete = (
+          current: typeof projection,
+          source: string | undefined,
+          inputTokens: number,
+          outputTokens: number,
+          stopReason = "tool-calls",
+        ) =>
+          reducer.apply(
+            current,
+            createSessionEvent(SessionEventType.ModelComplete, sessionId, {
+              content: "",
+              ...(source !== undefined ? { querySource: source } : {}),
+              stopReason,
+              usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens },
+            }),
+          );
+
+        projection = applyModelComplete(projection, querySource, 20_000, 1_000);
+        expect(projection.contextUsed).toBe(21_000);
+
+        projection = applyModelComplete(projection, "compact", 200_000, 1_000);
+        expect(projection.contextUsed).toBe(21_000);
+
+        projection = reducer.apply(
+          projection,
+          createSessionEvent(SessionEventType.CompactBoundary, sessionId, {
+            boundaryId: "compact_sub",
+            trigger: CompactTrigger.Auto,
+            summarySource: "model",
+            preCompactTokenCount: 370_000,
+            truePostCompactTokenCount: 4_500,
+            summarizedMessageCount: 10,
+            summaryMessageIds: ["msg_summary" as MessageId],
+            traceId: "trace_1" as TraceId,
+          }),
+        );
+        expect(projection.contextUsed).toBe(4_500);
+
+        // 核心回归：compact 后压后估算值只是瞬态，下一跳子代理主轮次实测必须覆盖它。
+        projection = applyModelComplete(projection, querySource, 120_000, 500);
+        expect(projection.contextUsed).toBe(120_500);
+
+        projection = applyModelComplete(projection, undefined, 99_999, 100, "tool_internal");
+        expect(projection.contextUsed).toBe(120_500);
+      },
+    );
 
     it("should project the current session goal from target_changed events", () => {
       const target = buildTarget(sessionId, "Ship target events", "active");

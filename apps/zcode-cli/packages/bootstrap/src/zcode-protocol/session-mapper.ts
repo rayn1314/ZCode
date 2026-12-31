@@ -30,6 +30,7 @@ import {
   EventReducer,
   SessionEventType,
   getModelUsageContextTokens,
+  isConversationStepQuerySource,
   type ActiveToolCall,
   type BackgroundTaskInfo,
   type GoalCompletionVerificationOutput,
@@ -669,8 +670,7 @@ function latestContextUsageBreakdownFromEvents(
       continue;
     }
     const payload = event.payload as Partial<ModelCompletePayload>;
-    const querySource = stringValue(payload.querySource);
-    if (querySource !== undefined && querySource !== "main_turn") {
+    if (!isConversationStepQuerySource(stringValue(payload.querySource))) {
       continue;
     }
     const parsed = zcodeContextUsageBreakdownSchema.safeParse(payload.contextUsageBreakdown);
@@ -787,7 +787,7 @@ function contextUsageFromPersistedMessages(
       continue;
     }
     // protocol eventStore 是运行期内存账本，重启 resume 后 projection.contextUsed 会回到 0。
-    // context window 消耗是 input + output；恢复时优先用 provider total，否则用持久化的 input/output 还原 meter。
+    // context window 消耗是 input + output；恢复时同样优先用 input + output，缺失时才回落 provider total。
     return {
       ...(cache ? { cache } : {}),
       cost: null,
@@ -811,17 +811,20 @@ function contextUsedFromTokens(
     return undefined;
   }
 
+  // 与 live 表盘 getModelUsageContextTokens 同优先级（input + output 优先，total 兜底），
+  // 避免持久化 total 含额外计费项时 seed 水位与第一跳实测值跳变。
+  const input = positiveInteger(tokens.input);
+  const output = nonNegativeInteger(tokens.output) ?? 0;
+  if (input !== undefined && input + output > 0) {
+    return input + output;
+  }
+
   const total = positiveInteger(tokens.total);
   if (total !== undefined) {
     return total;
   }
 
-  const input = positiveInteger(tokens.input);
-  if (input === undefined) {
-    return undefined;
-  }
-
-  return input + (nonNegativeInteger(tokens.output) ?? 0);
+  return input !== undefined ? input + output : undefined;
 }
 
 function contextCacheUsageFromMessages(

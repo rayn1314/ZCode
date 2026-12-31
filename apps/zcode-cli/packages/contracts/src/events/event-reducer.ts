@@ -57,17 +57,14 @@ import {
   applyStreamRecoveryAnchorCreated,
   applyStreamingToolLedgerUpdate,
   initialSessionProjection,
+  shouldModelCompleteUpdateContextUsage,
 } from "./event-reducer-helpers.js";
 
-function shouldModelCompleteUpdateContextUsed(payload: ModelCompletePayload): boolean {
-  if (payload.querySource !== undefined) {
-    return payload.querySource === "main_turn";
-  }
-
-  // 兼容旧版主会话事件没有 querySource 的历史数据；工具/子任务内部模型调用
-  // 过去也可能缺这个字段，但 stopReason 会标成 tool_internal，不能拿来覆盖主 session。
-  return payload.stopReason !== "tool_internal";
-}
+export {
+  CONVERSATION_STEP_QUERY_SOURCES,
+  isConversationStepQuerySource,
+  shouldModelCompleteUpdateContextUsage,
+} from "./event-reducer-helpers.js";
 
 // -----------------------------------------------
 // Event Reducer
@@ -227,10 +224,11 @@ export class EventReducer {
           updatedAt: e.timestamp,
         };
       }
-      // 输入栏 context usage 只代表主会话发给 provider 的最新上下文。
-      // 标题生成、压缩摘要、子代理和工具内部模型调用都不是当前主 session 的可见上下文，
-      // 如果用它们的 usage 覆盖 projection，UI 会显示成 89/1m 这类 sidecar 小请求。
-      if (!shouldModelCompleteUpdateContextUsed(payload)) {
+      // contextUsed 代表本 session 主对话轮次发给 provider 的最新上下文。
+      // 只排除同 session 内的 sidecar（标题、compact、goal 验证、tool_internal）；
+      // 子代理/工作流子代理会话自身的主轮次 querySource 就是 subagent / workflow_child，
+      // 旧门误把它们当旁支拦截，导致子会话 contextUsed 冻结、compact 后停在估算值。
+      if (!shouldModelCompleteUpdateContextUsage(payload)) {
         return {
           ...p,
           updatedAt: e.timestamp,

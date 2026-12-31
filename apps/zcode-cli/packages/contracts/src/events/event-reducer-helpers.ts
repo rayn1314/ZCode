@@ -16,11 +16,32 @@ import type {
   BackgroundTaskCompletedPayload,
   BackgroundTaskStartedPayload,
   BackgroundTaskUpdatedPayload,
+  ModelCompletePayload,
 } from "./session.events.js";
 import type {
   StreamRecoveryAnchorPayload,
   StreamingToolLedgerPayload,
 } from "./stream-recovery.events.js";
+
+// 会话自身的主对话步进来源，区别于 compact / title / goal 验证等会话内旁支请求。
+// 子代理会话（taskType=subagent_child）的主轮次 querySource 是 subagent 而非 main_turn。
+export const CONVERSATION_STEP_QUERY_SOURCES: ReadonlySet<string> = new Set([
+  "main_turn",
+  "subagent",
+  "workflow_child",
+]);
+
+export function isConversationStepQuerySource(querySource: string | undefined): boolean {
+  return querySource === undefined || CONVERSATION_STEP_QUERY_SOURCES.has(querySource);
+}
+
+export function shouldModelCompleteUpdateContextUsage(
+  payload: Pick<ModelCompletePayload, "querySource" | "stopReason">,
+): boolean {
+  if (!isConversationStepQuerySource(payload.querySource)) return false;
+  // 兼容旧版缺 querySource 的历史事件：tool_internal 是工具内部请求，不能覆盖上下文水位。
+  return payload.querySource !== undefined || payload.stopReason !== "tool_internal";
+}
 
 export const initialSessionProjection = {
   createdAt: new Date(),

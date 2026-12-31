@@ -71,6 +71,7 @@ import {
   ModelErrorCode,
   SessionEventType,
   getModelUsageContextTokens,
+  shouldModelCompleteUpdateContextUsage,
 } from "@zcode/contracts";
 import {
   clearSettledOutputPreviews,
@@ -4723,7 +4724,7 @@ export class ProductProjection {
       planEnabled: payload.intent?.planEnabled ?? existing?.planEnabled,
       sharedContextRefs: payload.intent?.sharedContextRefs ?? existing?.sharedContextRefs,
       provenance: payload.intent?.provenance ?? existing?.provenance,
-// 排队不改变链身份（spec D7）：漏掉这行，被排队的回信提升时链归零，互相回信就能绕过 cap。
+      // 排队不改变链身份（spec D7）：漏掉这行，被排队的回信提升时链归零，互相回信就能绕过 cap。
       sessionMessageChain: payload.intent?.sessionMessageChain ?? existing?.sessionMessageChain,
       // 排队事件和原地编辑都必须保留可信接入来源，不能在 UI 投影时丢掉发送者。
       ...((payload.intent?.inputOrigin ?? existing?.inputOrigin)
@@ -6279,11 +6280,14 @@ export class ProductProjection {
   private onModelComplete(event: SessionEvent): ConversationDelta[] {
     const payload = event.payload as ModelCompletePayload;
     const retryClearDeltas = this.acceptsActiveModelEvent(event) ? this.setApiRetry(null) : [];
-    // 与旧 reducer 同一裁决：只有主会话往返才能覆盖 context 水位。
     const isMainTurn =
       payload.querySource !== undefined
         ? payload.querySource === "main_turn"
         : payload.stopReason !== "tool_internal";
+    // 上下文水位归属按本 session 主轮次判：子代理会话投影只消费本 session 事件
+    // （由 server-operations 按 event.sessionId 路由隔离到各自 topic），其主轮次 querySource 为
+    // subagent / workflow_child；旧 isMainTurn 把它们一并跳过导致表盘冻结在 compact 估算值。
+    const updatesContextUsage = shouldModelCompleteUpdateContextUsage(payload);
     if (isMainTurn) {
       this.outputContinuationTextRowId = null;
       this.guideDrainOpen = false;
@@ -6302,9 +6306,9 @@ export class ProductProjection {
         this.outputContinuationTextRowId = lastVisibleRow.rowId;
       }
     }
-    // subagent ModelComplete 的 usage 仍不是主会话水位，但它携带的
-    // fileChanges 是 child session 自己的 workspace 事实，必须独立投影到 child turn header。
-    const supportsFileChangeSummary = isMainTurn || payload.querySource === "subagent";
+    // sidecar ModelComplete 不写上下文水位，但 fileChanges 是 child session 自己的 workspace 事实，
+    // 仍须独立投影到 child turn header。
+    const supportsFileChangeSummary = updatesContextUsage || payload.querySource === "subagent";
     const usage = payload.usage as ModelUsage;
     const deltas: ConversationDelta[] = [];
     const turnId = this.turnIdOf(event);
@@ -6330,7 +6334,7 @@ export class ProductProjection {
               },
             }
           : {};
-      if (isMainTurn || "fileChanges" in fileChanges) {
+      if (updatesContextUsage || "fileChanges" in fileChanges) {
         deltas.push({
           op: "row.upserted",
           row: {
@@ -6338,14 +6342,14 @@ export class ProductProjection {
             ...fileChanges,
             // Bug 根因：Renderer 观察 running 快照的时机不可靠，continuous 可合并更新，
             // replayable 也可能首次恢复即终态。单 Turn token 必须在权威事件投影中累计。
-            ...(isMainTurn
+            ...(updatesContextUsage
               ? { outputTokens: (headerRow.outputTokens ?? 0) + (usage.outputTokens ?? 0) }
               : {}),
           },
         });
       }
     }
-    if (!isMainTurn) return [...deltas, ...retryClearDeltas];
+    if (!updatesContextUsage) return [...deltas, ...retryClearDeltas];
     const usedTokens = getModelUsageContextTokens(usage) ?? 0;
     this.contextWindowState.usedTokens = usedTokens;
     const maxTokens = payload.contextWindow ?? this.contextWindowState.maxTokens;

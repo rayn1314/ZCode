@@ -21,6 +21,7 @@ import type {
 } from "@zcode/contracts";
 import {
   getModelUsageTotalTokens,
+  isConversationStepQuerySource,
   SEARCH_PLUGINS_TOOL_NAME,
   SearchPluginsOutputSchema,
   SessionEventType,
@@ -299,14 +300,9 @@ function modelRequestQueueKey(sessionId: string, querySource: string | undefined
 }
 
 function isStepUsageQuerySource(querySource: string | undefined): boolean {
-  // `workflow_child`：动态工作流子代理。
-  // 该来源必须放行，否则子代理的 token 进不了业务埋点。
-  return (
-    querySource === undefined ||
-    querySource === "main_turn" ||
-    querySource === "subagent" ||
-    querySource === "workflow_child"
-  );
+  // 与会话水位共用一个主轮次来源集合；`subagent` / `workflow_child` 必须放行，
+  // 否则子代理的 token 进不了业务埋点或子会话上下文表盘。
+  return isConversationStepQuerySource(querySource);
 }
 
 function isStepUsageModelComplete(payload: ModelCompletePayload): boolean {
@@ -947,11 +943,16 @@ export class PluginDiscoveryFactNormalizer {
         if (toolName !== SEARCH_PLUGINS_TOOL_NAME && toolName !== SUGGEST_PLUGIN_INSTALL_TOOL_NAME)
           return null;
         this.calls.set(key, { toolName });
-        if (this.calls.size > MAX_TRACKED_PLUGIN_CALLS) this.calls.delete(this.calls.keys().next().value!);
+        if (this.calls.size > MAX_TRACKED_PLUGIN_CALLS)
+          this.calls.delete(this.calls.keys().next().value!);
         return null;
       }
       case SessionEventType.PluginInstallRequested: {
-        const request = payload.request as { pluginId: string; action: "install" | "enable"; toolCallId: string };
+        const request = payload.request as {
+          pluginId: string;
+          action: "install" | "enable";
+          toolCallId: string;
+        };
         const call = this.calls.get(`${sessionId}\0${request.toolCallId}`);
         if (call) Object.assign(call, { pluginId: request.pluginId, action: request.action });
         return conversationTelemetryFactSchema.parse({
