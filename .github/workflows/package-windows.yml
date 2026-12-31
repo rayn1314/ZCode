@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   package-windows:
@@ -42,6 +42,14 @@ jobs:
       - name: Package desktop (Windows)
         shell: pwsh
         run: pnpm package:desktop --skip-wsl
+      - name: Zip win-unpacked
+        shell: pwsh
+        run: |
+          & "$env:SystemRoot\System32\tar.exe" -a -cf zcode-rayn-win-unpacked.zip -C packages/desktop/dist win-unpacked
+          if ($LASTEXITCODE -ne 0) { throw "zip failed: $LASTEXITCODE" }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          "version=$version" >> $env:GITHUB_OUTPUT
+        id: package-info
       - name: Upload win-unpacked
         uses: actions/upload-artifact@v4
         with:
@@ -50,3 +58,15 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 9
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.package-info.outputs.version }}-${{ github.run_number }}
+          name: ZCode Rayn v${{ steps.package-info.outputs.version }} (Windows build ${{ github.run_number }})
+          prerelease: true
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            zcode-rayn-win-unpacked.zip
+            packages/desktop/mock-cdn/releases/${{ steps.package-info.outputs.version }}/source-server-release.json
+            packages/desktop/mock-cdn/releases/${{ steps.package-info.outputs.version }}/zcode-server-*.tar.gz
