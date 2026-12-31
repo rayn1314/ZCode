@@ -52,14 +52,15 @@ export function extractPrebuiltArchive({ archivePath, archiveExt, extractDir, cw
   mkdirSync(extractDir, { recursive: true });
   if (archiveExt === "zip") {
     if (process.platform === "win32") {
-      runCommand("powershell.exe", [
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        `Expand-Archive -LiteralPath '${archivePath.replaceAll("'", "''")}' -DestinationPath '${extractDir.replaceAll("'", "''")}' -Force`,
-      ]);
+      // PowerShell 7 的 Expand-Archive 在云端 windows-latest 的 .NET 上会因
+      // ZipFileExtensions.ExtractToDirectory 3 参重载缺失而失败；Windows 自带
+      // bsdtar 原生支持 zip，且已由 resolveTarCommand 处理盘符与 MSYS 参数转换。
+      const tarCwd = cwd ?? process.cwd();
+      runCommand(
+        resolveTarCommand(),
+        ["-xf", resolveTarArchiveArg(archivePath, tarCwd), "-C", toTarPosixPath(extractDir)],
+        { cwd: tarCwd },
+      );
       return;
     }
 
