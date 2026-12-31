@@ -99,6 +99,7 @@ describe("remote asset staging CLI", () => {
         "--target",
         "linux-x64",
         "--skip-component-archives",
+        "--cleanup-release-dir",
       ],
       [
         "--filter",
@@ -109,6 +110,7 @@ describe("remote asset staging CLI", () => {
         "--target",
         "linux-arm64",
         "--skip-component-archives",
+        "--cleanup-release-dir",
         "--skip-agent-build",
       ],
     ]);
@@ -129,8 +131,11 @@ describe("remote asset staging CLI", () => {
     await runCli([]);
     expect(spawn).toHaveBeenCalledTimes(5);
     expect(spawn.mock.calls.slice(1).map((call) => spawnArgs(call)[6])).toEqual(allTargets);
-    for (const call of spawn.mock.calls) {
-      expect(spawnArgs(call)).not.toContain("--skip-component-archives");
+    // 发布链不消费独立组件归档，所有 target 统一跳过，并在归档后清理解包目录。
+    for (const call of spawn.mock.calls.slice(1)) {
+      const args = spawnArgs(call);
+      expect(args).toContain("--skip-component-archives");
+      expect(args).toContain("--cleanup-release-dir");
     }
     expect(spawnOptions(spawn.mock.calls[0]!).env?.ZCODE_ENV).toBeUndefined();
     expect(collect).toHaveBeenCalledWith(expect.objectContaining({ targets: allTargets }));

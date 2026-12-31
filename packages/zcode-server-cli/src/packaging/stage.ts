@@ -1,14 +1,4 @@
-import {
-  access,
-  chmod,
-  cp,
-  mkdir,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { access, chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -20,6 +10,7 @@ import {
   ensureNodePtyPrebuild,
   isNodePtyRuntimePath,
   isTargetSpecificPackage,
+  linkOrCopyFile,
   pruneKoffiRuntime,
   resolveProductionPackageClosure,
 } from "./stageDependencies.js";
@@ -55,6 +46,8 @@ export interface StageOptions {
   archive?: boolean;
   /** 是否生成独立组件归档（默认 true）；关闭时仍保留组件内容哈希和大小。 */
   componentArchives?: boolean;
+  /** 整包归档成功后删除解包目录（发布链用，避免 dist-release 残留多架构临时目录）。 */
+  cleanupReleaseDir?: boolean;
 }
 
 export interface StagedRelease {
@@ -190,7 +183,7 @@ async function copyNativeTools(
     }
     const targetPath = join(targetDir, id, source.split(sep).pop() ?? id);
     await mkdir(dirname(targetPath), { recursive: true });
-    await cp(source, targetPath, { dereference: true });
+    await linkOrCopyFile(source, targetPath);
     // 修复：只复制可执行文件会让独立 native-search-tools 组件丢失已准备的声明。
     for (const notice of ["THIRD-PARTY-NOTICES.txt", "SOURCES.json"]) {
       const bytes = await readFile(join(dirname(source), notice));
@@ -248,9 +241,7 @@ export async function stageRelease(options: StageOptions): Promise<StagedRelease
     `${JSON.stringify({ name: releaseName, private: true, type: "module", zcodeCredentialFormat: SERVER_CREDENTIAL_FORMAT }, null, 2)}\n`,
     "utf8",
   );
-  await cp(options.agentBundlePath, join(runtimeDir, "zcode.cjs"), {
-    dereference: true,
-  });
+  await linkOrCopyFile(options.agentBundlePath, join(runtimeDir, "zcode.cjs"));
   // 修复原因：dynamic-workflows 已迁出插件，按 -plugin 复制会漏带工作流的必需技能。
   // 随 Agent 组件独立交付并参与内容哈希，不能依赖服务器旧版本的插件缓存。
   for (const file of ["SKILL.md", "patterns.md", "examples.md"]) {
@@ -288,7 +279,7 @@ export async function stageRelease(options: StageOptions): Promise<StagedRelease
     runtimeDir,
     options.target.startsWith("win32-") ? "node.exe" : "node",
   );
-  await cp(options.nodeBinaryPath, nodeTargetPath, { dereference: true });
+  await linkOrCopyFile(options.nodeBinaryPath, nodeTargetPath);
   if (!options.target.startsWith("win32-")) await chmod(nodeTargetPath, 0o755);
 
   // runtime/node_modules 以产物扫描为事实源：bundle 引用什么就装什么（含传递依赖），
@@ -340,7 +331,7 @@ export async function stageRelease(options: StageOptions): Promise<StagedRelease
       throw new Error("Windows release requires runtime Job host assets");
     const targetDir = join(runtimeDir, "tools/runtime-host");
     await mkdir(targetDir, { recursive: true });
-    await cp(
+    await linkOrCopyFile(
       join(options.nativeToolsDir, "runtime-host/zcode-runtime-host.exe"),
       join(targetDir, "zcode-runtime-host.exe"),
     );
@@ -457,6 +448,11 @@ export async function stageRelease(options: StageOptions): Promise<StagedRelease
     } finally {
       await rm(temporaryArchivePath, { force: true }).catch(() => undefined);
     }
+  }
+
+  if (options.cleanupReleaseDir && archivePath) {
+    // 发布链只消费整包归档：归档 rename 成功后删除解包目录；无归档/归档失败时保留供排查。
+    await rm(releaseDir, { force: true, recursive: true });
   }
 
   return {

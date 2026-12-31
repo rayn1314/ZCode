@@ -1,4 +1,4 @@
-import { access, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -177,6 +177,33 @@ describe("Source Server remote release assets", () => {
           "zcode-server-darwin-arm64.tar.gz",
         ]),
       );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("materializes staged archives as hardlinks on the same volume", async () => {
+    const root = await mkdtemp(join(tmpdir(), "zcode-source-release-hardlink-"));
+    try {
+      const distReleaseDir = join(root, "dist-release");
+      const versionReleaseDir = join(root, "releases", "3.8.0");
+      await mkdir(distReleaseDir, { recursive: true });
+      for (const target of SOURCE_SERVER_REMOTE_RELEASE_TARGETS) {
+        await writeFile(join(distReleaseDir, `zcode-server-${target}.tar.gz`), target);
+      }
+      const stagingDir = await beginSourceServerRemoteReleaseGeneration({ versionReleaseDir });
+      const collected = await collectSourceServerRemoteReleaseArchives({
+        distReleaseDir,
+        versionReleaseDir,
+        version: "3.8.0",
+        stagingDir,
+      });
+      const source = join(distReleaseDir, "zcode-server-linux-x64.tar.gz");
+      const staged = collected.find((path) => basename(path) === "zcode-server-linux-x64.tar.gz")!;
+      // 同卷优先硬链接：staging 与 dist-release 共享 inode，不重复占用磁盘数据块。
+      expect((await stat(staged)).ino).toBe((await stat(source)).ino);
+      await rm(source);
+      expect(await readFile(staged, "utf8")).toBe("linux-x64");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

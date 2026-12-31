@@ -1,10 +1,36 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { lstatSync, readdirSync, type Stats } from "node:fs";
 import { access, cp, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { create as createTar } from "tar";
 import type { ServerTarget } from "../runtime/manifest.js";
 import { isTarCommand, resolveHostTarCommand } from "./tarCommand.js";
+
+/**
+ * 为 node-tar 预扫描并缓存 lstat 结果，把所有文件的 nlink 固定为 1。
+ *
+ * 为什么需要：staging 通过硬链接复用源文件（nlink > 1），而 node-tar 遇到 nlink > 1 时
+ * 按 `dev:ino` 判断是否硬链接。Windows 上 Node 的 Stats.ino 会对多个不同文件返回相同值，
+ * node-tar 会把后续文件错写成指向首个文件的 Link 条目，归档被安装器拒绝或内容错乱。
+ * 发行归档本身也只允许普通文件（安装器拒绝符号/硬链接条目），因此统一按普通文件写入。
+ */
+function buildRegularFileStatCache(cwd: string, paths: readonly string[]): Map<string, Stats> {
+  const cache = new Map<string, Stats>();
+  const normalizeKey = (absolutePath: string) =>
+    process.platform === "win32" ? absolutePath.replaceAll("\\", "/") : absolutePath;
+  const visit = (absolutePath: string): void => {
+    const key = normalizeKey(absolutePath);
+    if (cache.has(key)) return;
+    const stats = lstatSync(absolutePath);
+    stats.nlink = 1;
+    cache.set(key, stats);
+    if (!stats.isDirectory()) return;
+    for (const entry of readdirSync(absolutePath)) visit(resolve(absolutePath, entry));
+  };
+  for (const path of paths) visit(resolve(cwd, path));
+  return cache;
+}
 
 export async function runPackagingCommand(
   command: string,
@@ -24,6 +50,7 @@ export async function runPackagingCommand(
         file,
         gzip: true,
         portable: true,
+        statCache: buildRegularFileStatCache(cwd, paths),
         onWriteEntry(entry) {
           const path = entry.path
             .replaceAll("\\", "/")

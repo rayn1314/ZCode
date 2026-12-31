@@ -103,6 +103,8 @@ const DEFAULT_ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/";
 // Linux CI（pnpm hoisted）往往解析不到该二进制，`asar list` 未运行即 exit 1。
 // 显式依赖 @electron/asar 并用 Node 直接执行 CLI，避免跨平台找不齐 shim。
 const requireFromConfig = createRequire(import.meta.url);
+// afterPack 原位清理 app.asar 时需要读 asar header 定位 packed 文件偏移（公开 API getRawHeader）。
+const asarApi = requireFromConfig("@electron/asar");
 let nsisInstallSectionPatched = false;
 let nsisInstallSectionOriginalSource = null;
 let nsisInstallSectionPath = null;
@@ -487,6 +489,7 @@ async function stripPackagedSourcemapReferences(context) {
     runAsarCommand,
     runTimedSync,
     runTimedAsync,
+    getRawHeader: asarApi.getRawHeader,
     replaceAppAsarFromStaging: ({ sourceDir, appAsarPath }) =>
       replaceAppAsarFromStaging({
         sourceDir,

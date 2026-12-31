@@ -275,6 +275,7 @@ async function main(): Promise<void> {
     outputDir: join(packageRoot, "dist-release"),
     archive: !argv.includes("--no-archive"),
     componentArchives: !argv.includes("--skip-component-archives"),
+    cleanupReleaseDir: argv.includes("--cleanup-release-dir"),
   });
 
   log(`release dir: ${staged.releaseDir}`);

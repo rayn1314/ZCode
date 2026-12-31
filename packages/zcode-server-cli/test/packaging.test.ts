@@ -1038,6 +1038,20 @@ describe("stageRelease", () => {
       );
     },
   );
+
+  it("归档成功后按需删除解包目录，避免多架构残留", async () => {
+    const fixture = await makeStageFixture();
+    const staged = await stageRelease({
+      ...fixture,
+      target: "linux-x64",
+      appVersion: "9.9.9-test",
+      componentArchives: false,
+      cleanupReleaseDir: true,
+    });
+    expect(staged.archivePath).toBeTruthy();
+    await expect(stat(staged.archivePath!)).resolves.toBeTruthy();
+    await expect(stat(staged.releaseDir)).rejects.toMatchObject({ code: "ENOENT" });
+  });
 });
 
 it("stages only the target OS keyring binary", () => {

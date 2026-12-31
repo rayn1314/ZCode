@@ -1,6 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { access, copyFile, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  access,
+  copyFile,
+  link,
+  mkdir,
+  readdir,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
   SOURCE_SERVER_RELEASE_DESCRIPTOR_FILE_NAME,
@@ -128,6 +138,19 @@ async function copyFileAtomic(source: string, destination: string): Promise<void
   }
 }
 
+/**
+ * 把源归档物化到 staging：优先硬链接（同卷零数据拷贝，与 dist-release 共享同一 inode），
+ * 跨卷/文件系统不支持时回退为原子复制。归档发布后按不可变处理：后续 staging 用临时文件 +
+ * rename 替换 dist-release 目录项，不原地改写共享 inode，已发布代际不受影响。
+ */
+async function materializeStagingArchive(source: string, destination: string): Promise<void> {
+  try {
+    await link(source, destination);
+  } catch {
+    await copyFileAtomic(source, destination);
+  }
+}
+
 async function sha256File(path: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path)) hash.update(chunk);
@@ -167,7 +190,7 @@ export async function collectSourceServerRemoteReleaseArchives(options: {
   const archives = [];
   for (const source of sources) {
     const destination = join(stagingDir, source.fileName);
-    await copyFileAtomic(source.path, destination);
+    await materializeStagingArchive(source.path, destination);
     collected.push(destination);
     const [sha256, fileStat] = await Promise.all([sha256File(destination), stat(destination)]);
     archives.push({

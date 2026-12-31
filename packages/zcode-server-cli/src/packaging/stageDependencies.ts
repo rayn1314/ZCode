@@ -1,4 +1,15 @@
-import { access, chmod, cp, mkdir, readFile, realpath, rm } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  cp,
+  link,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+} from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { ServerTarget } from "../runtime/manifest.js";
@@ -129,26 +140,66 @@ export function isTargetSpecificPackage(packageName: string, target: ServerTarge
   return packageName === `@mbears/opentui-core-${target}`;
 }
 
+/**
+ * 复制单个文件：优先硬链接源文件（同卷零数据拷贝），跨卷 / 文件系统不支持硬链接 /
+ * 权限不足时回退为真实复制。硬链接语义是「只读共享」——需要改内容的调用方必须先 rm 再重建，
+ * 不能对已链接的目标原地写入，否则会污染源（workspace node_modules / 构建产物）。
+ */
+export async function linkOrCopyFile(sourcePath: string, targetPath: string): Promise<void> {
+  try {
+    await link(await realpath(sourcePath), targetPath);
+  } catch {
+    await cp(sourcePath, targetPath, { dereference: true });
+  }
+}
+
+async function copyDirectoryEntries(options: {
+  rootDir: string;
+  sourceDir: string;
+  targetDir: string;
+  filter: ((relativePath: string) => boolean) | undefined;
+  includeNestedNodeModules: boolean;
+}): Promise<void> {
+  for (const entry of await readdir(options.sourceDir, { withFileTypes: true })) {
+    const sourcePath = join(options.sourceDir, entry.name);
+    // 与旧 fs.cp filter 同口径：相对路径按宿主分隔符计算，供各调用方白名单匹配。
+    const relativePath = relative(options.rootDir, sourcePath);
+    if (
+      !options.includeNestedNodeModules &&
+      (relativePath === "node_modules" || relativePath.split(sep).includes("node_modules"))
+    ) {
+      continue;
+    }
+    if (options.filter && !options.filter(relativePath)) continue;
+    // pnpm 包目录里大量条目是 symlink；stat 跟随链接后再区分目录/文件（与 cp dereference 一致）。
+    const entryStat = await stat(sourcePath);
+    const targetPath = join(options.targetDir, entry.name);
+    if (entryStat.isDirectory()) {
+      await mkdir(targetPath, { recursive: true });
+      await copyDirectoryEntries({ ...options, sourceDir: sourcePath, targetDir: targetPath });
+    } else if (entryStat.isFile()) {
+      await linkOrCopyFile(sourcePath, targetPath);
+    }
+  }
+}
+
+/**
+ * 复制包目录（保留 filter / nested node_modules 语义），文件级优先硬链接。
+ * 四个平台 stage 复用同一批源文件时不再重复写入相同内容。
+ */
 export async function copyPackageDir(
   sourceDir: string,
   targetDir: string,
   filter?: (relativePath: string) => boolean,
   includeNestedNodeModules = false,
 ): Promise<void> {
-  await cp(sourceDir, targetDir, {
-    recursive: true,
-    dereference: true,
-    filter: (source) => {
-      const relativePath = relative(sourceDir, source);
-      if (relativePath === "") return true;
-      if (
-        !includeNestedNodeModules &&
-        (relativePath === "node_modules" || relativePath.split(sep).includes("node_modules"))
-      ) {
-        return false;
-      }
-      return filter ? filter(relativePath) : true;
-    },
+  await mkdir(targetDir, { recursive: true });
+  await copyDirectoryEntries({
+    rootDir: sourceDir,
+    sourceDir,
+    targetDir,
+    filter,
+    includeNestedNodeModules,
   });
 }
 

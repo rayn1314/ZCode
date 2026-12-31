@@ -53,7 +53,11 @@ async function main(): Promise<void> {
           "src/packaging/stageCli.ts",
           "--target",
           target,
-          ...(linuxOnly ? ["--skip-component-archives"] : []),
+          // 发布链只消费整包 tar.gz 与 descriptor：独立组件归档会把同一批内容再复制 + 压缩一遍
+          // （每架构约 200MB）且无消费者，所有 target 统一跳过（组件哈希仍写入归档内 manifest）。
+          "--skip-component-archives",
+          // 归档成功后立即删除解包目录：四架构不再残留约 1.6GB 临时目录，峰值只保留单架构。
+          "--cleanup-release-dir",
           ...(index === 0 && !callerBuiltAgent ? [] : ["--skip-agent-build"]),
         ],
         { cwd: repoRoot, env, stdin: "inherit" },

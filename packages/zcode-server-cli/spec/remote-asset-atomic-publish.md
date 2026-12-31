@@ -54,8 +54,9 @@ descriptor，再逐目标 `stageCli.ts` 打包，最后 `collectSourceServerRemo
 - `beginSourceServerRemoteReleaseGeneration()` 语义变更：不再删除已发布 descriptor，
   改为**准备临时目录**并返回其路径。旧函数名保留（调用点只有 staging CLI 与测试），
   但其契约改为「返回 staging 目录，不触碰已发布资产」。
-- `collectSourceServerRemoteReleaseArchives()` 接收 staging 目录，把四个平台归档复制进去并
-  在 staging 目录内写好 descriptor，**不直接发布**。
+- `collectSourceServerRemoteReleaseArchives()` 接收 staging 目录，把四个平台归档物化进去
+  （优先硬链接 `dist-release` 归档，跨卷/不支持时回退复制，见 `packaging-disk-reuse.md`）并在
+  staging 目录内写好 descriptor，**不直接发布**。
 - 新增 `publishSourceServerRemoteRelease()`：把 staging 目录原子切换到正式目录。
   staging CLI 的调用顺序变为：begin → 逐目标打包 → collect → publish。
 - 发布成功：`releases/<version>/` 目录 mtime 更新，descriptor 与四个归档同时可用。
